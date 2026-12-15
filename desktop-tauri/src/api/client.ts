@@ -6,7 +6,6 @@
 import { transport, type ApiCall, type SseEvent } from "../ipc/transport";
 import type {
   AgentEvent,
-  AgentMode,
   AgentNodeWorkspaces,
   AgentSession,
   ApiKeyInfo,
@@ -185,29 +184,16 @@ export const api = {
     }),
   /** Each node is asked live whether Claude Code is ready for you (ADR-032). */
   listClaudeSubscriptionNodes: () => get<ClaudeNode[]>("/api/v1/llm/claude-subscription/nodes", { timeoutMs: 45_000 }),
-  // --- agent sessions (ADR-047) ---
-  listAgentSessions: () => get<AgentSession[]>("/api/v1/agent/sessions"),
+  // --- the agent inside CLI sessions (ADR-047, Sprint 17 §13): created and
+  // prompted through cliApi; its timeline, approvals, stop and undo are here
   agentNodeWorkspaces: (nodeId: string) => get<AgentNodeWorkspaces>(`/api/v1/agent/nodes/${enc(nodeId)}/workspaces`),
-  createAgentSession: (b: { title: string; mode: AgentMode; accountId: string; model: string; nodeId: string; workspace: string; cloudConsent: boolean }) =>
-    post<AgentSession>("/api/v1/agent/sessions", {
-      title: b.title,
-      mode: b.mode,
-      account_id: b.accountId,
-      model: b.model,
-      node_id: b.nodeId,
-      workspace: b.workspace,
-      cloud_consent: b.cloudConsent,
-    }),
   agentEvents: (id: string, after = 0) => get<AgentEvent[]>(`/api/v1/agent/sessions/${enc(id)}/events?after=${after}`),
   getAgentSession: (id: string) => get<AgentSession>(`/api/v1/agent/sessions/${enc(id)}`),
-  sendAgentMessage: (id: string, text: string) => post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/messages`, { text }),
   decideAgentApproval: (id: string, approvalId: string, decision: "approve" | "reject") =>
     post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/approvals/${enc(approvalId)}`, { decision }),
   stopAgentSession: (id: string) => post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/stop`, {}),
-  setAgentMode: (id: string, mode: AgentMode) => patch<AgentSession>(`/api/v1/agent/sessions/${enc(id)}`, { mode }),
   rollbackAgentChange: (id: string, checkpointId: string) =>
     post<{ restored: string[]; removed: string[]; conflicts: string[] }>(`/api/v1/agent/sessions/${enc(id)}/rollback`, { checkpoint_id: checkpointId }),
-  deleteAgentSession: (id: string) => del(`/api/v1/agent/sessions/${enc(id)}`),
   /** Sign in with ChatGPT (OpenAI's official open-source flow, ADR-045): the
    * controller keeps the PKCE verifier, state and nonce, and the tokens. */
   startChatGptSignIn: (callbackUrl: string) =>

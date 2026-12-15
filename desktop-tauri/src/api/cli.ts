@@ -1,5 +1,21 @@
 import { transport, type ApiCall } from "../ipc/transport";
-import type { TaskInfo } from "./types";
+import type { AgentMode, TaskInfo } from "./types";
+
+/** Where the session's agent works (Sprint 17 §13). Chat keeps the plain
+ * task path; the other modes run the agent loop with workspace tools. */
+export interface CliAgentSettings {
+  mode: AgentMode;
+  node_id: string | null;
+  workspace: string | null;
+  cloud_consent: boolean;
+}
+
+export interface CliAgentStatus {
+  session_id: string;
+  mode: AgentMode;
+  status: "idle" | "running" | "awaiting_approval" | "stopped" | "failed";
+  last_error: string | null;
+}
 
 export interface CliSettings {
   provider: string;
@@ -9,6 +25,7 @@ export interface CliSettings {
   type: string | null;
   knowledge_query: string | null;
   knowledge_collection: string | null;
+  agent: CliAgentSettings;
 }
 
 export interface CliWorkspace { id: string; name: string; created_at: string }
@@ -20,12 +37,14 @@ export interface CliSession {
   node_id: string | null;
   settings: CliSettings;
   tasks: TaskInfo[];
+  agent: CliAgentStatus | null;
   created_at: string;
 }
 
 export const DEFAULT_CLI_SETTINGS: CliSettings = {
   provider: "ollama", route: null, llm_account_id: null, model: null,
   type: null, knowledge_query: null, knowledge_collection: null,
+  agent: { mode: "chat", node_id: null, workspace: null, cloud_consent: false },
 };
 
 const enc = encodeURIComponent;
@@ -42,10 +61,14 @@ export const cliApi = {
     request<CliSession>("PATCH", `/sessions/${enc(id)}`, changes),
   deleteSession: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}`),
   send: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, 7 * 60_000),
+  /** A prompt in a tool-mode session: the agent loop runs it in the background. */
+  sendToAgent: (id: string, prompt: string) => request<CliSession>("POST", `/sessions/${enc(id)}/agent/messages`, { prompt }),
 };
 
 export const taskIsRunning = (task: TaskInfo) => ["queued", "assigned", "running"].includes(task.status);
-export const sessionIsRunning = (session: CliSession) => session.tasks.some(taskIsRunning);
+export const agentIsBusy = (session: CliSession) => !!session.agent && ["running", "awaiting_approval"].includes(session.agent.status);
+export const sessionIsRunning = (session: CliSession) => session.tasks.some(taskIsRunning) || agentIsBusy(session);
+export const usesTools = (session: CliSession) => (session.settings.agent?.mode ?? "chat") !== "chat";
 
 /** Usage comes from the provider; model size is never presented as token usage. */
 export function sessionTokens(session: CliSession): number | null {

@@ -2,12 +2,15 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
-import type { CliSession, CliSettings } from "../../api/cli";
+import { DEFAULT_CLI_SETTINGS, type CliSession, type CliSettings } from "../../api/cli";
 import { friendly } from "../../api/errors";
-import { useLlmAccounts } from "../../api/queries";
-import { accountIsActive, accountIsNodeRun } from "../../api/types";
-import { Button, Dialog, SelectField, TextField } from "../../components/ui";
+import { useLlmAccounts, useNodes } from "../../api/queries";
+import { accountIsActive, accountIsNodeRun, type AgentMode } from "../../api/types";
+import { Button, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
+import { AGENT_MODES } from "./AgentTimeline";
 import { PROVIDER_LABELS } from "./providerLabels";
+
+const LOCAL_ROUTES = ["private", "offline"];
 
 const ROUTES = [
   { value: "node", label: "Selected provider / node" },
@@ -27,10 +30,24 @@ export function SessionSettings({ session, onClose, onSave }: {
   const accounts = (accountsQuery.data ?? []).filter((a) => a.usable && accountIsActive(a));
   const account = accounts.find((a) => `account:${a.id}` === route);
   const providers = catalog.data?.length ? catalog.data.map((p) => String(p["name"])) : Object.keys(PROVIDER_LABELS);
+  // the agent (Sprint 17 §13): a mode, the computer that runs the tools, one
+  // folder its owner allowed, and consent before a cloud model reads files
+  const [agent, setAgent] = useState(session.settings.agent ?? DEFAULT_CLI_SETTINGS.agent);
+  const toolMode = agent.mode !== "chat";
+  const nodes = useNodes();
+  const online = (nodes.data ?? []).filter((n) => n.status === "online");
+  const agentNode = agent.node_id ?? online[0]?.id ?? null;
+  const folders = useQuery({ queryKey: ["agent", "workspaces", agentNode], queryFn: () => api.agentNodeWorkspaces(agentNode!), enabled: toolMode && !!agentNode, retry: false });
+  const allowed = folders.data?.workspaces ?? [];
+  const folder = agent.workspace && allowed.includes(agent.workspace) ? agent.workspace : allowed[0] ?? null;
+  const cloud = account ? !account.is_local : route !== "node" && !LOCAL_ROUTES.includes(route);
   const update = <K extends keyof CliSettings>(key: K, value: CliSettings[K]) => setSettings((previous) => ({ ...previous, [key]: value }));
   const save = useMutation({ mutationFn: async () => {
     if (route.startsWith("account:") && !account) throw new Error("This account is unavailable. Choose another route or account.");
     if (account && !accountIsNodeRun(account) && !settings.model?.trim()) throw new Error(`Enter the model to use with ${account.label}.`);
+    if (toolMode && route === "node") throw new Error("Agent modes need an account or an LLM route. The provider/node option is chat only.");
+    if (toolMode && (!agentNode || !folder)) throw new Error("Choose the computer and the folder the agent may work in.");
+    if (toolMode && cloud && !agent.cloud_consent) throw new Error("This model runs in the cloud: confirm that files the agent reads may be sent to the provider.");
     const next: CliSettings = {
       ...settings,
       provider: route === "node" ? settings.provider : "ollama",
@@ -39,6 +56,7 @@ export function SessionSettings({ session, onClose, onSave }: {
       model: settings.model?.trim() || (account && accountIsNodeRun(account) ? "default" : null),
       knowledge_query: settings.knowledge_query?.trim() || null,
       knowledge_collection: settings.knowledge_collection?.trim() || null,
+      agent: toolMode ? { ...agent, node_id: agentNode, workspace: folder } : { ...agent, mode: "chat" },
     };
     await onSave({ name: name.trim(), settings: next, node_id: route === "node" && ["ollama", "anthropic"].includes(next.provider) ? session.node_id : null });
   } });
@@ -52,6 +70,14 @@ export function SessionSettings({ session, onClose, onSave }: {
         ...accounts.map((a) => ({ value: `account:${a.id}`, label: `Account: ${a.provider_name} · ${a.label}` })),
       ]} />
       {accountsQuery.isError && <p className="error-text small">Could not load accounts: {friendly(accountsQuery.error)}</p>}
+      <SelectField label="Mode" value={agent.mode} onChange={(mode) => setAgent((previous) => ({ ...previous, mode: mode as AgentMode }))} disabled={save.isPending} options={AGENT_MODES.map((m) => ({ value: m.value, label: `${m.label}: ${m.help}` }))} />
+      {toolMode && <div className="stack-12 cli-agent-settings">
+        {route === "node" && <p className="error-text small">Agent modes need an account or an LLM route. Choose one above.</p>}
+        {account && accountIsNodeRun(account) && <p className="small muted">Your Claude plan works through JSON tool calls: Lycosa checks each one, asks you where the mode requires it, and runs it on the computer below. Claude Code's own tools stay off. Each step is one Claude Code run on your plan (at most 12 per prompt).</p>}
+        <SelectField label="Computer (runs the tools)" value={agentNode ?? ""} onChange={(id) => setAgent((previous) => ({ ...previous, node_id: id || null, workspace: null }))} disabled={save.isPending} options={online.length ? online.map((n) => ({ value: n.id, label: n.name })) : [{ value: "", label: nodes.isPending ? "Loading computers…" : "No computer is online" }]} />
+        {agentNode && (folders.isPending ? <Spinner small /> : folders.isError ? <p className="error-text small">{friendly(folders.error)}</p> : allowed.length ? <SelectField label="Workspace folder" value={folder ?? ""} onChange={(workspace) => setAgent((previous) => ({ ...previous, workspace }))} disabled={save.isPending} options={allowed.map((w) => ({ value: w, label: w }))} /> : <p className="small muted">No folder is allowed on this computer yet. Add one under This computer → Agent workspace folders.</p>)}
+        {cloud && <label className="row small"><input type="checkbox" checked={agent.cloud_consent} onChange={(e) => setAgent((previous) => ({ ...previous, cloud_consent: e.target.checked }))} />This model runs in the cloud. Files the agent reads may be sent to the provider.</label>}
+      </div>}
       <SelectField label="Provider" value={settings.provider} onChange={(provider) => setSettings((previous) => ({ ...previous, provider, model: null }))} disabled={route !== "node" || save.isPending} options={providers.map((p) => ({ value: p, label: PROVIDER_LABELS[p] ?? p }))} />
       {account ? <p className="small muted">{accountIsNodeRun(account) ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan. Model: sonnet, opus, haiku, or blank for the plan default.` : "Runs on this account only. Enter the model to use."}</p> : route !== "node" ? <p className="small muted">The route picks the account and model configured under Providers.</p> : settings.provider !== "ollama" ? <p className="small muted">This external provider receives your prompt and retrieved context. Configure its key in Admin → Legacy provider keys.{settings.provider === "openrouter" ? " Enter any OpenRouter model id (for example anthropic/claude-sonnet-5), or leave Model blank to let OpenRouter Auto choose. Usage is billed to your OpenRouter account." : ""}</p> : <p className="small muted">Your selected node runs the model. Auto-select lets Lycosa choose an available node.</p>}
       <div className="cli-settings-row"><SelectField label="Type" value={settings.type ?? "auto"} onChange={(value) => update("type", value === "auto" ? null : value)} options={["auto", "coding", "retrieval", "tool", "vision", "general"].map((value) => ({ value, label: value }))} /><TextField label="Model (optional)" value={settings.model ?? ""} onChange={(value) => update("model", value)} /></div>

@@ -386,6 +386,7 @@ export type AgentMode = "chat" | "plan" | "agent" | "autonomous";
 
 export interface AgentSession {
   id: string;
+  cli_session_id: string | null;
   title: string;
   mode: AgentMode;
   account_id: string | null;

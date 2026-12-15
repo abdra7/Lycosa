@@ -9,7 +9,7 @@ import { apiError, signedIn } from "./fakeTransport";
 import { renderApp } from "./render";
 
 const workspace: CliWorkspace = { id: "w1", name: "Lycosa", created_at: "2026-11-06T10:00:00Z" };
-const makeSession = (id = "s1", name = "Session 1"): CliSession => ({ id, workspace_id: "w1", name, archived: false, node_id: null, settings: { ...DEFAULT_CLI_SETTINGS }, tasks: [], created_at: "2026-11-06T10:00:00Z" });
+const makeSession = (id = "s1", name = "Session 1"): CliSession => ({ id, workspace_id: "w1", name, archived: false, node_id: null, settings: { ...DEFAULT_CLI_SETTINGS }, tasks: [], agent: null, created_at: "2026-11-06T10:00:00Z" });
 const answer = (id: string, prompt: string): TaskInfo => ({ id, type: "general", status: "succeeded", queued_at: "2026-11-06T10:00:00Z", payload: { prompt }, result: { output: `Answer: ${prompt}`, usage: { total_tokens: 124 } } });
 
 function setupCli(initial = [makeSession()], initialWorkspaces = [workspace]) {
@@ -198,5 +198,94 @@ describe("CLI sessions", () => {
   it("uses reported token usage instead of a fabricated model-size badge", () => {
     expect(sessionTokens(makeSession())).toBeNull();
     expect(sessionTokens({ ...makeSession(), tasks: [answer("t1", "one"), answer("t2", "two")] })).toBe(248);
+  });
+});
+
+describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
+  const LAB = "/home/me/lab";
+  const toolSettings = (mode: "plan" | "agent" | "autonomous" = "agent"): CliSettings => ({ ...DEFAULT_CLI_SETTINGS, llm_account_id: "c1", model: "default", agent: { mode, node_id: "n1", workspace: LAB, cloud_consent: true } });
+  const agentSession = (status: NonNullable<CliSession["agent"]>["status"] = "idle"): CliSession => ({ ...makeSession(), settings: toolSettings(), agent: { session_id: "ag1", mode: "agent", status, last_error: null } });
+  const at = (minute: number) => `2026-12-15T10:${String(minute).padStart(2, "0")}:00Z`;
+  const CLAUDE = { id: "c1", provider: "claude_subscription", provider_name: "Claude subscription", label: "My Claude", usable: true, auth_method: "node_sign_in", status: "active", node_name: "desk", is_local: false };
+
+  it("has no separate Agent screen", async () => {
+    const { fake } = setupCli(); renderApp(fake);
+    await screen.findByRole("button", { name: "CLI" });
+    expect(screen.queryByRole("button", { name: "Agent" })).not.toBeInTheDocument();
+  });
+
+  it("sets a tool mode, computer, allowed folder and cloud consent in the session settings", async () => {
+    const { fake } = setupCli();
+    fake.route("GET /api/v1/llm/accounts", [CLAUDE])
+      .route("GET /api/v1/nodes", [{ id: "n1", name: "Desk", status: "online" }])
+      .route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: [LAB], tools: [], commands: {} });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+    await user.selectOptions(screen.getByLabelText("Mode"), "agent");
+    expect(screen.getByText(/Agent modes need an account or an LLM route/)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Route"), "account:c1");
+    expect(screen.getByText(/Your Claude plan works through JSON tool calls/)).toBeInTheDocument();
+    expect(await screen.findByDisplayValue(LAB)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("runs in the cloud");
+    expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")).toHaveLength(0);
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({
+      node_id: null,
+      settings: { llm_account_id: "c1", model: "default", agent: { mode: "agent", node_id: "n1", workspace: LAB, cloud_consent: true } },
+    }));
+  });
+
+  it("sends prompts in a tool mode to the agent, not the task path", async () => {
+    const { fake } = setupCli([{ ...makeSession(), settings: toolSettings("plan") }]);
+    fake.route("POST /api/v1/cli/sessions/:id/agent/messages", { ...agentSession("running"), settings: toolSettings("plan") })
+      .route("GET /api/v1/agent/sessions/:id/events?after=0", [{ seq: 1, kind: "user", payload: { text: "List the files" }, created_at: at(1) }]);
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    expect(await screen.findByText(`LYCOSA / Lycosa · Plan in ${LAB}`)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Command for Session 1"), "List the files");
+    await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/cli/sessions/s1/agent/messages")[0]!.body).toEqual({ prompt: "List the files" }));
+    expect(fake.apiCall("POST", "/api/v1/cli/sessions/s1/tasks")).toHaveLength(0);
+  });
+
+  it("shows the agent timeline inline, approves a pending change and stops the agent", async () => {
+    const { fake } = setupCli([agentSession("awaiting_approval")]);
+    fake.route("GET /api/v1/agent/sessions/:id/events?after=0", [
+      { seq: 1, kind: "user", payload: { text: "make a.txt" }, created_at: at(1) },
+      { seq: 2, kind: "tool_mode", payload: { strategy: "prompt_json", message: "This model has no native tool calling." }, created_at: at(1) },
+      { seq: 3, kind: "approval_requested", payload: { approval_id: "ap1", call_id: "pj-1", tool: "create_file", arguments: { path: "a.txt", content: "1" }, risk: "write" }, created_at: at(2) },
+    ]).route("POST /api/v1/agent/sessions/:id/approvals/:approval", { id: "ag1", status: "running" })
+      .route("POST /api/v1/agent/sessions/:id/stop", { id: "ag1", status: "stopped" });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
+    expect(screen.getByText("› make a.txt")).toBeInTheDocument();
+    expect(screen.getByText(/no native tool calling/)).toBeInTheDocument();
+    expect(screen.getByText(/"path": "a.txt"/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Command for Session 1")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Settings for Session 1" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/approvals/ap1")[0]!.body).toEqual({ decision: "approve" }));
+    await user.click(screen.getByRole("button", { name: "Stop Session 1" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/stop")).toHaveLength(1));
+  });
+
+  it("undoes a change with a checkpoint and keeps chat turns and agent steps in order", async () => {
+    const { fake } = setupCli([{ ...agentSession("idle"), tasks: [{ ...answer("t1", "Earlier question"), queued_at: at(0) }] }]);
+    fake.route("GET /api/v1/agent/sessions/:id/events?after=0", [
+      { seq: 1, kind: "user", payload: { text: "make x.txt" }, created_at: at(3) },
+      { seq: 2, kind: "tool_call", payload: { call_id: "c1", tool: "create_file", arguments: { path: "x.txt" }, risk: "write" }, created_at: at(3) },
+      { seq: 3, kind: "tool_result", payload: { call_id: "c1", tool: "create_file", status: "succeeded", affected_paths: [{ path: "x.txt", change: "created" }], checkpoint_id: "a".repeat(32) }, created_at: at(3) },
+      { seq: 4, kind: "assistant", payload: { text: "Created x.txt." }, created_at: at(4) },
+    ]).route("POST /api/v1/agent/sessions/:id/rollback", { restored: [], removed: ["x.txt"], conflicts: [] });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    expect(await screen.findByText("Created x.txt.")).toBeInTheDocument();
+    const log = screen.getByRole("log", { name: "Transcript for Session 1" });
+    const text = log.textContent ?? "";
+    expect(text.indexOf("Earlier question")).toBeLessThan(text.indexOf("make x.txt"));
+    expect(text.indexOf("make x.txt")).toBeLessThan(text.indexOf("Created x.txt."));
+    expect(screen.getByText(/created x\.txt/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/rollback")[0]!.body).toEqual({ checkpoint_id: "a".repeat(32) }));
   });
 });
