@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { DEFAULT_CLI_SETTINGS, type CliSession, type CliSettings } from "../../api/cli";
 import { friendly } from "../../api/errors";
-import { useLlmAccounts, useNodes } from "../../api/queries";
+import { useAccountModels, useLlmAccounts, useNodes } from "../../api/queries";
 import { accountIsActive, accountIsNodeRun, type AgentMode } from "../../api/types";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
 import { AGENT_MODES } from "./AgentTimeline";
@@ -41,10 +41,21 @@ export function SessionSettings({ session, onClose, onSave }: {
   const allowed = folders.data?.workspaces ?? [];
   const folder = agent.workspace && allowed.includes(agent.workspace) ? agent.workspace : allowed[0] ?? null;
   const cloud = account ? !account.is_local : route !== "node" && !LOCAL_ROUTES.includes(route);
+  // like Chat: an account's models in a list, the first preselected
+  const accountModels = useAccountModels(account?.id ?? null);
+  const modelList = accountModels.data ?? [];
+  const pickModel = !!account && modelList.length > 0;
+  const savedModel = settings.model?.trim() || null;
+  const modelOptions = [
+    ...(account && accountIsNodeRun(account) ? [{ value: "", label: "Plan default" }] : []),
+    ...(savedModel && !modelList.some((m) => m.id === savedModel) ? [{ value: savedModel, label: `${savedModel} (saved)` }] : []),
+    ...modelList.map((m) => ({ value: m.id, label: `${m.display_name ?? m.id}${toolMode && m.capabilities?.["tool_calling"] === false ? " (no native tools: JSON tool calls)" : ""}` })),
+  ];
+  const model = savedModel ?? (pickModel && account && !accountIsNodeRun(account) ? modelList[0]!.id : null);
   const update = <K extends keyof CliSettings>(key: K, value: CliSettings[K]) => setSettings((previous) => ({ ...previous, [key]: value }));
   const save = useMutation({ mutationFn: async () => {
     if (route.startsWith("account:") && !account) throw new Error("This account is unavailable. Choose another route or account.");
-    if (account && !accountIsNodeRun(account) && !settings.model?.trim()) throw new Error(`Enter the model to use with ${account.label}.`);
+    if (account && !accountIsNodeRun(account) && !model) throw new Error(`Enter the model to use with ${account.label}.`);
     if (toolMode && route === "node") throw new Error("Agent modes need an account or an LLM route. The provider/node option is chat only.");
     if (toolMode && (!agentNode || !folder)) throw new Error("Choose the computer and the folder the agent may work in.");
     if (toolMode && cloud && !agent.cloud_consent) throw new Error("This model runs in the cloud: confirm that files the agent reads may be sent to the provider.");
@@ -53,7 +64,7 @@ export function SessionSettings({ session, onClose, onSave }: {
       provider: route === "node" ? settings.provider : "ollama",
       route: route === "node" || account ? null : route,
       llm_account_id: account?.id ?? null,
-      model: settings.model?.trim() || (account && accountIsNodeRun(account) ? "default" : null),
+      model: model || (account && accountIsNodeRun(account) ? "default" : null),
       knowledge_query: settings.knowledge_query?.trim() || null,
       knowledge_collection: settings.knowledge_collection?.trim() || null,
       agent: toolMode ? { ...agent, node_id: agentNode, workspace: folder } : { ...agent, mode: "chat" },
@@ -79,8 +90,8 @@ export function SessionSettings({ session, onClose, onSave }: {
         {cloud && <label className="row small"><input type="checkbox" checked={agent.cloud_consent} onChange={(e) => setAgent((previous) => ({ ...previous, cloud_consent: e.target.checked }))} />This model runs in the cloud. Files the agent reads may be sent to the provider.</label>}
       </div>}
       <SelectField label="Provider" value={settings.provider} onChange={(provider) => setSettings((previous) => ({ ...previous, provider, model: null }))} disabled={route !== "node" || save.isPending} options={providers.map((p) => ({ value: p, label: PROVIDER_LABELS[p] ?? p }))} />
-      {account ? <p className="small muted">{accountIsNodeRun(account) ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan. Model: sonnet, opus, haiku, or blank for the plan default.` : "Runs on this account only. Enter the model to use."}</p> : route !== "node" ? <p className="small muted">The route picks the account and model configured under Providers.</p> : settings.provider !== "ollama" ? <p className="small muted">This external provider receives your prompt and retrieved context. Configure its key in Admin → Legacy provider keys.{settings.provider === "openrouter" ? " Enter any OpenRouter model id (for example anthropic/claude-sonnet-5), or leave Model blank to let OpenRouter Auto choose. Usage is billed to your OpenRouter account." : ""}</p> : <p className="small muted">Your selected node runs the model. Auto-select lets Lycosa choose an available node.</p>}
-      <div className="cli-settings-row"><SelectField label="Type" value={settings.type ?? "auto"} onChange={(value) => update("type", value === "auto" ? null : value)} options={["auto", "coding", "retrieval", "tool", "vision", "general"].map((value) => ({ value, label: value }))} /><TextField label="Model (optional)" value={settings.model ?? ""} onChange={(value) => update("model", value)} /></div>
+      {account ? <p className="small muted">{accountIsNodeRun(account) ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan. Model: sonnet, opus, haiku, or blank for the plan default.` : pickModel ? "Runs on this account only. Pick the model to use." : "Runs on this account only. Enter the model to use."}</p> : route !== "node" ? <p className="small muted">The route picks the account and model configured under Providers.</p> : settings.provider !== "ollama" ? <p className="small muted">This external provider receives your prompt and retrieved context. Configure its key in Admin → Legacy provider keys.{settings.provider === "openrouter" ? " Enter any OpenRouter model id (for example anthropic/claude-sonnet-5), or leave Model blank to let OpenRouter Auto choose. Usage is billed to your OpenRouter account." : ""}</p> : <p className="small muted">Your selected node runs the model. Auto-select lets Lycosa choose an available node.</p>}
+      <div className="cli-settings-row"><SelectField label="Type" value={settings.type ?? "auto"} onChange={(value) => update("type", value === "auto" ? null : value)} options={["auto", "coding", "retrieval", "tool", "vision", "general"].map((value) => ({ value, label: value }))} />{!account ? <TextField label="Model (optional)" value={settings.model ?? ""} onChange={(value) => update("model", value)} /> : accountModels.isPending ? <Spinner small /> : pickModel ? <SelectField label="Model" value={model ?? ""} onChange={(value) => update("model", value || null)} disabled={save.isPending} options={modelOptions} /> : <TextField label="Model" value={settings.model ?? ""} onChange={(value) => update("model", value)} />}</div>
       <TextField label="Knowledge query (optional)" value={settings.knowledge_query ?? ""} onChange={(value) => update("knowledge_query", value)} />
       <TextField label="Knowledge collection (optional)" value={settings.knowledge_collection ?? ""} onChange={(value) => update("knowledge_collection", value)} help="Leave blank to search all accessible collections." />
       {save.isError && <p className="error-text" role="alert">{friendly(save.error)}</p>}

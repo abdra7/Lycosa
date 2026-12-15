@@ -237,6 +237,39 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     }));
   });
 
+  it("picks the model from the account's list, like Chat, and keeps a saved one", async () => {
+    const OPENROUTER = { id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", usable: true, auth_method: "api_key", status: "active", is_local: false };
+    const model = (id: string, display: string, tools: boolean | null) => ({ ref: `o1:${id}`, id, provider: "openrouter", account_id: "o1", account_label: "Personal", display_name: display, capabilities: { tool_calling: tools } });
+    const { fake } = setupCli([{ ...makeSession(), settings: { ...DEFAULT_CLI_SETTINGS, llm_account_id: "o1", model: "meta/muse-ember-1.1:free" } }]);
+    fake.route("GET /api/v1/llm/accounts", [OPENROUTER])
+      .route("GET /api/v1/llm/accounts/:id/models", { models: [model("deepseek/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash", true), model("meta/muse-ember-1.1:free", "Muse Ember (free)", true), model("old/text-only", "Text only", false)] })
+      .route("GET /api/v1/nodes", [{ id: "n1", name: "Desk", status: "online" }])
+      .route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: [LAB], tools: [], commands: {} });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+    const picker = await screen.findByRole("combobox", { name: "Model" });
+    expect(picker).toHaveValue("meta/muse-ember-1.1:free");
+    expect(screen.queryByRole("textbox", { name: "Model (optional)" })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Mode"), "plan");
+    expect(screen.getByRole("option", { name: "Text only (no native tools: JSON tool calls)" })).toBeInTheDocument();
+    await user.selectOptions(picker, "deepseek/deepseek-v4.1-flash-1214");
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({ settings: { llm_account_id: "o1", model: "deepseek/deepseek-v4.1-flash-1214", agent: { mode: "plan" } } }));
+  });
+
+  it("preselects the account's first model when none is saved", async () => {
+    const { fake } = setupCli();
+    fake.route("GET /api/v1/llm/accounts", [{ id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", usable: true, auth_method: "api_key", status: "active", is_local: false }])
+      .route("GET /api/v1/llm/accounts/:id/models", { models: [{ ref: "o1:a/one", id: "a/one", provider: "openrouter", account_id: "o1", account_label: "Personal", display_name: "One" }] });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+    await user.selectOptions(screen.getByLabelText("Route"), "account:o1");
+    expect(await screen.findByRole("combobox", { name: "Model" })).toHaveValue("a/one");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({ settings: { llm_account_id: "o1", model: "a/one" } }));
+  });
+
   it("sends prompts in a tool mode to the agent, not the task path", async () => {
     const { fake } = setupCli([{ ...makeSession(), settings: toolSettings("plan") }]);
     fake.route("POST /api/v1/cli/sessions/:id/agent/messages", { ...agentSession("running"), settings: toolSettings("plan") })
