@@ -1,7 +1,7 @@
 /** Display labels only; controller policy and model allowlists decide. */
 export const PROVIDER_LABELS: Record<string, string> = {
   ollama: "Ollama (local)",
-  openrouter: "OpenRouter (Nemotron free)",
+  openrouter: "OpenRouter (any model)",
   anthropic: "Anthropic API",
   openai: "OpenAI",
   gemini: "Google Gemini",

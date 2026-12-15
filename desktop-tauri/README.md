@@ -122,7 +122,7 @@ UI code is under `src/`, Rust code under `src-tauri/src/`.
 | Live events + reconnect, alert toasts, node-list refresh | `controller/events.rs`, `state/events.ts`, `features/shell` | |
 | Nodes list, status, usage | `features/nodes/NodesScreen.tsx` | |
 | Node graph (star topology, drag, pan, zoom, full screen) | `NodesGraph.tsx`, `graphSim.ts` | |
-| Node detail: usage, GPU, hardware, role, model recommendations + install, delete | `NodeDetail.tsx` | |
+| Node detail: usage, GPU, hardware, role, model recommendations with official download links + Rescan models, delete | `NodeDetail.tsx` | |
 | Add node (mint key, per-OS commands, localhost → LAN IP) | `AddNodeDialog.tsx`, `netinfo.rs` | Hints when the local controller is not in network mode |
 | LAN discovery (mDNS) incl. Windows virtual-adapter handling | `discovery.rs` (`mdns-sd`, per-interface) | |
 | CLI: persistent workspaces, concurrent sessions, node selection, transcripts, archive/restore | `TasksScreen.tsx` | Session settings retain provider, LLM routes, accounts, models and knowledge retrieval; previous tasks remain in task history. |

@@ -22,6 +22,10 @@ class AuthMethod(enum.StrEnum):
     NONE = "none"  # local runtimes without authentication
     # the node's own sign-in (e.g. Claude Code's); Lycosa holds no credential
     NODE_SIGN_IN = "node_sign_in"
+    # an official, provider-documented subscription sign-in for third-party
+    # apps (e.g. OpenAI's Sign in with ChatGPT): Lycosa stores the OAuth
+    # token bundle in the vault and refreshes it (ADR-045)
+    OAUTH_SUBSCRIPTION = "oauth_subscription"
 
 
 class BaseUrlMode(enum.StrEnum):
@@ -48,6 +52,11 @@ class ProviderSpec:
     @property
     def credential_required(self) -> bool:
         return not {AuthMethod.NONE, AuthMethod.NODE_SIGN_IN} & set(self.auth_methods)
+
+    @property
+    def personal_only(self) -> bool:
+        """A person's own plan: it may serve only its owner, never a deployment."""
+        return self.node_bound or AuthMethod.OAUTH_SUBSCRIPTION in self.auth_methods
 
     @property
     def node_bound(self) -> bool:

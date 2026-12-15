@@ -11,6 +11,7 @@ import { Bar, Button, Card, IconButton, Spinner, useConfirm } from "../../compon
 import { useNav } from "../../state/nav";
 import { useIsAdmin } from "../../state/session";
 import { useToast } from "../../state/toast";
+import { openOfficialLink, RUNTIME_DOWNLOADS } from "../../ipc/links";
 import { StatusChip } from "./NodesScreen";
 
 export function NodeDetail({ nodeId }: { nodeId: string }) {
@@ -247,26 +248,35 @@ function RoleCard({ node }: { node: NodeInfo }) {
   );
 }
 
-/** Hardware-fit model recommendations with one-click install: the node's
- * runtime pulls the weights (this can take many minutes). */
+/** Hardware-fit model recommendations. Lycosa never installs models: each
+ * one links to its official download page, and "Rescan models" picks up what
+ * the user installed (ADR-044). */
 function ModelsCard({ node }: { node: NodeInfo }) {
   const recs = useRecommendations(node.id);
   const toast = useToast();
   const queries = useQueryClient();
-  const [installing, setInstalling] = useState<string | null>(null);
+  const [rescanning, setRescanning] = useState(false);
   const online = node.status === "online";
   const ollama = nodeHasOllama(node);
 
-  const install = async (model: string) => {
-    setInstalling(model);
+  const open = async (url: string) => {
     try {
-      await api.installNodeModel(node.id, model);
-      toast.show(`${model} installed on ${node.name}`);
+      if (!(await openOfficialLink(url))) toast.show(`Could not open your browser. Visit ${url}`, "error");
+    } catch (e) {
+      toast.show(friendly(e), "error");
+    }
+  };
+
+  const rescan = async () => {
+    setRescanning(true);
+    try {
+      const models = await api.rescanNodeModels(node.id);
+      toast.show(`${node.name} has ${models.length} model${models.length === 1 ? "" : "s"} installed`);
     } catch (e) {
       toast.show(friendly(e), "error");
     } finally {
       void queries.invalidateQueries({ queryKey: ["nodes", node.id] });
-      setInstalling(null);
+      setRescanning(false);
     }
   };
 
@@ -278,10 +288,23 @@ function ModelsCard({ node }: { node: NodeInfo }) {
         <p className="error-text">Failed: {friendly(recs.error)}</p>
       ) : (
         <div className="stack-8">
+          <p className="small muted">
+            Lycosa recommends models that fit this computer. Download a model from its official page, then rescan.
+          </p>
+          <div className="row">
+            {!ollama && (
+              <Button variant="outlined" onClick={() => void open(RUNTIME_DOWNLOADS.ollama)}>
+                Get Ollama
+              </Button>
+            )}
+            <Button variant="outlined" busy={rescanning} disabled={!online || rescanning} onClick={() => void rescan()}>
+              Rescan models
+            </Button>
+          </div>
           {!online ? (
-            <p className="small muted">Node is offline — bring the agent online to install models.</p>
+            <p className="small muted">Node is offline. Bring the agent online to rescan its models.</p>
           ) : (
-            !ollama && <p className="small muted">Ollama is not detected on this node. Install it from ollama.com and restart the agent to run local models.</p>
+            !ollama && <p className="small muted">Ollama is not detected on this node. Install it from its official page, restart the agent, then rescan.</p>
           )}
           {recs.data.map((rec) => (
             <div key={rec.model} className="row top">
@@ -299,14 +322,10 @@ function ModelsCard({ node }: { node: NodeInfo }) {
               {rec.installed ? (
                 <span className="small">installed</span>
               ) : (
-                rec.runnable && (
-                  <Button
-                    variant="outlined"
-                    busy={installing === rec.model}
-                    disabled={!online || !ollama || installing !== null}
-                    onClick={() => void install(rec.model)}
-                  >
-                    Install
+                rec.runnable &&
+                rec.download_url && (
+                  <Button variant="outlined" aria-label={`Get ${rec.model}`} onClick={() => void open(rec.download_url!)}>
+                    Get it
                   </Button>
                 )
               )}

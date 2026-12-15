@@ -17,6 +17,7 @@ from app.schemas.node import (
     HeartbeatResponse,
     ModelInstallRequest,
     ModelInstallResponse,
+    ModelRescanResponse,
     NodeOut,
     NodePatch,
     NodeRegisterRequest,
@@ -28,6 +29,8 @@ from app.services.llm_recommendation import ModelRecommendation, recommend_model
 AGENT_TOKEN_HEADER = "X-Agent-Token"
 # Ollama pulls download multi-GB weights; give them room before giving up.
 MODEL_PULL_TIMEOUT_SECONDS = 900.0
+MODEL_RESCAN_TIMEOUT_SECONDS = 10.0
+MAX_RESCANNED_MODELS = 500
 
 router = APIRouter(prefix="/nodes", tags=["nodes"])
 
@@ -143,17 +146,9 @@ async def llm_recommendations(
     )
 
 
-@router.post("/{node_id}/models", response_model=ModelInstallResponse)
-async def install_model(
-    node_id: uuid.UUID,
-    body: ModelInstallRequest,
-    principal: OperatorDep,
-    request: Request,
-    db: DbDep,
-) -> ModelInstallResponse:
-    """Configure the node's agent with a model: the agent pulls it via its
-    runtime (Ollama), and the node's installed-model inventory is refreshed.
-    Audited."""
+async def _online_agent(db, node_id: uuid.UUID, action: str):
+    """The node and its validated agent origin, or the HTTP error explaining
+    why the agent can't be reached for `action`."""
     node = await node_service.get_node(db, node_id)
     if node is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
@@ -165,9 +160,8 @@ async def install_model(
     if node.status != NodeStatus.ONLINE:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"Node is {node.status.value}; the agent must be online to install a model",
+            detail=f"Node is {node.status.value}; the agent must be online to {action}",
         )
-
     try:
         base = normalize_agent_url(node.agent_url)
     except InvalidAgentUrl as exc:
@@ -175,6 +169,89 @@ async def install_model(
             status_code=status.HTTP_409_CONFLICT,
             detail="Node's registered agent_url is not a valid origin; re-register the agent",
         ) from exc
+    return node, base
+
+
+def _store_inventory(node, models: list[str]) -> None:
+    """Replace the node's Ollama model inventory so recommendations and the
+    scheduler see it immediately (not just at the next registration)."""
+    profile = dict(node.hardware_profile or {})
+    runtimes = [dict(r) for r in profile.get("runtimes", [])]
+    for runtime in runtimes:
+        if runtime.get("name", "").lower() == "ollama":
+            runtime["models"] = models
+            break
+    else:
+        runtimes.append({"name": "ollama", "models": models})
+    profile["runtimes"] = runtimes
+    node.hardware_profile = profile
+    flag_modified(node, "hardware_profile")
+
+
+@router.post("/{node_id}/models/rescan", response_model=ModelRescanResponse)
+async def rescan_models(
+    node_id: uuid.UUID,
+    principal: OperatorDep,
+    request: Request,
+    db: DbDep,
+) -> ModelRescanResponse:
+    """Re-read the models installed on the node (after the user downloaded one
+    from its official page). Read-only on the node; audited."""
+    node, base = await _online_agent(db, node_id, "rescan its models")
+    try:
+        async with httpx.AsyncClient(timeout=MODEL_RESCAN_TIMEOUT_SECONDS) as client:
+            response = await client.get(
+                f"{base}/models", headers={AGENT_TOKEN_HEADER: node.agent_token}
+            )
+            response.raise_for_status()
+            reported = response.json()
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Agent on {node.name!r} unreachable or failed to list its models",
+        ) from exc
+    if (
+        not isinstance(reported, list)
+        or len(reported) > MAX_RESCANNED_MODELS
+        or not all(isinstance(m, str) and 0 < len(m) <= 200 for m in reported)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Agent on {node.name!r} returned an invalid model list",
+        )
+    models = list(dict.fromkeys(reported))
+    _store_inventory(node, models)
+    await audit(
+        db,
+        action="node.models.rescan",
+        **principal.audit_actor(),
+        resource_type="node",
+        resource_id=str(node.id),
+        detail={"models": len(models)},
+        ip_address=_client_ip(request),
+    )
+    await db.commit()
+    return ModelRescanResponse(models=models)
+
+
+@router.post("/{node_id}/models", response_model=ModelInstallResponse)
+async def install_model(
+    node_id: uuid.UUID,
+    body: ModelInstallRequest,
+    principal: OperatorDep,
+    request: Request,
+    db: DbDep,
+) -> ModelInstallResponse:
+    """Legacy one-click install: the agent pulls the model via Ollama. Off by
+    default (NODE_MODEL_INSTALL_ENABLED); Lycosa links to the official download
+    page and the user installs the model there (ADR-044). Audited."""
+    if not get_settings().node_model_install_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_410_GONE,
+            detail="Lycosa no longer installs models. Open the model's official download "
+            "page from its recommendation, install it, then rescan the node's models",
+        )
+    node, base = await _online_agent(db, node_id, "install a model")
     headers = {AGENT_TOKEN_HEADER: node.agent_token}
     try:
         async with httpx.AsyncClient(timeout=MODEL_PULL_TIMEOUT_SECONDS) as client:
@@ -193,21 +270,8 @@ async def install_model(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Agent could not pull {body.model!r}: {result.get('error', 'unknown error')}",
         )
-
-    # refresh the node's installed-model inventory so recommendations and the
-    # scheduler see the new model immediately (not just at next registration)
     models = list(result.get("models", []))
-    profile = dict(node.hardware_profile or {})
-    runtimes = [dict(r) for r in profile.get("runtimes", [])]
-    for runtime in runtimes:
-        if runtime.get("name", "").lower() == "ollama":
-            runtime["models"] = models
-            break
-    else:
-        runtimes.append({"name": "ollama", "models": models})
-    profile["runtimes"] = runtimes
-    node.hardware_profile = profile
-    flag_modified(node, "hardware_profile")
+    _store_inventory(node, models)
     await audit(
         db,
         action="node.model.install",

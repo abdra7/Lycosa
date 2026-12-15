@@ -27,9 +27,19 @@ class AgentSettings(BaseSettings):
 
     ollama_url: str = "http://localhost:11434"
     cloud_execution_enabled: bool = False
-    # zero-config model setup: on first run with an empty Ollama, pull the
-    # best-fit model for this hardware automatically (LYCOSA_AUTO_PULL_MODEL=false to opt out)
-    auto_pull_model: bool = True
+    # opt-in model setup: on first run with an empty Ollama, pull the best-fit
+    # model for this hardware (LYCOSA_AUTO_PULL_MODEL=true). Off by default:
+    # Lycosa never downloads a model silently; it links to the official page
+    # (ADR-044)
+    auto_pull_model: bool = False
+
+    # Workspace tools (ADR-042): absolute folders this computer's owner lets
+    # Lycosa agents read and change, e.g. LYCOSA_WORKSPACE_ROOTS='["/home/me/lab"]'.
+    # Empty (default) = file tools are off on this computer.
+    workspace_roots: list[str] = []
+    # where checkpoints (copies taken before a change, for rollback) are kept;
+    # empty = ~/.lycosa-agent/checkpoints
+    checkpoint_dir: str = ""
 
     # Claude subscription runtime (ADR-032): runs this machine's own Claude
     # Code, signed in by its owner with `claude auth login`. Off by default;

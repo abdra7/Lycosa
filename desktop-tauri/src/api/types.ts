@@ -66,6 +66,8 @@ export interface LlmRecommendation {
   recommended: boolean;
   installed: boolean;
   reason: string;
+  /** The model's official download page; Lycosa opens it, never installs. */
+  download_url?: string | null;
 }
 
 export interface MintedApiKey {
@@ -217,6 +219,17 @@ export interface LlmProvider {
 export const providerIsNodeRun = (p: LlmProvider) => p.kind === "node";
 export const providerIsLocal = (p: LlmProvider) => p.kind === "local";
 export const providerSupportsOAuth = (p: LlmProvider) => p.auth_methods.includes("oauth_pkce");
+/** A plan connected only through the provider's official sign-in (e.g. Sign
+ * in with ChatGPT, ADR-045): no API key, personal, tokens stay on the controller. */
+export const providerUsesSubscriptionSignIn = (p: LlmProvider) => p.auth_methods.includes("oauth_subscription");
+
+/** Query parameters the Rust loopback listener received from the provider. */
+export interface SignInCallback {
+  code?: string | null;
+  state?: string | null;
+  clientId?: string | null;
+  error?: string | null;
+}
 export const providerTakesBaseUrl = (p: LlmProvider) => p.base_url_mode !== "fixed" && !providerIsNodeRun(p);
 
 export interface LlmAccount {

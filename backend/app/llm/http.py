@@ -91,10 +91,13 @@ async def _send(
     headers: dict[str, str] | None,
     json_body: Any,
     params: dict[str, Any] | None,
+    form_body: dict[str, str] | None = None,
 ) -> httpx.Response:
     token = provider_request_var.set(True)
     try:
-        request = client.build_request(method, url, headers=headers, json=json_body, params=params)
+        request = client.build_request(
+            method, url, headers=headers, json=json_body, params=params, data=form_body
+        )
         return await client.send(request, stream=True)
     except httpx.TimeoutException:
         raise LLMTimeoutError(provider=conn.provider) from None
@@ -154,6 +157,7 @@ async def request_json(
     json_body: Any = None,
     params: dict[str, Any] | None = None,
     max_bytes: int = MAX_RESPONSE_BYTES,
+    form_body: dict[str, str] | None = None,
 ) -> Any:
     async with _client(conn) as client:
         response = await _send(
@@ -164,6 +168,7 @@ async def request_json(
             headers=headers,
             json_body=json_body,
             params=params,
+            form_body=form_body,
         )
         try:
             await _raise_for_status(response, conn.provider)

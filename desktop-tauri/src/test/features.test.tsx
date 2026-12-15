@@ -48,23 +48,30 @@ describe("nodes", () => {
     expect(await screen.findByText(/llama3.1:8b · general · runs on gpu · best fit/)).toBeInTheDocument();
   });
 
-  it("sets a role and installs a model", async () => {
+  it("sets a role, opens the official download page, then rescans", async () => {
     const fake = signedIn()
       .route("GET /api/v1/nodes", [NODE])
       .route("GET /api/v1/nodes/:id", NODE)
       .route("PATCH /api/v1/nodes/:id", { ...NODE, role: "ai_compute" })
-      .route("POST /api/v1/nodes/:id/models", { models: ["llama3.1:8b"] })
+      .route("POST /api/v1/nodes/:id/models/rescan", { models: ["llama3.1:8b"] })
       .route("GET /api/v1/nodes/:id/llm-recommendations", [
-        { model: "llama3.1:8b", params_b: 8, use_case: "general", runnable: true, runs_on: "gpu", recommended: true, installed: false, reason: "fits" },
-      ]);
+        { model: "llama3.1:8b", params_b: 8, use_case: "general", runnable: true, runs_on: "gpu", recommended: true, installed: false, reason: "fits", download_url: "https://ollama.com/library/llama3.1:8b" },
+      ])
+      .on("open_official_link", true);
     renderApp(fake);
     const user = userEvent.setup();
     await user.click(await screen.findByText("gpu-box"));
     await user.click(await screen.findByRole("button", { name: "Save" }));
     await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/nodes/n1")[0]!.body).toEqual({ role: "ai_compute" }));
     expect(await screen.findByText("Role set to ai_compute")).toBeInTheDocument();
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-    expect(await screen.findByText("llama3.1:8b installed on gpu-box")).toBeInTheDocument();
+    // Lycosa never installs: no Install button, only the official page
+    expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Get llama3.1:8b" }));
+    await waitFor(() => expect(fake.called("open_official_link")[0]!.args).toEqual({ url: "https://ollama.com/library/llama3.1:8b" }));
+    expect(fake.apiCall("POST", "/api/v1/nodes/n1/models")).toHaveLength(0);
+    await user.click(await screen.findByRole("button", { name: "Rescan models" }));
+    expect(await screen.findByText("gpu-box has 1 model installed")).toBeInTheDocument();
+    expect(fake.apiCall("POST", "/api/v1/nodes/n1/models/rescan")).toHaveLength(1);
   });
 
   it("deletes a node after confirmation (admin only)", async () => {
@@ -266,6 +273,50 @@ describe("providers", () => {
     const call = fake.apiCall("POST", "/api/v1/llm/accounts")[0]!;
     expect(call.secret).toBe(true);
     expect(call.body).toEqual({ provider: "openai", label: "Personal", scope: "personal", api_key: "sk-test" });
+  });
+
+  it("connects a ChatGPT plan through Sign in with ChatGPT, never an API key", async () => {
+    const CHATGPT = { id: "chatgpt", display_name: "ChatGPT plan (Sign in with ChatGPT)", kind: "cloud", auth_methods: ["oauth_subscription"], credential_required: true, base_url_mode: "fixed", default_base_url: "https://api.openai.com/v1", capabilities: { streaming: true }, docs_url: "", notes: ["Uses your own ChatGPT Plus or Pro plan"] };
+    const authorize = "https://auth.openai.com/api/accounts/authorize?client_id=dynamic_agent_client";
+    const fake = signedIn()
+      .route("GET /api/v1/llm/providers", [CHATGPT])
+      .route("POST /api/v1/llm/oauth/chatgpt/start", { authorization_url: authorize, flow: "sealed-flow", expires_in: 600 })
+      .route("POST /api/v1/llm/oauth/chatgpt/complete", { ...ACCOUNT, id: "g1", provider: "chatgpt" })
+      .on("oauth_loopback_start", { id: "L1", callbackUrl: "http://127.0.0.1:1455/auth/callback" })
+      .on("open_sign_in_page", true)
+      .on("oauth_loopback_wait", { code: "the-code", state: "the-state", clientId: "oaiapp_1" });
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect ChatGPT plan (Sign in with ChatGPT)" });
+    expect(within(dialog).queryByLabelText("API key")).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Continue with ChatGPT" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/llm/oauth/chatgpt/complete")).toHaveLength(1));
+    expect(fake.called("oauth_loopback_start")[0]!.args).toEqual({ path: "/auth/callback" });
+    expect(fake.apiCall("POST", "/api/v1/llm/oauth/chatgpt/start")[0]!.body).toEqual({ callback_url: "http://127.0.0.1:1455/auth/callback" });
+    expect(fake.called("open_sign_in_page")[0]!.args).toEqual({ url: authorize });
+    const complete = fake.apiCall("POST", "/api/v1/llm/oauth/chatgpt/complete")[0]!;
+    expect(complete.secret).toBe(true);
+    expect(complete.body).toEqual({ flow: "sealed-flow", code: "the-code", state: "the-state", client_id: "oaiapp_1", label: "ChatGPT plan" });
+  });
+
+  it("reports a cancelled ChatGPT sign-in without completing it", async () => {
+    const CHATGPT = { id: "chatgpt", display_name: "ChatGPT plan", kind: "cloud", auth_methods: ["oauth_subscription"], credential_required: true, base_url_mode: "fixed", default_base_url: "https://api.openai.com/v1", capabilities: {}, docs_url: "" };
+    const fake = signedIn()
+      .route("GET /api/v1/llm/providers", [CHATGPT])
+      .route("POST /api/v1/llm/oauth/chatgpt/start", { authorization_url: "https://auth.openai.com/api/accounts/authorize", flow: "f", expires_in: 600 })
+      .on("oauth_loopback_start", { id: "L1", callbackUrl: "http://127.0.0.1:1455/auth/callback" })
+      .on("open_sign_in_page", true)
+      .on("oauth_loopback_wait", { error: "access_denied", state: "s" });
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect ChatGPT plan" });
+    await user.click(within(dialog).getByRole("button", { name: "Continue with ChatGPT" }));
+    expect(await within(dialog).findByText("Sign-in was cancelled.")).toBeInTheDocument();
+    expect(fake.apiCall("POST", "/api/v1/llm/oauth/chatgpt/complete")).toHaveLength(0);
   });
 
   it("connects a Claude plan only through a ready node", async () => {

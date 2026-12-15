@@ -81,13 +81,14 @@ history. Both cloud adapters and Phantom execution require explicit setup.
 | **Universal LLM layer** (`llm_account_id` or `route`) | The controller calls the provider account or local runtime you connected | Normal task history is retained; provider retention also applies to cloud accounts | Connect an account under **Providers** in the desktop app, then pick a default model |
 | **Local Agents** (`ollama`) | Registered LAN device | Normal task history is retained | Install an agent and a local model |
 | **Provider Adapters** (for example `openai`, `gemini`, `azure`) | Cloud provider, called by the controller | Normal task history is retained; provider retention also applies | Install the optional adapter extra, allowlist models and configure credentials |
-| **Native cloud routes** (`anthropic`, `openrouter`) | Trusted HTTPS agent for Anthropic; controller for free-model OpenRouter | Normal task history is retained | Configure the native route's credentials and policy |
+| **Native cloud routes** (`anthropic`, `openrouter`) | Trusted HTTPS agent for Anthropic; controller for OpenRouter (any model) | Normal task history is retained | Configure the native route's credentials and policy |
 | **Phantom Agents** (`phantom_local`) | Fresh local CPU container | No application task-content persistence; one-time result | Linux host controller, local Docker socket and a preinstalled GGUF model |
 
 ### Universal LLM layer
 
 Open **Providers** in the desktop app and connect an account: an API key for a
-cloud provider, OpenRouter's official sign-in, or the address of a local
+cloud provider (including OpenCode Zen and MiniMax), an official sign-in
+(OpenRouter, ChatGPT plan), or the address of a local
 Ollama, LM Studio or vLLM server (no key needed). Each user can connect
 several accounts per provider; administrators can add shared deployment
 accounts. **Test** makes a real call and shows whether the account has API
@@ -97,11 +98,18 @@ workflow steps opt in with `route` (`auto`, `default`, `coding`, `reasoning`,
 `vision`, `cheap`, `private`, `offline`) or `llm_account_id` + `model`; the
 REST API is under `/api/v1/llm`.
 
-- **Consumer subscriptions are not API access.** ChatGPT Plus/Pro, Claude
-  Pro/Max and Gemini app plans do not provide API keys, and Lycosa never runs
-  their sign-in. OpenRouter's PKCE sign-in is the only OAuth flow offered,
-  because it is documented and yields a revocable API key. To use a Claude
-  plan, see *Claude subscription* below.
+- **Subscriptions: only where the provider officially allows third-party
+  apps** (ADR-045). Lycosa never scrapes cookies or reuses another product's
+  sign-in.
+
+  | Plan | How it connects |
+  |---|---|
+  | **ChatGPT Plus/Pro** | **Continue with ChatGPT**: OpenAI's official Sign in with ChatGPT for open-source apps. The controller keeps the tokens, refreshes them, and revokes them when you remove the account. Usage counts against your plan |
+  | **Claude Pro/Max** | Through your own Claude Code on a node (see *Claude subscription* below). Anthropic does not allow its subscription sign-in in third-party apps |
+  | **OpenCode Go, MiniMax M Plan** | With the plan's own key |
+  | **Google AI Pro/Ultra, GitHub Copilot** | Not supported: their terms do not allow third-party apps to use these sign-ins. Use a Gemini API key instead |
+
+  OpenRouter's PKCE sign-in yields an ordinary, revocable API key.
 - **Credentials** are AES-256-GCM encrypted in PostgreSQL with a key held in
   `CREDENTIAL_ENCRYPTION_KEY` or generated once in the controller's data volume
   (back it up with the database), or stored in the OS keyring with
@@ -162,7 +170,7 @@ desktop's available aliases; a displayed name does not establish live access.
 
 Adapters support non-streaming text requests, including ordinary workflow task
 steps. They do not add tool calls, autonomous loops or automatic provider
-fallbacks. Native Ollama, trusted-node Anthropic and free-model OpenRouter keep
+fallbacks. Native Ollama, trusted-node Anthropic and OpenRouter keep
 their existing execution policies. See [provider setup](docs/PROVIDER_ADAPTERS.md)
 and the [Agent capability/MCP guide](agent/CAPABILITIES.md).
 

@@ -2,7 +2,15 @@ import { useEffect, useRef, useState } from "react";
 
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
-import { providerIsLocal, providerSupportsOAuth, providerTakesBaseUrl, type LlmProvider, type OpenRouterSignIn } from "../../api/types";
+import {
+  providerIsLocal,
+  providerSupportsOAuth,
+  providerTakesBaseUrl,
+  providerUsesSubscriptionSignIn,
+  type LlmProvider,
+  type OpenRouterSignIn,
+  type SignInCallback,
+} from "../../api/types";
 import { Button, Dialog, IconButton, LinearProgress, TextField, useCopy } from "../../components/ui";
 import { transport } from "../../ipc/transport";
 
@@ -19,7 +27,8 @@ export function ConnectAccountDialog({
   onClose: (added: boolean) => void;
 }) {
   const copy = useCopy();
-  const [label, setLabel] = useState("Personal");
+  const subscription = providerUsesSubscriptionSignIn(p);
+  const [label, setLabel] = useState(subscription ? "ChatGPT plan" : "Personal");
   const [baseUrl, setBaseUrl] = useState(p.default_base_url);
   const [key, setKey] = useState("");
   const [code, setCode] = useState("");
@@ -89,9 +98,9 @@ export function ConnectAccountDialog({
       setSignIn(flow);
       const opened = await transport().invoke<boolean>("open_sign_in_page", { url: flow.authorization_url }).catch(() => false);
       if (!opened) setError("Open the sign-in link below in your browser.");
-      const received = await transport().invoke<string | null>("oauth_loopback_wait", { id });
+      const received = await transport().invoke<SignInCallback | null>("oauth_loopback_wait", { id });
       listener.current = null;
-      if (received) await complete(flow.flow, received);
+      if (received?.code) await complete(flow.flow, received.code);
     } catch (e) {
       if (id) void transport().invoke("oauth_loopback_cancel", { id }).catch(() => {});
       listener.current = null;
@@ -100,6 +109,88 @@ export function ConnectAccountDialog({
       setBusy(false);
     }
   };
+
+  /** Sign in with ChatGPT: OpenAI redirects to a one-shot 127.0.0.1
+   * listener at /auth/callback; the controller verifies everything and keeps
+   * the tokens. */
+  const startSubscriptionSignIn = async () => {
+    setBusy(true);
+    setError(null);
+    let id: string | null = null;
+    try {
+      const started = await transport().invoke<{ id: string; callbackUrl: string }>("oauth_loopback_start", { path: "/auth/callback" });
+      id = started.id;
+      listener.current = id;
+      const flow = await api.startChatGptSignIn(started.callbackUrl);
+      setSignIn(flow);
+      const opened = await transport().invoke<boolean>("open_sign_in_page", { url: flow.authorization_url }).catch(() => false);
+      if (!opened) setError("Open the sign-in link below in your browser.");
+      const received = await transport().invoke<SignInCallback | null>("oauth_loopback_wait", { id });
+      listener.current = null;
+      if (!received) {
+        setError("Sign-in timed out. Try again.");
+      } else if (received.error) {
+        setError(received.error === "access_denied" ? "Sign-in was cancelled." : `Sign-in failed: ${received.error}`);
+      } else if (received.code && received.state) {
+        await api.completeChatGptSignIn({
+          flow: flow.flow,
+          code: received.code,
+          state: received.state,
+          clientId: received.clientId ?? null,
+          label: label.trim(),
+        });
+        onClose(true);
+      } else {
+        setError("The sign-in response was incomplete. Try again.");
+      }
+    } catch (e) {
+      if (id) void transport().invoke("oauth_loopback_cancel", { id }).catch(() => {});
+      listener.current = null;
+      setError(friendly(e) || "Sign-in could not start on this device.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (subscription) {
+    return (
+      <Dialog
+        title={`Connect ${p.display_name}`}
+        onClose={() => onClose(false)}
+        width={560}
+        actions={
+          <Button variant="text" disabled={busy} onClick={() => onClose(false)}>
+            Cancel
+          </Button>
+        }
+      >
+        <div className="stack-12">
+          {(p.notes ?? []).map((n) => (
+            <p key={n} className="small muted">
+              {n}
+            </p>
+          ))}
+          <TextField label="Account label" value={label} onChange={setLabel} disabled={busy} />
+          <Button icon="link" disabled={busy || !label.trim()} onClick={() => void startSubscriptionSignIn()}>
+            Continue with ChatGPT
+          </Button>
+          {signIn && (
+            <>
+              <p className="small muted">Waiting for ChatGPT… If the browser did not open, copy the link.</p>
+              <div className="row">
+                <span className="small muted grow" style={{ wordBreak: "break-all", userSelect: "text" }}>
+                  {signIn.authorization_url}
+                </span>
+                <IconButton icon="copy" label="Copy link" onClick={() => void copy(signIn.authorization_url)} />
+              </div>
+            </>
+          )}
+          {busy && <LinearProgress />}
+          {error && <p className="error-text">{error}</p>}
+        </div>
+      </Dialog>
+    );
+  }
 
   return (
     <Dialog

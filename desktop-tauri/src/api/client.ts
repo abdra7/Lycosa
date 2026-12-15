@@ -74,8 +74,10 @@ export const api = {
   deleteNode: (id: string) => del(`/api/v1/nodes/${enc(id)}`),
   getLlmRecommendations: (id: string) => get<LlmRecommendation[]>(`/api/v1/nodes/${enc(id)}/llm-recommendations`),
   /** The node's runtime pulls multi-GB weights: a very generous timeout. */
-  installNodeModel: async (id: string, model: string) => {
-    const body = await post<{ models?: string[] }>(`/api/v1/nodes/${enc(id)}/models`, { model }, { timeoutMs: 16 * MINUTE });
+  /** Re-read the models installed on a node, after the user installed one
+   * from its official page (Lycosa never installs models itself, ADR-044). */
+  rescanNodeModels: async (id: string) => {
+    const body = await post<{ models?: string[] }>(`/api/v1/nodes/${enc(id)}/models/rescan`, {});
     return body?.models ?? [];
   },
   /** Admin: mint a node-role API key; the full key appears only here. */
@@ -179,6 +181,16 @@ export const api = {
     }),
   /** Each node is asked live whether Claude Code is ready for you (ADR-032). */
   listClaudeSubscriptionNodes: () => get<ClaudeNode[]>("/api/v1/llm/claude-subscription/nodes", { timeoutMs: 45_000 }),
+  /** Sign in with ChatGPT (OpenAI's official open-source flow, ADR-045): the
+   * controller keeps the PKCE verifier, state and nonce, and the tokens. */
+  startChatGptSignIn: (callbackUrl: string) =>
+    post<OpenRouterSignIn>("/api/v1/llm/oauth/chatgpt/start", { callback_url: callbackUrl }),
+  completeChatGptSignIn: (c: { flow: string; code: string; state: string; clientId: string | null; label: string }) =>
+    post<LlmAccount>(
+      "/api/v1/llm/oauth/chatgpt/complete",
+      compact({ flow: c.flow, code: c.code, state: c.state, client_id: c.clientId, label: c.label }),
+      { timeoutMs: MINUTE, secret: true },
+    ),
   startOpenRouterSignIn: (callbackUrl: string | null) =>
     post<OpenRouterSignIn>("/api/v1/llm/oauth/openrouter/start", compact({ callback_url: callbackUrl })),
   completeOpenRouterSignIn: (flow: string, code: string, label: string, scope = "personal") =>

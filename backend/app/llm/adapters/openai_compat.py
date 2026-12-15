@@ -419,3 +419,29 @@ class LMStudioAdapter(OpenAICompatibleAdapter):
 
 class VLLMAdapter(OpenAICompatibleAdapter):
     send_stream_usage = True
+
+
+class OpenCodeZenAdapter(OpenAICompatibleAdapter):
+    """OpenCode Zen / Go (opencode.ai/docs/en/zen, checked 2026-12-15): Console
+    translates every text model to Chat Completions. Its model list lives at
+    /inference/v1/models and also names image, video and embedding models,
+    which are not chat models."""
+
+    send_stream_usage = True
+    models_path = "https://opencode.ai/inference/v1/models"
+    _NOT_CHAT = frozenset({"image", "video", "embedding", "embeddings"})
+
+    async def list_models(self, conn: Connection) -> list[ModelInfo]:
+        self.require_credential(conn)
+        data = await request_json(conn, "GET", self.models_path, headers=self.headers(conn))
+        items = data.get("data") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            raise MalformedResponseError(provider=self.provider)
+        return [
+            self.model_info(item)
+            for item in items
+            if isinstance(item, dict)
+            and isinstance(item.get("id"), str)
+            and item["id"]
+            and item.get("type") not in self._NOT_CHAT
+        ]

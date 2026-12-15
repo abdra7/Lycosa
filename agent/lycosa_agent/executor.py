@@ -19,6 +19,7 @@ from lycosa_agent.runtimes.base import LocalRuntimeAdapter
 from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.registry import provider_registry
+from lycosa_agent.workspace.tools import TOOLS, ToolRunner
 
 AGENT_TOKEN_HEADER = "X-Agent-Token"
 # the Lycosa user a Claude subscription call is made for (ADR-032)
@@ -58,6 +59,24 @@ def owner_matches(configured: str, presented: str | None) -> bool:
     )
 
 
+class ToolApproval(BaseModel):
+    signature: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expires_at: int
+
+
+class ToolCallRequest(BaseModel):
+    call_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
+    tool: str = Field(min_length=1, max_length=64)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    workspace: str = Field(min_length=1, max_length=1024)
+    approval: ToolApproval | None = None
+
+
+class RollbackRequest(BaseModel):
+    workspace: str = Field(min_length=1, max_length=1024)
+    checkpoint_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
 class PullRequest(BaseModel):
     model: str = Field(min_length=1)
 
@@ -75,6 +94,7 @@ def create_app(
     cloud_enabled: bool = False,
     claude: ClaudeCodeRuntime | None = None,
     claude_owner: str = "",
+    tools: ToolRunner | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Lycosa Local Agent", docs_url=None, redoc_url=None)
     app.state.running_tasks = 0
@@ -152,6 +172,44 @@ def create_app(
                 app.state.running_tasks -= 1
 
         return StreamingResponse(events(), media_type="application/x-ndjson")
+
+    def require_tools() -> ToolRunner:
+        if tools is None or not tools.workspaces:
+            raise HTTPException(404, "Workspace tools are not enabled on this computer")
+        return tools
+
+    @app.get("/tools", dependencies=[Depends(check_token)])
+    async def list_tools() -> dict[str, Any]:
+        runner = require_tools()
+        return {
+            "workspaces": sorted(runner.workspaces),
+            "tools": [t.public() for t in TOOLS.values()],
+            "commands": {
+                "available": False,
+                "reason": "Command execution needs an enforceable sandbox and is not enabled yet",
+            },
+        }
+
+    @app.post("/tools/execute", dependencies=[Depends(check_token)])
+    async def execute_tool(body: ToolCallRequest) -> dict[str, Any]:
+        runner = require_tools()
+        result = await asyncio.to_thread(
+            runner.run,
+            call_id=body.call_id,
+            tool=body.tool,
+            arguments=body.arguments,
+            workspace=body.workspace,
+            approval=body.approval.model_dump() if body.approval else None,
+        )
+        return result.public()
+
+    @app.post("/tools/rollback", dependencies=[Depends(check_token)])
+    async def rollback_tool(body: RollbackRequest) -> dict[str, Any]:
+        runner = require_tools()
+        try:
+            return await asyncio.to_thread(runner.rollback, body.workspace, body.checkpoint_id)
+        except Exception as exc:  # noqa: BLE001 — report, don't crash the agent
+            raise HTTPException(409, f"Rollback failed: {getattr(exc, 'args', ['?'])[0]}") from None
 
     @app.post("/models/pull", response_model=PullResponse, dependencies=[Depends(check_token)])
     async def pull_model(body: PullRequest) -> PullResponse:

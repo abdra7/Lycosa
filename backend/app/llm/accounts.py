@@ -8,6 +8,7 @@ reaches one.
   no request ever runs on someone else's credential
 """
 
+import asyncio
 import ipaddress
 import time
 import uuid
@@ -21,10 +22,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.agenturl import InvalidAgentUrl, normalize_agent_url
 from app.core.config import get_settings
-from app.llm import catalog, node_runtime, vault
+from app.db.session import get_runtime_sessionmaker
+from app.llm import catalog, chatgpt_oauth, node_runtime, vault
 from app.llm.adapters.base import health_from_error
 from app.llm.errors import (
     AuthenticationError,
+    CredentialUnavailableError,
     EndpointNotAllowedError,
     LLMError,
     NodeUnavailableError,
@@ -243,8 +246,8 @@ async def create_account(
         raise AccountError(403, "Only administrators manage deployment accounts")
     if scope == SCOPE_PERSONAL and actor.user_id is None:
         raise AccountError(403, "API-key callers cannot own personal accounts")
-    if spec.node_bound and scope != SCOPE_PERSONAL:
-        # Anthropic does not allow one person's plan to serve other users (ADR-032)
+    if spec.personal_only and scope != SCOPE_PERSONAL:
+        # a person's plan may not serve other users (ADR-032, ADR-045)
         raise AccountError(
             422, f"{spec.display_name} accounts are personal: a plan may serve only its owner"
         )
@@ -269,6 +272,14 @@ async def create_account(
             vault.validate_secret(api_key)
         except ValueError:
             raise AccountError(422, "Invalid API key format") from None
+    if method == AuthMethod.OAUTH_SUBSCRIPTION:
+        # only the provider's own sign-in creates these (the token bundle)
+        if not api_key:
+            raise AccountError(422, f"Sign in to {spec.display_name} to connect it")
+        try:
+            vault.validate_secret(api_key, vault.MAX_BUNDLE_CHARS)
+        except ValueError:
+            raise AccountError(422, "Invalid sign-in credential") from None
 
     owner = actor.user_id if scope == SCOPE_PERSONAL else None
     existing = (
@@ -331,8 +342,18 @@ async def create_account(
     )
     await db.flush()
     if api_key:
-        await vault.store_credential(db, account, api_key)
+        await vault.store_credential(
+            db, account, api_key, max_chars=_credential_limit(method.value)
+        )
     return account
+
+
+def _credential_limit(auth_method: str) -> int:
+    return (
+        vault.MAX_BUNDLE_CHARS
+        if auth_method == AuthMethod.OAUTH_SUBSCRIPTION.value
+        else vault.MAX_SECRET_CHARS
+    )
 
 
 async def _bound_node(db: AsyncSession, spec: ProviderSpec, node_id: uuid.UUID | None) -> Node:
@@ -401,7 +422,12 @@ async def update_account(
             account.api_access = "unknown"
             changed.append("base_url")
     if api_key is not None:
-        if account.auth_method in (AuthMethod.NONE.value, AuthMethod.NODE_SIGN_IN.value):
+        if account.auth_method in (
+            AuthMethod.NONE.value,
+            AuthMethod.NODE_SIGN_IN.value,
+            AuthMethod.OAUTH_SUBSCRIPTION.value,
+        ):
+            # a subscription sign-in is replaced by signing in again, never by a key
             raise AccountError(422, "This account does not use an API key")
         try:
             vault.validate_secret(api_key)
@@ -445,6 +471,8 @@ async def delete_account(db: AsyncSession, actor: Actor, account: LLMProviderAcc
         detail=_audit_detail(account),
     )
     await db.flush()
+    if account.auth_method == AuthMethod.OAUTH_SUBSCRIPTION.value:
+        await _revoke_subscription(db, account)
     await vault.delete_credential(db, account)
     # drop the account from every routing chain that referenced it
     target = str(account.id)
@@ -457,6 +485,89 @@ async def delete_account(db: AsyncSession, actor: Actor, account: LLMProviderAcc
                 await db.delete(policy)
     await db.delete(account)
     await db.flush()
+
+
+# --- subscription sign-ins (ADR-045) -----------------------------------------------
+
+_refresh_locks: dict[uuid.UUID, asyncio.Lock] = {}
+# the newest bundle this worker obtained, so a stale read can never replay a
+# rotated (already used) refresh token
+_latest_bundles: dict[uuid.UUID, chatgpt_oauth.TokenBundle] = {}
+
+
+def _newest(account_id: uuid.UUID, stored: chatgpt_oauth.TokenBundle) -> chatgpt_oauth.TokenBundle:
+    cached = _latest_bundles.get(account_id)
+    return cached if cached is not None and cached.expires_at > stored.expires_at else stored
+
+
+async def _subscription_access_token(db: AsyncSession, account: LLMProviderAccount) -> str:
+    """The account's current access token, refreshed (and the rotated bundle
+    stored) when it is about to expire. One refresh at a time per account in
+    this worker; the vault row is the source of truth."""
+    raw = await vault.load_credential(db, account)
+    if not raw:
+        raise CredentialUnavailableError(provider=account.provider)
+    try:
+        bundle = _newest(account.id, chatgpt_oauth.TokenBundle.loads(raw))
+    except chatgpt_oauth.OAuthFlowError as exc:
+        raise CredentialUnavailableError(str(exc), provider=account.provider) from None
+    if not bundle.needs_refresh():
+        return bundle.access_token
+    lock = _refresh_locks.setdefault(account.id, asyncio.Lock())
+    async with lock:
+        bundle = _newest(account.id, bundle)  # another call may have refreshed
+        if not bundle.needs_refresh():
+            return bundle.access_token
+        try:
+            fresh = await chatgpt_oauth.refresh(bundle)
+        except chatgpt_oauth.OAuthFlowError as exc:
+            account.status = "error"
+            await db.flush()
+            raise CredentialUnavailableError(str(exc), provider=account.provider) from None
+        _latest_bundles[account.id] = fresh
+        # persist the rotated tokens in their own transaction, independent of
+        # the caller's (a failed request must not roll the rotation back)
+        async with get_runtime_sessionmaker()() as session:
+            row = await session.get(LLMProviderAccount, account.id)
+            if row is not None:
+                await vault.store_credential(
+                    session, row, fresh.dumps(), max_chars=vault.MAX_BUNDLE_CHARS
+                )
+                await session.commit()
+        return fresh.access_token
+
+
+async def _revoke_subscription(db: AsyncSession, account: LLMProviderAccount) -> None:
+    try:
+        raw = await vault.load_credential(db, account)
+        if raw:
+            await chatgpt_oauth.revoke(chatgpt_oauth.TokenBundle.loads(raw))
+    except (chatgpt_oauth.OAuthFlowError, CredentialUnavailableError):
+        pass  # removing the stored tokens below is what ends Lycosa's access
+
+
+async def known_chatgpt_client_id(db: AsyncSession, user_id: uuid.UUID) -> str | None:
+    """The client id OpenAI issued to Lycosa at this user's earlier sign-in."""
+    accounts = (
+        (
+            await db.execute(
+                select(LLMProviderAccount).where(
+                    LLMProviderAccount.provider == "chatgpt",
+                    LLMProviderAccount.owner_user_id == user_id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for account in accounts:
+        try:
+            raw = await vault.load_credential(db, account)
+            if raw:
+                return chatgpt_oauth.TokenBundle.loads(raw).client_id
+        except (chatgpt_oauth.OAuthFlowError, CredentialUnavailableError):
+            continue
+    return None
 
 
 # --- calling an account ---------------------------------------------------------
@@ -478,7 +589,11 @@ async def connection_for(
             owner_email=owner.email,
             timeout=float(get_settings().llm_request_timeout_seconds),
         )
-    credential = await vault.load_credential(db, account)
+    credential: str | None
+    if account.auth_method == AuthMethod.OAUTH_SUBSCRIPTION.value:
+        credential = await _subscription_access_token(db, account)
+    else:
+        credential = await vault.load_credential(db, account)
     return Connection(
         provider=account.provider,
         base_url=account.base_url,

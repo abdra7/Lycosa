@@ -127,12 +127,11 @@ describe("api client requests", () => {
     expect(fake.apiCall("PUT", "/api/v1/admin/providers/openai/credential")[0]!.secret).toBe(true);
   });
 
-  it("gives model pulls a long timeout and encodes path parts", async () => {
-    fake.route("POST /api/v1/nodes/:id/models", { models: ["llama3.2:1b"] });
-    expect(await api.installNodeModel("a/b", "llama3.2:1b")).toEqual(["llama3.2:1b"]);
+  it("rescans a node's models and encodes path parts", async () => {
+    fake.route("POST /api/v1/nodes/:id/models/rescan", { models: ["llama3.2:1b"] });
+    expect(await api.rescanNodeModels("a/b")).toEqual(["llama3.2:1b"]);
     const call = fake.apiCalls[0]!;
-    expect(call.path).toBe("/api/v1/nodes/a%2Fb/models");
-    expect(call.timeoutMs).toBe(16 * 60_000);
+    expect(call.path).toBe("/api/v1/nodes/a%2Fb/models/rescan");
   });
 
   it("passes query parameters separately", async () => {

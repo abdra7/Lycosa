@@ -70,6 +70,8 @@ class FakeOllama:
 
 
 def settings(**overrides) -> AgentSettings:
+    # these tests exercise the opt-in auto-pull path; the default is off
+    overrides.setdefault("auto_pull_model", True)
     return AgentSettings(api_key="k", node_name="box", **overrides)
 
 
@@ -91,6 +93,20 @@ async def test_existing_models_are_left_alone() -> None:
     ollama = FakeOllama(models=["mistral:7b"])
 
     pulled = await _auto_configure_model(client, ollama, NODE, settings())
+
+    assert pulled is None
+    assert ollama.pulled == []
+    assert client.register_calls == []
+
+
+async def test_off_by_default_lycosa_never_downloads_silently(monkeypatch) -> None:
+    monkeypatch.delenv("LYCOSA_AUTO_PULL_MODEL", raising=False)
+    client = FakeControllerClient()
+    ollama = FakeOllama()
+
+    defaults = AgentSettings(api_key="k", node_name="box", _env_file=None)
+    assert defaults.auto_pull_model is False
+    pulled = await _auto_configure_model(client, ollama, NODE, defaults)
 
     assert pulled is None
     assert ollama.pulled == []

@@ -269,6 +269,25 @@ class OAuthStartOut(BaseModel):
     expires_in: int
 
 
+class ChatGPTStartIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # the desktop's loopback listener: http://127.0.0.1:<port>/auth/callback
+    callback_url: str = Field(min_length=1, max_length=200)
+
+
+class ChatGPTCompleteIn(BaseModel):
+    """The loopback callback's query parameters, relayed by the desktop."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    flow: str = Field(min_length=1, max_length=4000)
+    code: str = Field(min_length=1, max_length=4096)
+    state: str = Field(min_length=1, max_length=200)
+    client_id: str | None = Field(default=None, max_length=200)
+    label: str = Field(default="ChatGPT plan", pattern=LABEL_PATTERN)
+
+
 class OAuthCompleteIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

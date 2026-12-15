@@ -364,8 +364,15 @@ async def test_mid_stream_failure_is_final_not_silently_switched(db_session, ctx
 # --- privacy ----------------------------------------------------------------------
 
 
-async def test_private_requests_never_reach_a_cloud_provider(db_session, users):
+async def test_private_requests_never_reach_a_cloud_provider(db_session, users, monkeypatch):
     cloud = await make_account(db_session, "openai")
+
+    async def public_answer(host, port):
+        return ["162.159.140.245"]  # a public address; hermetic, no real DNS
+
+    import app.llm.netpolicy as netpolicy
+
+    monkeypatch.setattr(netpolicy, "system_resolver", public_answer)
     private_ctx = gateway.CallContext(
         actor=Actor(role="operator", user_id=users["operator"].id), requires_privacy=True
     )
