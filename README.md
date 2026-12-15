@@ -127,6 +127,28 @@ REST API is under `/api/v1/llm`.
 `python backend/scripts/smoke_llm.py --execute --email <admin>` checks a running
 controller's accounts with real calls.
 
+### File agent
+
+The **Agent** screen lets a model create, read, edit, move and delete files in
+a folder you allow:
+
+1. Allow a folder on the computer that runs the tools:
+   - in the desktop app: **This computer → Local node → Agent workspace
+     folders → Add folder**;
+   - on any other node: `LYCOSA_WORKSPACE_ROOTS='["/path/to/folder"]'`.
+2. Open **Agent → New**, then pick a model account and model, the computer,
+   the folder and a mode:
+   - **Chat:** no tools;
+   - **Plan:** read-only;
+   - **Agent:** every change asks you;
+   - **Autonomous:** changes run, but deletes and overwrites still ask.
+3. Describe the task. Each tool call, result and approval request appears in
+   the timeline, and **Undo** restores a change from its checkpoint.
+
+Tools run only on the chosen computer and only inside the allowed folders.
+Links are never followed, and a repository's git programs never run. Running
+shell commands is not available yet. See ADR-046 and ADR-047.
+
 ### Claude subscription
 
 Use your own Claude Pro/Max plan inside Lycosa through a node that runs

@@ -435,4 +435,41 @@ describe("this computer", () => {
     await user.click(screen.getByRole("button", { name: /Apply/ }));
     await waitFor(() => expect(fake.called("standalone_set_network")[0]!.args).toEqual({ exposeOnLan: true, lanPort: 8100 }));
   });
+
+  it("lets the owner switch terminal commands on, with the warning, only once a folder is allowed", async () => {
+    const fake = signedIn()
+      .on("standalone_status", { ...STANDALONE_OFF, localNode: true, workspaceFolders: ["/home/me/lab"], agentCommands: false })
+      .on("standalone_set_agent_commands", STANDALONE_OFF);
+    renderApp(fake);
+    await go("This computer");
+    const user = userEvent.setup();
+    const toggle = await screen.findByRole("checkbox", { name: /Let the agent run terminal commands/ });
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/not a sandbox/)).toBeInTheDocument();
+    await user.click(toggle);
+    await waitFor(() => expect(fake.called("standalone_set_agent_commands")[0]!.args).toEqual({ enabled: true }));
+  });
+
+  it("keeps the terminal switch disabled without a workspace folder", async () => {
+    renderApp(signedIn().on("standalone_status", { ...STANDALONE_OFF, localNode: true, workspaceFolders: [], agentCommands: false }));
+    await go("This computer");
+    expect(await screen.findByRole("checkbox", { name: /Let the agent run terminal commands/ })).toBeDisabled();
+  });
+
+  it("adds and removes agent workspace folders through the OS picker", async () => {
+    const fake = signedIn()
+      .on("standalone_status", { ...STANDALONE_OFF, localNode: true, workspaceFolders: ["/home/me/old"] })
+      .on("pick_folder", "/home/me/lab")
+      .on("standalone_set_workspace_folders", STANDALONE_OFF);
+    renderApp(fake);
+    await go("This computer");
+    const user = userEvent.setup();
+    expect(await screen.findByText("/home/me/old")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add folder" }));
+    await waitFor(() =>
+      expect(fake.called("standalone_set_workspace_folders")[0]!.args).toEqual({ folders: ["/home/me/old", "/home/me/lab"] }),
+    );
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(fake.called("standalone_set_workspace_folders")[1]!.args).toEqual({ folders: [] }));
+  });
 });

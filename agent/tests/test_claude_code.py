@@ -150,7 +150,9 @@ def test_render_prompt_single_and_multi_turn() -> None:
     system, prompt = render_prompt([ChatMessage(role="system", content="Be brief."), *user("Hi")])
     assert prompt == "Hi"
     assert system.startswith("Be brief.")
-    assert "no tools" in system and "working directory" in system
+    assert "own tools are turned off" in system and "working directory" in system
+    # Lycosa's prompt-JSON tools (Sprint 17 §13) must not be contradicted
+    assert "no tools" not in system and "described above" in system
     system, prompt = render_prompt(
         [
             ChatMessage(role="user", content="Hi"),

@@ -5,6 +5,10 @@
 
 import { transport, type ApiCall, type SseEvent } from "../ipc/transport";
 import type {
+  AgentBackgroundCommand,
+  AgentEvent,
+  AgentNodeWorkspaces,
+  AgentSession,
   ApiKeyInfo,
   AuditLogEntry,
   ChatMessage,
@@ -181,6 +185,20 @@ export const api = {
     }),
   /** Each node is asked live whether Claude Code is ready for you (ADR-032). */
   listClaudeSubscriptionNodes: () => get<ClaudeNode[]>("/api/v1/llm/claude-subscription/nodes", { timeoutMs: 45_000 }),
+  // --- the agent inside CLI sessions (ADR-047, Sprint 17 §13): created and
+  // prompted through cliApi; its timeline, approvals, stop and undo are here
+  agentNodeWorkspaces: (nodeId: string) => get<AgentNodeWorkspaces>(`/api/v1/agent/nodes/${enc(nodeId)}/workspaces`),
+  agentEvents: (id: string, after = 0) => get<AgentEvent[]>(`/api/v1/agent/sessions/${enc(id)}/events`, { query: [["after", String(after)]] }),
+  getAgentSession: (id: string) => get<AgentSession>(`/api/v1/agent/sessions/${enc(id)}`),
+  /** For commands (ADR-049): remember = "Yes, and don't ask again"; feedback
+   * goes to the agent with a rejection. */
+  decideAgentApproval: (id: string, approvalId: string, decision: "approve" | "reject", extra: { remember?: boolean; feedback?: string } = {}) =>
+    post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/approvals/${enc(approvalId)}`, { decision, ...extra }),
+  agentBackgroundCommands: (id: string) => get<AgentBackgroundCommand[]>(`/api/v1/agent/sessions/${enc(id)}/commands`),
+  stopAgentBackgroundCommand: (id: string, taskId: string) => post<Record<string, unknown>>(`/api/v1/agent/sessions/${enc(id)}/commands/${enc(taskId)}/stop`, {}),
+  stopAgentSession: (id: string) => post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/stop`, {}),
+  rollbackAgentChange: (id: string, checkpointId: string) =>
+    post<{ restored: string[]; removed: string[]; conflicts: string[] }>(`/api/v1/agent/sessions/${enc(id)}/rollback`, { checkpoint_id: checkpointId }),
   /** Sign in with ChatGPT (OpenAI's official open-source flow, ADR-045): the
    * controller keeps the PKCE verifier, state and nonce, and the tokens. */
   startChatGptSignIn: (callbackUrl: string) =>

@@ -4,7 +4,7 @@
 
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
-export type Section = "nodes" | "tasks" | "chat" | "workflows" | "knowledge" | "providers" | "admin" | "local";
+export type Section = "nodes" | "tasks" | "agent" | "chat" | "workflows" | "knowledge" | "providers" | "admin" | "local";
 
 export type View =
   | { kind: "node"; nodeId: string }

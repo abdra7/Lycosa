@@ -1,20 +1,30 @@
-"""CLI sessions reuse the task dispatcher and its durable execution leases."""
+"""CLI sessions reuse the task dispatcher and its durable execution leases.
+
+A session in a tool mode (plan, agent, autonomous) runs its prompts through
+the agent loop instead (Sprint 17 §13): it owns at most one agent session,
+whose timeline, approvals, stop and undo are served by /agent/sessions/{id}.
+"""
 
 import asyncio
 import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_runtime import runtime as agent_runtime
 from app.api.deps import DbDep, Principal, require_roles
 from app.api.v1.tasks import _log_orphaned_dispatch
 from app.db.session import get_runtime_sessionmaker
+from app.llm.accounts import AccountError, Actor, require_account
+from app.llm.routing import LOCAL_ONLY, is_local_target
 from app.models import CliSession, CliWorkspace, Node, Task, TaskStatus
+from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
 from app.schemas.cli import (
+    AgentStatusOut,
     CliSettings,
     SessionCreate,
     SessionOut,
@@ -30,6 +40,7 @@ from app.services.orchestrator import submit_task
 router = APIRouter(prefix="/cli", tags=["cli"])
 OperatorDep = Annotated[Principal, Depends(require_roles(ROLE_ADMIN, ROLE_OPERATOR))]
 _UNFINISHED = (TaskStatus.QUEUED, TaskStatus.ASSIGNED, TaskStatus.RUNNING)
+_AGENT_BUSY = ("running", "awaiting_approval")
 
 
 def _owned_workspaces(principal: Principal):
@@ -79,6 +90,102 @@ async def _ensure_idle(db: AsyncSession, session_id: uuid.UUID) -> None:
     )
     if running is not None:
         raise HTTPException(409, "This session is running. Wait for its task to finish.")
+    agent = await _agent_of(db, session_id)
+    if agent is not None and agent.status in _AGENT_BUSY:
+        raise HTTPException(409, "This session's agent is working. Wait for it or stop it.")
+
+
+async def _agent_of(db: AsyncSession, session_id: uuid.UUID) -> AgentSession | None:
+    return await db.scalar(select(AgentSession).where(AgentSession.cli_session_id == session_id))
+
+
+async def _validate_agent(
+    db: AsyncSession, principal: Principal, node_id: uuid.UUID | None, settings: CliSettings
+) -> None:
+    """A tool mode needs a user, an account or a route, consent for a cloud
+    model, and a folder the chosen computer's owner allowed."""
+    agent = settings.agent
+    if agent.mode == "chat":
+        return
+    if principal.type != "user":
+        raise HTTPException(403, "Agent modes need a user session")
+    if node_id is not None or (settings.llm_account_id is None and settings.route is None):
+        raise HTTPException(
+            422,
+            "Agent modes need an account or a route. The provider/node option is chat only.",
+        )
+    if settings.llm_account_id is not None:
+        try:
+            account = await require_account(
+                db, Actor.from_principal(principal), settings.llm_account_id, "use"
+            )
+        except AccountError as exc:
+            raise HTTPException(exc.status, exc.message) from None
+        local = is_local_target(account)
+    else:
+        local = settings.route in LOCAL_ONLY
+    if not local and not agent.cloud_consent:
+        raise HTTPException(
+            422,
+            "This model runs in the cloud: confirm that workspace files you let the agent "
+            "read may be sent to the provider (cloud_consent)",
+        )
+    try:
+        listing = await agent_runtime.node_tools(db, agent.node_id)
+    except agent_runtime.RuntimeError_ as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    if agent.workspace not in listing.get("workspaces", []):
+        raise HTTPException(422, "That folder is not an allowed workspace on this computer")
+
+
+async def _sync_agent(
+    db: AsyncSession, principal: Principal, session: CliSession, settings: CliSettings
+) -> AgentSession | None:
+    """Keep the session's agent in step with its settings. It is created the
+    first time a tool mode is chosen and kept afterwards (with its transcript)."""
+    agent = await _agent_of(db, session.id)
+    config = settings.agent
+    if agent is None:
+        if config.mode == "chat":
+            return None
+        agent = AgentSession(
+            owner_user_id=principal.id,
+            cli_session_id=session.id,
+            title=session.name[:80],
+            mode=config.mode,
+            model="",
+            workspace=config.workspace or "",
+            status="idle",
+            state={},
+            next_seq=1,
+        )
+        db.add(agent)
+    inference = [str(settings.llm_account_id), settings.route, settings.model]
+    state = dict(agent.state or {})
+    if state.get("inference") != inference:
+        # another model: learn its tool mode afresh
+        for key in ("tool_strategy", "announced_strategy", "protocol_failures"):
+            state.pop(key, None)
+    state.update(inference=inference, route=settings.route, cloud_consent=config.cloud_consent)
+    agent.state = state
+    agent.title = session.name[:80]
+    agent.mode = config.mode
+    agent.account_id = settings.llm_account_id
+    agent.model = settings.model or ""
+    if config.mode != "chat":
+        agent.node_id, agent.workspace = config.node_id, config.workspace or ""
+    await db.flush()
+    return agent
+
+
+async def _delete_agent(db: AsyncSession, session_id: uuid.UUID) -> None:
+    agent = await _agent_of(db, session_id)
+    if agent is None:
+        return
+    # explicit, so SQLite without enforced foreign keys leaves no orphans
+    await db.execute(delete(AgentEvent).where(AgentEvent.session_id == agent.id))
+    await db.execute(delete(AgentApproval).where(AgentApproval.session_id == agent.id))
+    await db.delete(agent)
 
 
 async def _validate_target(
@@ -95,7 +202,21 @@ async def _validate_target(
             raise HTTPException(422, "The selected node no longer exists.")
 
 
-def _session_out(session: CliSession, tasks: list[Task]) -> SessionOut:
+def _agent_out(agent: AgentSession | None) -> AgentStatusOut | None:
+    if agent is None:
+        return None
+    return AgentStatusOut(
+        session_id=agent.id,
+        mode=agent.mode,
+        status=agent.status,
+        last_error=agent.last_error,
+        tokens=(agent.state or {}).get("usage"),
+    )
+
+
+def _session_out(
+    session: CliSession, tasks: list[Task], agent: AgentSession | None = None
+) -> SessionOut:
     return SessionOut(
         id=session.id,
         workspace_id=session.workspace_id,
@@ -104,6 +225,7 @@ def _session_out(session: CliSession, tasks: list[Task]) -> SessionOut:
         node_id=session.node_id,
         settings=CliSettings.model_validate(session.settings),
         tasks=[TaskOut.model_validate(t) for t in tasks],
+        agent=_agent_out(agent),
         created_at=session.created_at,
     )
 
@@ -180,7 +302,13 @@ async def list_sessions(
     )
     for task in tasks:
         grouped[task.cli_session_id].append(task)
-    return [_session_out(s, grouped[s.id]) for s in sessions]
+    agents = {
+        a.cli_session_id: a
+        for a in await db.scalars(
+            select(AgentSession).where(AgentSession.cli_session_id.in_(grouped))
+        )
+    }
+    return [_session_out(s, grouped[s.id], agents.get(s.id)) for s in sessions]
 
 
 @router.post(
@@ -193,6 +321,7 @@ async def create_session(
 ) -> SessionOut:
     await _workspace(db, workspace_id, principal)
     await _validate_target(db, body.node_id, body.settings)
+    await _validate_agent(db, principal, body.node_id, body.settings)
     session = CliSession(
         workspace_id=workspace_id,
         name=body.name,
@@ -201,6 +330,7 @@ async def create_session(
     )
     db.add(session)
     await db.flush()
+    agent = await _sync_agent(db, principal, session, body.settings)
     await audit(
         db,
         action="cli.session.create",
@@ -210,7 +340,9 @@ async def create_session(
     )
     await db.commit()
     await db.refresh(session)
-    return _session_out(session, [])
+    if agent is not None:
+        await db.refresh(agent)
+    return _session_out(session, [], agent)
 
 
 @router.patch("/sessions/{session_id}", response_model=SessionOut)
@@ -223,10 +355,12 @@ async def patch_session(
     settings = body.settings or CliSettings.model_validate(session.settings)
     if {"node_id", "settings"} & body.model_fields_set:
         await _validate_target(db, node_id, settings)
+        await _validate_agent(db, principal, node_id, settings)
     session.node_id = node_id
     session.settings = settings.model_dump(mode="json")
     if body.name is not None:
         session.name = body.name
+    agent = await _sync_agent(db, principal, session, settings)
     if body.archived is not None:
         session.archived = body.archived
     await audit(
@@ -238,7 +372,7 @@ async def patch_session(
         detail={"fields": sorted(body.model_fields_set)},
     )
     await db.commit()
-    return _session_out(session, await _tasks(db, session_id))
+    return _session_out(session, await _tasks(db, session_id), agent)
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -249,6 +383,7 @@ async def delete_session(session_id: uuid.UUID, db: DbDep, principal: OperatorDe
     await db.execute(
         update(Task).where(Task.cli_session_id == session_id).values(cli_session_id=None)
     )
+    await _delete_agent(db, session_id)
     await db.delete(session)
     await audit(
         db,
@@ -301,9 +436,13 @@ async def run_session(
                 raise HTTPException(409, "Restore this session before sending a prompt.")
             await _ensure_idle(db, session_id)
             settings = CliSettings.model_validate(session.settings)
+            if settings.agent.mode != "chat":
+                raise HTTPException(
+                    409, f"This session is in {settings.agent.mode} mode; prompts go to its agent."
+                )
             await _validate_target(db, session.node_id, settings)
             task_body = TaskCreate(
-                prompt=body.prompt.strip(), node_id=session.node_id, **settings.model_dump()
+                prompt=body.prompt.strip(), node_id=session.node_id, **settings.task_fields()
             )
             history = await _tasks(db, session_id)
             return await submit_task(
@@ -324,3 +463,35 @@ async def run_session(
 
     dispatch.add_done_callback(log_unexpected_failure)
     return TaskOut.model_validate(await asyncio.shield(dispatch))
+
+
+@router.post(
+    "/sessions/{session_id}/agent/messages",
+    response_model=SessionOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def prompt_agent(
+    session_id: uuid.UUID, body: SessionPrompt, db: DbDep, principal: OperatorDep
+) -> SessionOut:
+    """A prompt in a tool-mode session: runs through the agent loop."""
+    if principal.type != "user":
+        raise HTTPException(403, "Agent modes need a user session")
+    session = await _locked_session(db, session_id, principal)
+    if session.archived:
+        raise HTTPException(409, "Restore this session before sending a prompt.")
+    settings = CliSettings.model_validate(session.settings)
+    if settings.agent.mode == "chat":
+        raise HTTPException(409, "This session is in chat mode; choose a tool mode first.")
+    await _ensure_idle(db, session_id)
+    # the account, consent and folder may have changed since the settings were saved
+    await _validate_agent(db, principal, session.node_id, settings)
+    agent = await _sync_agent(db, principal, session, settings)
+    assert agent is not None
+    try:
+        await agent_runtime.start_turn(
+            db, agent, Actor.from_principal(principal), body.prompt.strip()
+        )
+    except agent_runtime.RuntimeError_ as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    await db.refresh(agent)
+    return _session_out(session, await _tasks(db, session_id), agent)

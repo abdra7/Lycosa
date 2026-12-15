@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     admin,
+    agent,
     auth,
     cli,
     knowledge,
@@ -29,3 +30,4 @@ api_v1_router.include_router(workflows.router)
 api_v1_router.include_router(phantom.router)
 api_v1_router.include_router(providers.router)
 api_v1_router.include_router(llm.router)
+api_v1_router.include_router(agent.router)

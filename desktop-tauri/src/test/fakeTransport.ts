@@ -32,6 +32,11 @@ export class FakeTransport implements Transport {
     this.calls.push({ command, args });
     if (command === "api_request") {
       const call = args["call"] as ApiCall;
+      // the same path rule as validate_path in src-tauri/src/controller/http.rs:
+      // a query string belongs in `call.query`, never in the path
+      if (!/^[A-Za-z0-9/_.~%-]+$/.test(call.path) || !(call.path.startsWith("/api/v1/") || call.path === "/healthz") || call.path.includes("//") || call.path.split("/").some((s) => s === "." || s === "..")) {
+        throw { kind: "invalid", message: `refusing a request to ${JSON.stringify(call.path)}` };
+      }
       this.apiCalls.push(call);
       for (const r of this.routes) {
         const m = r.method === call.method ? r.pattern.exec(call.path) : null;
@@ -98,6 +103,7 @@ export const STANDALONE_OFF = {
   enabled: false,
   exposeOnLan: false,
   localNode: false,
+  workspaceFolders: [],
   dataDir: "C:\\Users\\me\\AppData\\Local\\com.lycosa.desktop",
   runtime: { target: "x86_64-pc-windows-msvc", python: "3.12.15", postgres: "16.15.0", qdrant: "1.18.2", backend: "0.5.0" },
   adminEmail: "admin@lycosa.local",

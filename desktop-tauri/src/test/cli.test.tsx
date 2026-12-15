@@ -9,7 +9,7 @@ import { apiError, signedIn } from "./fakeTransport";
 import { renderApp } from "./render";
 
 const workspace: CliWorkspace = { id: "w1", name: "Lycosa", created_at: "2026-11-06T10:00:00Z" };
-const makeSession = (id = "s1", name = "Session 1"): CliSession => ({ id, workspace_id: "w1", name, archived: false, node_id: null, settings: { ...DEFAULT_CLI_SETTINGS }, tasks: [], created_at: "2026-11-06T10:00:00Z" });
+const makeSession = (id = "s1", name = "Session 1"): CliSession => ({ id, workspace_id: "w1", name, archived: false, node_id: null, settings: { ...DEFAULT_CLI_SETTINGS }, tasks: [], agent: null, created_at: "2026-11-06T10:00:00Z" });
 const answer = (id: string, prompt: string): TaskInfo => ({ id, type: "general", status: "succeeded", queued_at: "2026-11-06T10:00:00Z", payload: { prompt }, result: { output: `Answer: ${prompt}`, usage: { total_tokens: 124 } } });
 
 function setupCli(initial = [makeSession()], initialWorkspaces = [workspace]) {
@@ -198,5 +198,210 @@ describe("CLI sessions", () => {
   it("uses reported token usage instead of a fabricated model-size badge", () => {
     expect(sessionTokens(makeSession())).toBeNull();
     expect(sessionTokens({ ...makeSession(), tasks: [answer("t1", "one"), answer("t2", "two")] })).toBe(248);
+  });
+});
+
+describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
+  const LAB = "/home/me/lab";
+  const toolSettings = (mode: "plan" | "agent" | "autonomous" = "agent"): CliSettings => ({ ...DEFAULT_CLI_SETTINGS, llm_account_id: "c1", model: "default", agent: { mode, node_id: "n1", workspace: LAB, cloud_consent: true } });
+  const agentSession = (status: NonNullable<CliSession["agent"]>["status"] = "idle"): CliSession => ({ ...makeSession(), settings: toolSettings(), agent: { session_id: "ag1", mode: "agent", status, last_error: null } });
+  const at = (minute: number) => `2026-12-15T10:${String(minute).padStart(2, "0")}:00Z`;
+  const CLAUDE = { id: "c1", provider: "claude_subscription", provider_name: "Claude subscription", label: "My Claude", usable: true, auth_method: "node_sign_in", status: "active", node_name: "desk", is_local: false };
+
+  it("has no separate Agent screen", async () => {
+    const { fake } = setupCli(); renderApp(fake);
+    await screen.findByRole("button", { name: "CLI" });
+    expect(screen.queryByRole("button", { name: "Agent" })).not.toBeInTheDocument();
+  });
+
+  it("sets a tool mode, computer, allowed folder and cloud consent in the session settings", async () => {
+    const { fake } = setupCli();
+    fake.route("GET /api/v1/llm/accounts", [CLAUDE])
+      .route("GET /api/v1/nodes", [{ id: "n1", name: "Desk", status: "online" }])
+      .route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: [LAB], tools: [], commands: {} });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+    await user.selectOptions(screen.getByLabelText("Mode"), "agent");
+    expect(screen.getByText(/Agent modes need an account or an LLM route/)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Route"), "account:c1");
+    expect(screen.getByText(/Your Claude plan works through JSON tool calls/)).toBeInTheDocument();
+    expect(await screen.findByDisplayValue(LAB)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("runs in the cloud");
+    expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")).toHaveLength(0);
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({
+      node_id: null,
+      settings: { llm_account_id: "c1", model: "default", agent: { mode: "agent", node_id: "n1", workspace: LAB, cloud_consent: true } },
+    }));
+  });
+
+  it("picks the model from the account's list, like Chat, and keeps a saved one", async () => {
+    const OPENROUTER = { id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", usable: true, auth_method: "api_key", status: "active", is_local: false };
+    const model = (id: string, display: string, tools: boolean | null) => ({ ref: `o1:${id}`, id, provider: "openrouter", account_id: "o1", account_label: "Personal", display_name: display, capabilities: { tool_calling: tools } });
+    const { fake } = setupCli([{ ...makeSession(), settings: { ...DEFAULT_CLI_SETTINGS, llm_account_id: "o1", model: "meta/muse-ember-1.1:free" } }]);
+    fake.route("GET /api/v1/llm/accounts", [OPENROUTER])
+      .route("GET /api/v1/llm/accounts/:id/models", { models: [model("deepseek/deepseek-v4.1-flash-1214", "DeepSeek V4.1 Flash", true), model("meta/muse-ember-1.1:free", "Muse Ember (free)", true), model("old/text-only", "Text only", false)] })
+      .route("GET /api/v1/nodes", [{ id: "n1", name: "Desk", status: "online" }])
+      .route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: [LAB], tools: [], commands: {} });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+    const picker = await screen.findByRole("combobox", { name: "Model" });
+    expect(picker).toHaveValue("meta/muse-ember-1.1:free");
+    expect(screen.queryByRole("textbox", { name: "Model (optional)" })).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Mode"), "plan");
+    expect(screen.getByRole("option", { name: "Text only (no native tools: JSON tool calls)" })).toBeInTheDocument();
+    await user.selectOptions(picker, "deepseek/deepseek-v4.1-flash-1214");
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({ settings: { llm_account_id: "o1", model: "deepseek/deepseek-v4.1-flash-1214", agent: { mode: "plan" } } }));
+  });
+
+  it("preselects the account's first model when none is saved", async () => {
+    const { fake } = setupCli();
+    fake.route("GET /api/v1/llm/accounts", [{ id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", usable: true, auth_method: "api_key", status: "active", is_local: false }])
+      .route("GET /api/v1/llm/accounts/:id/models", { models: [{ ref: "o1:a/one", id: "a/one", provider: "openrouter", account_id: "o1", account_label: "Personal", display_name: "One" }] });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+    await user.selectOptions(screen.getByLabelText("Route"), "account:o1");
+    expect(await screen.findByRole("combobox", { name: "Model" })).toHaveValue("a/one");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({ settings: { llm_account_id: "o1", model: "a/one" } }));
+  });
+
+  it("counts the agent's tokens in the session badge", () => {
+    const session = { ...agentSession("idle"), tasks: [answer("t1", "one")], agent: { ...agentSession("idle").agent!, tokens: { prompt: 250, completion: 50, total: 300 } } };
+    expect(sessionTokens(session)).toBe(124 + 300);
+    expect(sessionTokens({ ...agentSession("idle"), agent: { ...agentSession("idle").agent!, tokens: { prompt: 10, completion: 5, total: 15 } } })).toBe(15);
+  });
+
+  it("offers Approve only while the agent waits, shows file content readably, and hides Undo once used", async () => {
+    const { fake } = setupCli([agentSession("stopped")]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "approval_requested", payload: { approval_id: "ap1", call_id: "c1", tool: "create_file", arguments: { path: "store.css", content: "body {\n  margin: 0;\n}" }, risk: "write" }, created_at: at(1) },
+      { seq: 2, kind: "stopped", payload: {}, created_at: at(2) },
+      { seq: 3, kind: "tool_result", payload: { call_id: "c0", tool: "edit_file", status: "succeeded", affected_paths: [{ path: "x.txt", change: "modified" }], checkpoint_id: "b".repeat(32) }, created_at: at(3) },
+      { seq: 4, kind: "rollback", payload: { checkpoint_id: "b".repeat(32), outcome: { restored: ["x.txt"], removed: [], conflicts: [] } }, created_at: at(4) },
+    ]);
+    renderApp(fake); await openCli();
+    expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(screen.getByText("store.css")).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === "PRE" && el.textContent === "body {\n  margin: 0;\n}")).toBeInTheDocument();
+    expect(screen.getByText(/Undone: restored 1/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("sends prompts in a tool mode to the agent, not the task path", async () => {
+    const { fake } = setupCli([{ ...makeSession(), settings: toolSettings("plan") }]);
+    fake.route("POST /api/v1/cli/sessions/:id/agent/messages", { ...agentSession("running"), settings: toolSettings("plan") })
+      .route("GET /api/v1/agent/sessions/:id/events", [{ seq: 1, kind: "user", payload: { text: "List the files" }, created_at: at(1) }]);
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    expect(await screen.findByText(`LYCOSA / Lycosa · Plan in ${LAB}`)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("Command for Session 1"), "List the files");
+    await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/cli/sessions/s1/agent/messages")[0]!.body).toEqual({ prompt: "List the files" }));
+    expect(fake.apiCall("POST", "/api/v1/cli/sessions/s1/tasks")).toHaveLength(0);
+  });
+
+  it("shows the agent timeline inline, approves a pending change and stops the agent", async () => {
+    const { fake } = setupCli([agentSession("awaiting_approval")]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "user", payload: { text: "make a.txt" }, created_at: at(1) },
+      { seq: 2, kind: "tool_mode", payload: { strategy: "prompt_json", message: "This model has no native tool calling." }, created_at: at(1) },
+      { seq: 3, kind: "approval_requested", payload: { approval_id: "ap1", call_id: "pj-1", tool: "create_file", arguments: { path: "a.txt", content: "1" }, risk: "write" }, created_at: at(2) },
+    ]).route("POST /api/v1/agent/sessions/:id/approvals/:approval", { id: "ag1", status: "running" })
+      .route("POST /api/v1/agent/sessions/:id/stop", { id: "ag1", status: "stopped" });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
+    expect(screen.getByText("› make a.txt")).toBeInTheDocument();
+    expect(screen.getByText(/no native tool calling/)).toBeInTheDocument();
+    expect(screen.getByText("a.txt")).toBeInTheDocument();
+    expect(screen.getByLabelText("Command for Session 1")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Settings for Session 1" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/approvals/ap1")[0]!.body).toEqual({ decision: "approve" }));
+    await user.click(screen.getByRole("button", { name: "Stop Session 1" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/stop")).toHaveLength(1));
+  });
+
+  it("undoes a change with a checkpoint and keeps chat turns and agent steps in order", async () => {
+    const { fake } = setupCli([{ ...agentSession("idle"), tasks: [{ ...answer("t1", "Earlier question"), queued_at: at(0) }] }]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "user", payload: { text: "make x.txt" }, created_at: at(3) },
+      { seq: 2, kind: "tool_call", payload: { call_id: "c1", tool: "create_file", arguments: { path: "x.txt" }, risk: "write" }, created_at: at(3) },
+      { seq: 3, kind: "tool_result", payload: { call_id: "c1", tool: "create_file", status: "succeeded", affected_paths: [{ path: "x.txt", change: "created" }], checkpoint_id: "a".repeat(32) }, created_at: at(3) },
+      { seq: 4, kind: "assistant", payload: { text: "Created x.txt." }, created_at: at(4) },
+    ]).route("POST /api/v1/agent/sessions/:id/rollback", { restored: [], removed: ["x.txt"], conflicts: [] });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    expect(await screen.findByText("Created x.txt.")).toBeInTheDocument();
+    const log = screen.getByRole("log", { name: "Transcript for Session 1" });
+    const text = log.textContent ?? "";
+    expect(text.indexOf("Earlier question")).toBeLessThan(text.indexOf("make x.txt"));
+    expect(text.indexOf("make x.txt")).toBeLessThan(text.indexOf("Created x.txt."));
+    expect(screen.getByText(/created x\.txt/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/rollback")[0]!.body).toEqual({ checkpoint_id: "a".repeat(32) }));
+  });
+
+  describe("terminal commands (ADR-049)", () => {
+    const asked = (extra: Record<string, unknown> = {}) => ({ seq: 2, kind: "approval_requested", payload: { approval_id: "ap1", call_id: "c1", tool: "run_command", arguments: { command: "npm run build && ls" }, risk: "command", suggestions: ["npm run *"], parts: ["npm run build", "ls"], cwd: "src", shell: "bash", ...extra }, created_at: at(2) });
+
+    it("asks like Claude Code: Yes, don't ask again, or No with feedback", async () => {
+      const { fake } = setupCli([agentSession("awaiting_approval")]);
+      fake.route("GET /api/v1/agent/sessions/:id/events", [{ seq: 1, kind: "user", payload: { text: "build" }, created_at: at(1) }, asked()])
+        .route("POST /api/v1/agent/sessions/:id/approvals/:approval", { id: "ag1", status: "running" });
+      renderApp(fake); await openCli(); const user = userEvent.setup();
+      expect(await screen.findByText("Run this command?")).toBeInTheDocument();
+      expect(screen.getByText("$ npm run build && ls")).toBeInTheDocument();
+      expect(screen.getByText(/in src · Git Bash/)).toBeInTheDocument();
+      expect(screen.getByText(/Not sandboxed/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Yes" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Yes, and don't ask again for npm run *" }));
+      await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/approvals/ap1")[0]!.body).toEqual({ decision: "approve", remember: true }));
+    });
+
+    it("No opens a note for the agent and sends it with the rejection", async () => {
+      const { fake } = setupCli([agentSession("awaiting_approval")]);
+      fake.route("GET /api/v1/agent/sessions/:id/events", [asked({ suggestions: [] })])
+        .route("POST /api/v1/agent/sessions/:id/approvals/:approval", { id: "ag1", status: "running" });
+      renderApp(fake); await openCli(); const user = userEvent.setup();
+      expect(await screen.findByText("Run this command?")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /don't ask again/ })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "No…" }));
+      await user.type(screen.getByRole("textbox", { name: "Tell the agent what to do differently" }), "use npm run clean");
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/approvals/ap1")[0]!.body).toEqual({ decision: "reject", feedback: "use npm run clean" }));
+    });
+
+    it("shows the command, its exit code and output, collapsed when long", async () => {
+      const { fake } = setupCli([agentSession("idle")]);
+      const output = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
+      fake.route("GET /api/v1/agent/sessions/:id/events", [
+        { seq: 1, kind: "tool_call", payload: { call_id: "c1", tool: "run_command", arguments: { command: "npm test" }, risk: "command" }, created_at: at(1) },
+        { seq: 2, kind: "tool_result", payload: { call_id: "c1", tool: "run_command", status: "succeeded", affected_paths: [], command: { command: "npm test", exit_code: 1, output, cwd: "." } }, created_at: at(2) },
+      ]);
+      renderApp(fake); await openCli(); const user = userEvent.setup();
+      expect(await screen.findByText("$ npm test")).toBeInTheDocument();
+      expect(screen.getByText("exit 1")).toBeInTheDocument();
+      expect(screen.getByText(/line 20/)).toBeInTheDocument();
+      expect(screen.queryByText(/line 30/)).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Show all 30 lines" }));
+      expect(screen.getByText(/line 30/)).toBeInTheDocument();
+    });
+
+    it("lists background commands with a Stop button", async () => {
+      const { fake } = setupCli([agentSession("idle")]);
+      fake.route("GET /api/v1/agent/sessions/:id/events", [
+        { seq: 1, kind: "tool_result", payload: { call_id: "c1", tool: "run_command", status: "succeeded", affected_paths: [], command: { command: "npm run dev", task_id: "bg-0123456789ab", status: "running", output: "" } }, created_at: at(1) },
+      ]).route("GET /api/v1/agent/sessions/:id/commands", [{ task_id: "bg-0123456789ab", command: "npm run dev", status: "running" }])
+        .route("POST /api/v1/agent/sessions/:id/commands/:task/stop", { status: "killed" });
+      renderApp(fake); await openCli(); const user = userEvent.setup();
+      const running = await screen.findByRole("group", { name: "Background commands" });
+      expect(running).toHaveTextContent("npm run dev");
+      await user.click(screen.getByRole("button", { name: "Stop npm run dev" }));
+      await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/commands/bg-0123456789ab/stop")).toHaveLength(1));
+    });
   });
 });

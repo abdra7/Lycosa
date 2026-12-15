@@ -35,10 +35,13 @@ MODEL_ALIASES = ("default", "sonnet", "opus", "haiku")
 DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 # Claude Code still tells the model about its (empty, temporary) working
 # directory; without this the model talks about it (Sprint 14 live QA)
+# Lycosa's agent may describe its own workspace tools above (prompt-JSON,
+# Sprint 17 §13): the note must not contradict them
 SCOPE_NOTE = (
-    "You are answering through Lycosa as a plain chat model: you have no tools "
-    "and no files. Ignore the working directory and environment details and do "
-    "not mention them."
+    "You are answering through Lycosa. Claude Code's own tools are turned off, "
+    "and you reach the user's files only through Lycosa tools described above, "
+    "if any, in exactly the format given there. Ignore the working directory "
+    "and environment details and do not mention them."
 )
 # an API key in the environment would make Claude Code bill the API instead
 # of the user's plan; the user's own sign-in is what this runtime runs on

@@ -145,6 +145,13 @@ pub fn serve_command(
     )
 }
 
+/// What the local agent may touch on this computer: the workspace folders
+/// (ADR-046) and whether it may run terminal commands in them (ADR-049).
+pub struct AgentWorkspace<'a> {
+    pub folders: &'a [String],
+    pub commands: bool,
+}
+
 /// The local agent: a Lycosa node on this computer (ADR-009/011). It talks
 /// to the local API over loopback; in network-controller mode it also
 /// listens on the LAN so the controller can be reached the same way remote
@@ -156,30 +163,46 @@ pub fn agent_command(
     agent_port: u16,
     api_key: &str,
     node_name: &str,
+    workspace: AgentWorkspace<'_>,
 ) -> tokio::process::Command {
+    let mut extra: Vec<(&str, String)> = Vec::new();
+    if !workspace.folders.is_empty() {
+        // a JSON list, as the agent's settings parse it (ADR-046)
+        extra.push((
+            "LYCOSA_WORKSPACE_ROOTS",
+            serde_json::to_string(workspace.folders).unwrap_or_default(),
+        ));
+        if workspace.commands {
+            // terminal commands (ADR-049): only with workspace folders
+            extra.push(("LYCOSA_AGENT_COMMANDS", "true".into()));
+        }
+    }
     let env = process::with(
-        &process::base_env(),
-        &[
-            (
-                "LYCOSA_CONTROLLER_URL",
-                format!("http://127.0.0.1:{controller_port}"),
-            ),
-            ("LYCOSA_API_KEY", api_key.to_string()),
-            ("LYCOSA_NODE_NAME", node_name.to_string()),
-            ("LYCOSA_EXEC_HOST", "127.0.0.1".into()),
-            ("LYCOSA_EXEC_PORT", agent_port.to_string()),
-            (
-                "LYCOSA_ADVERTISE_URL",
-                format!("http://127.0.0.1:{agent_port}"),
-            ),
-            ("LYCOSA_DISCOVERY_ENABLED", "false".into()),
-            ("LYCOSA_AUTO_PULL_MODEL", "false".into()),
-            ("PYTHONPATH", runtime.agent_dir().to_string_lossy().into()),
-            ("PYTHONNOUSERSITE", "1".into()),
-            ("PYTHONDONTWRITEBYTECODE", "1".into()),
-            ("PYTHONUTF8", "1".into()),
-            ("PYTHONUNBUFFERED", "1".into()),
-        ],
+        &process::with(
+            &process::base_env(),
+            &[
+                (
+                    "LYCOSA_CONTROLLER_URL",
+                    format!("http://127.0.0.1:{controller_port}"),
+                ),
+                ("LYCOSA_API_KEY", api_key.to_string()),
+                ("LYCOSA_NODE_NAME", node_name.to_string()),
+                ("LYCOSA_EXEC_HOST", "127.0.0.1".into()),
+                ("LYCOSA_EXEC_PORT", agent_port.to_string()),
+                (
+                    "LYCOSA_ADVERTISE_URL",
+                    format!("http://127.0.0.1:{agent_port}"),
+                ),
+                ("LYCOSA_DISCOVERY_ENABLED", "false".into()),
+                ("LYCOSA_AUTO_PULL_MODEL", "false".into()),
+                ("PYTHONPATH", runtime.agent_dir().to_string_lossy().into()),
+                ("PYTHONNOUSERSITE", "1".into()),
+                ("PYTHONDONTWRITEBYTECODE", "1".into()),
+                ("PYTHONUTF8", "1".into()),
+                ("PYTHONUNBUFFERED", "1".into()),
+            ],
+        ),
+        &extra,
     );
     let dir = data.root.join("agent");
     let _ = std::fs::create_dir_all(&dir);
@@ -202,4 +225,76 @@ pub fn node_name() -> String {
 
 pub fn exists(path: &Path) -> bool {
     path.is_file()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_of(cmd: &tokio::process::Command) -> Vec<(String, String)> {
+        cmd.as_std()
+            .get_envs()
+            .filter_map(|(k, v)| {
+                Some((
+                    k.to_string_lossy().into_owned(),
+                    v?.to_string_lossy().into_owned(),
+                ))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn terminal_commands_reach_the_agent_only_when_enabled_with_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = RuntimeLayout::new(dir.path().join("runtime"));
+        let data = DataLayout::new(dir.path().join("data"));
+        let folders = vec!["C:/Users/me/lab".to_string()];
+        let has = |cmd: &tokio::process::Command| {
+            env_of(cmd)
+                .iter()
+                .any(|(k, v)| k == "LYCOSA_AGENT_COMMANDS" && v == "true")
+        };
+        let on = agent_command(
+            &runtime,
+            &data,
+            1,
+            2,
+            "k",
+            "pc",
+            AgentWorkspace {
+                folders: &folders,
+                commands: true,
+            },
+        );
+        assert!(has(&on));
+        let off = agent_command(
+            &runtime,
+            &data,
+            1,
+            2,
+            "k",
+            "pc",
+            AgentWorkspace {
+                folders: &folders,
+                commands: false,
+            },
+        );
+        assert!(!has(&off));
+        let no_folders = agent_command(
+            &runtime,
+            &data,
+            1,
+            2,
+            "k",
+            "pc",
+            AgentWorkspace {
+                folders: &[],
+                commands: true,
+            },
+        );
+        assert!(
+            !has(&no_folders),
+            "commands need an allowed workspace folder"
+        );
+    }
 }

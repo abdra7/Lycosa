@@ -8,6 +8,60 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Terminal commands for the agent, like Claude Code** (ADR-049).
+  - **Turn it on:** under **This computer**, next to the workspace folders.
+    It's off by default and needs at least one allowed folder.
+  - **How commands run:** in a real shell (Git Bash on Windows, PowerShell
+    if Git Bash is missing), so pipes, `&&` and redirects work.
+    - The working directory carries over between commands but can't leave
+      the workspace.
+    - Timeout: 2 min by default, 10 min max.
+    - Servers and long jobs can run in the background; the CLI card lists
+      them with **Stop**.
+  - **Permissions:** read-only commands (`ls`, `cat`, `pwd`, `git status`,
+    `grep`, `find`…) run directly. Everything else asks: **Yes**, **Yes, and
+    don't ask again for `npm run *`**, or **No…** with a note telling the
+    agent what to do instead.
+    - Commands joined with `&&`, `|` or `;` run without asking only if every
+      part is allowed.
+    - Plan mode runs read-only commands only.
+  - **Safety:** commands get no Lycosa tokens or API keys. Stop kills a
+    running command and everything it started. Every command is in the
+    audit log.
+  - **Not a sandbox:** an approved command runs with your account's
+    permissions and can't be undone. The approval card says so.
+  - **API:** `/api/v1/agent/sessions/{id}/commands`, `…/rules`, and
+    `remember`/`feedback` on approvals. Migration `0016`.
+
+- **The file agent, inside your CLI sessions** (ADR-047, Sprint 17 §13). A
+  model can now work in a folder you allow, through real tools that run on
+  that computer. There is no separate Agent screen: each CLI session has a
+  mode.
+  - **Setup:** in a CLI session's settings, pick an account or an LLM route,
+    a mode, the computer and one of its allowed folders. The legacy
+    provider/node option stays Chat-only.
+  - **Modes:** **Chat** (no tools, as before), **Plan** (read-only),
+    **Agent** (every change asks), **Autonomous** (changes run; deletes and
+    overwrites still ask).
+  - **What you see:** every step appears in the session's card as it
+    happens. Approve or reject actions, **Stop** the agent, or **Undo** a
+    change from its checkpoint.
+  - **Every connected model works**, including your **Claude plan**:
+    - native tool calling where the provider has it;
+    - otherwise **JSON tool calls in the prompt**, each checked strictly
+      before anything runs, with at most 2 repair attempts. Claude Code's
+      own tools stay off.
+    - A model that fails the format twice in a session drops to Chat mode.
+    - A Claude plan prompt takes at most 12 steps (each step is one Claude
+      Code run on your plan).
+  - **Cloud models:** these ask for your consent before any workspace content
+    can reach them.
+  - **Allowed folders:** on **This computer**, add them with the OS folder
+    picker (the local node only works inside them).
+  - API: `/api/v1/cli/sessions/{id}/agent/messages`, plus
+    `/api/v1/agent/sessions/{id}` for events, approvals, stop and undo.
+    Migrations `0014` and `0015`.
+
 - **Sign in with ChatGPT.** You can now use your own ChatGPT Plus/Pro plan in
   Lycosa. It uses OpenAI's official sign-in for open-source apps: a browser
   sign-in that redirects back to this computer (loopback), with PKCE and the

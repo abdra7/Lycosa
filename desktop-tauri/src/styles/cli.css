@@ -74,3 +74,25 @@
 .cli-history .cli-output { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width:1150px) { .cli-grid { grid-template-columns: repeat(min(var(--cli-columns,1),2),minmax(0,1fr)); } .cli-badge { display: none; } }
 @media (max-width:720px) { .cli-grid { grid-template-columns: minmax(0,1fr); } .cli-header { padding: 12px; flex-wrap: wrap; gap: 12px; } .cli-controls { margin-left: auto; } .cli-workspace-button { padding: 8px; } .cli-workspace-button strong { max-width: 145px; } .cli-content { padding: 12px; } .cli-viewbar { font-size: 10px; } .cli-heading { gap: 7px; } .cli-menu { width: 240px; max-width: calc(100vw - 95px); } .cli-settings-row { grid-template-columns: 1fr; } }
+/* the agent inside a CLI session (Sprint 17 §13) */
+.cli-agent-note, .cli-agent-call, .cli-agent-result { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
+.cli-agent-call code { font-size: 10px; color: var(--text-2); }
+.cli-approval { border: 1px solid var(--warning); border-radius: 7px; padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; }
+.cli-approval p { margin: 0; display: flex; align-items: center; gap: 6px; }
+.cli-approval pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
+.cli-agent-settings { border-left: 2px solid var(--border); padding-left: 10px; }
+.cli-args { margin: 0; display: grid; gap: 4px; }
+.cli-args > div { display: grid; grid-template-columns: max-content 1fr; gap: 8px; align-items: start; }
+.cli-args dt { color: var(--text-2); }
+.cli-args dd { margin: 0; min-width: 0; }
+.cli-args pre { margin: 0; max-height: 18em; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+/* terminal commands (ADR-049) */
+.cli-command { margin: 4px 0; padding: 4px 8px; border-radius: 5px; background: var(--surface-2, rgba(127,127,127,.12)); white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono, monospace); }
+.cli-command-output { flex-basis: 100%; min-width: 0; }
+.cli-command-output pre { margin: 4px 0 0; max-height: 24em; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 11px; }
+.cli-exit { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 10px; margin-right: 6px; }
+.cli-exit.ok { color: var(--success); border: 1px solid var(--success); }
+.cli-exit.bad { color: var(--error); border: 1px solid var(--error); }
+.cli-approval textarea { width: 100%; resize: vertical; font: inherit; }
+.cli-background { border: 1px dashed var(--border); border-radius: 7px; padding: 6px 10px; margin: 6px 0; display: grid; gap: 4px; }
+.cli-background p { margin: 0; }
