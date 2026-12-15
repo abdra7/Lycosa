@@ -145,6 +145,8 @@ pub fn run() {
             commands::oauth_loopback_cancel,
             commands::open_sign_in_page,
             commands::open_official_link,
+            commands::standalone_set_workspace_folders,
+            commands::pick_folder,
             commands::standalone_status,
             commands::standalone_enable,
             commands::standalone_disable,

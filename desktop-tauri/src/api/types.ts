@@ -379,3 +379,34 @@ export function eventSummary(e: LycosaEvent): string {
       return e.type;
   }
 }
+
+/** Agent sessions (ADR-047): a model that works in an allowed workspace folder
+ * on one node, with approvals for changes. */
+export type AgentMode = "chat" | "plan" | "agent" | "autonomous";
+
+export interface AgentSession {
+  id: string;
+  title: string;
+  mode: AgentMode;
+  account_id: string | null;
+  model: string;
+  node_id: string | null;
+  workspace: string;
+  status: "idle" | "running" | "awaiting_approval" | "stopped" | "failed";
+  last_error: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AgentEvent {
+  seq: number;
+  kind: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface AgentNodeWorkspaces {
+  workspaces: string[];
+  tools: { id: string; risk: string }[];
+  commands: { available?: boolean; reason?: string };
+}

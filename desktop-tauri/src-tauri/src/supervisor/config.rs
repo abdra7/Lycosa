@@ -34,6 +34,9 @@ pub struct StandaloneConfig {
     pub lan_port: u16,
     /// Also run a Lycosa node (the agent) on this computer.
     pub local_node: bool,
+    /// Folders the local node's agent may read and change (ADR-046); empty
+    /// keeps workspace tools off.
+    pub workspace_folders: Vec<String>,
     pub ports: Ports,
     /// App version that last started these services; a change triggers a
     /// database backup before migrations run.
@@ -47,6 +50,7 @@ impl Default for StandaloneConfig {
             expose_on_lan: false,
             lan_port: DEFAULT_LAN_PORT,
             local_node: false,
+            workspace_folders: Vec::new(),
             ports: Ports::default(),
             last_app_version: None,
         }

@@ -98,6 +98,7 @@ export const STANDALONE_OFF = {
   enabled: false,
   exposeOnLan: false,
   localNode: false,
+  workspaceFolders: [],
   dataDir: "C:\\Users\\me\\AppData\\Local\\com.lycosa.desktop",
   runtime: { target: "x86_64-pc-windows-msvc", python: "3.12.15", postgres: "16.15.0", qdrant: "1.18.2", backend: "0.5.0" },
   adminEmail: "admin@lycosa.local",

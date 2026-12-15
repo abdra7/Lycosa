@@ -8,6 +8,21 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **The file agent: an Agent screen** (ADR-047). A model can now work in a
+  folder you allow, through real tools that run on that computer.
+  - **Setup:** pick the model account, the computer, the workspace folder and
+    a mode.
+  - **Modes:** **Chat** (no tools), **Plan** (read-only), **Agent** (every
+    change asks), **Autonomous** (changes run; deletes and overwrites still
+    ask).
+  - **What you see:** every step appears as it happens. Approve or reject
+    actions, stop the agent, or **Undo** a change from its checkpoint.
+  - **Cloud models:** these ask for your consent before any workspace content
+    can reach them.
+  - **Allowed folders:** on **This computer**, add them with the OS folder
+    picker (the local node only works inside them).
+  - API: `/api/v1/agent`. Migration `0014`.
+
 - **Sign in with ChatGPT.** You can now use your own ChatGPT Plus/Pro plan in
   Lycosa. It uses OpenAI's official sign-in for open-source apps: a browser
   sign-in that redirects back to this computer (loopback), with PKCE and the

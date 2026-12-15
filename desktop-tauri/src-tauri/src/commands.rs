@@ -461,6 +461,31 @@ pub fn standalone_logs(
     Ok(state.supervisor.logs(&service, limit.unwrap_or(400)))
 }
 
+/// Folders the local node's agent may work in (ADR-046).
+#[tauri::command]
+pub async fn standalone_set_workspace_folders(
+    state: State<'_, AppState>,
+    folders: Vec<String>,
+) -> AppResult<Status> {
+    state
+        .supervisor
+        .set_workspace_folders(folders)
+        .await
+        .map_err(AppError::supervisor)
+}
+
+/// The OS folder picker; returns the chosen absolute path, or None.
+#[tauri::command]
+pub async fn pick_folder(app: AppHandle) -> AppResult<Option<String>> {
+    let picked =
+        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
+            .await
+            .map_err(|e| AppError::internal(e.to_string()))?;
+    Ok(picked
+        .and_then(|p| p.into_path().ok())
+        .map(|p| p.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 pub async fn standalone_set_network(
     state: State<'_, AppState>,

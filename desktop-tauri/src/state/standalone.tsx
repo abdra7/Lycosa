@@ -27,6 +27,8 @@ export interface StandaloneStatus {
   enabled: boolean;
   exposeOnLan: boolean;
   localNode: boolean;
+  /** Folders the local node's agent may work in (ADR-046). */
+  workspaceFolders: string[];
   dataDir: string;
   runtime: { target: string; python: string; postgres: string; qdrant: string; backend: string } | null;
   adminEmail: string;

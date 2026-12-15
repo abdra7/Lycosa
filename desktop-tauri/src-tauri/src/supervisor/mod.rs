@@ -115,6 +115,7 @@ pub struct Status {
     pub enabled: bool,
     pub expose_on_lan: bool,
     pub local_node: bool,
+    pub workspace_folders: Vec<String>,
     pub data_dir: String,
     pub runtime: Option<RuntimeInfo>,
     pub admin_email: String,
@@ -189,6 +190,7 @@ impl Supervisor {
             enabled: config.enabled,
             expose_on_lan: config.expose_on_lan,
             local_node: config.local_node,
+            workspace_folders: config.workspace_folders.clone(),
             data_dir: data.root.to_string_lossy().into_owned(),
             runtime: runtime_info.as_ref().ok().cloned(),
             admin_email: config::ADMIN_EMAIL.to_string(),
@@ -279,6 +281,7 @@ impl Supervisor {
             s.expose_on_lan = config.expose_on_lan;
             s.lan_port = config.lan_port;
             s.local_node = config.local_node;
+            s.workspace_folders = config.workspace_folders.clone();
         });
     }
 
@@ -328,6 +331,26 @@ impl Supervisor {
             } else {
                 self.stop_service(ServiceName::Agent).await;
             }
+        }
+        Ok(self.status())
+    }
+
+    /// Folders the local node's agent may work in (ADR-046). Each must be an
+    /// existing absolute folder, not a drive root, the home folder itself or
+    /// this app's data. A running local node restarts to pick them up.
+    pub async fn set_workspace_folders(&self, folders: Vec<String>) -> Result<Status, String> {
+        let folders = validate_workspace_folders(&folders, &self.inner.data.root)?;
+        std::fs::create_dir_all(&self.inner.data.root).map_err(|e| e.to_string())?;
+        let mut config = self.config();
+        config.workspace_folders = folders;
+        config
+            .save(&self.inner.data.config_file())
+            .map_err(|e| format!("cannot save settings: {e}"))?;
+        self.sync_config_flags(&config);
+        if self.status().phase == Phase::Running && config.local_node {
+            let _guard = self.inner.ops.lock().await;
+            self.stop_service(ServiceName::Agent).await;
+            self.start_agent().await?;
         }
         Ok(self.status())
     }
@@ -775,6 +798,7 @@ impl Supervisor {
             ports.agent,
             &key,
             &services::node_name(),
+            &self.config().workspace_folders,
         );
         let proc = process::spawn_service(cmd, "agent", &inner.logs)
             .map_err(|e| format!("the local node could not start: {e}"))?;
@@ -1201,8 +1225,84 @@ fn prune_backups(dir: &std::path::Path, keep: usize) {
     }
 }
 
+/// At most 10 existing, absolute folders; refuses drive roots, the home
+/// folder itself and anything inside or containing the app's data folder.
+pub fn validate_workspace_folders(
+    folders: &[String],
+    data_root: &std::path::Path,
+) -> Result<Vec<String>, String> {
+    if folders.len() > 10 {
+        return Err("at most 10 workspace folders".into());
+    }
+    let data = std::fs::canonicalize(data_root).unwrap_or_else(|_| data_root.to_path_buf());
+    let home = dirs_home();
+    let mut out: Vec<String> = Vec::new();
+    for folder in folders {
+        let path = std::path::Path::new(folder);
+        if !path.is_absolute() {
+            return Err(format!("{folder} is not an absolute path"));
+        }
+        let real = std::fs::canonicalize(path).map_err(|_| format!("{folder} does not exist"))?;
+        if !real.is_dir() {
+            return Err(format!("{folder} is not a folder"));
+        }
+        if real.parent().is_none() {
+            return Err(format!(
+                "{folder} is a whole drive; choose a folder inside it"
+            ));
+        }
+        if home.as_deref() == Some(real.as_path()) {
+            return Err(
+                "choose a folder inside your home folder, not the home folder itself".into(),
+            );
+        }
+        if real.starts_with(&data) || data.starts_with(&real) {
+            return Err(format!("{folder} contains Lycosa's own data"));
+        }
+        let text = real.to_string_lossy().into_owned();
+        if !out.contains(&text) {
+            out.push(text);
+        }
+    }
+    Ok(out)
+}
+
+fn dirs_home() -> Option<std::path::PathBuf> {
+    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .map(std::path::PathBuf::from)
+        .and_then(|p| std::fs::canonicalize(p).ok())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn workspace_folders_are_validated() {
+        let base = tempfile::tempdir().unwrap();
+        let data = base.path().join("data");
+        let lab = base.path().join("lab");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&lab).unwrap();
+        let lab_s = lab.to_string_lossy().into_owned();
+        let ok = super::validate_workspace_folders(&[lab_s.clone(), lab_s.clone()], &data).unwrap();
+        assert_eq!(ok.len(), 1); // duplicates collapse
+        for bad in [
+            "relative/dir".to_string(),
+            base.path().join("missing").to_string_lossy().into_owned(),
+            data.to_string_lossy().into_owned(),
+            base.path().to_string_lossy().into_owned(), // contains the data folder
+            if cfg!(windows) {
+                "C:\\".into()
+            } else {
+                "/".into()
+            },
+        ] {
+            assert!(
+                super::validate_workspace_folders(std::slice::from_ref(&bad), &data).is_err(),
+                "{bad}"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]

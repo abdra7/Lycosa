@@ -156,30 +156,42 @@ pub fn agent_command(
     agent_port: u16,
     api_key: &str,
     node_name: &str,
+    workspace_folders: &[String],
 ) -> tokio::process::Command {
+    let mut extra: Vec<(&str, String)> = Vec::new();
+    if !workspace_folders.is_empty() {
+        // a JSON list, as the agent's settings parse it (ADR-046)
+        extra.push((
+            "LYCOSA_WORKSPACE_ROOTS",
+            serde_json::to_string(workspace_folders).unwrap_or_default(),
+        ));
+    }
     let env = process::with(
-        &process::base_env(),
-        &[
-            (
-                "LYCOSA_CONTROLLER_URL",
-                format!("http://127.0.0.1:{controller_port}"),
-            ),
-            ("LYCOSA_API_KEY", api_key.to_string()),
-            ("LYCOSA_NODE_NAME", node_name.to_string()),
-            ("LYCOSA_EXEC_HOST", "127.0.0.1".into()),
-            ("LYCOSA_EXEC_PORT", agent_port.to_string()),
-            (
-                "LYCOSA_ADVERTISE_URL",
-                format!("http://127.0.0.1:{agent_port}"),
-            ),
-            ("LYCOSA_DISCOVERY_ENABLED", "false".into()),
-            ("LYCOSA_AUTO_PULL_MODEL", "false".into()),
-            ("PYTHONPATH", runtime.agent_dir().to_string_lossy().into()),
-            ("PYTHONNOUSERSITE", "1".into()),
-            ("PYTHONDONTWRITEBYTECODE", "1".into()),
-            ("PYTHONUTF8", "1".into()),
-            ("PYTHONUNBUFFERED", "1".into()),
-        ],
+        &process::with(
+            &process::base_env(),
+            &[
+                (
+                    "LYCOSA_CONTROLLER_URL",
+                    format!("http://127.0.0.1:{controller_port}"),
+                ),
+                ("LYCOSA_API_KEY", api_key.to_string()),
+                ("LYCOSA_NODE_NAME", node_name.to_string()),
+                ("LYCOSA_EXEC_HOST", "127.0.0.1".into()),
+                ("LYCOSA_EXEC_PORT", agent_port.to_string()),
+                (
+                    "LYCOSA_ADVERTISE_URL",
+                    format!("http://127.0.0.1:{agent_port}"),
+                ),
+                ("LYCOSA_DISCOVERY_ENABLED", "false".into()),
+                ("LYCOSA_AUTO_PULL_MODEL", "false".into()),
+                ("PYTHONPATH", runtime.agent_dir().to_string_lossy().into()),
+                ("PYTHONNOUSERSITE", "1".into()),
+                ("PYTHONDONTWRITEBYTECODE", "1".into()),
+                ("PYTHONUTF8", "1".into()),
+                ("PYTHONUNBUFFERED", "1".into()),
+            ],
+        ),
+        &extra,
     );
     let dir = data.root.join("agent");
     let _ = std::fs::create_dir_all(&dir);

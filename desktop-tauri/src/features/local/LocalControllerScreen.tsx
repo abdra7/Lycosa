@@ -233,9 +233,61 @@ function NodeCard({ status }: { status: StandaloneStatus }) {
           computer's hardware, and runs tasks with a local runtime such as Ollama if one is installed. It listens on this
           computer only.
         </p>
+        <WorkspaceFolders status={status} />
         {busy && <LinearProgress />}
       </div>
     </Card>
+  );
+}
+
+/** Folders the Agent screen's file agent may read and change on this
+ * computer (ADR-046). Nothing outside them is reachable; none = tools off. */
+function WorkspaceFolders({ status }: { status: StandaloneStatus }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const folders = status.workspaceFolders ?? [];
+  const save = async (next: string[]) => {
+    setBusy(true);
+    try {
+      await transport().invoke("standalone_set_workspace_folders", { folders: next });
+    } catch (e) {
+      toast.show(friendly(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const add = async () => {
+    try {
+      const picked = await transport().invoke<string | null>("pick_folder");
+      if (picked && !folders.includes(picked)) await save([...folders, picked]);
+    } catch (e) {
+      toast.show(friendly(e), "error");
+    }
+  };
+  return (
+    <div className="stack-8">
+      <strong className="small">Agent workspace folders</strong>
+      <p className="small muted">
+        The file agent can read and change files only inside these folders on this computer. Deletes and overwrites always
+        ask you first, and every change can be undone.
+      </p>
+      {folders.length === 0 && <p className="small muted">No folders: file tools are off.</p>}
+      {folders.map((f) => (
+        <div key={f} className="row">
+          <span className="grow small" style={{ wordBreak: "break-all" }}>
+            {f}
+          </span>
+          <Button variant="text" disabled={busy} onClick={() => void save(folders.filter((x) => x !== f))}>
+            Remove
+          </Button>
+        </div>
+      ))}
+      <div>
+        <Button variant="outlined" icon="folder" disabled={busy || folders.length >= 10} onClick={() => void add()}>
+          Add folder
+        </Button>
+      </div>
+    </div>
   );
 }
 

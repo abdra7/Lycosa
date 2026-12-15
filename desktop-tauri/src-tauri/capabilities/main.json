@@ -28,6 +28,8 @@
     "allow-oauth-loopback-cancel",
     "allow-open-sign-in-page",
     "allow-open-official-link",
+    "allow-standalone-set-workspace-folders",
+    "allow-pick-folder",
     "allow-standalone-status",
     "allow-standalone-enable",
     "allow-standalone-disable",

@@ -12,6 +12,7 @@ import { useStandalone } from "../../state/standalone";
 import { useTheme } from "../../state/theme";
 import { useToast } from "../../state/toast";
 import { AdminScreen } from "../admin/AdminScreen";
+import { AgentScreen } from "../agent/AgentScreen";
 import { ChatScreen } from "../chat/ChatScreen";
 import { KnowledgeScreen } from "../knowledge/KnowledgeScreen";
 import { ProvidersScreen } from "../llm/ProvidersScreen";
@@ -26,6 +27,7 @@ import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
 const SECTIONS: { id: Section; label: string; icon: string }[] = [
   { id: "nodes", label: "Nodes", icon: "nodes" },
   { id: "tasks", label: "CLI", icon: "terminal" },
+  { id: "agent", label: "Agent", icon: "sparkle" },
   { id: "chat", label: "Chat", icon: "chat" },
   { id: "workflows", label: "Workflows", icon: "workflows" },
   { id: "knowledge", label: "Knowledge", icon: "knowledge" },
@@ -95,6 +97,8 @@ function Content() {
       return <NodesScreen />;
     case "tasks":
       return <TasksScreen />;
+    case "agent":
+      return <AgentScreen />;
     case "chat":
       return <ChatScreen />;
     case "workflows":

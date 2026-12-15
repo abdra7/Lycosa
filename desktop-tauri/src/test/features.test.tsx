@@ -435,4 +435,70 @@ describe("this computer", () => {
     await user.click(screen.getByRole("button", { name: /Apply/ }));
     await waitFor(() => expect(fake.called("standalone_set_network")[0]!.args).toEqual({ exposeOnLan: true, lanPort: 8100 }));
   });
+
+  it("adds and removes agent workspace folders through the OS picker", async () => {
+    const fake = signedIn()
+      .on("standalone_status", { ...STANDALONE_OFF, localNode: true, workspaceFolders: ["/home/me/old"] })
+      .on("pick_folder", "/home/me/lab")
+      .on("standalone_set_workspace_folders", STANDALONE_OFF);
+    renderApp(fake);
+    await go("This computer");
+    const user = userEvent.setup();
+    expect(await screen.findByText("/home/me/old")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add folder" }));
+    await waitFor(() =>
+      expect(fake.called("standalone_set_workspace_folders")[0]!.args).toEqual({ folders: ["/home/me/old", "/home/me/lab"] }),
+    );
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(fake.called("standalone_set_workspace_folders")[1]!.args).toEqual({ folders: [] }));
+  });
+});
+
+describe("agent", () => {
+  const SESSION = { id: "s1", title: "Lab", mode: "agent", account_id: "a1", model: "qwen", node_id: "n1", workspace: "/home/me/lab", status: "awaiting_approval", last_error: null, created_at: "2026-12-15T00:00:00Z", updated_at: "2026-12-15T00:00:00Z" };
+  const EVENTS = [
+    { seq: 1, kind: "user", payload: { text: "make a.txt" }, created_at: "" },
+    { seq: 2, kind: "approval_requested", payload: { approval_id: "ap1", call_id: "c1", tool: "create_file", arguments: { path: "a.txt", content: "1" }, risk: "write" }, created_at: "" },
+  ];
+
+  it("shows the pending action and approves it", async () => {
+    const fake = signedIn()
+      .route("GET /api/v1/agent/sessions", [SESSION])
+      .route("GET /api/v1/agent/sessions/:id", SESSION)
+      .route("GET /api/v1/agent/sessions/:id/events?after=0", EVENTS)
+      .route("POST /api/v1/agent/sessions/:id/approvals/:approval", { ...SESSION, status: "running" });
+    renderApp(fake);
+    await go("Agent");
+    const user = userEvent.setup();
+    expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
+    expect(screen.getByText(/"path": "a.txt"/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/s1/approvals/ap1")[0]!.body).toEqual({ decision: "approve" }));
+  });
+
+  it("creates a session in an allowed folder, asking cloud consent", async () => {
+    const CLOUD = { id: "a2", provider: "openai", provider_name: "OpenAI", label: "Work", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "https://api.openai.com/v1", is_local: false, status: "active", api_access: "ok", credential_configured: true };
+    const fake = signedIn()
+      .route("GET /api/v1/agent/sessions", [])
+      .route("GET /api/v1/llm/accounts", [CLOUD])
+      .route("GET /api/v1/nodes", [{ ...NODE, id: "n1", status: "online" }])
+      .route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: ["/home/me/lab"], tools: [], commands: {} })
+      .route("POST /api/v1/agent/sessions", { ...SESSION, id: "s9", status: "idle" });
+    renderApp(fake);
+    await go("Agent");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "New" }));
+    const dialog = await screen.findByRole("dialog", { name: "New agent session" });
+    await user.type(within(dialog).getByLabelText("Model"), "gpt-6-sol");
+    expect(await within(dialog).findByDisplayValue("/home/me/lab")).toBeInTheDocument();
+    const create = within(dialog).getByRole("button", { name: "Create" });
+    expect(create).toBeDisabled(); // cloud consent not given yet
+    await user.click(within(dialog).getByRole("checkbox"));
+    await user.click(create);
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions")).toHaveLength(1));
+    expect(fake.apiCall("POST", "/api/v1/agent/sessions")[0]!.body).toEqual({
+      title: "Agent session", mode: "agent", account_id: "a2", model: "gpt-6-sol", node_id: "n1", workspace: "/home/me/lab", cloud_consent: true,
+    });
+  });
 });
