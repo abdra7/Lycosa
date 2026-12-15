@@ -30,7 +30,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.agent_runtime import prompt_tools
+from app.agent_runtime import commands, prompt_tools
 from app.core.agenturl import InvalidAgentUrl, normalize_agent_url
 from app.db.session import get_runtime_sessionmaker
 from app.llm import gateway, routing
@@ -40,7 +40,7 @@ from app.llm.errors import LLMError, UnsupportedCapabilityError
 from app.llm.routing import Target, is_local_target
 from app.llm.types import MAX_TEXT_CHARS, LLMRequest, Message, Role, ToolCall, ToolSpec
 from app.models import CliSession, LLMProviderAccount, Node
-from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
+from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.node import NodeStatus
 from app.services.audit import audit
 
@@ -49,12 +49,15 @@ logger = logging.getLogger("lycosa.agent")
 AGENT_TOKEN_HEADER = "X-Agent-Token"
 MODES = ("chat", "plan", "agent", "autonomous")
 READ, WRITE, DESTRUCTIVE = "read", "write", "destructive"
+# terminal commands (ADR-049): whether one asks is decided per command
+# (commands.decide); "control" reads or stops the agent's background commands
+COMMAND, CONTROL = "command", "control"
 # which risks a mode exposes, and which of those need the user's approval
 ALLOWED = {
     "chat": set(),
-    "plan": {READ},
-    "agent": {READ, WRITE, DESTRUCTIVE},
-    "autonomous": {READ, WRITE, DESTRUCTIVE},
+    "plan": {READ, COMMAND},  # read-only commands only (commands.decide)
+    "agent": {READ, WRITE, DESTRUCTIVE, COMMAND, CONTROL},
+    "autonomous": {READ, WRITE, DESTRUCTIVE, COMMAND, CONTROL},
 }
 NEEDS_APPROVAL = {
     "chat": set(),
@@ -73,13 +76,20 @@ MAX_MESSAGES = 200
 MAX_TOOL_RESULT_CHARS = 20_000
 APPROVAL_TTL = timedelta(minutes=10)
 TOOL_TIMEOUT = httpx.Timeout(90.0, connect=10.0)
+COMMAND_DEFAULT_MS, COMMAND_MAX_MS = 120_000, 600_000
+MAX_COMMAND_OUTPUT_CHARS = 30_000
+MAX_BACKGROUND_REMEMBERED = 20
 
 SYSTEM_PROMPT = (
     "You are Lycosa's agent working in the user's workspace folder. Use the tools to "
     "inspect and change files; never claim a change you did not make with a tool. Paths "
     "are relative to the workspace root. Prefer small, exact edits (edit_file) over "
     "rewriting files. Destructive actions may need the user's approval; if one is "
-    "rejected, do not retry it. When done, summarise exactly what you changed."
+    "rejected, do not retry it. When done, summarise exactly what you changed.\n"
+    "If run_command is available, use it for terminal work (running programs, tests, "
+    "builds, installs, opening files) instead of asking the user to do it. Read-only "
+    "commands run directly; others ask the user. If the user rejects a command and says "
+    "why, follow what they said. Start servers and long jobs with run_in_background."
 )
 MODE_NOTES = {
     "chat": "Mode: chat. No tools are available; answer in text only.",
@@ -97,6 +107,8 @@ _tasks: dict[uuid.UUID, asyncio.Task] = {}
 # after committing what already ran.
 _stopping: set[uuid.UUID] = set()
 _model_calls: dict[uuid.UUID, asyncio.Task] = {}
+# a foreground command running on a node, so Stop can cancel it there
+_running_commands: dict[uuid.UUID, tuple[str, str, str]] = {}  # base, token, call id
 STOP_WAIT_SECONDS = 30.0
 
 
@@ -202,10 +214,16 @@ async def node_tools(db: AsyncSession, node_id: uuid.UUID | None) -> dict[str, A
     return data
 
 
-async def _node_post(db: AsyncSession, node_id: uuid.UUID | None, path: str, body: dict):
+async def _node_post(
+    db: AsyncSession,
+    node_id: uuid.UUID | None,
+    path: str,
+    body: dict,
+    http_timeout: httpx.Timeout = TOOL_TIMEOUT,
+):
     node, base = await _node_base(db, node_id)
     try:
-        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=http_timeout) as client:
             response = await client.post(
                 f"{base}{path}", json=body, headers={AGENT_TOKEN_HEADER: node.agent_token}
             )
@@ -357,12 +375,13 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
     if ALLOWED[session.mode]:
         listing = await node_tools(db, session.node_id)
         tools = [t for t in listing["tools"] if t.get("risk") in ALLOWED[session.mode]]
+        _set_state(session, shell=(listing.get("commands") or {}).get("shell") or "bash")
     by_id = {t["id"]: t for t in tools}
     specs = [
         ToolSpec(
             name=t["id"],
             description=t.get("description", "")[:4000],
-            parameters=t.get("parameters") or {"type": "object", "properties": {}},
+            parameters=_model_schema(t),
         )
         for t in tools
     ]
@@ -410,6 +429,42 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         if not await _process(db, session, actor, by_id, pending):
             return  # waiting for the user's approval
         await db.commit()
+
+
+def _model_schema(tool: dict[str, Any]) -> dict[str, Any]:
+    """The tool's parameters as the model sees them: run_command's working
+    directory is Lycosa's to set, not the model's."""
+    schema = tool.get("parameters") or {"type": "object", "properties": {}}
+    if tool.get("id") == "run_command":
+        props = {k: v for k, v in (schema.get("properties") or {}).items() if k != "cwd"}
+        schema = {**schema, "properties": props}
+    return schema
+
+
+async def _command_decision(
+    db: AsyncSession, session: AgentSession, arguments: dict[str, Any]
+) -> commands.Decision:
+    rules = (
+        await db.scalars(
+            select(AgentCommandRule).where(
+                AgentCommandRule.owner_user_id == session.owner_user_id,
+                AgentCommandRule.node_id == session.node_id,
+                AgentCommandRule.workspace == session.workspace,
+            )
+        )
+    ).all()
+    command = arguments.get("command")
+    if not isinstance(command, str) or not command.strip():
+        return commands.Decision("deny", "run_command needs a command")
+    return commands.decide(
+        command,
+        mode=session.mode,
+        allow=[r.pattern for r in rules if r.kind == "allow"],
+        deny=[r.pattern for r in rules if r.kind == "deny"],
+        cwd=str(session.state.get("cwd") or "."),
+        shell=str(session.state.get("shell") or "bash"),
+        background=bool(arguments.get("run_in_background")),
+    )
 
 
 async def _announce(db: AsyncSession, session: AgentSession, strategy: str) -> None:
@@ -532,7 +587,31 @@ async def _process(
             await emit(db, session, "tool_denied", call_id=call.id, tool=call.name, reason="mode")
             continue
         approval = decided.get(call.id)
-        if risk in NEEDS_APPROVAL[session.mode] and approval is None:
+        needs_approval = risk in NEEDS_APPROVAL[session.mode]
+        extra: dict[str, Any] = {}
+        if call.name == "run_command":
+            decision = await _command_decision(db, session, call.arguments)
+            if decision.action == "deny":
+                await _tool_message(
+                    db, session, call, {"status": "denied", "error": decision.reason}
+                )
+                await emit(
+                    db,
+                    session,
+                    "tool_denied",
+                    call_id=call.id,
+                    tool=call.name,
+                    reason=decision.reason,
+                )
+                continue
+            needs_approval = decision.action == "ask"
+            extra = {
+                "suggestions": decision.suggestions,
+                "parts": decision.parts,
+                "cwd": session.state.get("cwd") or ".",
+                "shell": session.state.get("shell") or "bash",
+            }
+        if needs_approval and approval is None:
             record = AgentApproval(
                 session_id=session.id,
                 call_id=call.id,
@@ -556,13 +635,16 @@ async def _process(
                 tool=call.name,
                 arguments=call.arguments,
                 risk=risk,
+                **extra,
             )
             await db.commit()
             return False
         if approval is not None and approval.status != "approved":
-            await _tool_message(
-                db, session, call, {"status": "denied", "error": "The user rejected this action"}
-            )
+            feedback = (session.state.get("feedback") or {}).get(call.id)
+            error = "The user rejected this action"
+            if feedback:
+                error += f" and said: {feedback}"
+            await _tool_message(db, session, call, {"status": "denied", "error": error})
             continue
         await _execute(db, session, actor, call, risk)
     _set_state(session, pending=[])
@@ -572,10 +654,20 @@ async def _process(
 async def _execute(
     db: AsyncSession, session: AgentSession, actor: Actor, call: ToolCall, risk: str
 ) -> None:
+    arguments = dict(call.arguments)
+    http_timeout = TOOL_TIMEOUT
+    if call.name == "run_command":
+        # the working directory is the session's, never the model's
+        arguments["cwd"] = str(session.state.get("cwd") or ".")
+        if not arguments.get("run_in_background"):
+            requested = arguments.get("timeout")
+            wait_ms = requested if isinstance(requested, int) and requested > 0 else 0
+            wait_ms = min(wait_ms or COMMAND_DEFAULT_MS, COMMAND_MAX_MS)
+            http_timeout = httpx.Timeout(wait_ms / 1000 + 60.0, connect=10.0)
     body: dict[str, Any] = {
         "call_id": call.id,
         "tool": call.name,
-        "arguments": call.arguments,
+        "arguments": arguments,
         "workspace": session.workspace,
     }
     await emit(
@@ -587,7 +679,9 @@ async def _execute(
         arguments=call.arguments,
         risk=risk,
     )
-    if risk == DESTRUCTIVE:
+    if risk in (DESTRUCTIVE, COMMAND):
+        # the agent runs destructive actions and every command only with this
+        # signature, bound to the exact arguments (cwd included) and workspace
         node, _ = await _node_base(db, session.node_id)
         expires = int((datetime.now(UTC) + timedelta(minutes=5)).timestamp())
         body["approval"] = {
@@ -595,17 +689,52 @@ async def _execute(
                 node.agent_token,
                 call_id=call.id,
                 tool=call.name,
-                arguments=call.arguments,
+                arguments=arguments,
                 workspace=session.workspace,
                 expires_at=expires,
             ),
             "expires_at": expires,
         }
+    if call.name == "run_command" and not arguments.get("run_in_background"):
+        node, base = await _node_base(db, session.node_id)
+        _running_commands[session.id] = (base, node.agent_token, call.id)
     try:
-        _, result = await _node_post(db, session.node_id, "/tools/execute", body)
+        _, result = await _node_post(db, session.node_id, "/tools/execute", body, http_timeout)
     except RuntimeError_ as exc:
         result = {"status": "failed", "error": str(exc), "error_code": "agent_unreachable"}
+    finally:
+        _running_commands.pop(session.id, None)
+    value = result.get("result") if isinstance(result.get("result"), dict) else {}
+    if call.name == "run_command" and result.get("status") == "succeeded":
+        if value.get("task_id"):
+            known = list(session.state.get("background") or [])
+            known.append(
+                {"task_id": value["task_id"], "command": str(arguments.get("command"))[:500]}
+            )
+            _set_state(session, background=known[-MAX_BACKGROUND_REMEMBERED:])
+        elif isinstance(value.get("cwd"), str):
+            _set_state(session, cwd=value["cwd"])
     await _tool_message(db, session, call, result)
+    command_view: dict[str, Any] = {}
+    if call.name in ("run_command", "read_command_output", "stop_command") and value:
+        command_view = {
+            k: value.get(k)
+            for k in (
+                "exit_code",
+                "timed_out",
+                "cancelled",
+                "cwd",
+                "cwd_reset",
+                "task_id",
+                "status",
+                "truncated",
+                "duration_ms",
+            )
+            if value.get(k) is not None
+        }
+        command_view["output"] = str(value.get("output") or "")[-MAX_COMMAND_OUTPUT_CHARS:]
+        if call.name == "run_command":
+            command_view["command"] = arguments.get("command")
     await emit(
         db,
         session,
@@ -616,19 +745,28 @@ async def _execute(
         error=result.get("error"),
         affected_paths=result.get("affected_paths", []),
         checkpoint_id=result.get("checkpoint_id"),
+        **({"command": command_view} if command_view else {}),
     )
+    detail: dict[str, Any] = {
+        "tool": call.name,
+        "risk": risk,
+        "status": result.get("status"),
+        "paths": [p.get("path") for p in result.get("affected_paths", [])][:20],
+    }
+    if call.name == "run_command":
+        detail.update(
+            command=str(arguments.get("command"))[:2000],
+            cwd=arguments.get("cwd"),
+            background=bool(arguments.get("run_in_background")),
+            exit_code=value.get("exit_code"),
+        )
     await audit(
         db,
         action="agent.tool.execute",
         actor_user_id=actor.user_id,
         resource_type="agent_session",
         resource_id=str(session.id),
-        detail={
-            "tool": call.name,
-            "risk": risk,
-            "status": result.get("status"),
-            "paths": [p.get("path") for p in result.get("affected_paths", [])][:20],
-        },
+        detail=detail,
     )
 
 
@@ -651,7 +789,14 @@ async def _tool_message(
 
 
 async def decide(
-    db: AsyncSession, session: AgentSession, actor: Actor, approval_id: uuid.UUID, approve: bool
+    db: AsyncSession,
+    session: AgentSession,
+    actor: Actor,
+    approval_id: uuid.UUID,
+    approve: bool,
+    *,
+    remember: bool = False,
+    feedback: str | None = None,
 ) -> None:
     approval = await db.get(AgentApproval, approval_id)
     if approval is None or approval.session_id != session.id:
@@ -675,6 +820,15 @@ async def decide(
     else:
         approval.status = "approved" if approve else "rejected"
     approval.decided_by_user_id, approval.decided_at = actor.user_id, datetime.now(UTC)
+    saved: list[str] = []
+    if approve and remember and approval.tool == "run_command":
+        # "Yes, and don't ask again": a rule per part that asked, like Claude Code
+        decision = await _command_decision(db, session, first.arguments)
+        saved = await save_rules(db, session, "allow", decision.suggestions)
+    if not approve and feedback and feedback.strip():
+        notes = dict(session.state.get("feedback") or {})
+        notes[approval.call_id] = feedback.strip()[:2000]
+        _set_state(session, feedback=notes)
     session.status = "running"
     await emit(
         db,
@@ -683,6 +837,8 @@ async def decide(
         approval_id=str(approval.id),
         call_id=approval.call_id,
         decision=approval.status,
+        **({"saved_rules": saved} if saved else {}),
+        **({"feedback": feedback.strip()[:2000]} if feedback and not approve else {}),
     )
     await audit(
         db,
@@ -690,10 +846,102 @@ async def decide(
         actor_user_id=actor.user_id,
         resource_type="agent_session",
         resource_id=str(session.id),
-        detail={"tool": approval.tool, "decision": approval.status},
+        detail={"tool": approval.tool, "decision": approval.status, "saved_rules": saved},
     )
     await db.commit()
     spawn_resume(session.id, actor, approval.id)
+
+
+async def save_rules(
+    db: AsyncSession, session: AgentSession, kind: str, patterns: list[str]
+) -> list[str]:
+    """Save command rules for this user, computer and workspace (no duplicates)."""
+    if session.node_id is None:
+        return []
+    existing = set(
+        (
+            await db.scalars(
+                select(AgentCommandRule.pattern).where(
+                    AgentCommandRule.owner_user_id == session.owner_user_id,
+                    AgentCommandRule.node_id == session.node_id,
+                    AgentCommandRule.workspace == session.workspace,
+                    AgentCommandRule.kind == kind,
+                )
+            )
+        ).all()
+    )
+    saved = []
+    for pattern in patterns:
+        pattern = " ".join(pattern.split())
+        if pattern in existing or not commands.valid_rule(pattern):
+            continue
+        db.add(
+            AgentCommandRule(
+                owner_user_id=session.owner_user_id,
+                node_id=session.node_id,
+                workspace=session.workspace,
+                kind=kind,
+                pattern=pattern,
+            )
+        )
+        existing.add(pattern)
+        saved.append(pattern)
+    await db.flush()
+    return saved
+
+
+async def background_commands(db: AsyncSession, session: AgentSession) -> list[dict[str, Any]]:
+    """The background commands this session started, with their state on the node."""
+    known = {t["task_id"]: t for t in session.state.get("background") or []}
+    if not known:
+        return []
+    node, base = await _node_base(db, session.node_id)
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT) as client:
+            response = await client.post(
+                f"{base}/tools/background",
+                json={"workspace": session.workspace},
+                headers={AGENT_TOKEN_HEADER: node.agent_token},
+            )
+    except httpx.HTTPError:
+        raise RuntimeError_(502, f"{node.name}'s agent did not answer") from None
+    if not response.is_success:
+        raise RuntimeError_(502, f"{node.name}'s agent refused the request")
+    live = {t["task_id"]: t for t in response.json().get("tasks", [])}
+    return [
+        {**known[task_id], **live.get(task_id, {"status": "gone"}), "task_id": task_id}
+        for task_id in known
+    ]
+
+
+async def stop_background(
+    db: AsyncSession, session: AgentSession, actor: Actor, task_id: str
+) -> dict[str, Any]:
+    if task_id not in {t["task_id"] for t in session.state.get("background") or []}:
+        raise RuntimeError_(404, "No such background command in this session")
+    _, result = await _node_post(
+        db,
+        session.node_id,
+        "/tools/execute",
+        {
+            "call_id": f"user-stop-{uuid.uuid4().hex[:12]}",
+            "tool": "stop_command",
+            "arguments": {"task_id": task_id},
+            "workspace": session.workspace,
+        },
+    )
+    value = result.get("result") or {}
+    await emit(db, session, "command_stopped", task_id=task_id, status=value.get("status"))
+    await audit(
+        db,
+        action="agent.command.stop",
+        actor_user_id=actor.user_id,
+        resource_type="agent_session",
+        resource_id=str(session.id),
+        detail={"task_id": task_id},
+    )
+    await db.commit()
+    return value
 
 
 def spawn_resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -> None:
@@ -743,6 +991,17 @@ async def _halt(session_id: uuid.UUID) -> None:
         return
     _stopping.add(session_id)
     task.add_done_callback(lambda _: _stopping.discard(session_id))
+    if (running := _running_commands.get(session_id)) is not None:
+        base, token, call_id = running
+        try:  # a command can run for minutes: end it on the node
+            async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
+                await client.post(
+                    f"{base}/tools/cancel",
+                    json={"call_id": call_id},
+                    headers={AGENT_TOKEN_HEADER: token},
+                )
+        except httpx.HTTPError:
+            logger.warning("could not cancel the running command of session %s", session_id)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + STOP_WAIT_SECONDS
     while not task.done() and loop.time() < deadline:

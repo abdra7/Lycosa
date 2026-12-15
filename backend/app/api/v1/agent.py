@@ -11,11 +11,12 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
-from app.agent_runtime import runtime
+from app.agent_runtime import commands, runtime
 from app.api.deps import DbDep, Principal, require_roles
 from app.llm.accounts import Actor
-from app.models.agent_session import AgentSession
+from app.models.agent_session import AgentCommandRule, AgentSession
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
 
 router = APIRouter(prefix="/agent", tags=["agent"])
@@ -26,6 +27,10 @@ class DecisionIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     decision: Literal["approve", "reject"]
+    # terminal commands (ADR-049), like Claude Code's prompt: "Yes, and don't ask
+    # again" saves allow rules; "No" can tell the agent what to do instead
+    remember: bool = False
+    feedback: str | None = Field(default=None, max_length=2000)
 
 
 class RollbackIn(BaseModel):
@@ -122,7 +127,15 @@ async def decide_approval(
     actor = _actor(principal)
     session = await _owned(db, session_id, actor)
     try:
-        await runtime.decide(db, session, actor, approval_id, body.decision == "approve")
+        await runtime.decide(
+            db,
+            session,
+            actor,
+            approval_id,
+            body.decision == "approve",
+            remember=body.remember,
+            feedback=body.feedback,
+        )
     except runtime.RuntimeError_ as exc:
         raise _http(exc) from None
     await db.refresh(session)
@@ -150,3 +163,90 @@ async def rollback_change(
         return await runtime.rollback(db, session, actor, body.checkpoint_id)
     except runtime.RuntimeError_ as exc:
         raise _http(exc) from None
+
+
+# --- terminal commands (ADR-049) ------------------------------------------------------
+
+
+class RuleIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["allow", "deny"]
+    pattern: str = Field(min_length=1, max_length=500)
+
+
+class RuleOut(BaseModel):
+    id: uuid.UUID
+    kind: str
+    pattern: str
+    created_at: datetime
+
+
+@router.get("/sessions/{session_id}/commands")
+async def list_background_commands(
+    session_id: uuid.UUID, principal: OperatorDep, db: DbDep
+) -> list[dict[str, Any]]:
+    """The background commands this session started, and whether they still run."""
+    session = await _owned(db, session_id, _actor(principal))
+    try:
+        return await runtime.background_commands(db, session)
+    except runtime.RuntimeError_ as exc:
+        raise _http(exc) from None
+
+
+@router.post("/sessions/{session_id}/commands/{task_id}/stop")
+async def stop_background_command(
+    session_id: uuid.UUID, task_id: str, principal: OperatorDep, db: DbDep
+) -> dict[str, Any]:
+    actor = _actor(principal)
+    session = await _owned(db, session_id, actor)
+    try:
+        return await runtime.stop_background(db, session, actor, task_id)
+    except runtime.RuntimeError_ as exc:
+        raise _http(exc) from None
+
+
+def _rules_query(session: AgentSession):
+    return select(AgentCommandRule).where(
+        AgentCommandRule.owner_user_id == session.owner_user_id,
+        AgentCommandRule.node_id == session.node_id,
+        AgentCommandRule.workspace == session.workspace,
+    )
+
+
+@router.get("/sessions/{session_id}/rules", response_model=list[RuleOut])
+async def list_rules(session_id: uuid.UUID, principal: OperatorDep, db: DbDep) -> list[RuleOut]:
+    """Your command rules for this session's computer and folder."""
+    session = await _owned(db, session_id, _actor(principal))
+    rules = (await db.scalars(_rules_query(session).order_by(AgentCommandRule.created_at))).all()
+    return [
+        RuleOut(id=r.id, kind=r.kind, pattern=r.pattern, created_at=r.created_at) for r in rules
+    ]
+
+
+@router.post(
+    "/sessions/{session_id}/rules",
+    response_model=list[RuleOut],
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_rule(
+    session_id: uuid.UUID, body: RuleIn, principal: OperatorDep, db: DbDep
+) -> list[RuleOut]:
+    session = await _owned(db, session_id, _actor(principal))
+    if not commands.valid_rule(body.pattern):
+        raise HTTPException(422, "Put the * after the command, e.g. 'npm run *'")
+    await runtime.save_rules(db, session, body.kind, [body.pattern])
+    await db.commit()
+    return await list_rules(session_id, principal, db)
+
+
+@router.delete("/sessions/{session_id}/rules/{rule_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_rule(
+    session_id: uuid.UUID, rule_id: uuid.UUID, principal: OperatorDep, db: DbDep
+) -> None:
+    session = await _owned(db, session_id, _actor(principal))
+    rule = await db.scalar(_rules_query(session).where(AgentCommandRule.id == rule_id))
+    if rule is None:
+        raise HTTPException(404, "Rule not found")
+    await db.delete(rule)
+    await db.commit()

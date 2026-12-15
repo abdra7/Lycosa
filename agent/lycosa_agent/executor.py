@@ -19,7 +19,7 @@ from lycosa_agent.runtimes.base import LocalRuntimeAdapter
 from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.registry import provider_registry
-from lycosa_agent.workspace.tools import TOOLS, ToolRunner
+from lycosa_agent.workspace.tools import ToolRunner
 
 AGENT_TOKEN_HEADER = "X-Agent-Token"
 # the Lycosa user a Claude subscription call is made for (ADR-032)
@@ -75,6 +75,14 @@ class ToolCallRequest(BaseModel):
 class RollbackRequest(BaseModel):
     workspace: str = Field(min_length=1, max_length=1024)
     checkpoint_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class CancelRequest(BaseModel):
+    call_id: str = Field(min_length=1, max_length=200)
+
+
+class WorkspaceRequest(BaseModel):
+    workspace: str = Field(min_length=1, max_length=1024)
 
 
 class PullRequest(BaseModel):
@@ -183,12 +191,23 @@ def create_app(
         runner = require_tools()
         return {
             "workspaces": sorted(runner.workspaces),
-            "tools": [t.public() for t in TOOLS.values()],
-            "commands": {
-                "available": False,
-                "reason": "Command execution needs an enforceable sandbox and is not enabled yet",
-            },
+            "tools": runner.tool_defs(),
+            "commands": runner.commands_info(),
         }
+
+    @app.post("/tools/cancel", dependencies=[Depends(check_token)])
+    async def cancel_tool(body: CancelRequest) -> dict[str, bool]:
+        """Stop a running command (the controller's Stop)."""
+        runner = require_tools()
+        return {"cancelled": await asyncio.to_thread(runner.cancel, body.call_id)}
+
+    @app.post("/tools/background", dependencies=[Depends(check_token)])
+    async def background_commands(body: WorkspaceRequest) -> dict[str, Any]:
+        runner = require_tools()
+        try:
+            return {"tasks": await asyncio.to_thread(runner.background_tasks, body.workspace)}
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(404, str(exc)) from None
 
     @app.post("/tools/execute", dependencies=[Depends(check_token)])
     async def execute_tool(body: ToolCallRequest) -> dict[str, Any]:

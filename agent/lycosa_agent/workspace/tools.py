@@ -31,6 +31,7 @@ from lycosa_agent.workspace.fs import (
     parts_of,
     sha256_bytes,
 )
+from lycosa_agent.workspace.shell import CommandRunner
 
 MAX_READ_BYTES = 1024 * 1024
 MAX_WRITE_BYTES = 5 * 1024 * 1024
@@ -43,6 +44,9 @@ MAX_CHECKPOINT_FILES = 5000
 APPROVAL_TTL_SECONDS = 600
 
 READ, WRITE, DESTRUCTIVE = "read", "write", "destructive"
+# terminal commands (ADR-049): every command carries the controller's
+# signature; "control" reads or stops the agent's own background commands
+COMMAND, CONTROL = "command", "control"
 
 
 @dataclass(frozen=True)
@@ -204,7 +208,62 @@ TOOLS: dict[str, ToolDef] = {
 }
 
 
+COMMAND_TOOLS: dict[str, ToolDef] = {
+    t.id: t
+    for t in (
+        ToolDef(
+            "run_command",
+            "Run a command in a shell in the workspace, like a terminal. Pipes, && and "
+            "redirects work. The working directory persists between commands but stays "
+            "inside the workspace. stdin is closed (no interactive programs). Output is "
+            "stdout and stderr merged, trimmed to its end when long. Use "
+            "run_in_background for servers and long jobs, then read_command_output.",
+            _obj(
+                {
+                    "command": {"type": "string", "minLength": 1, "maxLength": 20000},
+                    "description": {
+                        "type": "string",
+                        "maxLength": 200,
+                        "description": "What the command does, in 5-10 words",
+                    },
+                    "timeout": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Milliseconds; default 120000, max 600000 "
+                        "(background: default 1800000, max 7200000)",
+                    },
+                    "run_in_background": {"type": "boolean"},
+                    "cwd": {
+                        "type": "string",
+                        "maxLength": 1024,
+                        "description": "Set by Lycosa: the session's working directory",
+                    },
+                },
+                ["command"],
+            ),
+            COMMAND,
+            timeout_s=620,
+        ),
+        ToolDef(
+            "read_command_output",
+            "Read new output and the status of a background command started with run_command.",
+            _obj({"task_id": {"type": "string", "pattern": r"bg-[0-9a-f]{12}"}}, ["task_id"]),
+            CONTROL,
+            idempotent=True,
+        ),
+        ToolDef(
+            "stop_command",
+            "Stop a background command started with run_command (kills its process tree).",
+            _obj({"task_id": {"type": "string", "pattern": r"bg-[0-9a-f]{12}"}}, ["task_id"]),
+            CONTROL,
+        ),
+    )
+}
+
+
 def risk_of(tool_id: str, arguments: dict[str, Any]) -> str:
+    if tool_id in COMMAND_TOOLS:
+        return COMMAND_TOOLS[tool_id].risk
     tool = TOOLS[tool_id]
     if tool_id == "create_file" and arguments.get("overwrite"):
         return DESTRUCTIVE
@@ -520,10 +579,42 @@ def _git(ws: Workspace, args: list[str]) -> str:
 
 
 class ToolRunner:
-    def __init__(self, roots: list[str], token: str, checkpoint_dir: Path) -> None:
+    def __init__(
+        self, roots: list[str], token: str, checkpoint_dir: Path, *, commands: bool = False
+    ) -> None:
         self.workspaces = {str(Workspace(r).root): Workspace(r) for r in roots}
         self.approvals = ApprovalLedger(token)
         self.checkpoints = Checkpoints(checkpoint_dir)
+        # terminal commands are off unless this computer's owner enables them
+        self.commands = (
+            CommandRunner([w.root for w in self.workspaces.values()]) if commands else None
+        )
+
+    def tool_defs(self) -> list[dict[str, Any]]:
+        defs = [t.public() for t in TOOLS.values()]
+        if self.commands is not None and self.commands.shell is not None:
+            defs += [t.public() for t in COMMAND_TOOLS.values()]
+        return defs
+
+    def commands_info(self) -> dict[str, Any]:
+        if self.commands is None:
+            return {
+                "available": False,
+                "reason": "Terminal commands are off on this computer (This computer → Agent)",
+            }
+        return self.commands.info()
+
+    def cancel(self, call_id: str) -> bool:
+        return self.commands.cancel(call_id) if self.commands is not None else False
+
+    def background_tasks(self, workspace: str) -> list[dict[str, Any]]:
+        if self.commands is None:
+            return []
+        return self.commands.list(str(self.workspace(workspace).root))
+
+    def shutdown(self) -> None:
+        if self.commands is not None:
+            self.commands.shutdown()
 
     def workspace(self, root: str) -> Workspace:
         ws = self.workspaces.get(root)
@@ -543,6 +634,8 @@ class ToolRunner:
         started = time.monotonic()
         result = ToolResult(call_id=call_id, tool=tool, status="failed")
         try:
+            if tool in COMMAND_TOOLS:
+                return self._run_command_tool(result, started, tool, arguments, workspace, approval)
             definition = TOOLS.get(tool)
             if definition is None:
                 raise ToolInputError(f"unknown tool: {tool}")
@@ -563,6 +656,53 @@ class ToolRunner:
             result.error = str(exc)
         except OSError as exc:
             result.error_code, result.error = "os_error", exc.strerror or "file system error"
+        result.duration_ms = int((time.monotonic() - started) * 1000)
+        return result
+
+    def _run_command_tool(
+        self,
+        result: ToolResult,
+        started: float,
+        tool: str,
+        arguments: Any,
+        workspace: str,
+        approval: dict[str, Any] | None,
+    ) -> ToolResult:
+        try:
+            if self.commands is None or self.commands.shell is None:
+                raise FsError("commands_disabled", self.commands_info()["reason"])
+            args = validate(COMMAND_TOOLS[tool], arguments)
+            ws = self.workspace(workspace)
+            if tool == "run_command":
+                # every command, read-only or not, carries the controller's signature
+                self.approvals.check(
+                    approval, call_id=result.call_id, tool=tool, arguments=args,
+                    workspace=workspace,
+                )  # fmt: skip
+                value = self.commands.run(
+                    call_id=result.call_id,
+                    root=ws.root,
+                    command=args["command"],
+                    cwd=args.get("cwd"),
+                    timeout_ms=args.get("timeout"),
+                    background=bool(args.get("run_in_background")),
+                )
+                result.truncated = bool(value.get("truncated"))
+            elif tool == "read_command_output":
+                value = self.commands.read(ws.root, args["task_id"])
+                result.truncated = bool(value.get("truncated"))
+            else:
+                value = self.commands.stop(ws.root, args["task_id"])
+            result.status, result.result = "succeeded", value
+        except ApprovalError as exc:
+            result.status, result.error_code, result.error = "denied", exc.code, str(exc)
+        except LookupError:
+            result.error_code, result.error = "not_found", "no such background command"
+        except (ToolInputError, PathRefused, FsError) as exc:
+            result.error_code = getattr(exc, "code", "failed")
+            result.error = str(exc)
+        except (OSError, RuntimeError) as exc:
+            result.error_code, result.error = "command_failed", str(exc)
         result.duration_ms = int((time.monotonic() - started) * 1000)
         return result
 

@@ -1,7 +1,7 @@
 """All ORM models. Importing this package registers every table on Base.metadata
 (required for Alembic autogenerate and metadata.create_all in tests)."""
 
-from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
+from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.audit import AuditLog
 from app.models.cli import CliSession, CliWorkspace
 from app.models.knowledge import (
@@ -26,6 +26,7 @@ from app.models.workflow import (
 
 __all__ = [
     "AgentApproval",
+    "AgentCommandRule",
     "AgentEvent",
     "AgentSession",
     "Agent",

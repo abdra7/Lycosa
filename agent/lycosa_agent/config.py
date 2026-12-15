@@ -37,6 +37,10 @@ class AgentSettings(BaseSettings):
     # Lycosa agents read and change, e.g. LYCOSA_WORKSPACE_ROOTS='["/home/me/lab"]'.
     # Empty (default) = file tools are off on this computer.
     workspace_roots: list[str] = []
+    # Terminal commands for the agent (ADR-049): off unless the owner enables
+    # them (LYCOSA_AGENT_COMMANDS=true). Not a sandbox: an approved command runs
+    # with this account's permissions.
+    agent_commands: bool = False
     # where checkpoints (copies taken before a change, for rollback) are kept;
     # empty = ~/.lycosa-agent/checkpoints
     checkpoint_dir: str = ""

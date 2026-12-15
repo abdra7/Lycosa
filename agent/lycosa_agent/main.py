@@ -75,10 +75,17 @@ def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None
         else (Path.home() / ".lycosa-agent" / "checkpoints")
     )
     try:
-        runner = ToolRunner(settings.workspace_roots, agent_token, checkpoints)
+        runner = ToolRunner(
+            settings.workspace_roots,
+            agent_token,
+            checkpoints,
+            commands=settings.agent_commands,
+        )
     except (OSError, ValueError) as exc:
         raise SystemExit(f"LYCOSA_WORKSPACE_ROOTS is invalid: {exc}") from None
     logger.info("workspace tools enabled for: %s", ", ".join(sorted(runner.workspaces)))
+    if runner.commands is not None:
+        logger.info("terminal commands enabled: %s", runner.commands_info())
     return runner
 
 
@@ -246,6 +253,8 @@ async def run(settings: AgentSettings) -> None:
             ),
         )
     finally:
+        if tools is not None:
+            tools.shutdown()  # background commands end with the agent
         if advertiser is not None:
             await advertiser.stop()
         await client.aclose()
