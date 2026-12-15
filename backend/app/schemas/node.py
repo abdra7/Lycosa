@@ -96,6 +96,10 @@ class ModelInstallRequest(BaseModel):
     model: str = Field(min_length=1, max_length=100)  # Ollama tag, e.g. "llama3.1:8b"
 
 
+class ModelRescanResponse(BaseModel):
+    models: list[str]  # models the node's runtime reports as installed
+
+
 class ModelInstallResponse(BaseModel):
     status: str  # "succeeded"
     models: list[str]  # models now installed on the node

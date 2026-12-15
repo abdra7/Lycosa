@@ -17,6 +17,7 @@ use crate::controller::http::{self, ApiCall, SseEvent, Streams};
 use crate::controller::profiles::{normalize_base_url, ProfileKind, ProfileStore, ProfileView};
 use crate::discovery::{self, DiscoveredAgent};
 use crate::error::{AppError, AppResult};
+use crate::links;
 use crate::oauth::{self, Receivers};
 use crate::supervisor::logs::LogLine;
 use crate::supervisor::{ServiceName, Status, Supervisor};
@@ -377,6 +378,18 @@ pub fn open_sign_in_page(app: AppHandle, url: String) -> AppResult<bool> {
     if !oauth::is_openrouter_sign_in(&url) {
         return Err(AppError::invalid(
             "only OpenRouter's sign-in page can be opened",
+        ));
+    }
+    Ok(app.opener().open_url(url, None::<&str>).is_ok())
+}
+
+/// Open a model's or runtime's official download page (ADR-044). Lycosa
+/// itself never downloads or installs models.
+#[tauri::command]
+pub fn open_official_link(app: AppHandle, url: String) -> AppResult<bool> {
+    if !links::is_official_download(&url) {
+        return Err(AppError::invalid(
+            "only official model and runtime download pages can be opened",
         ));
     }
     Ok(app.opener().open_url(url, None::<&str>).is_ok())

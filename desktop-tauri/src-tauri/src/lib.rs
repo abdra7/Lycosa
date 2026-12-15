@@ -7,6 +7,7 @@ pub mod commands;
 pub mod controller;
 pub mod discovery;
 pub mod error;
+pub mod links;
 pub mod netinfo;
 pub mod oauth;
 pub mod smoke;
@@ -143,6 +144,7 @@ pub fn run() {
             commands::oauth_loopback_wait,
             commands::oauth_loopback_cancel,
             commands::open_sign_in_page,
+            commands::open_official_link,
             commands::standalone_status,
             commands::standalone_enable,
             commands::standalone_disable,

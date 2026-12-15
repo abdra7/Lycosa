@@ -117,6 +117,10 @@ class Settings(BaseSettings):
     llm_models_cache_seconds: int = Field(default=300, ge=0, le=86400)
     llm_pricing_file: str = ""  # empty = config/llm_pricing.yml
 
+    # Legacy one-click model install through the node agent (POST /nodes/{id}/models).
+    # Off by default: Lycosa links to the official download page instead (ADR-044).
+    node_model_install_enabled: bool = False
+
     # Isolated local-only inference; unavailable unless deliberately provisioned.
     phantom_enabled: bool = False
     phantom_models: dict[str, str] = {}  # alias -> absolute preinstalled GGUF file

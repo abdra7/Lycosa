@@ -36,9 +36,11 @@ pipx install --python python3.11 "https://github.com/abdra7/Lycosa/archive/refs/
 
 For local inference, install and start Ollama separately. The agent installer
 does not install Ollama; an agent without a working runtime may register but
-cannot execute Ollama tasks. With an empty running Ollama, the agent attempts
-to download a hardware-fit model on first start (`LYCOSA_AUTO_PULL_MODEL=false`
-disables this).
+cannot execute Ollama tasks. The agent never downloads models on its own: the
+desktop app recommends models that fit this machine and opens each one's
+official download page; after you install one, use **Rescan models** on the
+node. (`LYCOSA_AUTO_PULL_MODEL=true` restores the old opt-in behavior of pulling
+a hardware-fit model into an empty Ollama on first start.)
 
 ### Installation troubleshooting
 

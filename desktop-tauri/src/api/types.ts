@@ -66,6 +66,8 @@ export interface LlmRecommendation {
   recommended: boolean;
   installed: boolean;
   reason: string;
+  /** The model's official download page; Lycosa opens it, never installs. */
+  download_url?: string | null;
 }
 
 export interface MintedApiKey {

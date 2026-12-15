@@ -74,8 +74,10 @@ export const api = {
   deleteNode: (id: string) => del(`/api/v1/nodes/${enc(id)}`),
   getLlmRecommendations: (id: string) => get<LlmRecommendation[]>(`/api/v1/nodes/${enc(id)}/llm-recommendations`),
   /** The node's runtime pulls multi-GB weights: a very generous timeout. */
-  installNodeModel: async (id: string, model: string) => {
-    const body = await post<{ models?: string[] }>(`/api/v1/nodes/${enc(id)}/models`, { model }, { timeoutMs: 16 * MINUTE });
+  /** Re-read the models installed on a node, after the user installed one
+   * from its official page (Lycosa never installs models itself, ADR-044). */
+  rescanNodeModels: async (id: string) => {
+    const body = await post<{ models?: string[] }>(`/api/v1/nodes/${enc(id)}/models/rescan`, {});
     return body?.models ?? [];
   },
   /** Admin: mint a node-role API key; the full key appears only here. */

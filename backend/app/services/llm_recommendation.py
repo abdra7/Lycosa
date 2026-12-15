@@ -13,6 +13,8 @@ from typing import Any
 import yaml
 from pydantic import BaseModel
 
+from app.services.official_links import ollama_model_url
+
 _CATALOG_PATH = Path(__file__).parents[2] / "config" / "llm_catalog.yml"
 
 
@@ -25,6 +27,7 @@ class ModelRecommendation(BaseModel):
     recommended: bool  # best runnable model of its use case
     installed: bool
     reason: str
+    download_url: str  # the model's official download page (Lycosa never installs)
 
 
 @lru_cache
@@ -75,6 +78,7 @@ def recommend_models(
                 recommended=False,  # decided below
                 installed=entry["name"] in installed,
                 reason=f"{reason}. {entry['note']}",
+                download_url=ollama_model_url(entry["name"]),
             )
         )
 

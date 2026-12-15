@@ -24,6 +24,7 @@ const COMMANDS: &[&str] = &[
     "oauth_loopback_wait",
     "oauth_loopback_cancel",
     "open_sign_in_page",
+    "open_official_link",
     "standalone_status",
     "standalone_enable",
     "standalone_disable",

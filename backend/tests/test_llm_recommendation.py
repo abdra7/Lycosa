@@ -1,15 +1,23 @@
-"""Per-node LLM recommendations + remote model install (agent configure)."""
+"""Per-node LLM recommendations, official download links, model rescan and the
+legacy remote install (off by default: Lycosa links to official downloads)."""
 
 import uuid
 
+import pytest
 import respx
 from httpx import AsyncClient, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.models import AuditLog
 from app.services.llm_recommendation import recommend_models
 from tests.conftest import ADMIN_EMAIL, bearer, login, make_node
+
+
+@pytest.fixture
+def legacy_install_enabled(monkeypatch):
+    monkeypatch.setattr(get_settings(), "node_model_install_enabled", True)
 
 
 def _by_model(recs):
@@ -128,7 +136,11 @@ async def test_node_key_cannot_read_other_nodes_recommendations(
 
 @respx.mock(assert_all_mocked=False)
 async def test_install_model_pulls_via_agent_and_refreshes_inventory(
-    respx_mock, client: AsyncClient, users: dict, db_session: AsyncSession
+    legacy_install_enabled: None,
+    respx_mock,
+    client: AsyncClient,
+    users: dict,
+    db_session: AsyncSession,
 ) -> None:
     node = await make_node(db_session, "gpu-box", ram_gb=32, gpu_vram_gb=24)
     respx_mock.post("http://gpu-box:8010/models/pull").mock(
@@ -163,7 +175,11 @@ async def test_install_model_pulls_via_agent_and_refreshes_inventory(
 
 @respx.mock(assert_all_mocked=False)
 async def test_install_model_agent_failure_is_502(
-    respx_mock, client: AsyncClient, users: dict, db_session: AsyncSession
+    legacy_install_enabled: None,
+    respx_mock,
+    client: AsyncClient,
+    users: dict,
+    db_session: AsyncSession,
 ) -> None:
     node = await make_node(db_session, "sad-box")
     respx_mock.post("http://sad-box:8010/models/pull").mock(
@@ -178,7 +194,7 @@ async def test_install_model_agent_failure_is_502(
 
 
 async def test_install_model_offline_node_is_409(
-    client: AsyncClient, users: dict, db_session: AsyncSession
+    legacy_install_enabled: None, client: AsyncClient, users: dict, db_session: AsyncSession
 ) -> None:
     node = await make_node(db_session, "offline-box", status="offline")
     token = await login(client, ADMIN_EMAIL)
@@ -190,7 +206,7 @@ async def test_install_model_offline_node_is_409(
 
 
 async def test_install_model_without_agent_is_409(
-    client: AsyncClient, users: dict, db_session: AsyncSession
+    legacy_install_enabled: None, client: AsyncClient, users: dict, db_session: AsyncSession
 ) -> None:
     node = await make_node(db_session, "bare-box", agent_url=None, agent_token=None)
     token = await login(client, ADMIN_EMAIL)
@@ -201,9 +217,87 @@ async def test_install_model_without_agent_is_409(
     assert "lycosa-agent" in response.text
 
 
-async def test_install_model_missing_node_is_404(client: AsyncClient, users: dict) -> None:
+async def test_install_model_missing_node_is_404(
+    legacy_install_enabled: None, client: AsyncClient, users: dict
+) -> None:
     token = await login(client, ADMIN_EMAIL)
     response = await client.post(
         f"/api/v1/nodes/{uuid.uuid4()}/models", json={"model": "mistral:7b"}, headers=bearer(token)
     )
     assert response.status_code == 404
+
+
+def test_recommendations_link_to_the_official_download_page() -> None:
+    for rec in recommend_models(ram_gb=32, gpu_vram_gb=8):
+        assert rec.download_url == f"https://ollama.com/library/{rec.model}"
+
+
+async def test_recommendations_endpoint_includes_download_url(
+    client: AsyncClient, users: dict, db_session: AsyncSession
+) -> None:
+    node = await make_node(db_session, "link-box", ram_gb=16, gpu_vram_gb=None)
+    token = await login(client, ADMIN_EMAIL)
+    body = (
+        await client.get(f"/api/v1/nodes/{node.id}/llm-recommendations", headers=bearer(token))
+    ).json()
+    assert all(r["download_url"].startswith("https://ollama.com/library/") for r in body)
+
+
+async def test_install_is_disabled_by_default(
+    client: AsyncClient, users: dict, db_session: AsyncSession
+) -> None:
+    node = await make_node(db_session, "no-install-box", ram_gb=32, gpu_vram_gb=24)
+    token = await login(client, ADMIN_EMAIL)
+    with respx.mock(assert_all_called=False) as mock:
+        pull = mock.post("http://no-install-box:8010/models/pull")
+        response = await client.post(
+            f"/api/v1/nodes/{node.id}/models", json={"model": "mistral:7b"}, headers=bearer(token)
+        )
+    assert response.status_code == 410, response.text
+    assert "official" in response.text.lower()
+    assert not pull.called
+
+
+@respx.mock(assert_all_mocked=False)
+async def test_rescan_refreshes_inventory_from_the_agent(
+    respx_mock, client: AsyncClient, users: dict, db_session: AsyncSession
+) -> None:
+    node = await make_node(db_session, "scan-box", ram_gb=32, gpu_vram_gb=24, models=[])
+    respx_mock.get("http://scan-box:8010/models").mock(
+        return_value=Response(200, json=["llama3.1:8b", "qwen2.5-coder:7b"])
+    )
+    token = await login(client, ADMIN_EMAIL)
+    response = await client.post(f"/api/v1/nodes/{node.id}/models/rescan", headers=bearer(token))
+    assert response.status_code == 200, response.text
+    assert response.json() == {"models": ["llama3.1:8b", "qwen2.5-coder:7b"]}
+    recs = await client.get(f"/api/v1/nodes/{node.id}/llm-recommendations", headers=bearer(token))
+    installed = {r["model"] for r in recs.json() if r["installed"]}
+    assert installed == {"llama3.1:8b", "qwen2.5-coder:7b"}
+    audit = (
+        await db_session.execute(select(AuditLog).where(AuditLog.action == "node.models.rescan"))
+    ).scalar_one()
+    assert audit.resource_id == str(node.id)
+
+
+@respx.mock(assert_all_mocked=False)
+async def test_rescan_rejects_a_malformed_agent_answer(
+    respx_mock, client: AsyncClient, users: dict, db_session: AsyncSession
+) -> None:
+    node = await make_node(db_session, "odd-box", ram_gb=32, gpu_vram_gb=24, models=["a:1b"])
+    respx_mock.get("http://odd-box:8010/models").mock(
+        return_value=Response(200, json={"not": "a list"})
+    )
+    token = await login(client, ADMIN_EMAIL)
+    response = await client.post(f"/api/v1/nodes/{node.id}/models/rescan", headers=bearer(token))
+    assert response.status_code == 502
+    recs = await client.get(f"/api/v1/nodes/{node.id}/llm-recommendations", headers=bearer(token))
+    assert recs.status_code == 200
+
+
+async def test_rescan_offline_node_is_409(
+    client: AsyncClient, users: dict, db_session: AsyncSession
+) -> None:
+    node = await make_node(db_session, "sleepy-box", status="offline")
+    token = await login(client, ADMIN_EMAIL)
+    response = await client.post(f"/api/v1/nodes/{node.id}/models/rescan", headers=bearer(token))
+    assert response.status_code == 409

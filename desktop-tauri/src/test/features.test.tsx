@@ -48,23 +48,30 @@ describe("nodes", () => {
     expect(await screen.findByText(/llama3.1:8b · general · runs on gpu · best fit/)).toBeInTheDocument();
   });
 
-  it("sets a role and installs a model", async () => {
+  it("sets a role, opens the official download page, then rescans", async () => {
     const fake = signedIn()
       .route("GET /api/v1/nodes", [NODE])
       .route("GET /api/v1/nodes/:id", NODE)
       .route("PATCH /api/v1/nodes/:id", { ...NODE, role: "ai_compute" })
-      .route("POST /api/v1/nodes/:id/models", { models: ["llama3.1:8b"] })
+      .route("POST /api/v1/nodes/:id/models/rescan", { models: ["llama3.1:8b"] })
       .route("GET /api/v1/nodes/:id/llm-recommendations", [
-        { model: "llama3.1:8b", params_b: 8, use_case: "general", runnable: true, runs_on: "gpu", recommended: true, installed: false, reason: "fits" },
-      ]);
+        { model: "llama3.1:8b", params_b: 8, use_case: "general", runnable: true, runs_on: "gpu", recommended: true, installed: false, reason: "fits", download_url: "https://ollama.com/library/llama3.1:8b" },
+      ])
+      .on("open_official_link", true);
     renderApp(fake);
     const user = userEvent.setup();
     await user.click(await screen.findByText("gpu-box"));
     await user.click(await screen.findByRole("button", { name: "Save" }));
     await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/nodes/n1")[0]!.body).toEqual({ role: "ai_compute" }));
     expect(await screen.findByText("Role set to ai_compute")).toBeInTheDocument();
-    await user.click(await screen.findByRole("button", { name: "Install" }));
-    expect(await screen.findByText("llama3.1:8b installed on gpu-box")).toBeInTheDocument();
+    // Lycosa never installs: no Install button, only the official page
+    expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
+    await user.click(await screen.findByRole("button", { name: "Get llama3.1:8b" }));
+    await waitFor(() => expect(fake.called("open_official_link")[0]!.args).toEqual({ url: "https://ollama.com/library/llama3.1:8b" }));
+    expect(fake.apiCall("POST", "/api/v1/nodes/n1/models")).toHaveLength(0);
+    await user.click(await screen.findByRole("button", { name: "Rescan models" }));
+    expect(await screen.findByText("gpu-box has 1 model installed")).toBeInTheDocument();
+    expect(fake.apiCall("POST", "/api/v1/nodes/n1/models/rescan")).toHaveLength(1);
   });
 
   it("deletes a node after confirmation (admin only)", async () => {
