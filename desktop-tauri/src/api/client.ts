@@ -181,6 +181,16 @@ export const api = {
     }),
   /** Each node is asked live whether Claude Code is ready for you (ADR-032). */
   listClaudeSubscriptionNodes: () => get<ClaudeNode[]>("/api/v1/llm/claude-subscription/nodes", { timeoutMs: 45_000 }),
+  /** Sign in with ChatGPT (OpenAI's official open-source flow, ADR-045): the
+   * controller keeps the PKCE verifier, state and nonce, and the tokens. */
+  startChatGptSignIn: (callbackUrl: string) =>
+    post<OpenRouterSignIn>("/api/v1/llm/oauth/chatgpt/start", { callback_url: callbackUrl }),
+  completeChatGptSignIn: (c: { flow: string; code: string; state: string; clientId: string | null; label: string }) =>
+    post<LlmAccount>(
+      "/api/v1/llm/oauth/chatgpt/complete",
+      compact({ flow: c.flow, code: c.code, state: c.state, client_id: c.clientId, label: c.label }),
+      { timeoutMs: MINUTE, secret: true },
+    ),
   startOpenRouterSignIn: (callbackUrl: string | null) =>
     post<OpenRouterSignIn>("/api/v1/llm/oauth/openrouter/start", compact({ callback_url: callbackUrl })),
   completeOpenRouterSignIn: (flow: string, code: string, label: string, scope = "personal") =>

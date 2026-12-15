@@ -1,0 +1,306 @@
+"""OpenAI Responses API wire format (`POST /responses`, server-sent events).
+
+Used by the ChatGPT-plan provider (ADR-045), which OpenAI documents as
+Responses-only with `store: false` and `stream: true` on every request, and
+reusable by other Responses-native providers. A call counts as successful
+only after `response.completed` (or a well-formed `response.incomplete`); an
+interrupted stream is an error, never a partial success.
+"""
+
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+
+from app.llm.adapters.base import (
+    LLMAdapter,
+    ToolCallAccumulator,
+    as_count,
+    as_dict,
+    collect,
+)
+from app.llm.errors import (
+    LLMError,
+    MalformedResponseError,
+    ProviderUnavailableError,
+    QuotaExceededError,
+    from_stream_payload,
+)
+from app.llm.http import Connection, iter_sse, loads_event, request_json, stream_lines
+from app.llm.types import (
+    FinishReason,
+    LLMRequest,
+    LLMResponse,
+    Message,
+    ModelInfo,
+    Role,
+    StreamEvent,
+    StreamEventType,
+    Usage,
+)
+
+# usage-limit failures OpenAI documents for ChatGPT plan sharing
+_QUOTA_CODES = {
+    "subscription_sharing_usage_limit_exceeded",
+    "subscription_sharing_usage_unavailable",
+    "insufficient_quota",
+}
+
+
+class OpenAIResponsesAdapter(LLMAdapter):
+    responses_path = "/responses"
+    models_path = "/models"
+    reasoning_effort_param = True
+    store = False  # never ask the provider to keep the conversation
+
+    def headers(self, conn: Connection) -> dict[str, str]:
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
+        if conn.credential:
+            headers["Authorization"] = f"Bearer {conn.credential}"
+        return headers
+
+    # --- request -------------------------------------------------------------------
+
+    @staticmethod
+    def _user_content(message: Message) -> list[dict[str, Any]]:
+        if isinstance(message.content, str):
+            return [{"type": "input_text", "text": message.content}]
+        parts: list[dict[str, Any]] = []
+        for part in message.content:
+            if part.type == "text":
+                parts.append({"type": "input_text", "text": part.text})
+            else:
+                parts.append(
+                    {
+                        "type": "input_image",
+                        "image_url": f"data:{part.media_type};base64,{part.data}",
+                    }
+                )
+        return parts
+
+    def build_input(self, request: LLMRequest) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        for message in request.messages:
+            if message.role == Role.SYSTEM:
+                continue  # sent as top-level instructions
+            if message.role == Role.USER:
+                items.append({"role": "user", "content": self._user_content(message)})
+            elif message.role == Role.ASSISTANT:
+                text = message.text()
+                if text:
+                    items.append(
+                        {"role": "assistant", "content": [{"type": "output_text", "text": text}]}
+                    )
+                for call in message.tool_calls:
+                    items.append(
+                        {
+                            "type": "function_call",
+                            "call_id": call.id,
+                            "name": call.name,
+                            "arguments": json.dumps(call.arguments),
+                        }
+                    )
+            elif message.role == Role.TOOL:
+                items.append(
+                    {
+                        "type": "function_call_output",
+                        "call_id": message.tool_call_id,
+                        "output": message.text(),
+                    }
+                )
+        return items
+
+    def build_payload(self, request: LLMRequest) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "model": request.model,
+            "input": self.build_input(request),
+            "stream": True,
+            "store": self.store,
+        }
+        instructions = request.system_text()
+        if instructions:
+            payload["instructions"] = instructions
+        if request.max_tokens is not None:
+            payload["max_output_tokens"] = request.max_tokens
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        if request.tools:
+            payload["tools"] = [
+                {
+                    "type": "function",
+                    "name": t.name,
+                    "description": t.description,
+                    "parameters": t.parameters,
+                }
+                for t in request.tools
+            ]
+        if request.tool_choice is not None:
+            mode = request.tool_choice.mode
+            payload["tool_choice"] = (
+                {"type": "function", "name": request.tool_choice.name} if mode == "tool" else mode
+            )
+        if request.parallel_tool_calls is not None:
+            payload["parallel_tool_calls"] = request.parallel_tool_calls
+        rf = request.response_format
+        if rf is not None and rf.type == "json_schema":
+            payload["text"] = {
+                "format": {
+                    "type": "json_schema",
+                    "name": rf.name,
+                    "schema": rf.json_schema,
+                    "strict": rf.strict,
+                }
+            }
+        elif rf is not None and rf.type == "json_object":
+            payload["text"] = {"format": {"type": "json_object"}}
+        if request.reasoning_effort:
+            payload["reasoning"] = {"effort": request.reasoning_effort}
+        return payload
+
+    # --- response ------------------------------------------------------------------
+
+    def parse_usage(self, raw: Any) -> Usage:
+        if not isinstance(raw, dict):
+            return Usage()
+        details = as_dict(raw.get("output_tokens_details"))
+        return Usage(
+            prompt_tokens=as_count(raw.get("input_tokens")),
+            completion_tokens=as_count(raw.get("output_tokens")),
+            total_tokens=as_count(raw.get("total_tokens")),
+            reasoning_tokens=as_count(details.get("reasoning_tokens")),
+        ).with_total()
+
+    def _failure(self, payload: Any) -> LLMError:
+        error = as_dict(as_dict(payload).get("error")) or as_dict(
+            as_dict(as_dict(payload).get("response")).get("error")
+        )
+        code = error.get("code")
+        if isinstance(code, str) and code in _QUOTA_CODES:
+            return QuotaExceededError(
+                "The ChatGPT plan's usage limit was reached, or plan use is unavailable",
+                provider=self.provider,
+            )
+        return from_stream_payload({"error": error or payload}, provider=self.provider)
+
+    async def stream(self, conn: Connection, request: LLMRequest) -> AsyncIterator[StreamEvent]:
+        self.require_credential(conn)
+        lines = stream_lines(
+            conn,
+            "POST",
+            self.responses_path,
+            headers=self.headers(conn),
+            json_body=self.build_payload(request),
+        )
+        calls = ToolCallAccumulator(self.provider)
+        call_index: dict[str, int] = {}  # item id -> output index
+        finish: FinishReason | None = None
+        usage: Usage | None = None
+        async for event_name, data in iter_sse(lines):
+            if data.strip() == "[DONE]":
+                break
+            event = loads_event(data, self.provider)
+            if not isinstance(event, dict):
+                raise MalformedResponseError(provider=self.provider)
+            kind = event.get("type") or event_name
+            if kind == "response.output_text.delta":
+                delta = event.get("delta")
+                if isinstance(delta, str) and delta:
+                    yield StreamEvent(type=StreamEventType.TEXT, text=delta)
+            elif kind in ("response.reasoning_summary_text.delta", "response.reasoning_text.delta"):
+                delta = event.get("delta")
+                if isinstance(delta, str) and delta:
+                    yield StreamEvent(type=StreamEventType.REASONING, text=delta)
+            elif kind == "response.output_item.added":
+                item = as_dict(event.get("item"))
+                if item.get("type") == "function_call":
+                    index = event.get("output_index")
+                    index = index if isinstance(index, int) else len(call_index)
+                    if isinstance(item.get("id"), str):
+                        call_index[item["id"]] = index
+                    calls.add(index, item.get("call_id"), item.get("name"), None)
+                    yield StreamEvent(
+                        type=StreamEventType.TOOL_CALL_DELTA,
+                        index=index,
+                        tool_call_id=item.get("call_id"),
+                        tool_name=item.get("name"),
+                    )
+            elif kind == "response.function_call_arguments.delta":
+                index = event.get("output_index")
+                if not isinstance(index, int):
+                    index = call_index.get(str(event.get("item_id")), 0)
+                delta = event.get("delta")
+                if isinstance(delta, str) and delta:
+                    calls.add(index, arguments=delta)
+                    yield StreamEvent(
+                        type=StreamEventType.TOOL_CALL_DELTA, index=index, arguments_delta=delta
+                    )
+            elif kind == "response.completed":
+                response = as_dict(event.get("response"))
+                usage = self.parse_usage(response.get("usage"))
+                finish = FinishReason.TOOL_CALLS if calls else FinishReason.STOP
+            elif kind == "response.incomplete":
+                response = as_dict(event.get("response"))
+                usage = self.parse_usage(response.get("usage"))
+                reason = as_dict(response.get("incomplete_details")).get("reason")
+                finish = (
+                    FinishReason.CONTENT_FILTER
+                    if reason == "content_filter"
+                    else FinishReason.LENGTH
+                    if reason == "max_output_tokens"
+                    else FinishReason.OTHER
+                )
+            elif kind in ("response.failed", "error"):
+                raise self._failure(event)
+        if finish is None:
+            # no response.completed/incomplete: the stream was cut off
+            raise ProviderUnavailableError(
+                "The response stream ended before completion", provider=self.provider
+            )
+        for call in calls.complete():
+            yield StreamEvent(type=StreamEventType.TOOL_CALL, tool_call=call)
+        if usage is not None:
+            yield StreamEvent(type=StreamEventType.USAGE, usage=usage)
+        yield StreamEvent(type=StreamEventType.FINISH, finish_reason=finish)
+
+    async def generate(self, conn: Connection, request: LLMRequest) -> LLMResponse:
+        # streaming is required; fold the events into one response
+        return await collect(
+            self.stream(conn, request), provider=self.provider, model=request.model
+        )
+
+    async def list_models(self, conn: Connection) -> list[ModelInfo]:
+        self.require_credential(conn)
+        data = await request_json(conn, "GET", self.models_path, headers=self.headers(conn))
+        items = data.get("data") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            raise MalformedResponseError(provider=self.provider)
+        return [
+            ModelInfo(provider=self.provider, id=item["id"])
+            for item in items
+            if isinstance(item, dict) and isinstance(item.get("id"), str) and item["id"]
+        ]
+
+
+class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
+    """A ChatGPT Plus/Pro plan through Sign in with ChatGPT. Its model list is
+    the account's own: a `models` array, shown when `visibility == "list"`."""
+
+    async def list_models(self, conn: Connection) -> list[ModelInfo]:
+        self.require_credential(conn)
+        data = await request_json(conn, "GET", self.models_path, headers=self.headers(conn))
+        items = data.get("models") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            raise MalformedResponseError(provider=self.provider)
+        return [
+            ModelInfo(
+                provider=self.provider,
+                id=item["slug"],
+                display_name=item.get("display_name")
+                if isinstance(item.get("display_name"), str)
+                else None,
+            )
+            for item in items
+            if isinstance(item, dict)
+            and isinstance(item.get("slug"), str)
+            and item["slug"]
+            and item.get("visibility", "list") == "list"
+        ]

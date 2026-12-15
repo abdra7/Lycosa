@@ -87,7 +87,8 @@ history. Both cloud adapters and Phantom execution require explicit setup.
 ### Universal LLM layer
 
 Open **Providers** in the desktop app and connect an account: an API key for a
-cloud provider, OpenRouter's official sign-in, or the address of a local
+cloud provider (including OpenCode Zen and MiniMax), an official sign-in
+(OpenRouter, ChatGPT plan), or the address of a local
 Ollama, LM Studio or vLLM server (no key needed). Each user can connect
 several accounts per provider; administrators can add shared deployment
 accounts. **Test** makes a real call and shows whether the account has API
@@ -97,11 +98,18 @@ workflow steps opt in with `route` (`auto`, `default`, `coding`, `reasoning`,
 `vision`, `cheap`, `private`, `offline`) or `llm_account_id` + `model`; the
 REST API is under `/api/v1/llm`.
 
-- **Consumer subscriptions are not API access.** ChatGPT Plus/Pro, Claude
-  Pro/Max and Gemini app plans do not provide API keys, and Lycosa never runs
-  their sign-in. OpenRouter's PKCE sign-in is the only OAuth flow offered,
-  because it is documented and yields a revocable API key. To use a Claude
-  plan, see *Claude subscription* below.
+- **Subscriptions: only where the provider officially allows third-party
+  apps** (ADR-045). Lycosa never scrapes cookies or reuses another product's
+  sign-in.
+
+  | Plan | How it connects |
+  |---|---|
+  | **ChatGPT Plus/Pro** | **Continue with ChatGPT**: OpenAI's official Sign in with ChatGPT for open-source apps. The controller keeps the tokens, refreshes them, and revokes them when you remove the account. Usage counts against your plan |
+  | **Claude Pro/Max** | Through your own Claude Code on a node (see *Claude subscription* below). Anthropic does not allow its subscription sign-in in third-party apps |
+  | **OpenCode Go, MiniMax M Plan** | With the plan's own key |
+  | **Google AI Pro/Ultra, GitHub Copilot** | Not supported: their terms do not allow third-party apps to use these sign-ins. Use a Gemini API key instead |
+
+  OpenRouter's PKCE sign-in yields an ordinary, revocable API key.
 - **Credentials** are AES-256-GCM encrypted in PostgreSQL with a key held in
   `CREDENTIAL_ENCRYPTION_KEY` or generated once in the controller's data volume
   (back it up with the database), or stored in the OS keyring with

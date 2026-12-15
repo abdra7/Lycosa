@@ -30,6 +30,8 @@ from app.models.llm import LLMCredential, LLMProviderAccount
 
 KEYRING_SERVICE = "Lycosa/llm-accounts"
 MAX_SECRET_CHARS = 4096
+# an OAuth token bundle (access + refresh token, JSON) is longer than an API key
+MAX_BUNDLE_CHARS = 16384
 
 
 def decode_key(value: str) -> bytes:
@@ -84,12 +86,12 @@ def get_cipher() -> CredentialCipher:
     return CredentialCipher(key)
 
 
-def validate_secret(value: str) -> str:
+def validate_secret(value: str, max_chars: int = MAX_SECRET_CHARS) -> str:
     """Printable ASCII, no surrounding whitespace, bounded (as legacy keys)."""
     if (
         not value
         or value != value.strip()
-        or len(value) > MAX_SECRET_CHARS
+        or len(value) > max_chars
         or any(ord(c) < 33 or ord(c) > 126 for c in value)
     ):
         raise ValueError("invalid credential")
@@ -113,8 +115,10 @@ async def _credential_row(db: AsyncSession, account_id: uuid.UUID) -> LLMCredent
     ).scalar_one_or_none()
 
 
-async def store_credential(db: AsyncSession, account: LLMProviderAccount, secret: str) -> None:
-    validate_secret(secret)
+async def store_credential(
+    db: AsyncSession, account: LLMProviderAccount, secret: str, *, max_chars: int = MAX_SECRET_CHARS
+) -> None:
+    validate_secret(secret, max_chars)
     row = await _credential_row(db, account.id) or LLMCredential(account_id=account.id, store="db")
     if get_settings().llm_credential_store == "keyring":
         vault = _keyring()

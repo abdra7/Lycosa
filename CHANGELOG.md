@@ -6,6 +6,21 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Sign in with ChatGPT.** You can now use your own ChatGPT Plus/Pro plan in
+  Lycosa. It uses OpenAI's official sign-in for open-source apps: a browser
+  sign-in that redirects back to this computer (loopback), with PKCE and the
+  ID token verified against OpenAI's published signing keys.
+  - The controller stores the tokens encrypted, refreshes them, and revokes
+    them when you remove the account.
+  - Plan accounts are personal and are never shared with other users.
+  - Calls go through a new OpenAI Responses API adapter.
+  - The token refresh request is not fully documented and still needs
+    checking with a live account (ADR-045).
+- **OpenCode Zen, OpenCode Go and MiniMax** providers, at the endpoints their
+  official docs give. MiniMax takes an API key or an M Plan key.
+
 ### Changed
 
 - **Lycosa no longer installs models.** Node model recommendations now link

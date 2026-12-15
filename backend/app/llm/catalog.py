@@ -18,11 +18,13 @@ from app.llm.adapters.openai_compat import (
     MistralAdapter,
     OpenAIAdapter,
     OpenAICompatibleAdapter,
+    OpenCodeZenAdapter,
     OpenRouterAdapter,
     QwenAdapter,
     VLLMAdapter,
     XAIAdapter,
 )
+from app.llm.adapters.responses import ChatGPTPlanAdapter
 from app.llm.spec import AuthMethod, BaseUrlMode, ProviderKind, ProviderSpec
 from app.llm.types import LLMCapabilities
 
@@ -63,6 +65,26 @@ _SPECS: list[tuple[ProviderSpec, type[LLMAdapter]]] = [
             ),
         ),
         OpenAIAdapter,
+    ),
+    (
+        ProviderSpec(
+            id="chatgpt",
+            display_name="ChatGPT plan (Sign in with ChatGPT)",
+            kind=ProviderKind.CLOUD,
+            default_base_url="https://api.openai.com/v1",
+            base_url_mode=BaseUrlMode.FIXED,
+            auth_methods=(AuthMethod.OAUTH_SUBSCRIPTION,),
+            # Responses API only; tools and the rest are unverified until a
+            # live test with a real plan (ADR-045)
+            capabilities=LLMCapabilities(chat=True, streaming=True, **_NO_EMBED),
+            docs_url="https://developers.openai.com/siwc/token-sharing-open-source",
+            notes=(
+                "Uses your own ChatGPT Plus or Pro plan through OpenAI's official "
+                "Sign in with ChatGPT for open-source apps; usage counts against your plan.",
+                "Personal: a plan serves only its owner.",
+            ),
+        ),
+        ChatGPTPlanAdapter,
     ),
     (
         ProviderSpec(
@@ -264,6 +286,57 @@ _SPECS: list[tuple[ProviderSpec, type[LLMAdapter]]] = [
             ),
         ),
         OpenRouterAdapter,
+    ),
+    (
+        ProviderSpec(
+            id="opencode_zen",
+            display_name="OpenCode Zen",
+            kind=ProviderKind.AGGREGATOR,
+            default_base_url="https://opencode.ai/inference/openai/v1",
+            base_url_mode=BaseUrlMode.FIXED,
+            auth_methods=KEY,
+            # streaming and tool calling are not documented; unknown until verified
+            capabilities=LLMCapabilities(chat=True, **_NO_EMBED),
+            docs_url="https://opencode.ai/docs/en/zen/",
+            notes=(
+                "Pay-as-you-go gateway; use an OpenCode Console API key.",
+                "Some free models may use your data to improve the model during "
+                "their free period; do not send personal or confidential data to them.",
+            ),
+        ),
+        OpenCodeZenAdapter,
+    ),
+    (
+        ProviderSpec(
+            id="opencode_go",
+            display_name="OpenCode Go (subscription)",
+            kind=ProviderKind.AGGREGATOR,
+            default_base_url="https://opencode.ai/inference/go/openai/v1",
+            base_url_mode=BaseUrlMode.FIXED,
+            auth_methods=KEY,
+            capabilities=LLMCapabilities(chat=True, **_NO_EMBED),
+            docs_url="https://opencode.ai/docs/console/harnesses",
+            notes=("Your OpenCode Go subscription, with your OpenCode Console API key.",),
+        ),
+        OpenCodeZenAdapter,
+    ),
+    (
+        ProviderSpec(
+            id="minimax",
+            display_name="MiniMax (API or M Plan)",
+            kind=ProviderKind.CLOUD,
+            default_base_url="https://api.minimax.io/v1",
+            base_url_mode=BaseUrlMode.FIXED,
+            auth_methods=KEY,
+            capabilities=LLMCapabilities(chat=True, **_NO_EMBED),
+            docs_url="https://platform.minimax.io/docs/m-plan/other-tools",
+            notes=(
+                "Use a MiniMax API key, or the M Plan key from Plan Details to use "
+                "your M Plan subscription (MiniMax documents it for any tool that "
+                "takes a base URL and key).",
+            ),
+        ),
+        OpenAICompatibleAdapter,
     ),
     (
         ProviderSpec(

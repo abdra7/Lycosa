@@ -355,8 +355,14 @@ pub struct OAuthStart {
 }
 
 #[tauri::command]
-pub async fn oauth_loopback_start(state: State<'_, AppState>) -> AppResult<OAuthStart> {
-    let (id, callback_url) = state.oauth.start().await?;
+pub async fn oauth_loopback_start(
+    state: State<'_, AppState>,
+    path: Option<String>,
+) -> AppResult<OAuthStart> {
+    let (id, callback_url) = state
+        .oauth
+        .start(path.as_deref().unwrap_or("/callback"))
+        .await?;
     Ok(OAuthStart { id, callback_url })
 }
 
@@ -364,7 +370,7 @@ pub async fn oauth_loopback_start(state: State<'_, AppState>) -> AppResult<OAuth
 pub async fn oauth_loopback_wait(
     state: State<'_, AppState>,
     id: String,
-) -> AppResult<Option<String>> {
+) -> AppResult<Option<oauth::Callback>> {
     state.oauth.wait(&id, Duration::from_secs(300)).await
 }
 
@@ -375,9 +381,9 @@ pub fn oauth_loopback_cancel(state: State<'_, AppState>, id: String) {
 
 #[tauri::command]
 pub fn open_sign_in_page(app: AppHandle, url: String) -> AppResult<bool> {
-    if !oauth::is_openrouter_sign_in(&url) {
+    if !oauth::is_sign_in_page(&url) {
         return Err(AppError::invalid(
-            "only OpenRouter's sign-in page can be opened",
+            "only a provider's documented sign-in page can be opened",
         ));
     }
     Ok(app.opener().open_url(url, None::<&str>).is_ok())

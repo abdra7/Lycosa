@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DbDep, Principal, require_roles
 from app.db.session import get_runtime_sessionmaker
-from app.llm import catalog, discovery, gateway, node_runtime, oauth, routing, vault
+from app.llm import catalog, chatgpt_oauth, discovery, gateway, node_runtime, oauth, routing, vault
 from app.llm.accounts import (
     AccountError,
     Actor,
@@ -26,6 +26,7 @@ from app.llm.accounts import (
     connection_for,
     create_account,
     delete_account,
+    known_chatgpt_client_id,
     probe_account,
     require_account,
     update_account,
@@ -46,6 +47,8 @@ from app.schemas.llm import (
     AccountProbeOut,
     AccountProbeRequest,
     AccountUpdate,
+    ChatGPTCompleteIn,
+    ChatGPTStartIn,
     ChatRequest,
     ChatResponse,
     ClaudeNodeOut,
@@ -417,6 +420,68 @@ async def openrouter_oauth_complete(
         raise _http(exc) from None
     finally:
         key = None
+    await db.commit()
+    await db.refresh(account)
+    return await _out(db, account, actor)
+
+
+# --- Sign in with ChatGPT (official open-source token sharing, ADR-045) ------------
+
+
+@router.post("/oauth/chatgpt/start", response_model=OAuthStartOut)
+async def chatgpt_oauth_start(
+    body: ChatGPTStartIn, principal: OperatorDep, db: DbDep
+) -> OAuthStartOut:
+    """Begin OpenAI's official Sign in with ChatGPT for open-source apps. Open
+    `authorization_url` in a browser; OpenAI redirects to the loopback
+    `callback_url` with code, state and the client id it issued."""
+    if principal.type != "user":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Sign-in requires a user session")
+    known = await known_chatgpt_client_id(db, principal.id)
+    try:
+        url, flow = chatgpt_oauth.start(principal.id, body.callback_url, known)
+    except chatgpt_oauth.OAuthFlowError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return OAuthStartOut(
+        authorization_url=url, flow=flow, expires_in=chatgpt_oauth.FLOW_TTL_SECONDS
+    )
+
+
+@router.post(
+    "/oauth/chatgpt/complete", response_model=AccountOut, status_code=status.HTTP_201_CREATED
+)
+async def chatgpt_oauth_complete(
+    body: ChatGPTCompleteIn, principal: OperatorDep, db: DbDep
+) -> AccountOut:
+    """Verify the callback and ID token, then store the plan as a personal
+    account. The tokens stay in the controller's vault."""
+    if principal.type != "user":
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Sign-in requires a user session")
+    actor = _actor(principal)
+    try:
+        bundle = await chatgpt_oauth.complete(
+            body.flow,
+            code=body.code,
+            state=body.state,
+            client_id=body.client_id,
+            user_id=principal.id,
+        )
+    except chatgpt_oauth.OAuthFlowError as exc:
+        raise HTTPException(422, str(exc)) from None
+    try:
+        account = await create_account(
+            db,
+            actor,
+            provider="chatgpt",
+            label=body.label,
+            scope="personal",
+            api_key=bundle.dumps(),
+            auth_method=AuthMethod.OAUTH_SUBSCRIPTION,
+        )
+    except AccountError as exc:
+        raise _http(exc) from None
+    finally:
+        bundle = None  # type: ignore[assignment]
     await db.commit()
     await db.refresh(account)
     return await _out(db, account, actor)
