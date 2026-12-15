@@ -6,6 +6,10 @@ execute on the session's node -> return the real result to the model ->
 repeat until the model answers without tool calls (or a budget/stop ends it).
 
 Inference runs through the existing gateway (one path for every provider).
+Models with native tool calling get the tools as tool specs; models without
+it (the Claude plan among them) get them in the prompt and answer with one
+JSON object per call (prompt_tools.py). Either way the call goes through the
+same policy, approvals, checkpoints and audit below.
 Tools run in the Local Agent of the session's node (ADR-046); this module
 never touches the filesystem. A tool call is only ever executed after the
 policy allowed it, and destructive calls carry an approval the user granted,
@@ -22,17 +26,19 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_runtime import prompt_tools
 from app.core.agenturl import InvalidAgentUrl, normalize_agent_url
 from app.db.session import get_runtime_sessionmaker
-from app.llm import gateway
+from app.llm import gateway, routing
 from app.llm.accounts import Actor
-from app.llm.errors import LLMError
-from app.llm.routing import Target
-from app.llm.types import LLMRequest, Message, ToolCall, ToolSpec
-from app.models import LLMProviderAccount, Node
+from app.llm.catalog import spec as provider_spec
+from app.llm.errors import LLMError, UnsupportedCapabilityError
+from app.llm.routing import Target, is_local_target
+from app.llm.types import MAX_TEXT_CHARS, LLMRequest, Message, Role, ToolCall, ToolSpec
+from app.models import CliSession, LLMProviderAccount, Node
 from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
 from app.models.node import NodeStatus
 from app.services.audit import audit
@@ -56,6 +62,12 @@ NEEDS_APPROVAL = {
     "autonomous": {DESTRUCTIVE},
 }
 MAX_ITERATIONS = 24
+# each step on a subscription plan is one full run against the plan's limits
+SUBSCRIPTION_MAX_ITERATIONS = 12
+PLAN_PROVIDERS = frozenset({"claude_subscription"})
+# a model that runs out of JSON repairs this many times drops to chat mode
+MAX_PROTOCOL_FAILURES = 2
+NATIVE, PROMPT_JSON = "native", "prompt_json"
 MAX_MESSAGES = 200
 MAX_TOOL_RESULT_CHARS = 20_000
 APPROVAL_TTL = timedelta(minutes=10)
@@ -110,6 +122,22 @@ def sign_approval(
         f"lycosa-approval:v1|{call_id}|{tool}|{args_sha256(arguments)}|{workspace}|{expires_at}"
     ).encode()
     return hmac.new(token.encode(), message, hashlib.sha256).hexdigest()
+
+
+def step_budget(account: LLMProviderAccount) -> int:
+    if account.provider in PLAN_PROVIDERS:
+        return min(MAX_ITERATIONS, SUBSCRIPTION_MAX_ITERATIONS)
+    return MAX_ITERATIONS
+
+
+def tool_strategy(session: AgentSession, account: LLMProviderAccount) -> str:
+    """Native tool calling where the provider supports it; prompt-JSON where it
+    does not, or where native calls were refused for this session's model."""
+    if session.state.get("tool_strategy") == PROMPT_JSON:
+        return PROMPT_JSON
+    if provider_spec(account.provider).capabilities.tool_calling is False:
+        return PROMPT_JSON
+    return NATIVE
 
 
 def risk_of(tool: dict[str, Any], arguments: dict[str, Any]) -> str:
@@ -252,10 +280,28 @@ async def _fail(db: AsyncSession, session_id: uuid.UUID, message: str) -> None:
     await db.commit()
 
 
-async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
-    account = await db.get(LLMProviderAccount, session.account_id) if session.account_id else None
-    if account is None:
+async def _target(db: AsyncSession, session: AgentSession, actor: Actor) -> Target:
+    if session.account_id is not None:
+        account = await db.get(LLMProviderAccount, session.account_id)
+        if account is None:
+            raise RuntimeError_(409, "The session's model account was removed")
+        target = Target(account, session.model)
+    elif route := session.state.get("route"):
+        purpose = "coding" if route == "auto" else str(route)
+        target = (await routing.resolve(db, actor, purpose))[0]
+    else:
         raise RuntimeError_(409, "The session's model account was removed")
+    if not is_local_target(target.account) and not session.state.get("cloud_consent"):
+        raise RuntimeError_(
+            409,
+            "This model runs in the cloud: allow sending workspace content to the provider "
+            "in the session's settings",
+        )
+    return target
+
+
+async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
+    target = await _target(db, session, actor)
     tools: list[dict[str, Any]] = []
     if ALLOWED[session.mode]:
         listing = await node_tools(db, session.node_id)
@@ -270,39 +316,119 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         for t in tools
     ]
     ctx = gateway.CallContext(actor=actor, purpose="agent")
+    budget = step_budget(target.account)
     iterations = int(session.state.get("iterations", 0))
     while True:
         await db.refresh(session)
         if session.status == "stopped":
             return
-        if iterations >= MAX_ITERATIONS:
-            raise RuntimeError_(409, f"Stopped after {MAX_ITERATIONS} steps without finishing")
+        if iterations >= budget:
+            raise RuntimeError_(409, f"Stopped after {budget} steps without finishing")
         iterations += 1
         _set_state(session, iterations=iterations)
-        request = LLMRequest(
-            model=session.model,
-            system=f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}",
-            messages=_messages(session),
-            tools=specs,
-        )
-        result = await gateway.generate(db, ctx, request, [Target(account, session.model)])
-        reply = result.response
-        _append(
-            session,
-            Message(role="assistant", content=reply.content or "", tool_calls=reply.tool_calls),
-        )
-        if reply.content:
-            await emit(db, session, "assistant", text=reply.content)
-        if not reply.tool_calls:
+        system = f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}"
+        if specs and tool_strategy(session, target.account) == PROMPT_JSON:
+            await _announce(db, session, PROMPT_JSON)
+            content, calls = await _prompt_json_step(db, ctx, session, target, system, specs)
+        else:
+            request = LLMRequest(
+                model=target.model, system=system, messages=_messages(session), tools=specs
+            )
+            try:
+                result = await gateway.generate(db, ctx, request, [target])
+            except UnsupportedCapabilityError:
+                if not specs:
+                    raise
+                # this model has no native tool calling: retry the step in prompt-JSON
+                iterations -= 1
+                _set_state(session, tool_strategy=PROMPT_JSON, iterations=iterations)
+                await db.commit()
+                continue
+            content, calls = result.response.content or "", list(result.response.tool_calls)
+        _append(session, Message(role="assistant", content=content, tool_calls=calls))
+        if content:
+            await emit(db, session, "assistant", text=content)
+        if not calls:
             session.status = "idle"
             _set_state(session, iterations=0)
             await emit(db, session, "finish")
             await db.commit()
             return
-        pending = [c.model_dump(mode="json") for c in reply.tool_calls]
+        pending = [c.model_dump(mode="json") for c in calls]
         if not await _process(db, session, actor, by_id, pending):
             return  # waiting for the user's approval
         await db.commit()
+
+
+async def _announce(db: AsyncSession, session: AgentSession, strategy: str) -> None:
+    """Tell the timeline once which tool mode this session's model uses."""
+    if session.state.get("announced_strategy") == strategy:
+        return
+    _set_state(session, announced_strategy=strategy)
+    await emit(
+        db,
+        session,
+        "tool_mode",
+        strategy=strategy,
+        message="This model has no native tool calling; Lycosa asks it for JSON tool calls "
+        "and checks each one before anything runs.",
+    )
+
+
+async def _prompt_json_step(
+    db: AsyncSession,
+    ctx: gateway.CallContext,
+    session: AgentSession,
+    target: Target,
+    system: str,
+    specs: list[ToolSpec],
+) -> tuple[str, list[ToolCall]]:
+    """One step in prompt-JSON: at most MAX_REPAIRS repairs. Returns the final
+    text, or exactly one validated tool call. The model's text is never run."""
+    by_name = {s.name: s for s in specs}
+    request_system = prompt_tools.system_prompt(system, specs)
+    messages = prompt_tools.render(_messages(session))
+    for attempt in range(prompt_tools.MAX_REPAIRS + 1):
+        request = LLMRequest(model=target.model, system=request_system, messages=messages)
+        text = (await gateway.generate(db, ctx, request, [target])).response.content or ""
+        parsed = prompt_tools.parse(text, by_name)
+        if isinstance(parsed, prompt_tools.Final):
+            return parsed.text, []
+        if isinstance(parsed, prompt_tools.Call):
+            return "", [parsed.call]
+        if attempt == prompt_tools.MAX_REPAIRS:
+            break
+        await emit(db, session, "tool_repair", reason=parsed.reason, attempt=attempt + 1)
+        if text.strip():
+            messages = [*messages, Message(role=Role.ASSISTANT, content=text[:MAX_TEXT_CHARS])]
+        messages = [*messages, prompt_tools.repair_message(parsed.reason)]
+    failures = int(session.state.get("protocol_failures", 0)) + 1
+    _set_state(session, protocol_failures=failures)
+    if failures >= MAX_PROTOCOL_FAILURES:
+        await _downgrade(db, session)
+        await db.commit()
+        raise RuntimeError_(
+            409,
+            "The model did not follow Lycosa's tool format again, so this session is now in "
+            "Chat mode. Nothing was run. Choose a model with tool calling to use tools.",
+        )
+    await db.commit()
+    raise RuntimeError_(
+        409,
+        f"The model did not follow Lycosa's tool format after {prompt_tools.MAX_REPAIRS} "
+        "repairs; nothing was run. Try again, or use a model with native tool calling.",
+    )
+
+
+async def _downgrade(db: AsyncSession, session: AgentSession) -> None:
+    session.mode = "chat"
+    if session.cli_session_id is not None:
+        cli = await db.get(CliSession, session.cli_session_id)
+        if cli is not None:
+            settings = dict(cli.settings or {})
+            settings["agent"] = {**(settings.get("agent") or {}), "mode": "chat"}
+            cli.settings = settings
+    await emit(db, session, "downgraded", mode="chat")
 
 
 async def _process(
@@ -596,16 +722,4 @@ async def events_after(db: AsyncSession, session_id: uuid.UUID, after: int) -> l
                 .limit(500)
             )
         ).scalars()
-    )
-
-
-async def count_sessions(db: AsyncSession, user_id: uuid.UUID) -> int:
-    return int(
-        (
-            await db.execute(
-                select(func.count())
-                .select_from(AgentSession)
-                .where(AgentSession.owner_user_id == user_id)
-            )
-        ).scalar_one()
     )

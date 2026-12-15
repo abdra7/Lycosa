@@ -18,6 +18,10 @@ class AgentSession(UUIDPkMixin, TimestampMixin, Base):
     owner_user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
+    # the CLI session this agent runs in (Sprint 17 §13, migration 0015)
+    cli_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("cli_sessions.id", ondelete="CASCADE"), unique=True, nullable=True
+    )
     title: Mapped[str] = mapped_column(String(80))
     mode: Mapped[str] = mapped_column(String(16))  # chat | plan | agent | autonomous
     account_id: Mapped[uuid.UUID | None] = mapped_column(

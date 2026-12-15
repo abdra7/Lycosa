@@ -1,0 +1,136 @@
+"""Prompt-JSON parsing and transcript rendering (Sprint 17 §13): only a reply
+that is exactly one valid JSON object becomes a tool call; anything else is
+a final answer or a repair, never something that runs."""
+
+import json
+
+import pytest
+
+from app.agent_runtime import prompt_tools as pt
+from app.llm.types import Message, ToolCall, ToolSpec
+
+CREATE = ToolSpec(
+    name="create_file",
+    description="Create a file.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string", "minLength": 1, "maxLength": 100},
+            "content": {"type": "string"},
+            "overwrite": {"type": "boolean"},
+        },
+        "required": ["path", "content"],
+        "additionalProperties": False,
+    },
+)
+EDIT = ToolSpec(
+    name="edit_file",
+    parameters={
+        "type": "object",
+        "properties": {
+            "path": {"type": "string"},
+            "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+            "max": {"type": "integer", "minimum": 1, "maximum": 5},
+        },
+        "required": ["path"],
+    },
+)
+SPECS = {s.name: s for s in (CREATE, EDIT)}
+
+
+def test_exact_json_object_is_a_call():
+    parsed = pt.parse(
+        '  {"tool": "create_file", "arguments": {"path": "a", "content": "x"}}\n', SPECS
+    )
+    assert isinstance(parsed, pt.Call)
+    assert parsed.call.name == "create_file"
+    assert parsed.call.arguments == {"path": "a", "content": "x"}
+    assert parsed.call.id.startswith("pj-")
+
+
+def test_plain_text_is_the_final_answer():
+    parsed = pt.parse("I created a.txt with your notes.", SPECS)
+    assert parsed == pt.Final("I created a.txt with your notes.")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'Sure: {"tool": "create_file", "arguments": {"path": "a", "content": "x"}}',
+        '```json\n{"tool": "create_file", "arguments": {"path": "a", "content": "x"}}\n```',
+        '{"tool": "create_file", "arguments": {"path": "a", "content": "x"}} Done!',
+        "Here is some code:\n```python\nos.remove('a')\n```",
+        '{"tool": "create_file", "arguments": {"path": "a"',
+        '["create_file"]',
+        "",
+    ],
+)
+def test_attempts_that_are_not_exactly_one_object_need_repair(text):
+    assert isinstance(pt.parse(text, SPECS), pt.Invalid)
+
+
+@pytest.mark.parametrize(
+    ("payload", "needle"),
+    [
+        ({"tool": "create_file", "arguments": {"path": "a"}}, "content is required"),
+        (
+            {"tool": "create_file", "arguments": {"path": "a", "content": "x", "mode": 7}},
+            "not a parameter",
+        ),
+        ({"tool": "create_file", "arguments": {"path": "", "content": "x"}}, "length"),
+        ({"tool": "create_file", "arguments": {"path": "a", "content": 3}}, "must be string"),
+        (
+            {"tool": "create_file", "arguments": {"path": "a", "content": "", "overwrite": "y"}},
+            "boolean",
+        ),
+        ({"tool": "edit_file", "arguments": {"path": "a", "expected_sha256": "zz"}}, "format"),
+        ({"tool": "edit_file", "arguments": {"path": "a", "max": 9}}, "range"),
+        ({"tool": "edit_file", "arguments": {"path": "a", "max": True}}, "integer"),
+        ({"tool": "create_file", "arguments": [1]}, "JSON object"),
+        ({"tool": "create_file", "arguments": {}, "why": "x"}, "exactly the keys"),
+        ({"arguments": {}}, "exactly the keys"),
+        ({"tool": "rm -rf /", "arguments": {}}, "listed tool names"),
+    ],
+)
+def test_invalid_calls_are_refused_with_a_reason(payload, needle):
+    parsed = pt.parse(json.dumps(payload), SPECS)
+    assert isinstance(parsed, pt.Invalid) and needle in parsed.reason, parsed
+
+
+def test_unknown_but_well_formed_tool_goes_to_the_policy_for_a_denial():
+    parsed = pt.parse('{"tool": "run_shell", "arguments": {"cmd": "ls"}}', SPECS)
+    assert isinstance(parsed, pt.Call) and parsed.call.name == "run_shell"
+
+
+def test_system_prompt_lists_each_permitted_tool_and_its_schema():
+    text = pt.system_prompt("BASE", [CREATE])
+    assert text.startswith("BASE")
+    assert '"tool": "<tool name>"' in text
+    assert "- create_file: Create a file." in text
+    assert '"required":["path","content"]' in text
+    assert "edit_file" not in text
+
+
+def test_render_turns_tool_roles_into_text_and_merges_turns():
+    call = ToolCall(id="pj-1", name="create_file", arguments={"path": "a", "content": "x"})
+    rendered = pt.render(
+        [
+            Message(role="user", content="make a"),
+            Message(role="assistant", content="", tool_calls=[call]),
+            Message(role="tool", tool_call_id="pj-1", name="create_file", content='{"ok":1}'),
+            Message(role="user", content="thanks"),
+            Message(role="assistant", content="Done."),
+        ]
+    )
+    assert [m.role for m in rendered] == ["user", "assistant", "user", "assistant"]
+    assert json.loads(rendered[1].text()) == {
+        "tool": "create_file",
+        "arguments": {"path": "a", "content": "x"},
+    }
+    assert rendered[2].text() == 'Result of create_file (call pj-1):\n{"ok":1}\n\nthanks'
+    assert all(not m.tool_calls for m in rendered)
+
+
+def test_repair_message_explains_nothing_ran():
+    message = pt.repair_message("the JSON object could not be parsed")
+    assert message.role == "user" and "Nothing was run" in message.text()

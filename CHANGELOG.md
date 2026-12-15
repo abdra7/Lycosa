@@ -8,20 +8,34 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **The file agent: an Agent screen** (ADR-047). A model can now work in a
-  folder you allow, through real tools that run on that computer.
-  - **Setup:** pick the model account, the computer, the workspace folder and
-    a mode.
-  - **Modes:** **Chat** (no tools), **Plan** (read-only), **Agent** (every
-    change asks), **Autonomous** (changes run; deletes and overwrites still
-    ask).
-  - **What you see:** every step appears as it happens. Approve or reject
-    actions, stop the agent, or **Undo** a change from its checkpoint.
+- **The file agent, inside your CLI sessions** (ADR-047, Sprint 17 §13). A
+  model can now work in a folder you allow, through real tools that run on
+  that computer. There is no separate Agent screen: each CLI session has a
+  mode.
+  - **Setup:** in a CLI session's settings, pick an account or an LLM route,
+    a mode, the computer and one of its allowed folders. The legacy
+    provider/node option stays Chat-only.
+  - **Modes:** **Chat** (no tools, as before), **Plan** (read-only),
+    **Agent** (every change asks), **Autonomous** (changes run; deletes and
+    overwrites still ask).
+  - **What you see:** every step appears in the session's card as it
+    happens. Approve or reject actions, **Stop** the agent, or **Undo** a
+    change from its checkpoint.
+  - **Every connected model works**, including your **Claude plan**:
+    - native tool calling where the provider has it;
+    - otherwise **JSON tool calls in the prompt**, each checked strictly
+      before anything runs, with at most 2 repair attempts. Claude Code's
+      own tools stay off.
+    - A model that fails the format twice in a session drops to Chat mode.
+    - A Claude plan prompt takes at most 12 steps (each step is one Claude
+      Code run on your plan).
   - **Cloud models:** these ask for your consent before any workspace content
     can reach them.
   - **Allowed folders:** on **This computer**, add them with the OS folder
     picker (the local node only works inside them).
-  - API: `/api/v1/agent`. Migration `0014`.
+  - API: `/api/v1/cli/sessions/{id}/agent/messages`, plus
+    `/api/v1/agent/sessions/{id}` for events, approvals, stop and undo.
+    Migrations `0014` and `0015`.
 
 - **Sign in with ChatGPT.** You can now use your own ChatGPT Plus/Pro plan in
   Lycosa. It uses OpenAI's official sign-in for open-source apps: a browser

@@ -1,10 +1,11 @@
-"""Agent loop (ADR-047): modes, approvals, execution on the node, stop,
-rollback and ownership. The model is scripted and the node's agent is
-mocked with respx; nothing leaves the test process."""
+"""Agent loop (ADR-047) inside CLI sessions (Sprint 17 §13): modes, approvals,
+execution on the node, stop, rollback and ownership. The model is scripted
+and the node's agent is mocked with respx; nothing leaves the test process."""
 
 import hashlib
 import hmac
 import json
+import uuid
 from types import SimpleNamespace
 
 import httpx
@@ -90,7 +91,11 @@ async def setup(client, users, db_session):
     )
     await db_session.commit()
     headers = bearer(await login(client, OPERATOR_EMAIL))
-    return SimpleNamespace(node=node, account=account, headers=headers)
+    workspace = await client.post("/api/v1/cli/workspaces", headers=headers, json={"name": "Lab"})
+    assert workspace.status_code == 201, workspace.text
+    return SimpleNamespace(
+        node=node, account=account, headers=headers, workspace=workspace.json()["id"], cli={}
+    )
 
 
 def tool_result(call_id, tool, status="succeeded", **extra):
@@ -105,26 +110,46 @@ def tool_result(call_id, tool, status="succeeded", **extra):
     }
 
 
-async def new_session(client, s, mock, mode="agent", **overrides):
-    mock.get(f"{AGENT}/tools").mock(return_value=httpx.Response(200, json=TOOLS))
-    body = {
-        "title": "Lab",
-        "mode": mode,
-        "account_id": str(s.account.id),
+def agent_settings(s, mode="agent", account_id=None, cloud_consent=False, **overrides):
+    settings = {
+        "llm_account_id": str(account_id or s.account.id),
         "model": "qwen",
-        "node_id": str(s.node.id),
-        "workspace": WS,
-        **overrides,
+        "agent": {
+            "mode": mode,
+            "node_id": str(s.node.id),
+            "workspace": WS,
+            "cloud_consent": cloud_consent,
+        },
     }
-    return await client.post("/api/v1/agent/sessions", headers=s.headers, json=body)
+    agent = overrides.pop("agent", {})
+    settings.update(overrides)
+    settings["agent"].update(agent)
+    return settings
+
+
+async def new_session(client, s, mock, mode="agent", **overrides):
+    """A CLI session in a tool mode. .json()["id"] is its agent session."""
+    mock.get(f"{AGENT}/tools").mock(return_value=httpx.Response(200, json=TOOLS))
+    response = await client.post(
+        f"/api/v1/cli/workspaces/{s.workspace}/sessions",
+        headers=s.headers,
+        json={"name": "Lab", "settings": agent_settings(s, mode, **overrides)},
+    )
+    body = response.json()
+    if response.status_code == 201 and body.get("agent"):
+        s.cli[body["agent"]["session_id"]] = body["id"]
+        body = {**body, "id": body["agent"]["session_id"], "cli": body["id"]}
+    return SimpleNamespace(status_code=response.status_code, text=response.text, json=lambda: body)
 
 
 async def say(client, s, session_id, text="do it"):
     response = await client.post(
-        f"/api/v1/agent/sessions/{session_id}/messages", headers=s.headers, json={"text": text}
+        f"/api/v1/cli/sessions/{s.cli[session_id]}/agent/messages",
+        headers=s.headers,
+        json={"prompt": text},
     )
     assert response.status_code == 202, response.text
-    await runtime.wait(__import__("uuid").UUID(session_id))
+    await runtime.wait(uuid.UUID(session_id))
 
 
 async def state(client, s, session_id):
@@ -148,15 +173,9 @@ async def test_tools_off_on_the_node_is_explained(client, setup):
     with respx.mock(assert_all_called=False) as mock:
         mock.get(f"{AGENT}/tools").mock(return_value=httpx.Response(404))
         response = await client.post(
-            "/api/v1/agent/sessions",
+            f"/api/v1/cli/workspaces/{setup.workspace}/sessions",
             headers=setup.headers,
-            json={
-                "mode": "agent",
-                "account_id": str(setup.account.id),
-                "model": "qwen",
-                "node_id": str(setup.node.id),
-                "workspace": WS,
-            },
+            json={"name": "Lab", "settings": agent_settings(setup)},
         )
     assert response.status_code == 409 and "LYCOSA_WORKSPACE_ROOTS" in response.text
 
@@ -165,10 +184,8 @@ async def test_cloud_models_need_explicit_consent(client, users, db_session, set
     cloud = await make_account(db_session, "openai", owner=users["operator"].id)
     await db_session.commit()
     with respx.mock(assert_all_called=False) as mock:
-        denied = await new_session(client, setup, mock, account_id=str(cloud.id))
-        allowed = await new_session(
-            client, setup, mock, account_id=str(cloud.id), cloud_consent=True
-        )
+        denied = await new_session(client, setup, mock, account_id=cloud.id)
+        allowed = await new_session(client, setup, mock, account_id=cloud.id, cloud_consent=True)
     assert denied.status_code == 422 and "cloud" in denied.text
     assert allowed.status_code == 201
 
@@ -249,7 +266,7 @@ async def test_agent_mode_waits_for_approval_then_runs(client, setup, monkeypatc
             json={"decision": "approve"},
         )
         assert decided.status_code == 200, decided.text
-        await runtime.wait(__import__("uuid").UUID(sid))
+        await runtime.wait(uuid.UUID(sid))
     session, events = await state(client, setup, sid)
     assert session["status"] == "idle" and execute.call_count == 1
     assert "approval" not in json.loads(
@@ -276,7 +293,7 @@ async def test_rejected_action_never_runs_and_the_model_is_told(client, setup, m
             headers=setup.headers,
             json={"decision": "reject"},
         )
-        await runtime.wait(__import__("uuid").UUID(sid))
+        await runtime.wait(uuid.UUID(sid))
     session, _ = await state(client, setup, sid)
     assert session["status"] == "idle" and not execute.called
     told = model.requests[1].messages[-1]
@@ -305,7 +322,7 @@ async def test_destructive_call_carries_a_signature_for_exactly_that_call(
             headers=setup.headers,
             json={"decision": "approve"},
         )
-        await runtime.wait(__import__("uuid").UUID(sid))
+        await runtime.wait(uuid.UUID(sid))
     body = json.loads(execute.calls.last.request.content)
     args_hash = hashlib.sha256(
         json.dumps({"path": "old.txt"}, sort_keys=True, separators=(",", ":")).encode()
@@ -330,14 +347,18 @@ async def test_plan_mode_never_exposes_or_runs_writes(client, setup, monkeypatch
     assert any(e["kind"] == "tool_denied" for e in events) and not execute.called
 
 
-async def test_chat_mode_sends_no_tools_and_never_contacts_the_node(client, setup, monkeypatch):
-    model = ScriptedModel(monkeypatch, reply("Hello!"))
+async def test_chat_mode_has_no_agent_and_never_contacts_the_node(client, setup):
     with respx.mock(assert_all_called=False) as mock:
-        sid = (await new_session(client, setup, mock, mode="chat")).json()["id"]
+        created = await new_session(client, setup, mock, mode="chat")
         tools_route = mock.get(f"{AGENT}/tools")
-        tools_route.calls.reset()
-        await say(client, setup, sid, "hi")
-    assert model.requests[0].tools == [] and not tools_route.called
+        assert created.status_code == 201 and created.json()["agent"] is None
+        refused = await client.post(
+            f"/api/v1/cli/sessions/{created.json()['id']}/agent/messages",
+            headers=setup.headers,
+            json={"prompt": "hi"},
+        )
+    assert refused.status_code == 409 and "chat mode" in refused.text
+    assert not tools_route.called
 
 
 async def test_stop_while_waiting_cancels_the_approval(client, setup, monkeypatch):
@@ -379,7 +400,16 @@ async def test_sessions_are_private_to_their_owner(client, setup):
         sid = (await new_session(client, setup, mock)).json()["id"]
     admin = bearer(await login(client, ADMIN_EMAIL))
     assert (await client.get(f"/api/v1/agent/sessions/{sid}", headers=admin)).status_code == 404
-    assert (await client.get("/api/v1/agent/sessions", headers=admin)).json() == []
+    for path in ("events", "stop"):
+        method = "GET" if path == "events" else "POST"
+        url = f"/api/v1/agent/sessions/{sid}/{path}"
+        assert (await client.request(method, url, headers=admin)).status_code == 404
+    sneak = await client.post(
+        f"/api/v1/cli/sessions/{setup.cli[sid]}/agent/messages",
+        headers=admin,
+        json={"prompt": "hi"},
+    )
+    assert sneak.status_code == 404
 
 
 async def test_rollback_goes_to_the_node(client, setup):

@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -8,6 +8,29 @@ from app.models.task import TaskType
 from app.schemas.task import LLM_ROUTE_PATTERN, NonBlankText, TaskCreate, TaskOut
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
+
+
+AgentMode = Literal["chat", "plan", "agent", "autonomous"]
+
+
+class CliAgentSettings(BaseModel):
+    """Where the session's agent works (Sprint 17 §13). Chat keeps the plain
+    task path; the other modes run the agent loop with workspace tools."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    mode: AgentMode = "chat"
+    # the execution target: a computer and one folder its owner allowed
+    node_id: uuid.UUID | None = None
+    workspace: str | None = Field(default=None, min_length=1, max_length=1024)
+    # sending workspace content to a cloud model needs the user's explicit yes
+    cloud_consent: bool = False
+
+    @model_validator(mode="after")
+    def target_for_tools(self) -> "CliAgentSettings":
+        if self.mode != "chat" and (self.node_id is None or self.workspace is None):
+            raise ValueError("Agent modes need a computer and a workspace folder")
+        return self
 
 
 class CliSettings(BaseModel):
@@ -20,10 +43,15 @@ class CliSettings(BaseModel):
     type: TaskType | None = None
     knowledge_query: str | None = Field(default=None, max_length=10000)
     knowledge_collection: str | None = Field(default=None, max_length=100)
+    agent: CliAgentSettings = Field(default_factory=CliAgentSettings)
+
+    def task_fields(self) -> dict:
+        """The settings a plain (chat-mode) task takes."""
+        return self.model_dump(exclude={"agent"})
 
     @model_validator(mode="after")
     def valid_target(self) -> "CliSettings":
-        TaskCreate(prompt="Validate session settings", **self.model_dump())
+        TaskCreate(prompt="Validate session settings", **self.task_fields())
         return self
 
 
@@ -61,6 +89,16 @@ class SessionPatch(BaseModel):
         return self
 
 
+class AgentStatusOut(BaseModel):
+    """The session's agent, when it has one; its timeline is read from
+    /agent/sessions/{session_id}/events."""
+
+    session_id: uuid.UUID
+    mode: str
+    status: str
+    last_error: str | None
+
+
 class SessionOut(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
@@ -69,6 +107,7 @@ class SessionOut(BaseModel):
     node_id: uuid.UUID | None
     settings: CliSettings
     tasks: list[TaskOut]
+    agent: AgentStatusOut | None = None
     created_at: datetime
 
 
