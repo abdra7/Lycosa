@@ -34,9 +34,34 @@ export function useDecidedApprovals(events: AgentEvent[] | undefined) {
   return useMemo(() => new Set((events ?? []).filter((e) => e.kind === "approval_decided").map((e) => String(e.payload["approval_id"]))), [events]);
 }
 
-export function AgentEventRow({ event: e, decided, disabled, onDecide, onUndo }: {
+/** Checkpoints already undone: their Undo button goes away. */
+export function useUndoneCheckpoints(events: AgentEvent[] | undefined) {
+  return useMemo(() => new Set((events ?? []).filter((e) => e.kind === "rollback").map((e) => String(e.payload["checkpoint_id"]))), [events]);
+}
+
+const PREVIEW_LINES = 20;
+
+/** A tool call's arguments as a person reads them: short values inline,
+ * long text (file content, replacements) as text with real line breaks. */
+function Arguments({ args }: { args: Record<string, unknown> }) {
+  return <dl className="cli-args small">
+    {Object.entries(args).map(([key, value]) => {
+      if (typeof value === "string" && (value.includes("\n") || value.length > 80)) {
+        const lines = value.split("\n");
+        const shown = lines.slice(0, PREVIEW_LINES).join("\n");
+        return <div key={key}><dt>{key}</dt><dd><pre>{shown}</pre>{lines.length > PREVIEW_LINES && <span className="muted">… {lines.length - PREVIEW_LINES} more lines</span>}</dd></div>;
+      }
+      return <div key={key}><dt>{key}</dt><dd><code>{typeof value === "string" ? value : JSON.stringify(value)}</code></dd></div>;
+    })}
+  </dl>;
+}
+
+export function AgentEventRow({ event: e, decided, waiting, undone, disabled, onDecide, onUndo }: {
   event: AgentEvent;
   decided: boolean;
+  /** The agent is waiting for an approval right now. */
+  waiting: boolean;
+  undone: boolean;
   disabled: boolean;
   onDecide: (approvalId: string, decision: "approve" | "reject") => void;
   onUndo?: (checkpointId: string) => void;
@@ -59,14 +84,14 @@ export function AgentEventRow({ event: e, decided, disabled, onDecide, onUndo }:
       return <p className="cli-agent-result small" style={{ color: ok ? "var(--success)" : "var(--error)" }}>
         <Icon name={ok ? "check" : "warning"} size={12} /> {String(p["tool"])}: {ok ? "done" : String(p["error"] ?? p["status"])}
         {paths.length > 0 && <span className="muted"> · {paths.map((x) => `${x.change} ${x.path}`).join(", ")}</span>}
-        {ok && typeof p["checkpoint_id"] === "string" && onUndo && <Button variant="text" onClick={() => onUndo(String(p["checkpoint_id"]))}>Undo</Button>}
+        {ok && typeof p["checkpoint_id"] === "string" && onUndo && !undone && <Button variant="text" onClick={() => onUndo(String(p["checkpoint_id"]))}>Undo</Button>}
       </p>;
     }
     case "approval_requested":
       return <div className="cli-approval" role="group" aria-label={`Approve ${String(p["tool"])}`}>
         <p><Icon name="shield" size={14} /> <strong>Approve {String(p["tool"])}?</strong> ({String(p["risk"])})</p>
-        <pre className="small">{JSON.stringify(p["arguments"], null, 2)}</pre>
-        {!decided && <div className="row">
+        <Arguments args={(p["arguments"] ?? {}) as Record<string, unknown>} />
+        {!decided && waiting && <div className="row">
           <Button disabled={disabled} onClick={() => onDecide(String(p["approval_id"]), "approve")}>Approve</Button>
           <Button variant="outlined" disabled={disabled} onClick={() => onDecide(String(p["approval_id"]), "reject")}>Reject</Button>
         </div>}

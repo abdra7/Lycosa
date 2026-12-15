@@ -270,6 +270,29 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({ settings: { llm_account_id: "o1", model: "a/one" } }));
   });
 
+  it("counts the agent's tokens in the session badge", () => {
+    const session = { ...agentSession("idle"), tasks: [answer("t1", "one")], agent: { ...agentSession("idle").agent!, tokens: { prompt: 250, completion: 50, total: 300 } } };
+    expect(sessionTokens(session)).toBe(124 + 300);
+    expect(sessionTokens({ ...agentSession("idle"), agent: { ...agentSession("idle").agent!, tokens: { prompt: 10, completion: 5, total: 15 } } })).toBe(15);
+  });
+
+  it("offers Approve only while the agent waits, shows file content readably, and hides Undo once used", async () => {
+    const { fake } = setupCli([agentSession("stopped")]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "approval_requested", payload: { approval_id: "ap1", call_id: "c1", tool: "create_file", arguments: { path: "store.css", content: "body {\n  margin: 0;\n}" }, risk: "write" }, created_at: at(1) },
+      { seq: 2, kind: "stopped", payload: {}, created_at: at(2) },
+      { seq: 3, kind: "tool_result", payload: { call_id: "c0", tool: "edit_file", status: "succeeded", affected_paths: [{ path: "x.txt", change: "modified" }], checkpoint_id: "b".repeat(32) }, created_at: at(3) },
+      { seq: 4, kind: "rollback", payload: { checkpoint_id: "b".repeat(32), outcome: { restored: ["x.txt"], removed: [], conflicts: [] } }, created_at: at(4) },
+    ]);
+    renderApp(fake); await openCli();
+    expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
+    expect(screen.getByText("store.css")).toBeInTheDocument();
+    expect(screen.getByText((_, el) => el?.tagName === "PRE" && el.textContent === "body {\n  margin: 0;\n}")).toBeInTheDocument();
+    expect(screen.getByText(/Undone: restored 1/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
   it("sends prompts in a tool mode to the agent, not the task path", async () => {
     const { fake } = setupCli([{ ...makeSession(), settings: toolSettings("plan") }]);
     fake.route("POST /api/v1/cli/sessions/:id/agent/messages", { ...agentSession("running"), settings: toolSettings("plan") })
@@ -294,7 +317,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
     expect(screen.getByText("› make a.txt")).toBeInTheDocument();
     expect(screen.getByText(/no native tool calling/)).toBeInTheDocument();
-    expect(screen.getByText(/"path": "a.txt"/)).toBeInTheDocument();
+    expect(screen.getByText("a.txt")).toBeInTheDocument();
     expect(screen.getByLabelText("Command for Session 1")).toBeDisabled();
     expect(screen.getByRole("button", { name: "Settings for Session 1" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Approve" }));

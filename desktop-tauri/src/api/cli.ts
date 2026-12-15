@@ -15,6 +15,8 @@ export interface CliAgentStatus {
   mode: AgentMode;
   status: "idle" | "running" | "awaiting_approval" | "stopped" | "failed";
   last_error: string | null;
+  /** Tokens the agent's model calls reported in this session. */
+  tokens?: { prompt: number; completion: number; total: number } | null;
 }
 
 export interface CliSettings {
@@ -77,5 +79,7 @@ export function sessionTokens(session: CliSession): number | null {
     const total = usage && typeof usage === "object" ? (usage as Record<string, unknown>)["total_tokens"] : undefined;
     return typeof total === "number" && Number.isFinite(total) ? [total] : [];
   });
+  const agent = session.agent?.tokens?.total;
+  if (typeof agent === "number" && Number.isFinite(agent) && agent > 0) totals.push(agent);
   return totals.length ? totals.reduce((sum, n) => sum + n, 0) : null;
 }

@@ -81,3 +81,8 @@
 .cli-approval p { margin: 0; display: flex; align-items: center; gap: 6px; }
 .cli-approval pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
 .cli-agent-settings { border-left: 2px solid var(--border); padding-left: 10px; }
+.cli-args { margin: 0; display: grid; gap: 4px; }
+.cli-args > div { display: grid; grid-template-columns: max-content 1fr; gap: 8px; align-items: start; }
+.cli-args dt { color: var(--text-2); }
+.cli-args dd { margin: 0; min-width: 0; }
+.cli-args pre { margin: 0; max-height: 18em; overflow: auto; white-space: pre-wrap; word-break: break-word; }
