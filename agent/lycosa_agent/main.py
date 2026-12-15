@@ -6,6 +6,7 @@ import asyncio
 import logging
 import secrets
 import socket
+from pathlib import Path
 
 import httpx
 import uvicorn
@@ -19,6 +20,7 @@ from lycosa_agent.knowledge import capabilities
 from lycosa_agent.metrics import collect_metrics
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.ollama import OllamaAdapter
+from lycosa_agent.workspace.tools import ToolRunner
 
 logger = logging.getLogger("lycosa.agent")
 
@@ -42,6 +44,8 @@ def _with_capabilities(profile: dict, settings: AgentSettings) -> dict:
     extra["agent_capabilities"] = {
         **capabilities(),
         "claude_subscription": settings.claude_subscription,
+        # whether this computer's owner allowed workspace folders (ADR-042)
+        "workspace_tools": bool(settings.workspace_roots),
     }
     return profile
 
@@ -59,6 +63,23 @@ def _claude_runtime(settings: AgentSettings) -> ClaudeCodeRuntime | None:
         timeout_seconds=settings.claude_timeout_seconds,
         max_concurrency=settings.claude_max_concurrency,
     )
+
+
+def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None:
+    """Workspace tools, only for folders this computer's owner allowed."""
+    if not settings.workspace_roots:
+        return None
+    checkpoints = (
+        Path(settings.checkpoint_dir)
+        if settings.checkpoint_dir
+        else (Path.home() / ".lycosa-agent" / "checkpoints")
+    )
+    try:
+        runner = ToolRunner(settings.workspace_roots, agent_token, checkpoints)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"LYCOSA_WORKSPACE_ROOTS is invalid: {exc}") from None
+    logger.info("workspace tools enabled for: %s", ", ".join(sorted(runner.workspaces)))
+    return runner
 
 
 async def _register_with_retry(
@@ -186,12 +207,14 @@ async def run(settings: AgentSettings) -> None:
     node = await _register_with_retry(client, settings, agent_url, agent_token)
 
     adapter = OllamaAdapter(settings.ollama_url)
+    tools = _tool_runner(settings, agent_token)
     exec_app = create_app(
         adapter,
         token=agent_token,
         cloud_enabled=settings.cloud_execution_enabled,
         claude=claude,
         claude_owner=settings.claude_subscription_owner,
+        tools=tools,
     )
     if claude is not None:
         logger.info("Claude subscription runtime enabled (runs this machine's Claude Code)")

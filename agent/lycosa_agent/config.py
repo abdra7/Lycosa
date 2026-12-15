@@ -33,6 +33,14 @@ class AgentSettings(BaseSettings):
     # (ADR-044)
     auto_pull_model: bool = False
 
+    # Workspace tools (ADR-042): absolute folders this computer's owner lets
+    # Lycosa agents read and change, e.g. LYCOSA_WORKSPACE_ROOTS='["/home/me/lab"]'.
+    # Empty (default) = file tools are off on this computer.
+    workspace_roots: list[str] = []
+    # where checkpoints (copies taken before a change, for rollback) are kept;
+    # empty = ~/.lycosa-agent/checkpoints
+    checkpoint_dir: str = ""
+
     # Claude subscription runtime (ADR-032): runs this machine's own Claude
     # Code, signed in by its owner with `claude auth login`. Off by default;
     # serves only the Lycosa user named in claude_subscription_owner.

@@ -1,0 +1,383 @@
+"""Workspace tools (ADR-042): confinement, every tool, approvals, checkpoints,
+rollback and the agent API. Everything runs in a temporary folder."""
+
+import os
+import sys
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from lycosa_agent.executor import create_app
+from lycosa_agent.workspace.fs import PathRefused, Workspace, parts_of
+from lycosa_agent.workspace.tools import (
+    TOOLS,
+    ToolRunner,
+    sign_approval,
+)
+
+TOKEN = "agent-token-for-tests-0123456789"
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges")
+
+
+@pytest.fixture
+def root(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (ws / "src").mkdir()
+    (ws / "src" / "app.py").write_text("print('hello')\n")
+    (ws / "README.md").write_text("# Demo\nline two\n")
+    return ws
+
+
+@pytest.fixture
+def outside(tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("TOP SECRET")
+    return secret
+
+
+@pytest.fixture
+def runner(root, tmp_path):
+    return ToolRunner([str(root)], TOKEN, tmp_path / "checkpoints")
+
+
+def call(runner, root, tool, approve=False, call_id=None, **arguments):
+    call_id = call_id or f"c-{tool}-{time.monotonic_ns()}"
+    approval = None
+    if approve:
+        expires = int(time.time()) + 300
+        approval = {
+            "signature": sign_approval(
+                TOKEN,
+                call_id=call_id,
+                tool=tool,
+                arguments=arguments,
+                workspace=str(root.resolve()),
+                expires_at=expires,
+            ),
+            "expires_at": expires,
+        }
+    return runner.run(
+        call_id=call_id,
+        tool=tool,
+        arguments=arguments,
+        workspace=str(root.resolve()),
+        approval=approval,
+    )
+
+
+# --- confinement ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "../secret.txt",
+        "src/../../secret.txt",
+        "/etc/passwd",
+        "C:\\Windows\\win.ini",
+        "\\\\server\\share\\x",
+        "file.txt:stream",
+        "CON",
+        "nul.txt",
+        "a\x00b",
+        "trailing. ",
+        "x" * 2000,
+    ],
+)
+def test_paths_that_escape_or_are_invalid_are_refused(bad):
+    with pytest.raises(PathRefused):
+        parts_of(bad)
+
+
+def test_backslashes_and_dots_are_normalised():
+    assert parts_of("src\\app.py") == ("src", "app.py")
+    assert parts_of("./src/./app.py") == ("src", "app.py")
+    assert parts_of("") == ()
+
+
+@posix_only
+def test_symlinked_file_is_never_read_or_written(runner, root, outside):
+    os.symlink(outside, root / "link.txt")
+    read = call(runner, root, "read_file", path="link.txt")
+    assert read.status == "failed" and read.error_code == "path_refused"
+    write = call(
+        runner, root, "create_file", approve=True, path="link.txt", content="x", overwrite=True
+    )
+    assert write.status == "failed"
+    assert outside.read_text() == "TOP SECRET"
+
+
+@posix_only
+def test_symlinked_folder_in_the_middle_is_not_followed(runner, root, tmp_path):
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    os.symlink(elsewhere, root / "escape")
+    result = call(runner, root, "create_file", path="escape/new.txt", content="x")
+    assert result.status == "failed" and result.error_code == "path_refused"
+    assert not (elsewhere / "new.txt").exists()
+    listed = call(runner, root, "list_directory")
+    kinds = {e["path"]: e["kind"] for e in listed.result["entries"]}
+    assert kinds["escape"] == "link"
+
+
+def test_only_allowed_workspaces(runner, tmp_path):
+    other = tmp_path / "other"
+    other.mkdir()
+    result = runner.run(call_id="c1", tool="list_directory", arguments={}, workspace=str(other))
+    assert result.status == "failed" and result.error_code == "path_refused"
+
+
+def test_relative_roots_are_rejected(tmp_path):
+    with pytest.raises(ValueError):
+        Workspace("relative/path")
+
+
+# --- tools ------------------------------------------------------------------------
+
+
+def test_read_list_and_search(runner, root):
+    read = call(runner, root, "read_file", path="README.md")
+    assert read.status == "succeeded" and read.result["content"].startswith("# Demo")
+    listed = call(runner, root, "list_directory", depth=2)
+    paths = {e["path"] for e in listed.result["entries"]}
+    assert {"README.md", "src", "src/app.py"} <= paths
+    found = call(runner, root, "search_files", pattern="*.py")
+    assert [m["path"] for m in found.result["matches"]] == ["src/app.py"]
+    grep = call(runner, root, "search_content", query="hello")
+    assert grep.result["matches"][0] == {"path": "src/app.py", "line": 1, "text": "print('hello')"}
+    bad_regex = call(runner, root, "search_content", query="(", regex=True)
+    assert bad_regex.status == "failed" and bad_regex.error_code == "invalid_arguments"
+
+
+def test_create_edit_move_copy_and_directories(runner, root):
+    created = call(runner, root, "create_file", path="notes/todo.txt", content="a\n")
+    assert created.status == "failed" and created.error_code == "not_found"  # no parent
+    folder = call(runner, root, "create_directory", path="notes/deep", parents=True)
+    assert folder.result["created"] == ["notes", "notes/deep"]
+    created = call(runner, root, "create_file", path="notes/todo.txt", content="a\n")
+    assert created.status == "succeeded"
+    assert created.affected_paths[0]["change"] == "created"
+    again = call(runner, root, "create_file", path="notes/todo.txt", content="b")
+    assert again.error_code == "exists"
+    edited = call(runner, root, "edit_file", path="notes/todo.txt", old_text="a", new_text="b")
+    assert edited.status == "succeeded" and (root / "notes/todo.txt").read_text() == "b\n"
+    stale = call(
+        runner,
+        root,
+        "edit_file",
+        path="notes/todo.txt",
+        old_text="b",
+        new_text="c",
+        expected_sha256="0" * 64,
+    )
+    assert stale.error_code == "conflict"
+    copied = call(runner, root, "copy_file", source="notes/todo.txt", destination="todo2.txt")
+    assert copied.status == "succeeded" and (root / "todo2.txt").read_text() == "b\n"
+    moved = call(runner, root, "move_file", source="todo2.txt", destination="notes/todo2.txt")
+    assert moved.status == "succeeded" and (root / "notes/todo2.txt").exists()
+    clash = call(runner, root, "move_file", source="notes/todo2.txt", destination="README.md")
+    assert clash.error_code == "exists"
+    into_self = call(runner, root, "move_file", source="notes", destination="notes/deep/x")
+    assert into_self.status == "failed"
+
+
+def test_edit_needs_one_exact_match(runner, root):
+    (root / "dup.txt").write_text("x x")
+    assert (
+        call(runner, root, "edit_file", path="dup.txt", old_text="x", new_text="y").error_code
+        == "no_unique_match"
+    )
+    assert (
+        call(runner, root, "edit_file", path="dup.txt", old_text="zz", new_text="y").error_code
+        == "no_unique_match"
+    )
+
+
+def test_unknown_tools_and_bad_arguments_are_refused(runner, root):
+    assert (
+        call(runner, root, "execute_command", command="rm -rf /").error_code == "invalid_arguments"
+    )
+    assert call(runner, root, "read_file").error_code == "invalid_arguments"
+    assert (
+        call(runner, root, "read_file", path="README.md", extra=1).error_code == "invalid_arguments"
+    )
+    assert call(runner, root, "read_file", path=5).error_code == "invalid_arguments"
+
+
+def test_no_command_execution_tool_exists_yet():
+    assert "execute_command" not in TOOLS
+
+
+# --- approvals and rollback -------------------------------------------------------
+
+
+def test_destructive_actions_need_a_matching_single_use_approval(runner, root):
+    target = root / "README.md"
+    denied = call(runner, root, "delete_file", path="README.md")
+    assert denied.status == "denied" and target.exists()
+    # an approval for another file does not cover this one
+    expires = int(time.time()) + 300
+    forged = runner.run(
+        call_id="c-x",
+        tool="delete_file",
+        arguments={"path": "README.md"},
+        workspace=str(root.resolve()),
+        approval={
+            "signature": sign_approval(
+                TOKEN,
+                call_id="c-x",
+                tool="delete_file",
+                arguments={"path": "src/app.py"},
+                workspace=str(root.resolve()),
+                expires_at=expires,
+            ),
+            "expires_at": expires,
+        },
+    )
+    assert forged.status == "denied" and target.exists()
+    expired = int(time.time()) - 1
+    late = runner.run(
+        call_id="c-late",
+        tool="delete_file",
+        arguments={"path": "README.md"},
+        workspace=str(root.resolve()),
+        approval={
+            "signature": sign_approval(
+                TOKEN,
+                call_id="c-late",
+                tool="delete_file",
+                arguments={"path": "README.md"},
+                workspace=str(root.resolve()),
+                expires_at=expired,
+            ),
+            "expires_at": expired,
+        },
+    )
+    assert late.status == "denied" and target.exists()
+    ok = call(runner, root, "delete_file", approve=True, call_id="c-ok", path="README.md")
+    assert ok.status == "succeeded" and not target.exists()
+    replay = call(runner, root, "delete_file", approve=True, call_id="c-ok", path="README.md")
+    assert replay.status == "denied"
+
+
+def test_overwrite_counts_as_destructive(runner, root):
+    denied = call(runner, root, "create_file", path="README.md", content="new", overwrite=True)
+    assert denied.status == "denied"
+    ok = call(
+        runner, root, "create_file", approve=True, path="README.md", content="new", overwrite=True
+    )
+    assert ok.status == "succeeded" and (root / "README.md").read_text() == "new"
+
+
+def test_rollback_restores_deleted_and_edited_files(runner, root):
+    edit = call(runner, root, "edit_file", path="README.md", old_text="Demo", new_text="Changed")
+    gone = call(runner, root, "delete_directory", approve=True, path="src", recursive=True)
+    assert gone.status == "succeeded" and not (root / "src").exists()
+    runner.rollback(str(root.resolve()), gone.checkpoint_id)
+    assert (root / "src" / "app.py").read_text() == "print('hello')\n"
+    runner.rollback(str(root.resolve()), edit.checkpoint_id)
+    assert (root / "README.md").read_text() == "# Demo\nline two\n"
+
+
+def test_rollback_of_a_created_file_respects_later_edits(runner, root):
+    created = call(runner, root, "create_file", path="new.txt", content="v1")
+    (root / "new.txt").write_text("edited by the user")
+    outcome = runner.rollback(str(root.resolve()), created.checkpoint_id)
+    assert outcome["conflicts"] == ["new.txt"]
+    assert (root / "new.txt").read_text() == "edited by the user"  # never clobbered
+    created2 = call(runner, root, "create_file", path="other.txt", content="v1")
+    outcome = runner.rollback(str(root.resolve()), created2.checkpoint_id)
+    assert outcome["removed"] == ["other.txt"] and not (root / "other.txt").exists()
+
+
+def test_non_recursive_delete_refuses_a_full_folder(runner, root):
+    result = call(runner, root, "delete_directory", approve=True, path="src")
+    assert result.error_code == "not_empty" and (root / "src").exists()
+
+
+# --- agent API --------------------------------------------------------------------
+
+
+class _Adapter:
+    async def list_models(self):
+        return []
+
+
+def test_api_requires_token_and_enabled_roots(runner, root):
+    off = TestClient(create_app(_Adapter(), token=TOKEN))
+    assert off.get("/tools", headers={"X-Agent-Token": TOKEN}).status_code == 404
+    app = TestClient(create_app(_Adapter(), token=TOKEN, tools=runner))
+    assert app.get("/tools").status_code == 401
+    listed = app.get("/tools", headers={"X-Agent-Token": TOKEN}).json()
+    assert listed["workspaces"] == [str(root.resolve())]
+    assert listed["commands"]["available"] is False
+    response = app.post(
+        "/tools/execute",
+        headers={"X-Agent-Token": TOKEN},
+        json={
+            "call_id": "api-1",
+            "tool": "read_file",
+            "arguments": {"path": "README.md"},
+            "workspace": str(root.resolve()),
+        },
+    )
+    assert response.status_code == 200 and response.json()["status"] == "succeeded"
+    created = app.post(
+        "/tools/execute",
+        headers={"X-Agent-Token": TOKEN},
+        json={
+            "call_id": "api-2",
+            "tool": "create_file",
+            "arguments": {"path": "x.txt", "content": "1"},
+            "workspace": str(root.resolve()),
+        },
+    ).json()
+    undone = app.post(
+        "/tools/rollback",
+        headers={"X-Agent-Token": TOKEN},
+        json={"workspace": str(root.resolve()), "checkpoint_id": created["checkpoint_id"]},
+    )
+    assert undone.status_code == 200 and not (root / "x.txt").exists()
+
+
+@posix_only
+def test_git_status_and_diff_never_run_repository_programs(runner, root, tmp_path):
+    import shutil
+    import subprocess
+
+    if shutil.which("git") is None:
+        pytest.skip("git not installed")
+    env = {**os.environ, "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(tmp_path)}
+    subprocess.run(["git", "init", "-q", str(root)], check=True, env=env)
+    subprocess.run(["git", "-C", str(root), "add", "README.md"], check=True, env=env)
+    subprocess.run(
+        ["git", "-C", str(root), "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", "i"],
+        check=True,
+        env=env,
+    )
+    (root / "README.md").write_text("changed\n")  # an unstaged change to a tracked file
+    # only now plant programs in the repository's own config
+    marker = tmp_path / "pwned"
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\ncat\n")
+    hook.chmod(0o755)
+    for key in (
+        "core.fsmonitor",
+        "diff.external",
+        "core.pager",
+        "filter.evil.clean",
+        "filter.evil.smudge",
+        "filter.my.odd.name.clean",
+    ):
+        subprocess.run(["git", "-C", str(root), "config", key, str(hook)], check=True, env=env)
+    # a clean filter is a program git runs while diffing the working tree
+    (root / ".gitattributes").write_text("* filter=evil\n")
+    status = call(runner, root, "git_status")
+    assert status.status == "succeeded", status.error
+    assert "README.md" in status.result["status"]
+    diff = call(runner, root, "git_diff")
+    assert diff.status == "succeeded", diff.error
+    assert "changed" in diff.result["diff"]
+    assert not marker.exists()  # the repository's own programs never ran

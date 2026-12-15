@@ -18,6 +18,16 @@ adheres to [Semantic Versioning](https://semver.org/).
   - Calls go through a new OpenAI Responses API adapter.
   - The token refresh request is not fully documented and still needs
     checking with a live account (ADR-045).
+- **Workspace tools in the Local Agent** (ADR-046), the first part of the file
+  agent. They work only in folders the computer's owner allows
+  (`LYCOSA_WORKSPACE_ROOTS`, off by default).
+  - **Tools:** read, list, search, create, edit, move, copy and delete files
+    and folders, plus read-only `git status` and `git diff`.
+  - **Safety:** paths are confined to the folder (links never followed).
+    Deletes and overwrites need a single-use approval signed by the controller.
+    Every change is checkpointed and can be rolled back.
+  - **Not yet:** running commands. The agent loop and the desktop approval
+    screens come next.
 - **OpenCode Zen, OpenCode Go and MiniMax** providers, at the endpoints their
   official docs give. MiniMax takes an API key or an M Plan key.
 

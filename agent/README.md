@@ -42,6 +42,37 @@ official download page; after you install one, use **Rescan models** on the
 node. (`LYCOSA_AUTO_PULL_MODEL=true` restores the old opt-in behavior of pulling
 a hardware-fit model into an empty Ollama on first start.)
 
+### Workspace tools (file agent)
+
+Lycosa agents can read and change files only inside folders that **this
+computer's owner** allows. Tools are off by default:
+
+```bash
+LYCOSA_WORKSPACE_ROOTS='["/home/me/lycosa-lab"]' lycosa-agent run
+```
+
+**Tools:**
+- read and list: `read_file`, `list_directory`;
+- search: `search_files`, `search_content`;
+- git (read-only): `git_status`, `git_diff`;
+- `get_system_info`;
+- write: `create_file`, `edit_file`, `create_directory`, `move_file`, `copy_file`;
+- destructive: `delete_file`, `delete_directory`.
+
+**Safety:**
+- **Confinement:** paths must stay inside the allowed folder. Symlinks, `..`,
+  absolute paths and device names are refused. On Linux and macOS each step is
+  opened without following links.
+- **Approvals:** deletes and overwrites run only with an approval the
+  controller signed for that exact action, and each approval works once.
+- **Undo:** every change takes a checkpoint first (kept in
+  `~/.lycosa-agent/checkpoints`), so it can be rolled back without clobbering
+  later edits.
+- **Git:** read-only git disables repository-supplied programs (fsmonitor,
+  external diff, filters, pager).
+- **Commands:** running commands is not available yet. It needs an enforceable
+  sandbox first.
+
 ### Installation troubleshooting
 
 - **Python not found / too old:** install Python 3.11+ and reopen the terminal.
