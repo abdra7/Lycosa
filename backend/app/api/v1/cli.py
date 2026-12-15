@@ -206,7 +206,11 @@ def _agent_out(agent: AgentSession | None) -> AgentStatusOut | None:
     if agent is None:
         return None
     return AgentStatusOut(
-        session_id=agent.id, mode=agent.mode, status=agent.status, last_error=agent.last_error
+        session_id=agent.id,
+        mode=agent.mode,
+        status=agent.status,
+        last_error=agent.last_error,
+        tokens=(agent.state or {}).get("usage"),
     )
 
 

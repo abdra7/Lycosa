@@ -26,8 +26,9 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.agent_runtime import prompt_tools
 from app.core.agenturl import InvalidAgentUrl, normalize_agent_url
@@ -90,6 +91,23 @@ MODE_NOTES = {
 }
 
 _tasks: dict[uuid.UUID, asyncio.Task] = {}
+# Stop cooperates with the running turn (found live, 2026-12-15). Only the
+# model call itself is cancelled; a tool call on the node and the saving of
+# its result are never cut off. Otherwise the turn ends at its next step,
+# after committing what already ran.
+_stopping: set[uuid.UUID] = set()
+_model_calls: dict[uuid.UUID, asyncio.Task] = {}
+STOP_WAIT_SECONDS = 30.0
+
+
+async def _think(session_id: uuid.UUID, call: Any) -> Any:
+    """Await a model call that Stop may cancel."""
+    task = asyncio.ensure_future(call)
+    _model_calls[session_id] = task
+    try:
+        return await task
+    finally:
+        _model_calls.pop(session_id, None)
 
 
 class RuntimeError_(Exception):  # noqa: N801 — avoid shadowing the builtin
@@ -207,10 +225,41 @@ async def _node_post(db: AsyncSession, node_id: uuid.UUID | None, path: str, bod
 
 
 async def emit(db: AsyncSession, session: AgentSession, kind: str, **payload: Any) -> None:
-    seq = session.next_seq
-    session.next_seq = seq + 1
-    db.add(AgentEvent(session_id=session.id, seq=seq, kind=kind, payload=payload))
+    # the number comes from the database row, atomically: a stop request and
+    # the running turn may both emit, and must never take the same number
+    next_seq = await db.scalar(
+        update(AgentSession)
+        .where(AgentSession.id == session.id)
+        .values(next_seq=AgentSession.next_seq + 1)
+        .returning(AgentSession.next_seq)
+        .execution_options(synchronize_session=False)
+    )
+    if next_seq is None:
+        raise RuntimeError_(404, "Agent session not found")
+    set_committed_value(session, "next_seq", next_seq)
+    db.add(AgentEvent(session_id=session.id, seq=next_seq - 1, kind=kind, payload=payload))
     await db.flush()
+
+
+def _count_usage(session: AgentSession, usage: Any) -> None:
+    """Add a model call's reported tokens to the session's total."""
+    if usage is None:
+        return
+    prompt, completion = usage.prompt_tokens, usage.completion_tokens
+    if prompt is None and completion is None and usage.total_tokens is None:
+        return
+    total = usage.total_tokens
+    if total is None:
+        total = (prompt or 0) + (completion or 0)
+    seen = session.state.get("usage") or {}
+    _set_state(
+        session,
+        usage={
+            "prompt": int(seen.get("prompt", 0)) + int(prompt or 0),
+            "completion": int(seen.get("completion", 0)) + int(completion or 0),
+            "total": int(seen.get("total", 0)) + int(total),
+        },
+    )
 
 
 def _messages(session: AgentSession) -> list[Message]:
@@ -251,7 +300,7 @@ def spawn(session_id: uuid.UUID, actor: Actor) -> None:
 async def wait(session_id: uuid.UUID) -> None:
     """Tests: let the background turn finish."""
     while (task := _tasks.get(session_id)) is not None:
-        await task
+        await asyncio.wait({task})
 
 
 async def _drive(session_id: uuid.UUID, actor: Actor) -> None:
@@ -261,6 +310,8 @@ async def _drive(session_id: uuid.UUID, actor: Actor) -> None:
             return
         try:
             await _loop(db, session, actor)
+        except asyncio.CancelledError:
+            await db.rollback()  # stopped while the model was thinking
         except RuntimeError_ as exc:
             await _fail(db, session_id, str(exc))
         except LLMError as exc:
@@ -320,7 +371,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
     iterations = int(session.state.get("iterations", 0))
     while True:
         await db.refresh(session)
-        if session.status == "stopped":
+        if session.status == "stopped" or session.id in _stopping:
             return
         if iterations >= budget:
             raise RuntimeError_(409, f"Stopped after {budget} steps without finishing")
@@ -335,7 +386,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 model=target.model, system=system, messages=_messages(session), tools=specs
             )
             try:
-                result = await gateway.generate(db, ctx, request, [target])
+                result = await _think(session.id, gateway.generate(db, ctx, request, [target]))
             except UnsupportedCapabilityError:
                 if not specs:
                     raise
@@ -344,6 +395,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 _set_state(session, tool_strategy=PROMPT_JSON, iterations=iterations)
                 await db.commit()
                 continue
+            _count_usage(session, result.response.usage)
             content, calls = result.response.content or "", list(result.response.tool_calls)
         _append(session, Message(role="assistant", content=content, tool_calls=calls))
         if content:
@@ -390,7 +442,9 @@ async def _prompt_json_step(
     messages = prompt_tools.render(_messages(session))
     for attempt in range(prompt_tools.MAX_REPAIRS + 1):
         request = LLMRequest(model=target.model, system=request_system, messages=messages)
-        text = (await gateway.generate(db, ctx, request, [target])).response.content or ""
+        response = (await _think(session.id, gateway.generate(db, ctx, request, [target]))).response
+        _count_usage(session, response.usage)
+        text = response.content or ""
         parsed = prompt_tools.parse(text, by_name)
         if isinstance(parsed, prompt_tools.Final):
             return parsed.text, []
@@ -443,6 +497,9 @@ async def _process(
     queued on the session)."""
     decided = decided or {}
     for index, raw in enumerate(calls):
+        if session.id in _stopping:
+            await db.commit()  # keep what already ran; stop() records the rest
+            return False
         call = ToolCall.model_validate(raw)
         tool = by_id.get(call.name)
         if tool is None:
@@ -668,6 +725,8 @@ async def _resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -
                 return
             await db.commit()
             await _loop(db, session, actor)
+        except asyncio.CancelledError:
+            await db.rollback()  # stopped while the model was thinking
         except RuntimeError_ as exc:
             await _fail(db, session_id, str(exc))
         except LLMError as exc:
@@ -677,7 +736,26 @@ async def _resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -
             await _fail(db, session_id, "The agent stopped unexpectedly")
 
 
+async def _halt(session_id: uuid.UUID) -> None:
+    """End this process's running turn for the session, if there is one."""
+    task = _tasks.get(session_id)
+    if task is None or task.done():
+        return
+    _stopping.add(session_id)
+    task.add_done_callback(lambda _: _stopping.discard(session_id))
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + STOP_WAIT_SECONDS
+    while not task.done() and loop.time() < deadline:
+        if (call := _model_calls.get(session_id)) is not None:
+            call.cancel()  # the turn sees CancelledError and rolls back that step
+        await asyncio.wait({task}, timeout=0.1)
+
+
 async def stop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
+    await _halt(session.id)
+    # read the session as the turn left it, then record the stop
+    await db.rollback()
+    await db.refresh(session)
     session.status = "stopped"
     for approval in (
         await db.execute(

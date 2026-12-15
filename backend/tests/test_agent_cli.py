@@ -408,6 +408,7 @@ async def test_switching_modes_keeps_one_agent_and_its_transcript(
         "mode": "plan",
         "status": "idle",
         "last_error": None,
+        "tokens": None,
     }
     assert (await db_session.scalar(select(func.count()).select_from(AgentSession))) == 1
     _, events = await state(client, setup, sid)
@@ -484,3 +485,118 @@ async def test_another_user_cannot_see_the_agent_through_the_cli(client, setup):
         f"/api/v1/cli/workspaces/{setup.workspace}/sessions", headers=setup.headers
     )
     assert mine.json()[0]["agent"]["session_id"] == created.json()["id"]
+
+
+# --- found in the owner's live test (2026-12-15) ----------------------------------
+
+
+async def test_stop_while_the_model_is_thinking_stops_cleanly(client, setup, monkeypatch):  # noqa: F811
+    """Stop used to race the running loop for the next event number and fail
+    with a duplicate-key 500, leaving the session 'running'."""
+    import asyncio
+
+    started, release = asyncio.Event(), asyncio.Event()
+    calls = []
+
+    async def generate(db, ctx, request, targets):
+        calls.append(request)
+        started.set()
+        await release.wait()
+        return SimpleNamespace(response=reply("too late"))
+
+    monkeypatch.setattr(runtime.gateway, "generate", generate)
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="plan")).json()["id"]
+        response = await client.post(
+            f"/api/v1/cli/sessions/{setup.cli[sid]}/agent/messages",
+            headers=setup.headers,
+            json={"prompt": "summarize everything"},
+        )
+        assert response.status_code == 202
+        await asyncio.wait_for(started.wait(), 5)
+        stopped = await client.post(f"/api/v1/agent/sessions/{sid}/stop", headers=setup.headers)
+        release.set()
+        await runtime.wait(uuid.UUID(sid))
+    assert stopped.status_code == 200, stopped.text
+    session, events = await state(client, setup, sid)
+    assert session["status"] == "stopped"
+    seqs = [e["seq"] for e in events]
+    assert seqs == sorted(set(seqs))
+    assert kinds(events)[-1] == "stopped" and "assistant" not in kinds(events)
+    assert "error" not in kinds(events) and len(calls) == 1
+
+
+async def test_agent_token_usage_is_counted_for_the_session(
+    client,
+    setup,  # noqa: F811
+    monkeypatch,
+):
+    from app.llm.types import Usage
+
+    def used(response, prompt, completion):
+        return response.model_copy(
+            update={"usage": Usage(prompt_tokens=prompt, completion_tokens=completion)}
+        )
+
+    ScriptedModel(
+        monkeypatch,
+        used(reply("", [("c1", "read_file", {"path": "a"})]), 100, 20),
+        used(reply("Read it."), 150, 30),
+    )
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="plan")).json()["id"]
+        mock.post(f"{AGENT}/tools/execute").mock(
+            return_value=httpx.Response(200, json=tool_result("c1", "read_file"))
+        )
+        await say(client, setup, sid)
+    listed = await client.get(
+        f"/api/v1/cli/workspaces/{setup.workspace}/sessions", headers=setup.headers
+    )
+    agent = listed.json()[0]["agent"]
+    assert agent["tokens"] == {"prompt": 250, "completion": 50, "total": 300}
+
+
+async def test_stop_during_a_tool_call_still_records_its_result(
+    client,
+    setup,  # noqa: F811
+    monkeypatch,
+):
+    """A tool already running on the node is never cut off: its result (and
+    checkpoint) is recorded, then the turn stops before the next step."""
+    import asyncio
+
+    in_tool, release = asyncio.Event(), asyncio.Event()
+    model = ScriptedModel(
+        monkeypatch,
+        reply("", [("c1", "create_file", {"path": "a.txt", "content": "1"})]),
+        reply("should not be asked"),
+    )
+
+    async def execute(request):
+        in_tool.set()
+        await release.wait()
+        return httpx.Response(200, json=tool_result("c1", "create_file"))
+
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="autonomous")).json()["id"]
+        mock.post(f"{AGENT}/tools/execute").mock(side_effect=execute)
+        response = await client.post(
+            f"/api/v1/cli/sessions/{setup.cli[sid]}/agent/messages",
+            headers=setup.headers,
+            json={"prompt": "make a.txt"},
+        )
+        assert response.status_code == 202
+        await asyncio.wait_for(in_tool.wait(), 5)
+        stopping = asyncio.ensure_future(
+            client.post(f"/api/v1/agent/sessions/{sid}/stop", headers=setup.headers)
+        )
+        await asyncio.sleep(0.3)
+        assert not stopping.done()  # waits for the tool, does not cut it off
+        release.set()
+        stopped = await asyncio.wait_for(stopping, 10)
+        await runtime.wait(uuid.UUID(sid))
+    assert stopped.status_code == 200, stopped.text
+    session, events = await state(client, setup, sid)
+    assert session["status"] == "stopped"
+    assert kinds(events)[-3:] == ["tool_call", "tool_result", "stopped"]
+    assert len(model.requests) == 1

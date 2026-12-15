@@ -97,6 +97,8 @@ class AgentStatusOut(BaseModel):
     mode: str
     status: str
     last_error: str | None
+    # tokens the agent's model calls reported in this session
+    tokens: dict[str, int] | None = None
 
 
 class SessionOut(BaseModel):
