@@ -1,4 +1,4 @@
-"""Free-only direct cloud path, persistence, credential boundaries and workflow wiring."""
+"""Direct OpenRouter path (any model), persistence, credential boundaries and workflow wiring."""
 
 import json
 
@@ -24,6 +24,8 @@ def isolated_credentials(monkeypatch):
         "ok",
         "private",
         "paid",
+        "default_model",
+        "invalid_model",
         "missing",
         "rate_limit",
         "redirect",
@@ -63,21 +65,37 @@ async def test_openrouter_api(client, users, monkeypatch, scenario):
                 "prompt": "What is 2+2?",
                 "type": "general",
                 "provider": "openrouter",
-                "model": "paid/model" if scenario == "paid" else openrouter.MODEL,
+                **(
+                    {}
+                    if scenario == "default_model"
+                    else {
+                        "model": {
+                            "paid": "anthropic/claude-sonnet-5",
+                            "invalid_model": "bad model; rm -rf",
+                        }.get(scenario, "nvidia/nemotron-3.5-lightning:free")
+                    }
+                ),
                 "requires_privacy": scenario == "private",
                 "max_tokens": 128,
             },
         )
         assert response.status_code == 201, response.text
         task = response.json()
-        assert task["status"] == ("succeeded" if scenario == "ok" else "failed")
+        succeeded = scenario in {"ok", "paid", "default_model"}
+        assert task["status"] == ("succeeded" if succeeded else "failed")
         assert key not in response.text
-        assert route.call_count == (0 if scenario in {"private", "paid", "missing"} else 1)
+        assert route.call_count == (0 if scenario in {"private", "invalid_model", "missing"} else 1)
         if route.called:
             sent = json.loads(route.calls.last.request.content)
-            assert sent["model"] == openrouter.MODEL
-            assert sent["provider"]["max_price"] == {"prompt": 0, "completion": 0}
+            # general models: whatever the user chose, no hidden free-only cap
+            assert sent["model"] == {
+                "paid": "anthropic/claude-sonnet-5",
+                "default_model": openrouter.DEFAULT_MODEL,
+            }.get(scenario, "nvidia/nemotron-3.5-lightning:free")
+            assert "provider" not in sent
             assert key not in str(sent)
+            if succeeded:
+                assert task["result"]["model"] == sent["model"]
         fetched = await client.get(f"/api/v1/tasks/{task['id']}", headers=bearer(token))
         assert fetched.json()["status"] == task["status"]
         assert key not in fetched.text
@@ -134,7 +152,7 @@ async def test_workflow_passes_provider_and_privacy(monkeypatch):
         kind="task",
         prompt="{{input}}",
         provider="openrouter",
-        model=openrouter.MODEL,
+        model=openrouter.DEFAULT_MODEL,
         requires_privacy=True,
         max_tokens=128,
     )
@@ -149,6 +167,23 @@ async def test_timeout_is_sanitized(monkeypatch):
     monkeypatch.setattr(openrouter, "provider_key", lambda _: "fixture-key")
     respx.post(openrouter.ENDPOINT).mock(side_effect=httpx.ReadTimeout("fixture-key"))
     result = await openrouter.complete(
-        TaskCreate(prompt="hi", provider="openrouter", model=openrouter.MODEL), "hi"
+        TaskCreate(prompt="hi", provider="openrouter", model=openrouter.DEFAULT_MODEL), "hi"
     )
     assert "error" in result and "fixture-key" not in str(result)
+
+
+def test_model_id_validation():
+    assert openrouter.valid_model("openrouter/auto")
+    assert openrouter.valid_model("anthropic/claude-sonnet-5")
+    assert openrouter.valid_model("nvidia/nemotron-3.5-lightning:free")
+    assert openrouter.valid_model("meta-llama/llama-4-scout")
+    for bad in ["", " ", "a b", "x/y/z?q=1", "../etc", "a" * 201, "model\n"]:
+        assert not openrouter.valid_model(bad)
+
+
+async def test_admin_lists_openrouter_as_general(client, users):
+    token = await login(client, ADMIN_EMAIL)
+    providers = (await client.get("/api/v1/admin/providers", headers=bearer(token))).json()
+    entry = next(p for p in providers if p["name"] == "openrouter")
+    assert entry["models"] == [openrouter.DEFAULT_MODEL]
+    assert "nemotron" not in json.dumps(entry)

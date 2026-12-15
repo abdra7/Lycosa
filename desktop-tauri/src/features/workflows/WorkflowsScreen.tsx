@@ -20,9 +20,9 @@ export const DEFINITION_TEMPLATE = `{
 
 const OPENROUTER_TEMPLATE = JSON.stringify({
   steps: [
-    { id: "plan", kind: "task", provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free", prompt: "Plan how to: {{input}}" },
+    { id: "plan", kind: "task", provider: "openrouter", model: "openrouter/auto", prompt: "Plan how to: {{input}}" },
     { id: "gate", kind: "approval", message: "Review before continuing" },
-    { id: "answer", kind: "task", provider: "openrouter", model: "nvidia/nemotron-3.5-lightning:free", prompt: "Explain this plan: {{steps.plan.output}}" },
+    { id: "answer", kind: "task", provider: "openrouter", model: "openrouter/auto", prompt: "Explain this plan: {{steps.plan.output}}" },
   ],
 });
 
@@ -227,7 +227,7 @@ export function CreateWorkflowDialog({ onClose }: { onClose: () => void }) {
     >
       <div className="stack-8">
         <Button variant="text" icon="providers" disabled={busy} onClick={() => setDefinition(OPENROUTER_TEMPLATE)}>
-          Use OpenRouter free template
+          Use OpenRouter template
         </Button>
         <TextField label="Name" value={name} onChange={setName} />
         <TextField label="Description (optional)" value={description} onChange={setDescription} />

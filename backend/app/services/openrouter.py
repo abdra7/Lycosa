@@ -1,4 +1,12 @@
-"""Controller-owned OpenRouter execution: fixed origin and free-model boundary."""
+"""Controller-owned OpenRouter execution: fixed origin, any OpenRouter model.
+
+The user picks the model (any OpenRouter model id, free or paid); without one,
+OpenRouter's general Auto Router chooses. There is no pinned model and no
+hidden price cap: billing follows the user's own OpenRouter account
+(ADR-044, superseding the free-only boundary of ADR-029).
+"""
+
+import re
 
 import httpx
 
@@ -6,15 +14,27 @@ from app.core.config import get_settings
 from app.schemas.task import TaskCreate
 from app.services.provider_secrets import SecretStoreUnavailable, provider_key
 
-MODEL = "nvidia/nemotron-3.5-lightning:free"
+DEFAULT_MODEL = "openrouter/auto"
 ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+
+
+# vendor/model[:variant], e.g. anthropic/claude-sonnet-5, x/y:free, openrouter/auto
+_MODEL_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$")
+
+
+def valid_model(model: str) -> bool:
+    return bool(_MODEL_ID.fullmatch(model))
 
 
 async def complete(body: TaskCreate, prompt: str) -> dict:
     if body.requires_privacy:
         return {"error": "Privacy requires local execution; OpenRouter is external"}
-    if body.model != MODEL:
-        return {"error": f"This OpenRouter integration only allows {MODEL}"}
+    model = (body.model or "").strip() or DEFAULT_MODEL
+    if not valid_model(model):
+        return {
+            "error": "Use an OpenRouter model id such as openrouter/auto or "
+            "anthropic/claude-sonnet-5"
+        }
     credential = None
     try:
         credential = provider_key("openrouter")
@@ -27,12 +47,11 @@ async def complete(body: TaskCreate, prompt: str) -> dict:
                 ENDPOINT,
                 headers={"Authorization": f"Bearer {credential}"},
                 json={
-                    "model": MODEL,
+                    "model": model,
                     "messages": [{"role": "user", "content": prompt}],
                     "max_tokens": body.max_tokens,
                     "temperature": body.temperature,
                     "stream": False,
-                    "provider": {"max_price": {"prompt": 0, "completion": 0}},
                 },
             )
         if not response.is_success:
@@ -56,7 +75,7 @@ async def complete(body: TaskCreate, prompt: str) -> dict:
         }
         return {
             "output": output.replace(credential, "[REDACTED]"),
-            "model": MODEL,
+            "model": model,
             "node": None,
             "usage": usage,
             "routing": {
@@ -66,7 +85,9 @@ async def complete(body: TaskCreate, prompt: str) -> dict:
                 "reasons": [
                     "explicit provider selection",
                     "fixed HTTPS origin",
-                    "exact free model and zero-price provider cap",
+                    "user-selected OpenRouter model"
+                    if body.model
+                    else "OpenRouter Auto Router (no model chosen)",
                 ],
             },
         }

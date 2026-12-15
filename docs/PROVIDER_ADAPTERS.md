@@ -8,7 +8,7 @@ Lycosa now has one normalized controller adapter backed by the pinned LiteLLM SD
 |---|---|
 | `ollama` | Existing registered local agent; unchanged |
 | `anthropic` | Existing explicitly trusted HTTPS agent; unchanged |
-| `openrouter` | Existing controller route with exact free-model and zero-price restriction; unchanged |
+| `openrouter` | Existing controller route; any OpenRouter model id (default `openrouter/auto`), billed to the user's OpenRouter account (ADR-044) |
 | `openai`, `gemini`, `azure`, `bedrock`, `vertex_ai`, `groq`, `mistral`, `cohere`, `deepseek`, `xai`, `together_ai`, `fireworks_ai`, `perplexity`, `cerebras`, `sambanova`, `nvidia_nim`, `huggingface`, `replicate`, `ai21`, `databricks`, `watsonx` | Opt-in controller adapter through LiteLLM |
 | Administrator-defined alias | Same adapter, explicitly mapped to an SDK provider and model allowlist |
 | `phantom_local` | Separate local-only Phantom API; rejected by normal task/workflow provider fields |

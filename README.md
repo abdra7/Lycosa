@@ -81,7 +81,7 @@ history. Both cloud adapters and Phantom execution require explicit setup.
 | **Universal LLM layer** (`llm_account_id` or `route`) | The controller calls the provider account or local runtime you connected | Normal task history is retained; provider retention also applies to cloud accounts | Connect an account under **Providers** in the desktop app, then pick a default model |
 | **Local Agents** (`ollama`) | Registered LAN device | Normal task history is retained | Install an agent and a local model |
 | **Provider Adapters** (for example `openai`, `gemini`, `azure`) | Cloud provider, called by the controller | Normal task history is retained; provider retention also applies | Install the optional adapter extra, allowlist models and configure credentials |
-| **Native cloud routes** (`anthropic`, `openrouter`) | Trusted HTTPS agent for Anthropic; controller for free-model OpenRouter | Normal task history is retained | Configure the native route's credentials and policy |
+| **Native cloud routes** (`anthropic`, `openrouter`) | Trusted HTTPS agent for Anthropic; controller for OpenRouter (any model) | Normal task history is retained | Configure the native route's credentials and policy |
 | **Phantom Agents** (`phantom_local`) | Fresh local CPU container | No application task-content persistence; one-time result | Linux host controller, local Docker socket and a preinstalled GGUF model |
 
 ### Universal LLM layer
@@ -162,7 +162,7 @@ desktop's available aliases; a displayed name does not establish live access.
 
 Adapters support non-streaming text requests, including ordinary workflow task
 steps. They do not add tool calls, autonomous loops or automatic provider
-fallbacks. Native Ollama, trusted-node Anthropic and free-model OpenRouter keep
+fallbacks. Native Ollama, trusted-node Anthropic and OpenRouter keep
 their existing execution policies. See [provider setup](docs/PROVIDER_ADAPTERS.md)
 and the [Agent capability/MCP guide](agent/CAPABILITIES.md).
 

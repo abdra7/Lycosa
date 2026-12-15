@@ -15,7 +15,7 @@ from app.models.user import ROLE_ADMIN
 from app.schemas.apikey import ApiKeyCreate, ApiKeyCreatedOut, ApiKeyOut
 from app.schemas.auth import AuditLogOut
 from app.services.audit import audit
-from app.services.openrouter import MODEL as OPENROUTER_MODEL
+from app.services.openrouter import DEFAULT_MODEL as OPENROUTER_DEFAULT_MODEL
 from app.services.provider_registry import registry
 from app.services.provider_secrets import (
     SecretStoreUnavailable,
@@ -45,7 +45,7 @@ async def list_providers(_principal: AdminDep) -> list[dict]:
             {
                 **asdict(provider),
                 "credential_configured": configured,
-                "models": [OPENROUTER_MODEL]
+                "models": [OPENROUTER_DEFAULT_MODEL]
                 if name == "openrouter"
                 else (
                     settings.provider_profiles[name].models
