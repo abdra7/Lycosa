@@ -34,7 +34,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePath
 from typing import Any
 
 DEFAULT_TIMEOUT_MS = 120_000
@@ -245,19 +245,36 @@ def _pump(proc: subprocess.Popen, tail: _Tail) -> threading.Thread:
     return thread
 
 
-def _relative_cwd(root: Path, reported: str | None) -> tuple[str, bool]:
-    """Where the shell ended up, relative to the root; '.' and reset outside."""
+def _strip_verbatim(text: str) -> str:
+    """Windows `\\\\?\\` long-path prefix off: the workspace roots carry it,
+    the shell reports the plain form, and they must compare equal."""
+    if text.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + text[8:]
+    if text.startswith("\\\\?\\"):
+        return text[4:]
+    return text
+
+
+def _relative_cwd(
+    root: Path, reported: str | None, pure: type[PurePath] | None = None
+) -> tuple[str, bool]:
+    """Where the shell ended up, relative to the root; '.' and reset outside.
+    `pure` compares without touching the disk (tests of other platforms)."""
     if not reported or not reported.strip():
         return ".", False
-    text = reported.strip()
+    text = _strip_verbatim(reported.strip())
+    base = _strip_verbatim(str(root))
     try:
-        path = Path(text).resolve()
+        if pure is not None:
+            path, top = pure(text), pure(base)
+        else:
+            path, top = Path(text).resolve(), Path(base).resolve()
     except OSError:
         return ".", True
-    if path == root:
+    if path == top:
         return ".", False
-    if root in path.parents:
-        return path.relative_to(root).as_posix(), False
+    if top in path.parents:
+        return path.relative_to(top).as_posix(), False
     return ".", True
 
 
