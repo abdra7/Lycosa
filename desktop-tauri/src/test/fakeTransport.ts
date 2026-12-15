@@ -32,6 +32,11 @@ export class FakeTransport implements Transport {
     this.calls.push({ command, args });
     if (command === "api_request") {
       const call = args["call"] as ApiCall;
+      // the same path rule as validate_path in src-tauri/src/controller/http.rs:
+      // a query string belongs in `call.query`, never in the path
+      if (!/^[A-Za-z0-9/_.~%-]+$/.test(call.path) || !(call.path.startsWith("/api/v1/") || call.path === "/healthz") || call.path.includes("//") || call.path.split("/").some((s) => s === "." || s === "..")) {
+        throw { kind: "invalid", message: `refusing a request to ${JSON.stringify(call.path)}` };
+      }
       this.apiCalls.push(call);
       for (const r of this.routes) {
         const m = r.method === call.method ? r.pattern.exec(call.path) : null;

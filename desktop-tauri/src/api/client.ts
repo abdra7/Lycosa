@@ -187,7 +187,7 @@ export const api = {
   // --- the agent inside CLI sessions (ADR-047, Sprint 17 §13): created and
   // prompted through cliApi; its timeline, approvals, stop and undo are here
   agentNodeWorkspaces: (nodeId: string) => get<AgentNodeWorkspaces>(`/api/v1/agent/nodes/${enc(nodeId)}/workspaces`),
-  agentEvents: (id: string, after = 0) => get<AgentEvent[]>(`/api/v1/agent/sessions/${enc(id)}/events?after=${after}`),
+  agentEvents: (id: string, after = 0) => get<AgentEvent[]>(`/api/v1/agent/sessions/${enc(id)}/events`, { query: [["after", String(after)]] }),
   getAgentSession: (id: string) => get<AgentSession>(`/api/v1/agent/sessions/${enc(id)}`),
   decideAgentApproval: (id: string, approvalId: string, decision: "approve" | "reject") =>
     post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/approvals/${enc(approvalId)}`, { decision }),

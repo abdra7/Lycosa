@@ -240,7 +240,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
   it("sends prompts in a tool mode to the agent, not the task path", async () => {
     const { fake } = setupCli([{ ...makeSession(), settings: toolSettings("plan") }]);
     fake.route("POST /api/v1/cli/sessions/:id/agent/messages", { ...agentSession("running"), settings: toolSettings("plan") })
-      .route("GET /api/v1/agent/sessions/:id/events?after=0", [{ seq: 1, kind: "user", payload: { text: "List the files" }, created_at: at(1) }]);
+      .route("GET /api/v1/agent/sessions/:id/events", [{ seq: 1, kind: "user", payload: { text: "List the files" }, created_at: at(1) }]);
     renderApp(fake); await openCli(); const user = userEvent.setup();
     expect(await screen.findByText(`LYCOSA / Lycosa · Plan in ${LAB}`)).toBeInTheDocument();
     await user.type(screen.getByLabelText("Command for Session 1"), "List the files");
@@ -251,7 +251,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
 
   it("shows the agent timeline inline, approves a pending change and stops the agent", async () => {
     const { fake } = setupCli([agentSession("awaiting_approval")]);
-    fake.route("GET /api/v1/agent/sessions/:id/events?after=0", [
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
       { seq: 1, kind: "user", payload: { text: "make a.txt" }, created_at: at(1) },
       { seq: 2, kind: "tool_mode", payload: { strategy: "prompt_json", message: "This model has no native tool calling." }, created_at: at(1) },
       { seq: 3, kind: "approval_requested", payload: { approval_id: "ap1", call_id: "pj-1", tool: "create_file", arguments: { path: "a.txt", content: "1" }, risk: "write" }, created_at: at(2) },
@@ -272,7 +272,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
 
   it("undoes a change with a checkpoint and keeps chat turns and agent steps in order", async () => {
     const { fake } = setupCli([{ ...agentSession("idle"), tasks: [{ ...answer("t1", "Earlier question"), queued_at: at(0) }] }]);
-    fake.route("GET /api/v1/agent/sessions/:id/events?after=0", [
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
       { seq: 1, kind: "user", payload: { text: "make x.txt" }, created_at: at(3) },
       { seq: 2, kind: "tool_call", payload: { call_id: "c1", tool: "create_file", arguments: { path: "x.txt" }, risk: "write" }, created_at: at(3) },
       { seq: 3, kind: "tool_result", payload: { call_id: "c1", tool: "create_file", status: "succeeded", affected_paths: [{ path: "x.txt", change: "created" }], checkpoint_id: "a".repeat(32) }, created_at: at(3) },
