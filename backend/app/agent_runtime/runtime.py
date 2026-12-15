@@ -1,0 +1,611 @@
+"""The agent loop (playbook Phase G, ADR-047).
+
+receive request -> expose the tools the session's mode permits -> infer ->
+validate each tool call -> ask the user when the policy requires approval ->
+execute on the session's node -> return the real result to the model ->
+repeat until the model answers without tool calls (or a budget/stop ends it).
+
+Inference runs through the existing gateway (one path for every provider).
+Tools run in the Local Agent of the session's node (ADR-046); this module
+never touches the filesystem. A tool call is only ever executed after the
+policy allowed it, and destructive calls carry an approval the user granted,
+signed for that exact call. The model's text is never executed.
+"""
+
+import asyncio
+import hashlib
+import hmac
+import json
+import logging
+import uuid
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.agenturl import InvalidAgentUrl, normalize_agent_url
+from app.db.session import get_runtime_sessionmaker
+from app.llm import gateway
+from app.llm.accounts import Actor
+from app.llm.errors import LLMError
+from app.llm.routing import Target
+from app.llm.types import LLMRequest, Message, ToolCall, ToolSpec
+from app.models import LLMProviderAccount, Node
+from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
+from app.models.node import NodeStatus
+from app.services.audit import audit
+
+logger = logging.getLogger("lycosa.agent")
+
+AGENT_TOKEN_HEADER = "X-Agent-Token"
+MODES = ("chat", "plan", "agent", "autonomous")
+READ, WRITE, DESTRUCTIVE = "read", "write", "destructive"
+# which risks a mode exposes, and which of those need the user's approval
+ALLOWED = {
+    "chat": set(),
+    "plan": {READ},
+    "agent": {READ, WRITE, DESTRUCTIVE},
+    "autonomous": {READ, WRITE, DESTRUCTIVE},
+}
+NEEDS_APPROVAL = {
+    "chat": set(),
+    "plan": set(),
+    "agent": {WRITE, DESTRUCTIVE},
+    "autonomous": {DESTRUCTIVE},
+}
+MAX_ITERATIONS = 24
+MAX_MESSAGES = 200
+MAX_TOOL_RESULT_CHARS = 20_000
+APPROVAL_TTL = timedelta(minutes=10)
+TOOL_TIMEOUT = httpx.Timeout(90.0, connect=10.0)
+
+SYSTEM_PROMPT = (
+    "You are Lycosa's agent working in the user's workspace folder. Use the tools to "
+    "inspect and change files; never claim a change you did not make with a tool. Paths "
+    "are relative to the workspace root. Prefer small, exact edits (edit_file) over "
+    "rewriting files. Destructive actions may need the user's approval; if one is "
+    "rejected, do not retry it. When done, summarise exactly what you changed."
+)
+MODE_NOTES = {
+    "chat": "Mode: chat. No tools are available; answer in text only.",
+    "plan": "Mode: plan (read-only). You may read and search, but must not change files; "
+    "propose a plan instead.",
+    "agent": "Mode: agent. Every change needs the user's approval.",
+    "autonomous": "Mode: autonomous. Changes run directly; deletes and overwrites still "
+    "need the user's approval.",
+}
+
+_tasks: dict[uuid.UUID, asyncio.Task] = {}
+
+
+class RuntimeError_(Exception):  # noqa: N801 — avoid shadowing the builtin
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+# --- approvals (same format the Local Agent verifies, ADR-046) --------------------
+
+
+def canonical(arguments: dict[str, Any]) -> str:
+    return json.dumps(arguments, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def args_sha256(arguments: dict[str, Any]) -> str:
+    return hashlib.sha256(canonical(arguments).encode()).hexdigest()
+
+
+def sign_approval(
+    token: str,
+    *,
+    call_id: str,
+    tool: str,
+    arguments: dict[str, Any],
+    workspace: str,
+    expires_at: int,
+) -> str:
+    message = (
+        f"lycosa-approval:v1|{call_id}|{tool}|{args_sha256(arguments)}|{workspace}|{expires_at}"
+    ).encode()
+    return hmac.new(token.encode(), message, hashlib.sha256).hexdigest()
+
+
+def risk_of(tool: dict[str, Any], arguments: dict[str, Any]) -> str:
+    if tool["id"] == "create_file" and arguments.get("overwrite"):
+        return DESTRUCTIVE
+    return str(tool.get("risk", DESTRUCTIVE))
+
+
+# --- node agent -------------------------------------------------------------------
+
+
+async def _node_base(db: AsyncSession, node_id: uuid.UUID | None) -> tuple[Node, str]:
+    node = await db.get(Node, node_id) if node_id else None
+    if node is None:
+        raise RuntimeError_(409, "The session's computer no longer exists")
+    if node.status != NodeStatus.ONLINE or not node.agent_url or not node.agent_token:
+        raise RuntimeError_(409, f"{node.name} is offline; start its agent and try again")
+    try:
+        return node, normalize_agent_url(node.agent_url)
+    except InvalidAgentUrl:
+        raise RuntimeError_(409, f"{node.name} has an invalid agent address") from None
+
+
+async def node_tools(db: AsyncSession, node_id: uuid.UUID | None) -> dict[str, Any]:
+    node, base = await _node_base(db, node_id)
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            response = await client.get(
+                f"{base}/tools", headers={AGENT_TOKEN_HEADER: node.agent_token}
+            )
+    except httpx.HTTPError:
+        raise RuntimeError_(502, f"{node.name}'s agent did not answer") from None
+    if response.status_code == 404:
+        raise RuntimeError_(
+            409,
+            f"Workspace tools are off on {node.name}. Its owner must allow a folder "
+            "(LYCOSA_WORKSPACE_ROOTS) and restart the agent.",
+        )
+    if not response.is_success:
+        raise RuntimeError_(502, f"{node.name}'s agent refused the tool list")
+    data = response.json()
+    if not isinstance(data, dict) or not isinstance(data.get("tools"), list):
+        raise RuntimeError_(502, f"{node.name}'s agent returned an invalid tool list")
+    return data
+
+
+async def _node_post(db: AsyncSession, node_id: uuid.UUID | None, path: str, body: dict):
+    node, base = await _node_base(db, node_id)
+    try:
+        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT) as client:
+            response = await client.post(
+                f"{base}{path}", json=body, headers={AGENT_TOKEN_HEADER: node.agent_token}
+            )
+    except httpx.HTTPError:
+        raise RuntimeError_(502, f"{node.name}'s agent did not answer") from None
+    if not response.is_success:
+        detail = (
+            response.json().get("detail")
+            if response.headers.get("content-type", "").startswith("application/json")
+            else None
+        )
+        raise RuntimeError_(502, detail or f"{node.name}'s agent refused the request")
+    return node, response.json()
+
+
+# --- events -----------------------------------------------------------------------
+
+
+async def emit(db: AsyncSession, session: AgentSession, kind: str, **payload: Any) -> None:
+    seq = session.next_seq
+    session.next_seq = seq + 1
+    db.add(AgentEvent(session_id=session.id, seq=seq, kind=kind, payload=payload))
+    await db.flush()
+
+
+def _messages(session: AgentSession) -> list[Message]:
+    return [Message.model_validate(m) for m in session.state.get("messages", [])]
+
+
+def _append(session: AgentSession, message: Message) -> None:
+    messages = list(session.state.get("messages", []))
+    messages.append(message.model_dump(mode="json", exclude_none=True))
+    session.state = {**session.state, "messages": messages[-MAX_MESSAGES:]}
+
+
+def _set_state(session: AgentSession, **values: Any) -> None:
+    session.state = {**session.state, **values}
+
+
+# --- creating and running sessions ------------------------------------------------
+
+
+async def start_turn(db: AsyncSession, session: AgentSession, actor: Actor, text: str) -> None:
+    if session.status in ("running", "awaiting_approval"):
+        raise RuntimeError_(409, "The agent is busy; wait for it or stop it first")
+    _append(session, Message(role="user", content=text))
+    session.status, session.last_error = "running", None
+    await emit(db, session, "user", text=text)
+    await db.commit()
+    spawn(session.id, actor)
+
+
+def spawn(session_id: uuid.UUID, actor: Actor) -> None:
+    task = asyncio.get_running_loop().create_task(_drive(session_id, actor))
+    _tasks[session_id] = task
+    task.add_done_callback(
+        lambda t: _tasks.pop(session_id, None) if _tasks.get(session_id) is t else None
+    )
+
+
+async def wait(session_id: uuid.UUID) -> None:
+    """Tests: let the background turn finish."""
+    while (task := _tasks.get(session_id)) is not None:
+        await task
+
+
+async def _drive(session_id: uuid.UUID, actor: Actor) -> None:
+    async with get_runtime_sessionmaker()() as db:
+        session = await db.get(AgentSession, session_id)
+        if session is None:
+            return
+        try:
+            await _loop(db, session, actor)
+        except RuntimeError_ as exc:
+            await _fail(db, session_id, str(exc))
+        except LLMError as exc:
+            await _fail(db, session_id, exc.public_message)
+        except Exception:  # noqa: BLE001 — never leave a session stuck in "running"
+            logger.exception("agent session %s failed", session_id)
+            await _fail(db, session_id, "The agent stopped unexpectedly")
+
+
+async def _fail(db: AsyncSession, session_id: uuid.UUID, message: str) -> None:
+    await db.rollback()
+    session = await db.get(AgentSession, session_id)
+    if session is None:
+        return
+    session.status, session.last_error = "failed", message[:500]
+    await emit(db, session, "error", message=message[:500])
+    await db.commit()
+
+
+async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
+    account = await db.get(LLMProviderAccount, session.account_id) if session.account_id else None
+    if account is None:
+        raise RuntimeError_(409, "The session's model account was removed")
+    tools: list[dict[str, Any]] = []
+    if ALLOWED[session.mode]:
+        listing = await node_tools(db, session.node_id)
+        tools = [t for t in listing["tools"] if t.get("risk") in ALLOWED[session.mode]]
+    by_id = {t["id"]: t for t in tools}
+    specs = [
+        ToolSpec(
+            name=t["id"],
+            description=t.get("description", "")[:4000],
+            parameters=t.get("parameters") or {"type": "object", "properties": {}},
+        )
+        for t in tools
+    ]
+    ctx = gateway.CallContext(actor=actor, purpose="agent")
+    iterations = int(session.state.get("iterations", 0))
+    while True:
+        await db.refresh(session)
+        if session.status == "stopped":
+            return
+        if iterations >= MAX_ITERATIONS:
+            raise RuntimeError_(409, f"Stopped after {MAX_ITERATIONS} steps without finishing")
+        iterations += 1
+        _set_state(session, iterations=iterations)
+        request = LLMRequest(
+            model=session.model,
+            system=f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}",
+            messages=_messages(session),
+            tools=specs,
+        )
+        result = await gateway.generate(db, ctx, request, [Target(account, session.model)])
+        reply = result.response
+        _append(
+            session,
+            Message(role="assistant", content=reply.content or "", tool_calls=reply.tool_calls),
+        )
+        if reply.content:
+            await emit(db, session, "assistant", text=reply.content)
+        if not reply.tool_calls:
+            session.status = "idle"
+            _set_state(session, iterations=0)
+            await emit(db, session, "finish")
+            await db.commit()
+            return
+        pending = [c.model_dump(mode="json") for c in reply.tool_calls]
+        if not await _process(db, session, actor, by_id, pending):
+            return  # waiting for the user's approval
+        await db.commit()
+
+
+async def _process(
+    db: AsyncSession,
+    session: AgentSession,
+    actor: Actor,
+    by_id: dict[str, dict[str, Any]],
+    calls: list[dict[str, Any]],
+    decided: dict[str, AgentApproval] | None = None,
+) -> bool:
+    """Run calls in order. Returns False when one needs approval (the rest stay
+    queued on the session)."""
+    decided = decided or {}
+    for index, raw in enumerate(calls):
+        call = ToolCall.model_validate(raw)
+        tool = by_id.get(call.name)
+        if tool is None:
+            await _tool_message(
+                db,
+                session,
+                call,
+                {
+                    "status": "denied",
+                    "error": f"{call.name} is not available in {session.mode} mode",
+                },
+            )
+            await emit(
+                db,
+                session,
+                "tool_denied",
+                call_id=call.id,
+                tool=call.name,
+                reason="not available in this mode",
+            )
+            continue
+        risk = risk_of(tool, call.arguments)
+        if risk not in ALLOWED[session.mode]:
+            await _tool_message(
+                db,
+                session,
+                call,
+                {"status": "denied", "error": f"{session.mode} mode does not allow this action"},
+            )
+            await emit(db, session, "tool_denied", call_id=call.id, tool=call.name, reason="mode")
+            continue
+        approval = decided.get(call.id)
+        if risk in NEEDS_APPROVAL[session.mode] and approval is None:
+            record = AgentApproval(
+                session_id=session.id,
+                call_id=call.id,
+                tool=call.name,
+                args_sha256=args_sha256(call.arguments),
+                arguments=call.arguments,
+                risk=risk,
+                status="pending",
+                expires_at=datetime.now(UTC) + APPROVAL_TTL,
+            )
+            db.add(record)
+            await db.flush()
+            _set_state(session, pending=calls[index:])
+            session.status = "awaiting_approval"
+            await emit(
+                db,
+                session,
+                "approval_requested",
+                approval_id=str(record.id),
+                call_id=call.id,
+                tool=call.name,
+                arguments=call.arguments,
+                risk=risk,
+            )
+            await db.commit()
+            return False
+        if approval is not None and approval.status != "approved":
+            await _tool_message(
+                db, session, call, {"status": "denied", "error": "The user rejected this action"}
+            )
+            continue
+        await _execute(db, session, actor, call, risk)
+    _set_state(session, pending=[])
+    return True
+
+
+async def _execute(
+    db: AsyncSession, session: AgentSession, actor: Actor, call: ToolCall, risk: str
+) -> None:
+    body: dict[str, Any] = {
+        "call_id": call.id,
+        "tool": call.name,
+        "arguments": call.arguments,
+        "workspace": session.workspace,
+    }
+    await emit(
+        db,
+        session,
+        "tool_call",
+        call_id=call.id,
+        tool=call.name,
+        arguments=call.arguments,
+        risk=risk,
+    )
+    if risk == DESTRUCTIVE:
+        node, _ = await _node_base(db, session.node_id)
+        expires = int((datetime.now(UTC) + timedelta(minutes=5)).timestamp())
+        body["approval"] = {
+            "signature": sign_approval(
+                node.agent_token,
+                call_id=call.id,
+                tool=call.name,
+                arguments=call.arguments,
+                workspace=session.workspace,
+                expires_at=expires,
+            ),
+            "expires_at": expires,
+        }
+    try:
+        _, result = await _node_post(db, session.node_id, "/tools/execute", body)
+    except RuntimeError_ as exc:
+        result = {"status": "failed", "error": str(exc), "error_code": "agent_unreachable"}
+    await _tool_message(db, session, call, result)
+    await emit(
+        db,
+        session,
+        "tool_result",
+        call_id=call.id,
+        tool=call.name,
+        status=result.get("status"),
+        error=result.get("error"),
+        affected_paths=result.get("affected_paths", []),
+        checkpoint_id=result.get("checkpoint_id"),
+    )
+    await audit(
+        db,
+        action="agent.tool.execute",
+        actor_user_id=actor.user_id,
+        resource_type="agent_session",
+        resource_id=str(session.id),
+        detail={
+            "tool": call.name,
+            "risk": risk,
+            "status": result.get("status"),
+            "paths": [p.get("path") for p in result.get("affected_paths", [])][:20],
+        },
+    )
+
+
+async def _tool_message(
+    db: AsyncSession, session: AgentSession, call: ToolCall, result: dict[str, Any]
+) -> None:
+    shown = {
+        k: result.get(k)
+        for k in ("status", "result", "error", "error_code", "affected_paths", "truncated")
+        if result.get(k) is not None
+    }
+    text = json.dumps(shown, ensure_ascii=False)
+    if len(text) > MAX_TOOL_RESULT_CHARS:
+        text = text[:MAX_TOOL_RESULT_CHARS] + "… [truncated]"
+    _append(session, Message(role="tool", tool_call_id=call.id, name=call.name, content=text))
+    await db.flush()
+
+
+# --- user decisions ---------------------------------------------------------------
+
+
+async def decide(
+    db: AsyncSession, session: AgentSession, actor: Actor, approval_id: uuid.UUID, approve: bool
+) -> None:
+    approval = await db.get(AgentApproval, approval_id)
+    if approval is None or approval.session_id != session.id:
+        raise RuntimeError_(404, "Approval not found")
+    if session.status != "awaiting_approval" or approval.status != "pending":
+        raise RuntimeError_(409, "This approval was already decided")
+    pending = session.state.get("pending") or []
+    if not pending or pending[0].get("id") != approval.call_id:
+        raise RuntimeError_(409, "This approval is not the one the agent is waiting for")
+    first = ToolCall.model_validate(pending[0])
+    if args_sha256(first.arguments) != approval.args_sha256 or first.name != approval.tool:
+        raise RuntimeError_(409, "The action changed; it was not approved")
+    expires = (
+        approval.expires_at
+        if approval.expires_at.tzinfo
+        else approval.expires_at.replace(tzinfo=UTC)
+    )
+    if approve and expires < datetime.now(UTC):
+        approval.status = "expired"
+        approve = False
+    else:
+        approval.status = "approved" if approve else "rejected"
+    approval.decided_by_user_id, approval.decided_at = actor.user_id, datetime.now(UTC)
+    session.status = "running"
+    await emit(
+        db,
+        session,
+        "approval_decided",
+        approval_id=str(approval.id),
+        call_id=approval.call_id,
+        decision=approval.status,
+    )
+    await audit(
+        db,
+        action="agent.approval.decide",
+        actor_user_id=actor.user_id,
+        resource_type="agent_session",
+        resource_id=str(session.id),
+        detail={"tool": approval.tool, "decision": approval.status},
+    )
+    await db.commit()
+    spawn_resume(session.id, actor, approval.id)
+
+
+def spawn_resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -> None:
+    task = asyncio.get_running_loop().create_task(_resume(session_id, actor, approval_id))
+    _tasks[session_id] = task
+    task.add_done_callback(
+        lambda t: _tasks.pop(session_id, None) if _tasks.get(session_id) is t else None
+    )
+
+
+async def _resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -> None:
+    async with get_runtime_sessionmaker()() as db:
+        session = await db.get(AgentSession, session_id)
+        approval = await db.get(AgentApproval, approval_id)
+        if session is None or approval is None:
+            return
+        try:
+            listing = await node_tools(db, session.node_id)
+            by_id = {t["id"]: t for t in listing["tools"] if t.get("risk") in ALLOWED[session.mode]}
+            done = await _process(
+                db,
+                session,
+                actor,
+                by_id,
+                session.state.get("pending") or [],
+                decided={approval.call_id: approval},
+            )
+            if not done:
+                return
+            await db.commit()
+            await _loop(db, session, actor)
+        except RuntimeError_ as exc:
+            await _fail(db, session_id, str(exc))
+        except LLMError as exc:
+            await _fail(db, session_id, exc.public_message)
+        except Exception:  # noqa: BLE001
+            logger.exception("agent session %s failed after approval", session_id)
+            await _fail(db, session_id, "The agent stopped unexpectedly")
+
+
+async def stop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
+    session.status = "stopped"
+    for approval in (
+        await db.execute(
+            select(AgentApproval).where(
+                AgentApproval.session_id == session.id, AgentApproval.status == "pending"
+            )
+        )
+    ).scalars():
+        approval.status = "expired"
+    _set_state(session, pending=[], iterations=0)
+    await emit(db, session, "stopped")
+    await db.commit()
+
+
+async def rollback(db: AsyncSession, session: AgentSession, actor: Actor, checkpoint_id: str):
+    _, outcome = await _node_post(
+        db,
+        session.node_id,
+        "/tools/rollback",
+        {"workspace": session.workspace, "checkpoint_id": checkpoint_id},
+    )
+    await emit(db, session, "rollback", checkpoint_id=checkpoint_id, outcome=outcome)
+    await audit(
+        db,
+        action="agent.rollback",
+        actor_user_id=actor.user_id,
+        resource_type="agent_session",
+        resource_id=str(session.id),
+        detail={"checkpoint_id": checkpoint_id},
+    )
+    await db.commit()
+    return outcome
+
+
+async def events_after(db: AsyncSession, session_id: uuid.UUID, after: int) -> list[AgentEvent]:
+    return list(
+        (
+            await db.execute(
+                select(AgentEvent)
+                .where(AgentEvent.session_id == session_id, AgentEvent.seq > after)
+                .order_by(AgentEvent.seq)
+                .limit(500)
+            )
+        ).scalars()
+    )
+
+
+async def count_sessions(db: AsyncSession, user_id: uuid.UUID) -> int:
+    return int(
+        (
+            await db.execute(
+                select(func.count())
+                .select_from(AgentSession)
+                .where(AgentSession.owner_user_id == user_id)
+            )
+        ).scalar_one()
+    )
