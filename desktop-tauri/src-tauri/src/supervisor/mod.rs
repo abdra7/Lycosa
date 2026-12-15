@@ -116,6 +116,7 @@ pub struct Status {
     pub expose_on_lan: bool,
     pub local_node: bool,
     pub workspace_folders: Vec<String>,
+    pub agent_commands: bool,
     pub data_dir: String,
     pub runtime: Option<RuntimeInfo>,
     pub admin_email: String,
@@ -191,6 +192,7 @@ impl Supervisor {
             expose_on_lan: config.expose_on_lan,
             local_node: config.local_node,
             workspace_folders: config.workspace_folders.clone(),
+            agent_commands: config.agent_commands,
             data_dir: data.root.to_string_lossy().into_owned(),
             runtime: runtime_info.as_ref().ok().cloned(),
             admin_email: config::ADMIN_EMAIL.to_string(),
@@ -282,6 +284,7 @@ impl Supervisor {
             s.lan_port = config.lan_port;
             s.local_node = config.local_node;
             s.workspace_folders = config.workspace_folders.clone();
+            s.agent_commands = config.agent_commands;
         });
     }
 
@@ -343,6 +346,24 @@ impl Supervisor {
         std::fs::create_dir_all(&self.inner.data.root).map_err(|e| e.to_string())?;
         let mut config = self.config();
         config.workspace_folders = folders;
+        config
+            .save(&self.inner.data.config_file())
+            .map_err(|e| format!("cannot save settings: {e}"))?;
+        self.sync_config_flags(&config);
+        if self.status().phase == Phase::Running && config.local_node {
+            let _guard = self.inner.ops.lock().await;
+            self.stop_service(ServiceName::Agent).await;
+            self.start_agent().await?;
+        }
+        Ok(self.status())
+    }
+
+    /// Let the local node's agent run terminal commands (ADR-049). A running
+    /// local node restarts to pick the change up.
+    pub async fn set_agent_commands(&self, enabled: bool) -> Result<Status, String> {
+        std::fs::create_dir_all(&self.inner.data.root).map_err(|e| e.to_string())?;
+        let mut config = self.config();
+        config.agent_commands = enabled;
         config
             .save(&self.inner.data.config_file())
             .map_err(|e| format!("cannot save settings: {e}"))?;
@@ -791,6 +812,7 @@ impl Supervisor {
                 key
             }
         };
+        let config = self.config();
         let cmd = services::agent_command(
             &inner.runtime,
             &inner.data,
@@ -798,7 +820,10 @@ impl Supervisor {
             ports.agent,
             &key,
             &services::node_name(),
-            &self.config().workspace_folders,
+            services::AgentWorkspace {
+                folders: &config.workspace_folders,
+                commands: config.agent_commands,
+            },
         );
         let proc = process::spawn_service(cmd, "agent", &inner.logs)
             .map_err(|e| format!("the local node could not start: {e}"))?;

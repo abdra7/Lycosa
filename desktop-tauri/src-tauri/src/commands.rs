@@ -474,6 +474,19 @@ pub async fn standalone_set_workspace_folders(
         .map_err(AppError::supervisor)
 }
 
+/// Let the local node's agent run terminal commands (ADR-049).
+#[tauri::command]
+pub async fn standalone_set_agent_commands(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> AppResult<Status> {
+    state
+        .supervisor
+        .set_agent_commands(enabled)
+        .await
+        .map_err(AppError::supervisor)
+}
+
 /// The OS folder picker; returns the chosen absolute path, or None.
 #[tauri::command]
 pub async fn pick_folder(app: AppHandle) -> AppResult<Option<String>> {

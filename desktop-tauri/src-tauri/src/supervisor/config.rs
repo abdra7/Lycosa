@@ -37,6 +37,9 @@ pub struct StandaloneConfig {
     /// Folders the local node's agent may read and change (ADR-046); empty
     /// keeps workspace tools off.
     pub workspace_folders: Vec<String>,
+    /// Let the local node's agent run terminal commands (ADR-049). Off by
+    /// default; every command still needs the user's approval or a rule.
+    pub agent_commands: bool,
     pub ports: Ports,
     /// App version that last started these services; a change triggers a
     /// database backup before migrations run.
@@ -51,6 +54,7 @@ impl Default for StandaloneConfig {
             lan_port: DEFAULT_LAN_PORT,
             local_node: false,
             workspace_folders: Vec::new(),
+            agent_commands: false,
             ports: Ports::default(),
             last_app_version: None,
         }
@@ -203,6 +207,10 @@ mod tests {
         let partial = StandaloneConfig::load(&path);
         assert!(partial.enabled);
         assert_eq!(partial.lan_port, DEFAULT_LAN_PORT);
+        assert!(
+            !partial.agent_commands,
+            "terminal commands stay off unless chosen"
+        );
     }
 
     #[test]

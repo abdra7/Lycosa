@@ -10,7 +10,7 @@ import { routeFor, taskOutput, taskPrompt, type NodeInfo, type TaskInfo } from "
 import { Icon } from "../../components/icons";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
-import { AGENT_MODES, AgentEventRow, useAgentEvents, useDecidedApprovals, useUndoneCheckpoints } from "./AgentTimeline";
+import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "./AgentTimeline";
 import { PhantomDialog } from "./PhantomDialog";
 import { SessionSettings } from "./SessionSettings";
 import { ArchiveDialog, DeleteDialog, HistoryDialog, NameDialog } from "./SessionDialogs";
@@ -160,6 +160,7 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
   const events = useAgentEvents(session);
   const decided = useDecidedApprovals(events.data);
   const undone = useUndoneCheckpoints(events.data);
+  const background = useBackgroundCommands(session, events.data);
   const waiting = session.agent?.status === "awaiting_approval";
   const [agentWorking, setAgentWorking] = useState(false);
   const [agentError, setAgentError] = useState<string | null>(null);
@@ -174,7 +175,7 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
   // chat turns (tasks) and agent events, in the order they happened
   const timeline = [
     ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), order: 0, key: `t:${t.id}`, node: <TaskTranscript key={`t:${t.id}`} task={t} /> })),
-    ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), order: 1, key: `e:${e.seq}`, node: <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={agentWorking} onDecide={(approval, decision) => void agentAct(() => api.decideAgentApproval(agentId!, approval, decision))} onUndo={agentBusy ? undefined : (checkpoint) => void agentAct(() => api.rollbackAgentChange(agentId!, checkpoint))} /> })),
+    ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), order: 1, key: `e:${e.seq}`, node: <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={agentWorking} onDecide={(approval, decision, extra) => void agentAct(() => api.decideAgentApproval(agentId!, approval, decision, extra))} onUndo={agentBusy ? undefined : (checkpoint) => void agentAct(() => api.rollbackAgentChange(agentId!, checkpoint))} /> })),
   ].sort((a, b) => (a.at || 0) - (b.at || 0) || a.order - b.order);
   const modeLabel = AGENT_MODES.find((m) => m.value === session.settings.agent?.mode)?.label ?? "Chat";
   const running = pending || sessionIsRunning(session);
@@ -201,6 +202,7 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
       {!timeline.length && !submitted && <><p className="cli-welcome">A fresh session. A clear workspace.</p><p>Your conversation starts here. Send an instruction to your connected model.</p><p className="cli-ready">› Ready when you are.</p></>}
       {timeline.map((item) => item.node)}
       {session.agent?.status === "running" && <p className="cli-task-status"><Spinner small /> Working…</p>}
+      {agentId && background.data && <BackgroundCommands commands={background.data} disabled={agentWorking} onStop={(task) => void agentAct(async () => { await api.stopAgentBackgroundCommand(agentId, task); await background.refetch(); })} />}
       {events.isError && <p className="error-text">Could not load the agent's timeline: {friendly(events.error)}</p>}
       {agentError && <p className="error-text" role="alert">{agentError}</p>}
       {submitted && !discoveredTask && <><p className="cli-prompt">› {submitted.prompt}</p>{pending && <p className="cli-task-status"><Spinner small /> Sending to controller…</p>}</>}

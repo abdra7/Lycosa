@@ -34,6 +34,12 @@ const INHERITED: &[&str] = &[
     "APPDATA",
     "LOCALAPPDATA",
     "PROGRAMDATA",
+    // where Git Bash and other tools live, for the agent's terminal commands
+    // (ADR-049); not secrets
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "COMMONPROGRAMFILES",
     "COMPUTERNAME",
     "USERNAME",
     "USERDOMAIN",

@@ -26,6 +26,7 @@ const COMMANDS: &[&str] = &[
     "open_sign_in_page",
     "open_official_link",
     "standalone_set_workspace_folders",
+    "standalone_set_agent_commands",
     "pick_folder",
     "standalone_status",
     "standalone_enable",

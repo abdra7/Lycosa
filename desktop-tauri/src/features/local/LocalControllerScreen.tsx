@@ -287,6 +287,39 @@ function WorkspaceFolders({ status }: { status: StandaloneStatus }) {
           Add folder
         </Button>
       </div>
+      <TerminalCommands status={status} />
+    </div>
+  );
+}
+
+/** Terminal commands for the agent (ADR-049), like Claude Code's: off by
+ * default, and only with at least one workspace folder. */
+function TerminalCommands({ status }: { status: StandaloneStatus }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const enabled = !!status.agentCommands;
+  const noFolders = (status.workspaceFolders ?? []).length === 0;
+  const set = async (next: boolean) => {
+    setBusy(true);
+    try {
+      await transport().invoke("standalone_set_agent_commands", { enabled: next });
+    } catch (e) {
+      toast.show(friendly(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="stack-8">
+      <label className="row small">
+        <input type="checkbox" checked={enabled} disabled={busy || noFolders} onChange={(e) => void set(e.target.checked)} />
+        Let the agent run terminal commands in these folders
+      </label>
+      <p className="small muted">
+        Like Claude Code: read-only commands (ls, cat, git status…) run directly; every other command asks you first, and you
+        can allow a command for next time. Commands run in Git Bash (or PowerShell) with your Windows account's permissions:
+        this is not a sandbox, and a command can't be undone.
+      </p>
     </div>
   );
 }

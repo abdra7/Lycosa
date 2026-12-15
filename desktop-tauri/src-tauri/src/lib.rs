@@ -146,6 +146,7 @@ pub fn run() {
             commands::open_sign_in_page,
             commands::open_official_link,
             commands::standalone_set_workspace_folders,
+            commands::standalone_set_agent_commands,
             commands::pick_folder,
             commands::standalone_status,
             commands::standalone_enable,

@@ -99,7 +99,10 @@ def find_shell(workspaces: list[Path] | None = None) -> Shell | None:
     roots = [p.resolve() for p in workspaces or []]
     if _WINDOWS:
         candidates = [os.environ.get("LYCOSA_GIT_BASH_PATH", "")]
-        for base in (os.environ.get("PROGRAMFILES"), os.environ.get("PROGRAMFILES(X86)")):
+        default_base = os.environ.get("SYSTEMDRIVE", "C:") + "\\Program Files"
+        program_files = os.environ.get("PROGRAMFILES") or default_base
+        bases = (program_files, os.environ.get("PROGRAMFILES(X86)"))
+        for base in bases:
             if base:
                 candidates.append(str(Path(base) / "Git" / "bin" / "bash.exe"))
         git = shutil.which("git")

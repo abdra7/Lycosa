@@ -384,6 +384,14 @@ export function eventSummary(e: LycosaEvent): string {
  * on one node, with approvals for changes. */
 export type AgentMode = "chat" | "plan" | "agent" | "autonomous";
 
+/** A command the agent started with run_in_background (ADR-049). */
+export interface AgentBackgroundCommand {
+  task_id: string;
+  command: string;
+  status: "running" | "exited" | "killed" | "timed_out" | "gone";
+  exit_code?: number | null;
+}
+
 export interface AgentSession {
   id: string;
   cli_session_id: string | null;

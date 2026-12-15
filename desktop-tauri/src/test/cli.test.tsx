@@ -344,4 +344,64 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     await user.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/rollback")[0]!.body).toEqual({ checkpoint_id: "a".repeat(32) }));
   });
+
+  describe("terminal commands (ADR-049)", () => {
+    const asked = (extra: Record<string, unknown> = {}) => ({ seq: 2, kind: "approval_requested", payload: { approval_id: "ap1", call_id: "c1", tool: "run_command", arguments: { command: "npm run build && ls" }, risk: "command", suggestions: ["npm run *"], parts: ["npm run build", "ls"], cwd: "src", shell: "bash", ...extra }, created_at: at(2) });
+
+    it("asks like Claude Code: Yes, don't ask again, or No with feedback", async () => {
+      const { fake } = setupCli([agentSession("awaiting_approval")]);
+      fake.route("GET /api/v1/agent/sessions/:id/events", [{ seq: 1, kind: "user", payload: { text: "build" }, created_at: at(1) }, asked()])
+        .route("POST /api/v1/agent/sessions/:id/approvals/:approval", { id: "ag1", status: "running" });
+      renderApp(fake); await openCli(); const user = userEvent.setup();
+      expect(await screen.findByText("Run this command?")).toBeInTheDocument();
+      expect(screen.getByText("$ npm run build && ls")).toBeInTheDocument();
+      expect(screen.getByText(/in src · Git Bash/)).toBeInTheDocument();
+      expect(screen.getByText(/Not sandboxed/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Yes" })).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Yes, and don't ask again for npm run *" }));
+      await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/approvals/ap1")[0]!.body).toEqual({ decision: "approve", remember: true }));
+    });
+
+    it("No opens a note for the agent and sends it with the rejection", async () => {
+      const { fake } = setupCli([agentSession("awaiting_approval")]);
+      fake.route("GET /api/v1/agent/sessions/:id/events", [asked({ suggestions: [] })])
+        .route("POST /api/v1/agent/sessions/:id/approvals/:approval", { id: "ag1", status: "running" });
+      renderApp(fake); await openCli(); const user = userEvent.setup();
+      expect(await screen.findByText("Run this command?")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /don't ask again/ })).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "No…" }));
+      await user.type(screen.getByRole("textbox", { name: "Tell the agent what to do differently" }), "use npm run clean");
+      await user.click(screen.getByRole("button", { name: "Send" }));
+      await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/approvals/ap1")[0]!.body).toEqual({ decision: "reject", feedback: "use npm run clean" }));
+    });
+
+    it("shows the command, its exit code and output, collapsed when long", async () => {
+      const { fake } = setupCli([agentSession("idle")]);
+      const output = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join("\n");
+      fake.route("GET /api/v1/agent/sessions/:id/events", [
+        { seq: 1, kind: "tool_call", payload: { call_id: "c1", tool: "run_command", arguments: { command: "npm test" }, risk: "command" }, created_at: at(1) },
+        { seq: 2, kind: "tool_result", payload: { call_id: "c1", tool: "run_command", status: "succeeded", affected_paths: [], command: { command: "npm test", exit_code: 1, output, cwd: "." } }, created_at: at(2) },
+      ]);
+      renderApp(fake); await openCli(); const user = userEvent.setup();
+      expect(await screen.findByText("$ npm test")).toBeInTheDocument();
+      expect(screen.getByText("exit 1")).toBeInTheDocument();
+      expect(screen.getByText(/line 20/)).toBeInTheDocument();
+      expect(screen.queryByText(/line 30/)).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Show all 30 lines" }));
+      expect(screen.getByText(/line 30/)).toBeInTheDocument();
+    });
+
+    it("lists background commands with a Stop button", async () => {
+      const { fake } = setupCli([agentSession("idle")]);
+      fake.route("GET /api/v1/agent/sessions/:id/events", [
+        { seq: 1, kind: "tool_result", payload: { call_id: "c1", tool: "run_command", status: "succeeded", affected_paths: [], command: { command: "npm run dev", task_id: "bg-0123456789ab", status: "running", output: "" } }, created_at: at(1) },
+      ]).route("GET /api/v1/agent/sessions/:id/commands", [{ task_id: "bg-0123456789ab", command: "npm run dev", status: "running" }])
+        .route("POST /api/v1/agent/sessions/:id/commands/:task/stop", { status: "killed" });
+      renderApp(fake); await openCli(); const user = userEvent.setup();
+      const running = await screen.findByRole("group", { name: "Background commands" });
+      expect(running).toHaveTextContent("npm run dev");
+      await user.click(screen.getByRole("button", { name: "Stop npm run dev" }));
+      await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/commands/bg-0123456789ab/stop")).toHaveLength(1));
+    });
+  });
 });

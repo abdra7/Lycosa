@@ -29,6 +29,8 @@ export interface StandaloneStatus {
   localNode: boolean;
   /** Folders the local node's agent may work in (ADR-046). */
   workspaceFolders: string[];
+  /** The local node's agent may run terminal commands (ADR-049). */
+  agentCommands?: boolean;
   dataDir: string;
   runtime: { target: string; python: string; postgres: string; qdrant: string; backend: string } | null;
   adminEmail: string;

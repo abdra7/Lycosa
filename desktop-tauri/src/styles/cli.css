@@ -86,3 +86,12 @@
 .cli-args dt { color: var(--text-2); }
 .cli-args dd { margin: 0; min-width: 0; }
 .cli-args pre { margin: 0; max-height: 18em; overflow: auto; white-space: pre-wrap; word-break: break-word; }
+/* terminal commands (ADR-049) */
+.cli-command { margin: 4px 0; padding: 4px 8px; border-radius: 5px; background: var(--surface-2, rgba(127,127,127,.12)); white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono, monospace); }
+.cli-command-output pre { margin: 4px 0 0; max-height: 24em; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 11px; }
+.cli-exit { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 10px; margin-right: 6px; }
+.cli-exit.ok { color: var(--success); border: 1px solid var(--success); }
+.cli-exit.bad { color: var(--error); border: 1px solid var(--error); }
+.cli-approval textarea { width: 100%; resize: vertical; font: inherit; }
+.cli-background { border: 1px dashed var(--border); border-radius: 7px; padding: 6px 10px; margin: 6px 0; display: grid; gap: 4px; }
+.cli-background p { margin: 0; }

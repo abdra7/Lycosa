@@ -1,9 +1,9 @@
-import { useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
 import { agentIsBusy, type CliSession } from "../../api/cli";
-import type { AgentEvent } from "../../api/types";
+import type { AgentBackgroundCommand, AgentEvent } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
 
@@ -40,6 +40,74 @@ export function useUndoneCheckpoints(events: AgentEvent[] | undefined) {
 }
 
 const PREVIEW_LINES = 20;
+const SHELL_NAMES: Record<string, string> = { bash: "Git Bash", sh: "sh", powershell: "PowerShell" };
+const shellName = (shell: unknown) => SHELL_NAMES[String(shell)] ?? "the shell";
+
+type Decide = (approvalId: string, decision: "approve" | "reject", extra?: { remember?: boolean; feedback?: string }) => void;
+
+/** Background commands the session started, with Stop (ADR-049). */
+export function useBackgroundCommands(session: CliSession, events: AgentEvent[] | undefined) {
+  const id = session.agent?.session_id;
+  const started = useMemo(() => (events ?? []).some((e) => e.kind === "tool_result" && typeof (e.payload["command"] as Record<string, unknown> | undefined)?.["task_id"] === "string"), [events]);
+  return useQuery({
+    queryKey: ["agent", "commands", id],
+    queryFn: () => api.agentBackgroundCommands(id!),
+    enabled: !!id && started,
+    refetchInterval: (query) => (query.state.data ?? []).some((c) => c.status === "running") ? 3000 : false,
+  });
+}
+
+/** A command's output: the last part, collapsed to 20 lines. */
+function CommandOutput({ text }: { text: string }) {
+  const [all, setAll] = useState(false);
+  const lines = text.replace(/\n$/, "").split("\n");
+  if (!text) return null;
+  const shown = all ? lines : lines.slice(0, PREVIEW_LINES);
+  return <div className="cli-command-output">
+    <pre>{shown.join("\n")}</pre>
+    {lines.length > PREVIEW_LINES && <Button variant="text" onClick={() => setAll(!all)}>{all ? "Show less" : `Show all ${lines.length} lines`}</Button>}
+  </div>;
+}
+
+function CommandResult({ p }: { p: Record<string, unknown> }) {
+  const c = (p["command"] ?? {}) as Record<string, unknown>;
+  const ok = p["status"] === "succeeded";
+  if (!ok) return <p className="cli-agent-result small" style={{ color: "var(--error)" }}><Icon name="warning" size={12} /> {String(p["tool"])}: {String(p["error"] ?? p["status"])}</p>;
+  const exit = c["exit_code"];
+  const notes: string[] = [];
+  if (c["timed_out"]) notes.push("timed out; stopped");
+  if (c["cancelled"]) notes.push("stopped");
+  if (c["cwd_reset"]) notes.push("left the folder; back at its root");
+  if (typeof c["task_id"] === "string" && p["tool"] === "run_command") notes.push("running in the background");
+  return <div className="cli-agent-result small">
+    {typeof exit === "number" && <span className={`cli-exit ${exit === 0 ? "ok" : "bad"}`}>exit {exit}</span>}
+    {p["tool"] !== "run_command" && <span className="muted">{String(p["tool"]).replace(/_/g, " ")}: {String(c["status"] ?? "done")}</span>}
+    {notes.length > 0 && <span className="muted"> {notes.join(" · ")}</span>}
+    <CommandOutput text={String(c["output"] ?? "")} />
+  </div>;
+}
+
+function CommandApproval({ p, open, disabled, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; onDecide: Decide }) {
+  const [noting, setNoting] = useState(false);
+  const [note, setNote] = useState("");
+  const args = (p["arguments"] ?? {}) as Record<string, unknown>;
+  const suggestions = (p["suggestions"] as string[] | undefined) ?? [];
+  const id = String(p["approval_id"]);
+  return <div className="cli-approval" role="group" aria-label="Approve command">
+    <p><Icon name="shield" size={14} /> <strong>Run this command?</strong>{args["run_in_background"] ? <span className="muted"> (in the background)</span> : null}</p>
+    <pre className="cli-command">$ {String(args["command"] ?? "")}</pre>
+    <p className="small muted">in {String(p["cwd"] ?? ".")} · {shellName(p["shell"])}. Runs with your account's permissions. Not sandboxed. Can't be undone.</p>
+    {open && !noting && <div className="row wrap">
+      <Button disabled={disabled} onClick={() => onDecide(id, "approve")}>Yes</Button>
+      {suggestions.length > 0 && <Button variant="outlined" disabled={disabled} onClick={() => onDecide(id, "approve", { remember: true })}>Yes, and don't ask again for {suggestions.join(", ")}</Button>}
+      <Button variant="outlined" disabled={disabled} onClick={() => setNoting(true)}>No…</Button>
+    </div>}
+    {open && noting && <form className="stack-8" onSubmit={(e) => { e.preventDefault(); onDecide(id, "reject", note.trim() ? { feedback: note.trim() } : {}); }}>
+      <textarea aria-label="Tell the agent what to do differently" placeholder="Tell the agent what to do differently (optional)" value={note} maxLength={2000} rows={2} onChange={(e) => setNote(e.target.value)} />
+      <div className="row"><Button type="submit" disabled={disabled}>Send</Button><Button variant="text" onClick={() => setNoting(false)}>Cancel</Button></div>
+    </form>}
+  </div>;
+}
 
 /** A tool call's arguments as a person reads them: short values inline,
  * long text (file content, replacements) as text with real line breaks. */
@@ -63,7 +131,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
   waiting: boolean;
   undone: boolean;
   disabled: boolean;
-  onDecide: (approvalId: string, decision: "approve" | "reject") => void;
+  onDecide: Decide;
   onUndo?: (checkpointId: string) => void;
 }) {
   const p = e.payload;
@@ -77,8 +145,13 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     case "tool_repair":
       return <p className="cli-agent-note small muted">The model's tool call was not valid ({String(p["reason"])}); asked it to fix it. Nothing ran.</p>;
     case "tool_call":
+      if (p["tool"] === "run_command") {
+        const args = (p["arguments"] ?? {}) as Record<string, unknown>;
+        return <pre className="cli-command small">$ {String(args["command"] ?? "")}</pre>;
+      }
       return <p className="cli-agent-call small"><Icon name="play" size={12} /> {String(p["tool"])} <code>{JSON.stringify(p["arguments"])}</code></p>;
     case "tool_result": {
+      if (p["command"] || ["run_command", "read_command_output", "stop_command"].includes(String(p["tool"]))) return <CommandResult p={p} />;
       const paths = (p["affected_paths"] as { path: string; change: string }[] | undefined) ?? [];
       const ok = p["status"] === "succeeded";
       return <p className="cli-agent-result small" style={{ color: ok ? "var(--success)" : "var(--error)" }}>
@@ -88,6 +161,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
       </p>;
     }
     case "approval_requested":
+      if (p["tool"] === "run_command") return <CommandApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
       return <div className="cli-approval" role="group" aria-label={`Approve ${String(p["tool"])}`}>
         <p><Icon name="shield" size={14} /> <strong>Approve {String(p["tool"])}?</strong> ({String(p["risk"])})</p>
         <Arguments args={(p["arguments"] ?? {}) as Record<string, unknown>} />
@@ -96,8 +170,12 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
           <Button variant="outlined" disabled={disabled} onClick={() => onDecide(String(p["approval_id"]), "reject")}>Reject</Button>
         </div>}
       </div>;
-    case "approval_decided":
-      return <p className="small muted">Decision: {String(p["decision"])}</p>;
+    case "approval_decided": {
+      const saved = (p["saved_rules"] as string[] | undefined) ?? [];
+      return <p className="small muted">Decision: {String(p["decision"])}{saved.length ? ` · won't ask again for ${saved.join(", ")}` : ""}{p["feedback"] ? ` · “${String(p["feedback"])}”` : ""}</p>;
+    }
+    case "command_stopped":
+      return <p className="small muted">Stopped a background command.</p>;
     case "tool_denied":
       return <p className="small muted">Blocked {String(p["tool"])} ({String(p["reason"])})</p>;
     case "rollback": {
@@ -113,4 +191,16 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     default:
       return null;
   }
+}
+
+export function BackgroundCommands({ commands, disabled, onStop }: { commands: AgentBackgroundCommand[]; disabled: boolean; onStop: (taskId: string) => void }) {
+  const running = commands.filter((c) => c.status === "running");
+  if (!running.length) return null;
+  return <div className="cli-background" role="group" aria-label="Background commands">
+    <p className="small muted">Running in the background</p>
+    {running.map((c) => <div key={c.task_id} className="row">
+      <code className="grow">{c.command}</code>
+      <Button variant="text" disabled={disabled} aria-label={`Stop ${c.command}`} onClick={() => onStop(c.task_id)}>Stop</Button>
+    </div>)}
+  </div>;
 }

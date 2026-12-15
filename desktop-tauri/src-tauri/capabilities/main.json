@@ -29,6 +29,7 @@
     "allow-open-sign-in-page",
     "allow-open-official-link",
     "allow-standalone-set-workspace-folders",
+    "allow-standalone-set-agent-commands",
     "allow-pick-folder",
     "allow-standalone-status",
     "allow-standalone-enable",
