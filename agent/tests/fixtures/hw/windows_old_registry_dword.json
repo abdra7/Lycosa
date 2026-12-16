@@ -1,0 +1,73 @@
+{
+ "commands": {
+  "nvidia-smi --query-gpu=index,name,memory.total,memory.free,pci.bus_id,compute_cap --format=csv,noheader,nounits": "0, NVIDIA GeForce RTX 4070, 12282, 11500, 00000000:01:00.0, 8.9\n",
+  "nvidia-smi -L": "GPU 0: NVIDIA GeForce RTX 4070 (UUID: GPU-1)\n"
+ },
+ "cpu_counts": {
+  "logical": 24,
+  "physical": 16
+ },
+ "disks": {
+  "C:\\Users\\u\\.ollama\\models": {
+   "free": 322122547200,
+   "total": 1073741824000
+  }
+ },
+ "environ": {
+  "USERPROFILE": "C:\\Users\\u"
+ },
+ "home": "C:\\Users\\u",
+ "http": {
+  "http://localhost:11434/api/ps": {
+   "models": [
+    {
+     "name": "llama3.2:3b",
+     "size": 3221225472,
+     "size_vram": 3221225472
+    }
+   ]
+  },
+  "http://localhost:11434/api/tags": {
+   "models": [
+    {
+     "name": "llama3.2:3b"
+    }
+   ]
+  },
+  "http://localhost:11434/api/version": {
+   "version": "0.13.0"
+  }
+ },
+ "machine": "AMD64",
+ "memory": {
+  "available": 21474836480,
+  "swap_total": 4294967296,
+  "total": 34359738368
+ },
+ "registry": {
+  "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0": {
+   "ProcessorNameString": "13th Gen Intel(R) Core(TM) i7-13700K"
+  },
+  "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0000": {
+   "DriverDesc": "Intel(R) UHD Graphics 770",
+   "HardwareInformation.qwMemorySize": 134217728,
+   "MatchingDeviceId": "PCI\\VEN_8086&DEV_A780"
+  },
+  "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0001": {
+   "DriverDesc": "NVIDIA GeForce RTX 4070",
+   "HardwareInformation.MemorySize": "bytes:ffffffff",
+   "MatchingDeviceId": "PCI\\VEN_10DE&DEV_2786"
+  },
+  "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0002": {
+   "DriverDesc": "Microsoft Basic Display Adapter"
+  },
+  "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\Configuration": {}
+ },
+ "release": "11",
+ "system": "Windows",
+ "win_cpu_features": {
+  "avx": true,
+  "avx2": true,
+  "avx512f": false
+ }
+}

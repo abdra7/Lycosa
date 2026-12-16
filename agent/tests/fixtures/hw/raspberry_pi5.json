@@ -1,0 +1,29 @@
+{
+ "cpu_counts": {
+  "logical": 4,
+  "physical": 4
+ },
+ "disks": {
+  "/home/user/.ollama/models": {
+   "free": 429496729600,
+   "total": 1073741824000
+  }
+ },
+ "environ": {},
+ "files": {
+  "/proc/cpuinfo": "processor\t: 0\nBogoMIPS\t: 108.00\nFeatures\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm lrcpc dcpop asimddp\nCPU part\t: 0xd0b\n\nModel\t\t: Raspberry Pi 5 Model B Rev 1.0\n",
+  "/proc/swaps": "Filename Type Size Used Priority\n/swapfile file 8388604 0 -2\n",
+  "/proc/version": "Linux version 6.8.0 (gcc)",
+  "/sys/class/drm/card0/device/uevent": "DRIVER=v3d\nOF_NAME=v3d\n",
+  "/sys/class/drm/card1/device/uevent": "DRIVER=vc4-drm\n"
+ },
+ "home": "/home/user",
+ "machine": "aarch64",
+ "memory": {
+  "available": 7516192768,
+  "swap_total": 0,
+  "total": 8589934592
+ },
+ "release": "6.8.0",
+ "system": "Linux"
+}
