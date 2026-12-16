@@ -18,6 +18,7 @@ from app.core.ratelimit import RateLimitMiddleware
 from app.db.session import get_runtime_sessionmaker, get_sessionmaker
 from app.llm.vault import get_cipher
 from app.services.knowledge.ingestion import heartbeat_live_ingestions, reap_stale_ingestions
+from app.services.llm_recommendation import load_catalog_v2
 from app.services.node import sweep_offline_nodes
 from app.services.orchestrator import heartbeat_live_tasks, reap_stale_tasks
 from app.services.provider_registry import registry
@@ -28,6 +29,7 @@ logger = logging.getLogger("lycosa.lifespan")
 
 settings = get_settings()
 registry()  # fail startup on invalid deployment-owned provider aliases
+load_catalog_v2()  # fail startup on an invalid model catalog (Sprint 17 Phase C)
 get_cipher()  # load (or create, once, across workers) the LLM credential key
 setup_logging(settings.log_level)
 

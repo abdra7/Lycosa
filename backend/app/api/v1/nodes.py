@@ -28,7 +28,15 @@ from app.schemas.node import (
 from app.services import hardware as hardware_service
 from app.services import node as node_service
 from app.services.audit import audit
-from app.services.llm_recommendation import ModelRecommendation, recommend_models
+from app.services.llm_recommendation import (
+    DEFAULT_CONTEXT,
+    V2_CONTEXTS,
+    V2_USE_CASES,
+    ModelRecommendation,
+    RecommendationsV2,
+    recommend_models,
+    recommend_v2,
+)
 
 AGENT_TOKEN_HEADER = "X-Agent-Token"
 # Ollama pulls download multi-GB weights; give them room before giving up.
@@ -153,6 +161,27 @@ async def llm_recommendations(
     )
 
 
+@router.get("/{node_id}/recommendations", response_model=RecommendationsV2)
+async def recommendations_v2(
+    node_id: uuid.UUID,
+    db: DbDep,
+    _principal: OperatorDep,
+    use_case: Annotated[str | None, Query(max_length=20)] = None,
+    context: Annotated[int, Query()] = DEFAULT_CONTEXT,
+) -> RecommendationsV2:
+    """The best models for this computer (v2): each with a fit verdict, an
+    estimated memory range, disk size, why, warnings and official links.
+    Lycosa never downloads models; "Get it" opens the official page."""
+    if use_case is not None and use_case not in V2_USE_CASES:
+        raise HTTPException(status_code=422, detail=f"use_case must be one of {V2_USE_CASES}")
+    if context not in V2_CONTEXTS:
+        raise HTTPException(status_code=422, detail=f"context must be one of {V2_CONTEXTS}")
+    node = await _node_or_404(db, node_id)
+    overrides = await hardware_service.list_overrides(db, node.id)
+    hardware = hardware_service.effective_hardware(node, overrides)
+    return recommend_v2(hardware, context=context, use_case=use_case)
+
+
 async def _online_agent(db, node_id: uuid.UUID, action: str):
     """The node and its validated agent origin, or the HTTP error explaining
     why the agent can't be reached for `action`."""
@@ -191,6 +220,15 @@ def _store_inventory(node, models: list[str]) -> None:
     else:
         runtimes.append({"name": "ollama", "models": models})
     profile["runtimes"] = runtimes
+    v2 = profile.get("v2")
+    if isinstance(v2, dict):  # the v2 view the recommendations read (Sprint 17 Phase C)
+        v2 = dict(v2)
+        runtime = dict(v2.get("runtime") or {})
+        ollama = dict(runtime.get("ollama") or {})
+        ollama.update(models=models, installed=True, running=True)
+        runtime["ollama"] = ollama
+        v2["runtime"] = runtime
+        profile["v2"] = v2
     node.hardware_profile = profile
     flag_modified(node, "hardware_profile")
 

@@ -67,7 +67,7 @@ def v2_from_v1(profile: dict[str, Any]) -> HardwareProfileV2:
                     key=f"v1:{index}:{copy}",
                     vendor="nvidia" if _v1_backend(name) == "cuda" else "other",
                     name=name,
-                    backend=_v1_backend(name),  # type: ignore[arg-type]
+                    backend=_v1_backend(name),
                     memory_gb=gpu.get("vram_gb"),
                     usable_by_ollama=True,
                     confidence="medium",
@@ -155,11 +155,11 @@ def effective_hardware(node: Node, overrides: list[NodeHardwareOverride]) -> Nod
                 key=override.device_key,
                 vendor=override.vendor or "other",
                 name=override.name or "GPU (added by you)",
-                backend=backend,  # type: ignore[arg-type]
+                backend=backend,
                 memory_gb=override.memory_gb,
                 memory_state="set_by_you",
                 detected_memory_gb=None,
-                memory_kind=override.memory_kind or "dedicated",  # type: ignore[arg-type]
+                memory_kind=override.memory_kind or "dedicated",
                 unified=(override.memory_kind or "dedicated") != "dedicated",
                 integrated=False,
                 virtual=False,
@@ -176,6 +176,8 @@ def effective_hardware(node: Node, overrides: list[NodeHardwareOverride]) -> Nod
     ram_override = by_key.get(RAM_OVERRIDE_KEY)
     detected_ram = v2.memory.total_gb
     mem_conf = v2.probes.get("memory", ProbeSummary(confidence="medium")).confidence
+    ram: float | None
+    ram_state: ValueState
     if ram_override and ram_override.memory_gb:
         ram, ram_state = ram_override.memory_gb, "set_by_you"
     else:
@@ -183,7 +185,7 @@ def effective_hardware(node: Node, overrides: list[NodeHardwareOverride]) -> Nod
 
     return NodeHardwareOut(
         node_id=str(node.id),
-        schema_version=schema_version,  # type: ignore[arg-type]
+        schema_version=schema_version,
         collected_at=v2.collected_at,
         host=v2.host,
         cpu=v2.cpu,
@@ -208,9 +210,9 @@ def _override_out(o: NodeHardwareOverride) -> HardwareOverrideIn:
         memory_gb=o.memory_gb,
         added=bool(o.added),
         name=o.name,
-        vendor=o.vendor,  # type: ignore[arg-type]
-        backend=o.backend,  # type: ignore[arg-type]
-        memory_kind=o.memory_kind,  # type: ignore[arg-type]
+        vendor=o.vendor,
+        backend=o.backend,
+        memory_kind=o.memory_kind,
         note=o.note,
     )
 

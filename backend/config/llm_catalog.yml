@@ -69,3 +69,1116 @@ models:
     min_vram_gb: 40
     min_ram_gb: 64
     note: "Frontier-class local model for AI Compute nodes"
+
+# ---------------------------------------------------------------------------
+# Catalog v2 (Sprint 17 Phase C): "best models for this computer".
+# Per model: Ollama tag and file size per quantization, the architecture the
+# fit estimate needs (layers and KV-cache groups; `window` marks sliding-window
+# layers), use cases, tool support, licence, official links, and where each
+# value was checked. Validated at startup (app/schemas/model_catalog.py).
+# The v1 `models:` list above stays for the v1 endpoint and the agent.
+# ---------------------------------------------------------------------------
+catalog_v2:
+  schema: 2
+  checked: '2026-12-16'
+  methodology: Sizes are Ollama's listed download sizes (decimal GB). Architecture from each model's config.json. quality
+    is Lycosa's relative pick order among models that fit (size class and generation), not a benchmark score.
+  models:
+  - id: llama3.2-1b
+    name: Llama 3.2 1B
+    family: llama3.2
+    params_b: 1.2
+    use_cases:
+    - chat
+    quality: 1
+    tools: true
+    vision: false
+    thinking: false
+    license: llama3.2 community license
+    architecture:
+      layers: 16
+      attention:
+      - layers: 16
+        kv_heads: 8
+        head_dim: 64
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: llama3.2:1b-instruct-q4_K_M
+      size_gb: 0.8
+    - quant: q8_0
+      tag: llama3.2:1b-instruct-q8_0
+      size_gb: 1.3
+    note: 'Tiny and fast: routing, short answers, very small machines'
+    verified:
+      sources:
+      - https://ollama.com/library/llama3.2/tags
+      - https://huggingface.co/unsloth/Llama-3.2-1B-Instruct/raw/main/config.json
+      checked: '2026-12-16'
+  - id: llama3.2-3b
+    name: Llama 3.2 3B
+    family: llama3.2
+    params_b: 3.2
+    use_cases:
+    - chat
+    quality: 2
+    tools: true
+    vision: false
+    thinking: false
+    license: llama3.2 community license
+    architecture:
+      layers: 28
+      attention:
+      - layers: 28
+        kv_heads: 8
+        head_dim: 128
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: llama3.2:3b-instruct-q4_K_M
+      size_gb: 2.0
+    - quant: q8_0
+      tag: llama3.2:3b-instruct-q8_0
+      size_gb: 3.4
+    note: Good quality for its size on laptops
+    verified:
+      sources:
+      - https://ollama.com/library/llama3.2/tags
+      - https://huggingface.co/unsloth/Llama-3.2-3B-Instruct/raw/main/config.json
+      checked: '2026-12-16'
+  - id: gemma4-e2b
+    name: Gemma 4 E2B
+    family: gemma4
+    params_b: 5.1
+    use_cases:
+    - chat
+    - vision
+    quality: 3
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 35
+      attention:
+      - layers: 28
+        kv_heads: 1
+        head_dim: 256
+        window: 512
+      - layers: 7
+        kv_heads: 1
+        head_dim: 512
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: gemma4:e2b-it-q4_K_M
+      size_gb: 4.6
+    - quant: q8_0
+      tag: gemma4:e2b-it-q8_0
+      size_gb: 6.0
+    huggingface:
+      repo: google/gemma-4-E2B-it-qat-q4_0-gguf
+      revision: 675cff42a74c774d6cb76f76d8eacb49b48c9b93
+      file: gemma-4-E2B_q4_0-it.gguf
+    note: 'On-device Gemma: images and audio in a small footprint (2.3B effective)'
+    verified:
+      sources:
+      - https://ollama.com/library/gemma4/tags
+      - https://ollama.com/library/gemma4
+      - https://huggingface.co/google/gemma-4-e2b-it/raw/main/config.json
+      checked: '2026-12-16'
+  - id: gemma4-e4b
+    name: Gemma 4 E4B
+    family: gemma4
+    params_b: 8.0
+    use_cases:
+    - chat
+    - vision
+    quality: 4
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 42
+      attention:
+      - layers: 35
+        kv_heads: 2
+        head_dim: 256
+        window: 512
+      - layers: 7
+        kv_heads: 2
+        head_dim: 512
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: gemma4:e4b-it-q4_K_M
+      size_gb: 6.6
+    - quant: q8_0
+      tag: gemma4:e4b-it-q8_0
+      size_gb: 9.0
+    huggingface:
+      repo: google/gemma-4-E4B-it-qat-q4_0-gguf
+      revision: 4b4a2c1d584be7264f87aac328a1bc739ce81b6c
+      file: gemma-4-E4B_q4_0-it.gguf
+    note: 'Ollama''s default Gemma 4: strong all-rounder for 8-16 GB machines (4.5B effective)'
+    verified:
+      sources:
+      - https://ollama.com/library/gemma4/tags
+      - https://ollama.com/library/gemma4
+      - https://huggingface.co/google/gemma-4-e4b-it/raw/main/config.json
+      checked: '2026-12-16'
+  - id: gemma4-12b
+    name: Gemma 4 12B
+    family: gemma4
+    params_b: 11.9
+    use_cases:
+    - chat
+    - vision
+    quality: 6
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 48
+      attention:
+      - layers: 40
+        kv_heads: 8
+        head_dim: 256
+        window: 1024
+      - layers: 8
+        kv_heads: 1
+        head_dim: 512
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: gemma4:12b-it-q4_K_M
+      size_gb: 8.0
+    - quant: q8_0
+      tag: gemma4:12b-it-q8_0
+      size_gb: 13
+    huggingface:
+      repo: google/gemma-4-12B-it-qat-q4_0-gguf
+      revision: 29d097773436b69ff9feafd636ab4cf873786537
+      file: gemma-4-12b-it-qat-q4_0.gguf
+    note: Best quality per GB in the 12 GB GPU class
+    verified:
+      sources:
+      - https://ollama.com/library/gemma4/tags
+      - https://ollama.com/library/gemma4:12b-it-q4_K_M
+      - https://huggingface.co/google/gemma-4-12b-it/raw/main/config.json
+      checked: '2026-12-16'
+  - id: gemma4-26b
+    name: Gemma 4 26B A4B (MoE)
+    family: gemma4
+    params_b: 25.2
+    active_params_b: 3.8
+    use_cases:
+    - chat
+    - vision
+    quality: 8
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 30
+      attention:
+      - layers: 25
+        kv_heads: 8
+        head_dim: 256
+        window: 1024
+      - layers: 5
+        kv_heads: 2
+        head_dim: 512
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: gemma4:26b-a4b-it-q4_K_M
+      size_gb: 18
+    - quant: q8_0
+      tag: gemma4:26b-a4b-it-q8_0
+      size_gb: 28
+    huggingface:
+      repo: google/gemma-4-26B-A4B-it-qat-q4_0-gguf
+      revision: d1c082be9cf3c8a514acf63b8761f4b41935842e
+      file: gemma-4-26B_q4_0-it.gguf
+    note: 'Mixture of experts: only 3.8B active, so it stays quick even with partial offload'
+    verified:
+      sources:
+      - https://ollama.com/library/gemma4/tags
+      - https://ollama.com/library/gemma4
+      - https://huggingface.co/google/gemma-4-26b-a4b-it/raw/main/config.json
+      checked: '2026-12-16'
+  - id: gemma4-31b
+    name: Gemma 4 31B
+    family: gemma4
+    params_b: 30.7
+    use_cases:
+    - chat
+    - vision
+    quality: 8
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 60
+      attention:
+      - layers: 50
+        kv_heads: 16
+        head_dim: 256
+        window: 1024
+      - layers: 10
+        kv_heads: 4
+        head_dim: 512
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: gemma4:31b-it-q4_K_M
+      size_gb: 20
+    - quant: q8_0
+      tag: gemma4:31b-it-q8_0
+      size_gb: 34
+    huggingface:
+      repo: google/gemma-4-31B-it-qat-q4_0-gguf
+      revision: 59dde24573e7e61570dba08b18a2e1fe246955ed
+      file: gemma-4-31B_q4_0-it.gguf
+    note: 'Largest dense Gemma 4: for 24 GB GPUs and big unified-memory Macs'
+    verified:
+      sources:
+      - https://ollama.com/library/gemma4/tags
+      - https://ollama.com/library/gemma4
+      - https://huggingface.co/google/gemma-4-31b-it/raw/main/config.json
+      checked: '2026-12-16'
+  - id: qwen3.5-4b
+    name: Qwen3.5 4B
+    family: qwen3.5
+    params_b: 4.7
+    use_cases:
+    - chat
+    - vision
+    quality: 4
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 32
+      attention:
+      - layers: 8
+        kv_heads: 4
+        head_dim: 256
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: qwen3.5:4b-q4_K_M
+      size_gb: 3.3
+    - quant: q8_0
+      tag: qwen3.5:4b-q8_0
+      size_gb: 5.2
+    note: 'Hybrid attention (1 in 4 layers keeps a full KV cache): long context is cheap'
+    verified:
+      sources:
+      - https://ollama.com/library/qwen3.5/tags
+      - https://huggingface.co/Qwen/Qwen3.5-4B/raw/main/config.json
+      checked: '2026-12-16'
+  - id: qwen3.5-9b
+    name: Qwen3.5 9B
+    family: qwen3.5
+    params_b: 9.7
+    use_cases:
+    - chat
+    - vision
+    quality: 6
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 32
+      attention:
+      - layers: 8
+        kv_heads: 4
+        head_dim: 256
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: qwen3.5:9b-q4_K_M
+      size_gb: 6.6
+    - quant: q8_0
+      tag: qwen3.5:9b-q8_0
+      size_gb: 10
+    note: Ollama's default Qwen3.5; strong reasoning and tools for 8-12 GB GPUs
+    verified:
+      sources:
+      - https://ollama.com/library/qwen3.5/tags
+      - https://huggingface.co/Qwen/Qwen3.5-9B/raw/main/config.json
+      - https://huggingface.co/api/models/Qwen/Qwen3.5-9B
+      checked: '2026-12-16'
+  - id: qwen3.5-27b
+    name: Qwen3.5 27B
+    family: qwen3.5
+    params_b: 27.8
+    use_cases:
+    - chat
+    - vision
+    - reasoning
+    quality: 8
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 64
+      attention:
+      - layers: 16
+        kv_heads: 4
+        head_dim: 256
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: qwen3.5:27b-q4_K_M
+      size_gb: 17
+    - quant: q8_0
+      tag: qwen3.5:27b-q8_0
+      size_gb: 30
+    note: Dense flagship-class model for 24 GB GPUs
+    verified:
+      sources:
+      - https://ollama.com/library/qwen3.5/tags
+      - https://huggingface.co/Qwen/Qwen3.5-27B/raw/main/config.json
+      checked: '2026-12-16'
+  - id: qwen3.5-35b
+    name: Qwen3.5 35B A3B (MoE)
+    family: qwen3.5
+    params_b: 36
+    active_params_b: 3
+    use_cases:
+    - chat
+    - vision
+    - reasoning
+    quality: 8
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 40
+      attention:
+      - layers: 10
+        kv_heads: 2
+        head_dim: 256
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: qwen3.5:35b-a3b-q4_K_M
+      size_gb: 22
+    - quant: q8_0
+      tag: qwen3.5:35b-a3b-q8_0
+      size_gb: 39
+    note: 'Mixture of experts (about 3B active): fast, and tolerant of partial offload'
+    verified:
+      sources:
+      - https://ollama.com/library/qwen3.5/tags
+      - https://huggingface.co/Qwen/Qwen3.5-35B-A3B/raw/main/config.json
+      checked: '2026-12-16'
+  - id: phi4-mini
+    name: Phi-4 mini
+    family: phi4-mini
+    params_b: 3.8
+    use_cases:
+    - chat
+    quality: 3
+    tools: true
+    vision: false
+    thinking: false
+    license: MIT
+    architecture:
+      layers: 32
+      attention:
+      - layers: 32
+        kv_heads: 8
+        head_dim: 128
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: phi4-mini:3.8b-q4_K_M
+      size_gb: 2.5
+    note: Multilingual and function calling in 2.5 GB
+    verified:
+      sources:
+      - https://ollama.com/library/phi4-mini/tags
+      - https://huggingface.co/microsoft/Phi-4-mini-instruct/raw/main/config.json
+      checked: '2026-12-16'
+  - id: llama3.1-8b
+    name: Llama 3.1 8B
+    family: llama3.1
+    params_b: 8.0
+    use_cases:
+    - chat
+    quality: 4
+    tools: true
+    vision: false
+    thinking: false
+    license: llama3.1 community license
+    architecture:
+      layers: 32
+      attention:
+      - layers: 32
+        kv_heads: 8
+        head_dim: 128
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: llama3.1:8b-instruct-q4_K_M
+      size_gb: 4.9
+    - quant: q8_0
+      tag: llama3.1:8b-instruct-q8_0
+      size_gb: 8.5
+    note: Widely supported 8B workhorse
+    verified:
+      sources:
+      - https://ollama.com/library/llama3.1/tags
+      - https://huggingface.co/unsloth/Llama-3.1-8B-Instruct/raw/main/config.json
+      checked: '2026-12-16'
+  - id: ministral-3-3b
+    name: Ministral 3 3B
+    family: ministral-3
+    params_b: 3.8
+    use_cases:
+    - chat
+    - vision
+    quality: 3
+    tools: true
+    vision: true
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 26
+      attention:
+      - layers: 26
+        kv_heads: 8
+        head_dim: 128
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: ministral-3:3b-instruct-2512-q4_K_M
+      size_gb: 3.0
+    - quant: q8_0
+      tag: ministral-3:3b-instruct-2512-q8_0
+      size_gb: 4.5
+    huggingface:
+      repo: mistralai/Ministral-3-3B-Instruct-2512-GGUF
+      revision: eb599d408350ea2bb60452cb86be7c7b2fc28227
+      file: Ministral-3-3B-Instruct-2512-Q4_K_M.gguf
+    note: Small Mistral with vision, built for edge devices
+    verified:
+      sources:
+      - https://ollama.com/library/ministral-3/tags
+      - https://huggingface.co/mistralai/Ministral-3-3B-Instruct-2512/raw/main/config.json
+      checked: '2026-12-16'
+  - id: ministral-3-8b
+    name: Ministral 3 8B
+    family: ministral-3
+    params_b: 8.9
+    use_cases:
+    - chat
+    - vision
+    quality: 5
+    tools: true
+    vision: true
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 34
+      attention:
+      - layers: 34
+        kv_heads: 8
+        head_dim: 128
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: ministral-3:8b-instruct-2512-q4_K_M
+      size_gb: 6.0
+    - quant: q8_0
+      tag: ministral-3:8b-instruct-2512-q8_0
+      size_gb: 9.9
+    huggingface:
+      repo: mistralai/Ministral-3-8B-Instruct-2512-GGUF
+      revision: 0102285ad796bd99af90f58de616092e5630e970
+      file: Ministral-3-8B-Instruct-2512-Q4_K_M.gguf
+    note: Balanced 8B with vision and tool calling
+    verified:
+      sources:
+      - https://ollama.com/library/ministral-3/tags
+      - https://huggingface.co/mistralai/Ministral-3-8B-Instruct-2512/raw/main/config.json
+      checked: '2026-12-16'
+  - id: ministral-3-14b
+    name: Ministral 3 14B
+    family: ministral-3
+    params_b: 14
+    use_cases:
+    - chat
+    - vision
+    quality: 6
+    tools: true
+    vision: true
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 40
+      attention:
+      - layers: 40
+        kv_heads: 8
+        head_dim: 128
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: ministral-3:14b-instruct-2512-q4_K_M
+      size_gb: 9.1
+    - quant: q8_0
+      tag: ministral-3:14b-instruct-2512-q8_0
+      size_gb: 15
+    huggingface:
+      repo: mistralai/Ministral-3-14B-Instruct-2512-GGUF
+      revision: 74fac473c43357d7fb2671713608183cc72496d0
+      file: Ministral-3-14B-Instruct-2512-Q4_K_M.gguf
+    note: 'Largest Ministral: fits 12 GB GPUs at Q4'
+    verified:
+      sources:
+      - https://ollama.com/library/ministral-3/tags
+      - https://huggingface.co/mistralai/Ministral-3-14B-Instruct-2512/raw/main/config.json
+      checked: '2026-12-16'
+  - id: phi4-14b
+    name: Phi-4 14B
+    family: phi4
+    params_b: 14.7
+    use_cases:
+    - chat
+    - reasoning
+    quality: 5
+    tools: false
+    vision: false
+    thinking: false
+    license: MIT
+    architecture:
+      layers: 40
+      attention:
+      - layers: 40
+        kv_heads: 10
+        head_dim: 128
+      max_context: 16384
+    quants:
+    - quant: q4_K_M
+      tag: phi4:14b-q4_K_M
+      size_gb: 9.1
+    - quant: q8_0
+      tag: phi4:14b-q8_0
+      size_gb: 16
+    huggingface:
+      repo: microsoft/phi-4-gguf
+      revision: 6edc2ef6664b739a8e11e62f2672ff6afe0c15ac
+      file: phi-4-Q4_K.gguf
+    note: Strong math and reasoning; 16K context, no tool calling
+    verified:
+      sources:
+      - https://ollama.com/library/phi4/tags
+      - https://huggingface.co/microsoft/phi-4/raw/main/config.json
+      checked: '2026-12-16'
+  - id: mistral-small3.2-24b
+    name: Mistral Small 3.2 24B
+    family: mistral-small3.2
+    params_b: 24
+    use_cases:
+    - chat
+    - vision
+    quality: 7
+    tools: true
+    vision: true
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 40
+      attention:
+      - layers: 40
+        kv_heads: 8
+        head_dim: 128
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: mistral-small3.2:24b-instruct-2506-q4_K_M
+      size_gb: 15
+    - quant: q8_0
+      tag: mistral-small3.2:24b-instruct-2506-q8_0
+      size_gb: 26
+    note: Reliable function calling and vision for 16-24 GB GPUs
+    verified:
+      sources:
+      - https://ollama.com/library/mistral-small3.2/tags
+      - https://huggingface.co/mistralai/Mistral-Small-3.2-24B-Instruct-2506/raw/main/config.json
+      checked: '2026-12-16'
+  - id: gpt-oss-20b
+    name: gpt-oss 20B (MoE)
+    family: gpt-oss
+    params_b: 21
+    active_params_b: 3.6
+    use_cases:
+    - chat
+    - reasoning
+    quality: 7
+    tools: true
+    vision: false
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 24
+      attention:
+      - layers: 12
+        kv_heads: 8
+        head_dim: 64
+        window: 128
+      - layers: 12
+        kv_heads: 8
+        head_dim: 64
+      max_context: 131072
+    quants:
+    - quant: mxfp4
+      tag: gpt-oss:20b
+      size_gb: 14
+    note: OpenAI's open-weight reasoning model; ships in its native MXFP4 format
+    verified:
+      sources:
+      - https://ollama.com/library/gpt-oss/tags
+      - https://huggingface.co/openai/gpt-oss-20b/raw/main/config.json
+      checked: '2026-12-16'
+  - id: llama3.3-70b
+    name: Llama 3.3 70B
+    family: llama3.3
+    params_b: 70.6
+    use_cases:
+    - chat
+    quality: 8
+    tools: true
+    vision: false
+    thinking: false
+    license: llama3.3 community license
+    architecture:
+      layers: 80
+      attention:
+      - layers: 80
+        kv_heads: 8
+        head_dim: 128
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: llama3.3:70b-instruct-q4_K_M
+      size_gb: 43
+    - quant: q8_0
+      tag: llama3.3:70b-instruct-q8_0
+      size_gb: 75
+    note: '70B class: needs 48 GB of GPU memory or a large unified-memory Mac'
+    verified:
+      sources:
+      - https://ollama.com/library/llama3.3/tags
+      - https://huggingface.co/unsloth/Llama-3.3-70B-Instruct/raw/main/config.json
+      checked: '2026-12-16'
+  - id: deepseek-r1-8b
+    name: DeepSeek-R1 0528 Qwen3 8B
+    family: deepseek-r1
+    params_b: 8.2
+    use_cases:
+    - reasoning
+    quality: 5
+    tools: true
+    vision: false
+    thinking: true
+    license: MIT
+    architecture:
+      layers: 36
+      attention:
+      - layers: 36
+        kv_heads: 8
+        head_dim: 128
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: deepseek-r1:8b-0528-qwen3-q4_K_M
+      size_gb: 5.2
+    note: Step-by-step reasoning distilled from DeepSeek-R1; thinks before answering
+    verified:
+      sources:
+      - https://ollama.com/library/deepseek-r1/tags
+      - https://huggingface.co/deepseek-ai/DeepSeek-R1-0528-Qwen3-8B/raw/main/config.json
+      checked: '2026-12-16'
+  - id: deepseek-r1-14b
+    name: DeepSeek-R1 Distill Qwen 14B
+    family: deepseek-r1
+    params_b: 14.8
+    use_cases:
+    - reasoning
+    quality: 6
+    tools: true
+    vision: false
+    thinking: true
+    license: MIT
+    architecture:
+      layers: 48
+      attention:
+      - layers: 48
+        kv_heads: 8
+        head_dim: 128
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: deepseek-r1:14b-qwen-distill-q4_K_M
+      size_gb: 9.0
+    - quant: q8_0
+      tag: deepseek-r1:14b-qwen-distill-q8_0
+      size_gb: 16
+    note: Reasoning model for 12-16 GB GPUs
+    verified:
+      sources:
+      - https://ollama.com/library/deepseek-r1/tags
+      - https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-14B/raw/main/config.json
+      checked: '2026-12-16'
+  - id: deepseek-r1-32b
+    name: DeepSeek-R1 Distill Qwen 32B
+    family: deepseek-r1
+    params_b: 32.8
+    use_cases:
+    - reasoning
+    quality: 7
+    tools: true
+    vision: false
+    thinking: true
+    license: MIT
+    architecture:
+      layers: 64
+      attention:
+      - layers: 64
+        kv_heads: 8
+        head_dim: 128
+      max_context: 131072
+    quants:
+    - quant: q4_K_M
+      tag: deepseek-r1:32b-qwen-distill-q4_K_M
+      size_gb: 20
+    - quant: q8_0
+      tag: deepseek-r1:32b-qwen-distill-q8_0
+      size_gb: 35
+    note: Reasoning model for 24 GB GPUs
+    verified:
+      sources:
+      - https://ollama.com/library/deepseek-r1/tags
+      - https://huggingface.co/deepseek-ai/DeepSeek-R1-Distill-Qwen-32B/raw/main/config.json
+      checked: '2026-12-16'
+  - id: magistral-24b
+    name: Magistral Small 24B
+    family: magistral
+    params_b: 24
+    use_cases:
+    - reasoning
+    quality: 7
+    tools: true
+    vision: false
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 40
+      attention:
+      - layers: 40
+        kv_heads: 8
+        head_dim: 128
+      max_context: 40960
+    quants:
+    - quant: q4_K_M
+      tag: magistral:24b-small-2506-q4_K_M
+      size_gb: 14
+    - quant: q8_0
+      tag: magistral:24b-small-2506-q8_0
+      size_gb: 25
+    huggingface:
+      repo: mistralai/Magistral-Small-2506_gguf
+      revision: cf20f373b612260a5e0f3a703a34594b3a66b438
+      file: Magistral-Small-2506.gguf
+    note: Mistral's reasoning model; 40K context
+    verified:
+      sources:
+      - https://ollama.com/library/magistral/tags
+      - https://huggingface.co/mistralai/Magistral-Small-2506/raw/main/config.json
+      checked: '2026-12-16'
+  - id: nemotron-3-nano-30b
+    name: Nemotron 3 Nano 30B A3B (MoE)
+    family: nemotron-3-nano
+    params_b: 31.6
+    active_params_b: 3
+    use_cases:
+    - reasoning
+    - chat
+    quality: 8
+    tools: true
+    vision: false
+    thinking: true
+    license: NVIDIA Nemotron Open Model License
+    architecture:
+      layers: 52
+      attention:
+      - layers: 6
+        kv_heads: 2
+        head_dim: 128
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: nemotron-3-nano:30b-a3b-q4_K_M
+      size_gb: 24
+    - quant: q8_0
+      tag: nemotron-3-nano:30b-a3b-q8_0
+      size_gb: 34
+    note: 'Hybrid Mamba/attention MoE: only 6 layers keep a KV cache, so long contexts stay small'
+    verified:
+      sources:
+      - https://ollama.com/library/nemotron-3-nano/tags
+      - https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16/raw/main/config.json
+      checked: '2026-12-16'
+  - id: qwen2.5-coder-7b
+    name: Qwen2.5 Coder 7B
+    family: qwen2.5-coder
+    params_b: 7.6
+    use_cases:
+    - coding
+    quality: 4
+    tools: true
+    vision: false
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 28
+      attention:
+      - layers: 28
+        kv_heads: 4
+        head_dim: 128
+      max_context: 32768
+    quants:
+    - quant: q4_K_M
+      tag: qwen2.5-coder:7b-instruct-q4_K_M
+      size_gb: 4.7
+    - quant: q8_0
+      tag: qwen2.5-coder:7b-instruct-q8_0
+      size_gb: 8.1
+    huggingface:
+      repo: Qwen/Qwen2.5-Coder-7B-Instruct-GGUF
+      revision: 13fb94bfda8c8cf22497dc57b78f391a9acb426a
+      file: qwen2.5-coder-7b-instruct-q4_k_m.gguf
+    note: Code completion and review on 8 GB GPUs
+    verified:
+      sources:
+      - https://ollama.com/library/qwen2.5-coder/tags
+      - https://huggingface.co/Qwen/Qwen2.5-Coder-7B-Instruct/raw/main/config.json
+      checked: '2026-12-16'
+  - id: qwen2.5-coder-14b
+    name: Qwen2.5 Coder 14B
+    family: qwen2.5-coder
+    params_b: 14.8
+    use_cases:
+    - coding
+    quality: 5
+    tools: true
+    vision: false
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 48
+      attention:
+      - layers: 48
+        kv_heads: 8
+        head_dim: 128
+      max_context: 32768
+    quants:
+    - quant: q4_K_M
+      tag: qwen2.5-coder:14b-instruct-q4_K_M
+      size_gb: 9.0
+    - quant: q8_0
+      tag: qwen2.5-coder:14b-instruct-q8_0
+      size_gb: 16
+    huggingface:
+      repo: Qwen/Qwen2.5-Coder-14B-Instruct-GGUF
+      revision: d0a692ef765eefbf2fabb130b3cb2e8917e3d225
+      file: qwen2.5-coder-14b-instruct-q4_k_m.gguf
+    note: Code model for 12-16 GB GPUs
+    verified:
+      sources:
+      - https://ollama.com/library/qwen2.5-coder/tags
+      - https://huggingface.co/Qwen/Qwen2.5-Coder-14B-Instruct/raw/main/config.json
+      checked: '2026-12-16'
+  - id: qwen2.5-coder-32b
+    name: Qwen2.5 Coder 32B
+    family: qwen2.5-coder
+    params_b: 32.8
+    use_cases:
+    - coding
+    quality: 6
+    tools: true
+    vision: false
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 64
+      attention:
+      - layers: 64
+        kv_heads: 8
+        head_dim: 128
+      max_context: 32768
+    quants:
+    - quant: q4_K_M
+      tag: qwen2.5-coder:32b-instruct-q4_K_M
+      size_gb: 20
+    - quant: q8_0
+      tag: qwen2.5-coder:32b-instruct-q8_0
+      size_gb: 35
+    huggingface:
+      repo: Qwen/Qwen2.5-Coder-32B-Instruct-GGUF
+      revision: 9d3053fce650fe1cdbdb75998c2a87add9d178ef
+      file: qwen2.5-coder-32b-instruct-q4_k_m.gguf
+    note: Dense code model for 24 GB GPUs
+    verified:
+      sources:
+      - https://ollama.com/library/qwen2.5-coder/tags
+      - https://huggingface.co/Qwen/Qwen2.5-Coder-32B-Instruct/raw/main/config.json
+      checked: '2026-12-16'
+  - id: qwen3-coder-30b
+    name: Qwen3 Coder 30B A3B (MoE)
+    family: qwen3-coder
+    params_b: 30.5
+    active_params_b: 3.3
+    use_cases:
+    - coding
+    quality: 7
+    tools: true
+    vision: false
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 48
+      attention:
+      - layers: 48
+        kv_heads: 4
+        head_dim: 128
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: qwen3-coder:30b-a3b-q4_K_M
+      size_gb: 19
+    - quant: q8_0
+      tag: qwen3-coder:30b-a3b-q8_0
+      size_gb: 32
+    note: Agentic coding with long context; MoE keeps it fast
+    verified:
+      sources:
+      - https://ollama.com/library/qwen3-coder/tags
+      - https://huggingface.co/Qwen/Qwen3-Coder-30B-A3B-Instruct/raw/main/config.json
+      checked: '2026-12-16'
+  - id: devstral-small-2-24b
+    name: Devstral Small 2 24B
+    family: devstral-small-2
+    params_b: 24
+    use_cases:
+    - coding
+    quality: 8
+    tools: true
+    vision: true
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 40
+      attention:
+      - layers: 40
+        kv_heads: 8
+        head_dim: 128
+      max_context: 393216
+    quants:
+    - quant: q4_K_M
+      tag: devstral-small-2:24b-instruct-2512-q4_K_M
+      size_gb: 15
+    - quant: q8_0
+      tag: devstral-small-2:24b-instruct-2512-q8_0
+      size_gb: 26
+    note: Built for coding agents that edit whole codebases
+    verified:
+      sources:
+      - https://ollama.com/library/devstral-small-2/tags
+      - https://huggingface.co/mistralai/Devstral-Small-2-24B-Instruct-2512/raw/main/config.json
+      - https://huggingface.co/api/models/mistralai/Devstral-Small-2-24B-Instruct-2512
+      checked: '2026-12-16'
+  - id: qwen3.6-27b
+    name: Qwen3.6 27B
+    family: qwen3.6
+    params_b: 27.8
+    use_cases:
+    - coding
+    - chat
+    - vision
+    quality: 9
+    tools: true
+    vision: true
+    thinking: true
+    license: Apache-2.0
+    architecture:
+      layers: 64
+      attention:
+      - layers: 16
+        kv_heads: 4
+        head_dim: 256
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: qwen3.6:27b-q4_K_M
+      size_gb: 17
+    - quant: q8_0
+      tag: qwen3.6:27b-q8_0
+      size_gb: 30
+    note: Latest Qwen dense model, tuned for agentic coding
+    verified:
+      sources:
+      - https://ollama.com/library/qwen3.6/tags
+      - https://huggingface.co/Qwen/Qwen3.6-27B/raw/main/config.json
+      - https://huggingface.co/api/models/Qwen/Qwen3.6-27B
+      checked: '2026-12-16'
+  - id: qwen3-vl-8b
+    name: Qwen3-VL 8B
+    family: qwen3-vl
+    params_b: 8.8
+    use_cases:
+    - vision
+    - chat
+    quality: 6
+    tools: true
+    vision: true
+    thinking: false
+    license: Apache-2.0
+    architecture:
+      layers: 36
+      attention:
+      - layers: 36
+        kv_heads: 8
+        head_dim: 128
+      max_context: 262144
+    quants:
+    - quant: q4_K_M
+      tag: qwen3-vl:8b-instruct-q4_K_M
+      size_gb: 6.2
+    - quant: q8_0
+      tag: qwen3-vl:8b-instruct-q8_0
+      size_gb: 9.9
+    huggingface:
+      repo: Qwen/Qwen3-VL-8B-Instruct-GGUF
+      revision: f982a07559d4a2f6c8744d840bf6fccab30eea96
+      file: Qwen3VL-8B-Instruct-Q4_K_M.gguf
+    note: Image and document understanding
+    verified:
+      sources:
+      - https://ollama.com/library/qwen3-vl/tags
+      - https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct/raw/main/config.json
+      checked: '2026-12-16'
+
