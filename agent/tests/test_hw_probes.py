@@ -254,3 +254,17 @@ def test_live_host_probe_runs() -> None:
     assert p["cpu"]["logical_cores"] >= 1
     assert p["memory"]["total_gb"] > 0
     assert isinstance(HostEnv().system, str)
+
+
+def test_backend_copies_of_the_v2_profiles_are_current() -> None:
+    import json
+
+    from tests.export_hw_v2 import EXPORT, exported
+
+    if not EXPORT.exists():
+        pytest.skip("backend tree not checked out")
+    for path in sorted(FIXTURES.glob("*.json")):
+        saved = json.loads((EXPORT / path.name).read_text(encoding="utf-8"))
+        assert saved == json.loads(json.dumps(exported(path.stem))), (
+            f"{path.name}: run `python tests/export_hw_v2.py` from agent/"
+        )

@@ -1,0 +1,115 @@
+{
+ "cpu_cores": 32,
+ "cpu_model": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+ "gpus": [],
+ "os": {
+  "arch": "AMD64",
+  "name": "Windows",
+  "version": "11"
+ },
+ "ram_gb": 64.0,
+ "runtimes": [],
+ "storage_gb": 2000.0,
+ "v2": {
+  "collected_at": "2026-12-16T00:00:00+00:00",
+  "cpu": {
+   "arch": "x86_64",
+   "flags": [
+    "avx",
+    "avx2",
+    "avx512f"
+   ],
+   "logical_cores": 32,
+   "model": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S",
+   "numa_nodes": 1,
+   "physical_cores": 16,
+   "simd": "avx512",
+   "sockets": 1
+  },
+  "disk": {
+   "exists": true,
+   "free_gb": 1500.0,
+   "path": "C:\\Users\\u\\.ollama\\models",
+   "total_gb": 2000.0
+  },
+  "gpus": [
+   {
+    "backend": "vulkan",
+    "compute": null,
+    "confidence": "medium",
+    "integrated": true,
+    "key": "win:1002:1586:0000",
+    "memory_free_gb": null,
+    "memory_gb": 64.0,
+    "memory_kind": "dedicated",
+    "name": "AMD Radeon(TM) 8060S Graphics",
+    "pci_id": "1002:1586",
+    "reason": "not on Ollama's ROCm list; used through Vulkan",
+    "source": "registry (display class)",
+    "unified": true,
+    "usable_by_ollama": true,
+    "vendor": "amd",
+    "virtual": false
+   }
+  ],
+  "host": {
+   "arch": "x86_64",
+   "os": "Windows",
+   "os_version": "11",
+   "virtualization": "none"
+  },
+  "memory": {
+   "available_gb": 50.0,
+   "limit_gb": null,
+   "pressure": false,
+   "swap_counted": false,
+   "swap_gb": 8.0,
+   "total_gb": 64.0,
+   "zram": false
+  },
+  "notes": [],
+  "npus": [],
+  "probes": {
+   "cpu": {
+    "confidence": "high",
+    "error": null,
+    "source": "registry + IsProcessorFeaturePresent"
+   },
+   "disk": {
+    "confidence": "high",
+    "error": null,
+    "source": "Ollama default"
+   },
+   "gpus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "registry"
+   },
+   "memory": {
+    "confidence": "high",
+    "error": null,
+    "source": "psutil"
+   },
+   "npus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "windows"
+   },
+   "runtime": {
+    "confidence": "medium",
+    "error": null,
+    "source": "not found"
+   }
+  },
+  "runtime": {
+   "ollama": {
+    "installed": false,
+    "loaded": [],
+    "models": [],
+    "running": false,
+    "version": null
+   }
+  },
+  "schema": "hardware_profile.v2"
+ }
+}

@@ -1,0 +1,123 @@
+{
+ "cpu_cores": 16,
+ "cpu_model": "Apple M3 Max",
+ "gpus": [],
+ "os": {
+  "arch": "arm64",
+  "name": "Darwin",
+  "version": "24.1.0"
+ },
+ "ram_gb": 64.0,
+ "runtimes": [],
+ "storage_gb": 2000.0,
+ "v2": {
+  "collected_at": "2026-12-16T00:00:00+00:00",
+  "cpu": {
+   "arch": "arm64",
+   "flags": [
+    "asimd",
+    "i8mm"
+   ],
+   "logical_cores": 16,
+   "model": "Apple M3 Max",
+   "numa_nodes": 1,
+   "physical_cores": 16,
+   "simd": "neon",
+   "sockets": 1
+  },
+  "disk": {
+   "exists": true,
+   "free_gb": 900.0,
+   "path": "/Users/u/.ollama/models",
+   "total_gb": 2000.0
+  },
+  "gpus": [
+   {
+    "backend": "metal",
+    "compute": null,
+    "confidence": "medium",
+    "integrated": true,
+    "key": "apple:0",
+    "memory_free_gb": null,
+    "memory_gb": 48.0,
+    "memory_kind": "unified",
+    "name": "Apple M3 Max (40-core GPU)",
+    "pci_id": null,
+    "reason": null,
+    "source": "system_profiler + sysctl (estimated Metal working-set limit)",
+    "unified": true,
+    "usable_by_ollama": true,
+    "vendor": "apple",
+    "virtual": false
+   }
+  ],
+  "host": {
+   "arch": "arm64",
+   "os": "Darwin",
+   "os_version": "24.1.0",
+   "virtualization": "none"
+  },
+  "memory": {
+   "available_gb": 40.0,
+   "limit_gb": null,
+   "pressure": false,
+   "swap_counted": false,
+   "swap_gb": 0.0,
+   "total_gb": 64.0,
+   "zram": false
+  },
+  "notes": [],
+  "npus": [
+   {
+    "key": "ane:0",
+    "name": "Apple Neural Engine",
+    "note": "not used by current runtimes (Ollama/llama.cpp use the CPU and GPU)",
+    "source": "Apple Silicon",
+    "used_by_runtimes": false,
+    "vendor": "apple"
+   }
+  ],
+  "probes": {
+   "cpu": {
+    "confidence": "high",
+    "error": null,
+    "source": "sysctl"
+   },
+   "disk": {
+    "confidence": "high",
+    "error": null,
+    "source": "Ollama default"
+   },
+   "gpus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "system_profiler"
+   },
+   "memory": {
+    "confidence": "high",
+    "error": null,
+    "source": "psutil"
+   },
+   "npus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "darwin"
+   },
+   "runtime": {
+    "confidence": "medium",
+    "error": null,
+    "source": "not found"
+   }
+  },
+  "runtime": {
+   "ollama": {
+    "installed": false,
+    "loaded": [],
+    "models": [],
+    "running": false,
+    "version": null
+   }
+  },
+  "schema": "hardware_profile.v2"
+ }
+}

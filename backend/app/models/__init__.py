@@ -14,6 +14,7 @@ from app.models.knowledge import (
 )
 from app.models.llm import LLMCredential, LLMProviderAccount, LLMRoutingPolicy, LLMUsage
 from app.models.node import Agent, AgentCapability, Node, NodeStatus
+from app.models.node_hardware import NodeHardwareOverride
 from app.models.task import ExecutionStatus, Task, TaskExecution, TaskStatus, TaskType
 from app.models.user import ApiKey, Role, Session, User
 from app.models.workflow import (
@@ -46,6 +47,7 @@ __all__ = [
     "LLMRoutingPolicy",
     "LLMUsage",
     "Node",
+    "NodeHardwareOverride",
     "NodeStatus",
     "RetrievalRequest",
     "Role",

@@ -1,0 +1,132 @@
+{
+ "cpu_cores": 4,
+ "cpu_model": "Raspberry Pi 5 Model B Rev 1.0",
+ "gpus": [],
+ "os": {
+  "arch": "aarch64",
+  "name": "Linux",
+  "version": "6.8.0"
+ },
+ "ram_gb": 8.0,
+ "runtimes": [],
+ "storage_gb": 1000.0,
+ "v2": {
+  "collected_at": "2026-12-16T00:00:00+00:00",
+  "cpu": {
+   "arch": "arm64",
+   "flags": [
+    "asimd",
+    "asimddp"
+   ],
+   "logical_cores": 4,
+   "model": "Raspberry Pi 5 Model B Rev 1.0",
+   "numa_nodes": 1,
+   "physical_cores": 4,
+   "simd": "neon",
+   "sockets": 1
+  },
+  "disk": {
+   "exists": true,
+   "free_gb": 400.0,
+   "path": "/home/user/.ollama/models",
+   "total_gb": 1000.0
+  },
+  "gpus": [
+   {
+    "backend": "none",
+    "compute": null,
+    "confidence": "low",
+    "integrated": true,
+    "key": "drm:card0",
+    "memory_free_gb": null,
+    "memory_gb": null,
+    "memory_kind": "shared",
+    "name": "Broadcom GPU (v3d)",
+    "pci_id": null,
+    "reason": "no supported inference backend",
+    "source": "/sys/class/drm",
+    "unified": true,
+    "usable_by_ollama": false,
+    "vendor": "broadcom",
+    "virtual": false
+   },
+   {
+    "backend": "none",
+    "compute": null,
+    "confidence": "low",
+    "integrated": true,
+    "key": "drm:card1",
+    "memory_free_gb": null,
+    "memory_gb": null,
+    "memory_kind": "shared",
+    "name": "Broadcom GPU (vc4-drm)",
+    "pci_id": null,
+    "reason": "no supported inference backend",
+    "source": "/sys/class/drm",
+    "unified": true,
+    "usable_by_ollama": false,
+    "vendor": "broadcom",
+    "virtual": false
+   }
+  ],
+  "host": {
+   "arch": "arm64",
+   "os": "Linux",
+   "os_version": "6.8.0",
+   "virtualization": "none"
+  },
+  "memory": {
+   "available_gb": 7.0,
+   "limit_gb": null,
+   "pressure": false,
+   "swap_counted": false,
+   "swap_gb": 0.0,
+   "total_gb": 8.0,
+   "zram": false
+  },
+  "notes": [],
+  "npus": [],
+  "probes": {
+   "cpu": {
+    "confidence": "high",
+    "error": null,
+    "source": "/proc/cpuinfo"
+   },
+   "disk": {
+    "confidence": "high",
+    "error": null,
+    "source": "Ollama default"
+   },
+   "gpus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "/sys/class/drm"
+   },
+   "memory": {
+    "confidence": "high",
+    "error": null,
+    "source": "psutil"
+   },
+   "npus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "linux"
+   },
+   "runtime": {
+    "confidence": "medium",
+    "error": null,
+    "source": "not found"
+   }
+  },
+  "runtime": {
+   "ollama": {
+    "installed": false,
+    "loaded": [],
+    "models": [],
+    "running": false,
+    "version": null
+   }
+  },
+  "schema": "hardware_profile.v2"
+ }
+}

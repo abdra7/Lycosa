@@ -21,13 +21,14 @@ from app.models import (
     TaskExecution,
 )
 from app.models.node import NodeStatus
+from app.models.node_hardware import NodeHardwareOverride
 from app.schemas.node import HardwareProfile, NodeMetrics, NodePatch, NodeRegisterRequest
 from app.services.audit import audit
 from app.services.recommendation import get_recommender
 
 
-def _apply_profile(node: Node, profile: HardwareProfile) -> None:
-    node.hardware_profile = profile.model_dump()
+def apply_profile(node: Node, profile: HardwareProfile) -> None:
+    node.hardware_profile = profile.model_dump(by_alias=True)
     node.cpu_cores = profile.cpu_cores
     node.ram_gb = profile.ram_gb
     node.gpu_count = sum(gpu.count for gpu in profile.gpus)
@@ -57,11 +58,11 @@ async def register_node(
     if api_key.node_id is not None:
         node = (await db.execute(select(Node).where(Node.id == api_key.node_id))).scalar_one()
         node.name = body.name
-        _apply_profile(node, body.hardware_profile)
+        apply_profile(node, body.hardware_profile)
         created = False
     else:
         node = Node(name=body.name, status=NodeStatus.REGISTERED)
-        _apply_profile(node, body.hardware_profile)
+        apply_profile(node, body.hardware_profile)
         db.add(node)
         await db.flush()
         api_key.node_id = node.id
@@ -154,6 +155,7 @@ async def delete_node(
     agent_ids = select(Agent.id).where(Agent.node_id == node_id).scalar_subquery()
     await db.execute(sa_delete(AgentCapability).where(AgentCapability.agent_id.in_(agent_ids)))
     await db.execute(sa_delete(Agent).where(Agent.node_id == node_id))
+    await db.execute(sa_delete(NodeHardwareOverride).where(NodeHardwareOverride.node_id == node_id))
     await db.delete(node)
 
     await audit(

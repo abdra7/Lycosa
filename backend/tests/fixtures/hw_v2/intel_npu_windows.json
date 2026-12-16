@@ -1,0 +1,123 @@
+{
+ "cpu_cores": 22,
+ "cpu_model": "Intel(R) Core(TM) Ultra 7 155H",
+ "gpus": [],
+ "os": {
+  "arch": "AMD64",
+  "name": "Windows",
+  "version": "11"
+ },
+ "ram_gb": 32.0,
+ "runtimes": [],
+ "storage_gb": 1000.0,
+ "v2": {
+  "collected_at": "2026-12-16T00:00:00+00:00",
+  "cpu": {
+   "arch": "x86_64",
+   "flags": [
+    "avx",
+    "avx2"
+   ],
+   "logical_cores": 22,
+   "model": "Intel(R) Core(TM) Ultra 7 155H",
+   "numa_nodes": 1,
+   "physical_cores": 16,
+   "simd": "avx2",
+   "sockets": 1
+  },
+  "disk": {
+   "exists": true,
+   "free_gb": 600.0,
+   "path": "C:\\Users\\u\\.ollama\\models",
+   "total_gb": 1000.0
+  },
+  "gpus": [
+   {
+    "backend": "vulkan",
+    "compute": null,
+    "confidence": "low",
+    "integrated": true,
+    "key": "win:8086:7d55:0000",
+    "memory_free_gb": null,
+    "memory_gb": 16.0,
+    "memory_kind": "shared",
+    "name": "Intel(R) Arc(TM) Graphics",
+    "pci_id": "8086:7d55",
+    "reason": "used through Vulkan (integrated GPUs can be unstable)",
+    "source": "registry (display class)",
+    "unified": true,
+    "usable_by_ollama": true,
+    "vendor": "intel",
+    "virtual": false
+   }
+  ],
+  "host": {
+   "arch": "x86_64",
+   "os": "Windows",
+   "os_version": "11",
+   "virtualization": "none"
+  },
+  "memory": {
+   "available_gb": 22.0,
+   "limit_gb": null,
+   "pressure": false,
+   "swap_counted": false,
+   "swap_gb": 0.0,
+   "total_gb": 32.0,
+   "zram": false
+  },
+  "notes": [],
+  "npus": [
+   {
+    "key": "winnpu:0000",
+    "name": "Intel(R) AI Boost",
+    "note": "not used by current runtimes (Ollama/llama.cpp use the CPU and GPU)",
+    "source": "registry (neural processors)",
+    "used_by_runtimes": false,
+    "vendor": "intel"
+   }
+  ],
+  "probes": {
+   "cpu": {
+    "confidence": "high",
+    "error": null,
+    "source": "registry + IsProcessorFeaturePresent"
+   },
+   "disk": {
+    "confidence": "high",
+    "error": null,
+    "source": "Ollama default"
+   },
+   "gpus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "registry"
+   },
+   "memory": {
+    "confidence": "high",
+    "error": null,
+    "source": "psutil"
+   },
+   "npus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "windows"
+   },
+   "runtime": {
+    "confidence": "medium",
+    "error": null,
+    "source": "not found"
+   }
+  },
+  "runtime": {
+   "ollama": {
+    "installed": false,
+    "loaded": [],
+    "models": [],
+    "running": false,
+    "version": null
+   }
+  },
+  "schema": "hardware_profile.v2"
+ }
+}
