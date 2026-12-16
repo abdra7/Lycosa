@@ -6,7 +6,7 @@
 import { useQuery } from "@tanstack/react-query";
 
 import { api } from "./client";
-import { runFinished } from "./types";
+import { runFinished, type UseCase } from "./types";
 
 export const NODE_POLL_MS = 10_000;
 export const NODE_DETAIL_POLL_MS = 5_000;
@@ -19,6 +19,15 @@ export const useNode = (id: string) =>
 
 export const useRecommendations = (id: string) =>
   useQuery({ queryKey: ["nodes", id, "llm-recommendations"], queryFn: () => api.getLlmRecommendations(id) });
+
+export const useNodeHardware = (id: string) =>
+  useQuery({ queryKey: ["nodes", id, "hardware"], queryFn: () => api.getNodeHardware(id) });
+
+export const useRecommendationsV2 = (id: string, useCase: UseCase | null, context: number) =>
+  useQuery({
+    queryKey: ["nodes", id, "recommendations", useCase ?? "all", context],
+    queryFn: () => api.getRecommendationsV2(id, { useCase, context }),
+  });
 
 export const useTasks = () => useQuery({ queryKey: ["tasks"], queryFn: api.listTasks, refetchInterval: NODE_POLL_MS });
 

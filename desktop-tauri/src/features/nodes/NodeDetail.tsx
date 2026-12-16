@@ -4,14 +4,15 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
 import { heartbeatAge } from "../../api/format";
-import { useNode, useRecommendations } from "../../api/queries";
-import { NODE_ROLES, nodeHasOllama, nodeRuntimesLabel, type NodeInfo } from "../../api/types";
+import { useNode } from "../../api/queries";
+import { NODE_ROLES, type NodeInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { Bar, Button, Card, IconButton, Spinner, useConfirm } from "../../components/ui";
 import { useNav } from "../../state/nav";
 import { useIsAdmin } from "../../state/session";
 import { useToast } from "../../state/toast";
-import { openOfficialLink, RUNTIME_DOWNLOADS } from "../../ipc/links";
+import { BestModelsCard } from "./BestModelsCard";
+import { HardwareCard } from "./HardwareCard";
 import { StatusChip } from "./NodesScreen";
 
 export function NodeDetail({ nodeId }: { nodeId: string }) {
@@ -36,11 +37,11 @@ export function NodeDetail({ nodeId }: { nodeId: string }) {
           <div className="two-col">
             <div className="stack-12">
               <UsageCard node={node.data} />
-              <ProfileCard node={node.data} />
+              <HardwareCard node={node.data} />
             </div>
             <div className="stack-12">
               <RoleCard node={node.data} />
-              <ModelsCard node={node.data} />
+              <BestModelsCard node={node.data} />
             </div>
           </div>
         </div>
@@ -162,31 +163,6 @@ export function GpuUsage({ metrics }: { metrics: Record<string, unknown> }) {
   );
 }
 
-function ProfileCard({ node }: { node: NodeInfo }) {
-  const profile = node.hardware_profile ?? {};
-  const gpus = Array.isArray(profile["gpus"]) ? (profile["gpus"] as Record<string, unknown>[]) : [];
-  return (
-    <Card title="Hardware profile" icon="memory">
-      <dl className="kv">
-        <dt>CPU</dt>
-        <dd>
-          {String(profile["cpu_model"] ?? "—")} ({node.cpu_cores ?? "—"} cores)
-        </dd>
-        <dt>RAM</dt>
-        <dd>{node.ram_gb != null ? `${node.ram_gb} GB` : "—"}</dd>
-        <dt>GPU</dt>
-        <dd>{gpus.length === 0 ? "none" : gpus.map((g) => `${String(g["model"])} (${String(g["vram_gb"])} GB)`).join(", ")}</dd>
-        <dt>Storage</dt>
-        <dd>{node.storage_gb != null ? `${node.storage_gb} GB` : "—"}</dd>
-        <dt>OS</dt>
-        <dd>{node.os_name ?? "—"}</dd>
-        <dt>Runtimes</dt>
-        <dd>{nodeRuntimesLabel(node)}</dd>
-      </dl>
-    </Card>
-  );
-}
-
 function RoleCard({ node }: { node: NodeInfo }) {
   const toast = useToast();
   const queries = useQueryClient();
@@ -244,95 +220,6 @@ function RoleCard({ node }: { node: NodeInfo }) {
           Save
         </Button>
       </div>
-    </Card>
-  );
-}
-
-/** Hardware-fit model recommendations. Lycosa never installs models: each
- * one links to its official download page, and "Rescan models" picks up what
- * the user installed (ADR-044). */
-function ModelsCard({ node }: { node: NodeInfo }) {
-  const recs = useRecommendations(node.id);
-  const toast = useToast();
-  const queries = useQueryClient();
-  const [rescanning, setRescanning] = useState(false);
-  const online = node.status === "online";
-  const ollama = nodeHasOllama(node);
-
-  const open = async (url: string) => {
-    try {
-      if (!(await openOfficialLink(url))) toast.show(`Could not open your browser. Visit ${url}`, "error");
-    } catch (e) {
-      toast.show(friendly(e), "error");
-    }
-  };
-
-  const rescan = async () => {
-    setRescanning(true);
-    try {
-      const models = await api.rescanNodeModels(node.id);
-      toast.show(`${node.name} has ${models.length} model${models.length === 1 ? "" : "s"} installed`);
-    } catch (e) {
-      toast.show(friendly(e), "error");
-    } finally {
-      void queries.invalidateQueries({ queryKey: ["nodes", node.id] });
-      setRescanning(false);
-    }
-  };
-
-  return (
-    <Card title="Recommended models" icon="sparkle">
-      {recs.isPending ? (
-        <Spinner />
-      ) : recs.isError ? (
-        <p className="error-text">Failed: {friendly(recs.error)}</p>
-      ) : (
-        <div className="stack-8">
-          <p className="small muted">
-            Lycosa recommends models that fit this computer. Download a model from its official page, then rescan.
-          </p>
-          <div className="row">
-            {!ollama && (
-              <Button variant="outlined" onClick={() => void open(RUNTIME_DOWNLOADS.ollama)}>
-                Get Ollama
-              </Button>
-            )}
-            <Button variant="outlined" busy={rescanning} disabled={!online || rescanning} onClick={() => void rescan()}>
-              Rescan models
-            </Button>
-          </div>
-          {!online ? (
-            <p className="small muted">Node is offline. Bring the agent online to rescan its models.</p>
-          ) : (
-            !ollama && <p className="small muted">Ollama is not detected on this node. Install it from its official page, restart the agent, then rescan.</p>
-          )}
-          {recs.data.map((rec) => (
-            <div key={rec.model} className="row top">
-              <span style={{ color: rec.installed ? "var(--success)" : rec.recommended ? "var(--warning)" : "var(--text-2)" }}>
-                <Icon name={rec.installed ? "check" : rec.recommended ? "star" : rec.runnable ? "circle" : "block"} />
-              </span>
-              <div className="grow">
-                <div>
-                  {rec.model} · {rec.use_case}
-                  {rec.runs_on ? ` · runs on ${rec.runs_on}` : ""}
-                  {rec.recommended ? " · best fit" : ""}
-                </div>
-                <div className="small muted">{rec.reason}</div>
-              </div>
-              {rec.installed ? (
-                <span className="small">installed</span>
-              ) : (
-                rec.runnable &&
-                rec.download_url && (
-                  <Button variant="outlined" aria-label={`Get ${rec.model}`} onClick={() => void open(rec.download_url!)}>
-                    Get it
-                  </Button>
-                )
-              )}
-            </div>
-          ))}
-        </div>
-      )}
     </Card>
   );
 }

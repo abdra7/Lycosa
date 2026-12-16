@@ -20,7 +20,11 @@ import type {
   LlmModel,
   LlmProbeResult,
   LlmProvider,
+  HardwareOverride,
   LlmRecommendation,
+  NodeHardware,
+  RecommendationsV2,
+  UseCase,
   LlmRoute,
   LlmRouting,
   MintedApiKey,
@@ -77,6 +81,20 @@ export const api = {
     patch<NodeInfo>(`/api/v1/nodes/${enc(id)}`, compact(changes)),
   deleteNode: (id: string) => del(`/api/v1/nodes/${enc(id)}`),
   getLlmRecommendations: (id: string) => get<LlmRecommendation[]>(`/api/v1/nodes/${enc(id)}/llm-recommendations`),
+  /** Every device with its memory, backend and how sure Lycosa is (Sprint 17 Phase B). */
+  getNodeHardware: (id: string) => get<NodeHardware>(`/api/v1/nodes/${enc(id)}/hardware`),
+  /** Ask the node's agent to probe its hardware again. */
+  refreshNodeHardware: (id: string) => post<NodeHardware>(`/api/v1/nodes/${enc(id)}/hardware/refresh`, {}),
+  /** The owner's corrections; the list replaces the node's whole set. */
+  putHardwareOverrides: (id: string, overrides: HardwareOverride[], ramGb: number | null) =>
+    put<NodeHardware>(`/api/v1/nodes/${enc(id)}/hardware/overrides`, compact({ overrides, ram_gb: ramGb })),
+  /** Best models for this computer, with official links (Sprint 17 Phase C). */
+  getRecommendationsV2: (id: string, opts: { useCase?: UseCase | null; context?: number } = {}) => {
+    const query: [string, string][] = [];
+    if (opts.useCase) query.push(["use_case", opts.useCase]);
+    if (opts.context) query.push(["context", String(opts.context)]);
+    return get<RecommendationsV2>(`/api/v1/nodes/${enc(id)}/recommendations`, { query });
+  },
   /** The node's runtime pulls multi-GB weights: a very generous timeout. */
   /** Re-read the models installed on a node, after the user installed one
    * from its official page (Lycosa never installs models itself, ADR-044). */

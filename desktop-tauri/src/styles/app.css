@@ -73,6 +73,7 @@ p { margin: 0; }
 .pre-wrap { white-space: pre-wrap; word-break: break-word; }
 .stack-12 > * + * { margin-top: 12px; }
 .stack-8 > * + * { margin-top: 8px; }
+.stack-4 > * + * { margin-top: 4px; }
 
 /* buttons */
 .btn {

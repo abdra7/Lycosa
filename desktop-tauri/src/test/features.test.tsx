@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { OPERATOR, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
+import { HARDWARE, recommendations } from "./hwFixtures";
 import { renderApp } from "./render";
 
 const NODE = {
@@ -32,20 +33,19 @@ describe("nodes", () => {
     const fake = signedIn()
       .route("GET /api/v1/nodes", [NODE])
       .route("GET /api/v1/nodes/:id", NODE)
-      .route("GET /api/v1/nodes/:id/llm-recommendations", [
-        { model: "llama3.1:8b", params_b: 8, use_case: "general", runnable: true, runs_on: "gpu", recommended: true, installed: false, reason: "fits in VRAM" },
-      ]);
+      .route("GET /api/v1/nodes/:id/hardware", HARDWARE)
+      .route("GET /api/v1/nodes/:id/recommendations", recommendations());
     renderApp(fake);
     const row = (await screen.findByText("gpu-box")).closest("tr")!;
     expect(within(row).getByText("ai_compute (82%)")).toBeInTheDocument();
     expect(within(row).getByText("12%")).toBeInTheDocument();
     await userEvent.setup().click(row);
-    expect(await screen.findByText("Hardware profile")).toBeInTheDocument();
-    expect(screen.getByText("Ryzen 9 (16 cores)")).toBeInTheDocument();
-    expect(screen.getByText("RTX 4090 (24 GB)")).toBeInTheDocument();
-    expect(screen.getByText("ollama (1 models)")).toBeInTheDocument();
+    expect(await screen.findByText("Hardware")).toBeInTheDocument();
+    expect(await screen.findByText(/Ryzen 9 \(16 cores \/ 32 threads\)/)).toBeInTheDocument();
+    expect(screen.getByText("NVIDIA GeForce RTX 4090")).toBeInTheDocument();
     expect(screen.getByText("GPU 0: RTX 4090")).toBeInTheDocument();
-    expect(await screen.findByText(/llama3.1:8b · general · runs on gpu · best fit/)).toBeInTheDocument();
+    expect(await screen.findByText("Best models for this computer")).toBeInTheDocument();
+    expect(await screen.findByText("Qwen3.6 27B")).toBeInTheDocument();
   });
 
   it("sets a role, opens the official download page, then rescans", async () => {
@@ -53,10 +53,9 @@ describe("nodes", () => {
       .route("GET /api/v1/nodes", [NODE])
       .route("GET /api/v1/nodes/:id", NODE)
       .route("PATCH /api/v1/nodes/:id", { ...NODE, role: "ai_compute" })
-      .route("POST /api/v1/nodes/:id/models/rescan", { models: ["llama3.1:8b"] })
-      .route("GET /api/v1/nodes/:id/llm-recommendations", [
-        { model: "llama3.1:8b", params_b: 8, use_case: "general", runnable: true, runs_on: "gpu", recommended: true, installed: false, reason: "fits", download_url: "https://ollama.com/library/llama3.1:8b" },
-      ])
+      .route("POST /api/v1/nodes/:id/models/rescan", { models: ["qwen3.6:27b"] })
+      .route("GET /api/v1/nodes/:id/hardware", HARDWARE)
+      .route("GET /api/v1/nodes/:id/recommendations", recommendations())
       .on("open_official_link", true);
     renderApp(fake);
     const user = userEvent.setup();
@@ -66,8 +65,8 @@ describe("nodes", () => {
     expect(await screen.findByText("Role set to ai_compute")).toBeInTheDocument();
     // Lycosa never installs: no Install button, only the official page
     expect(screen.queryByRole("button", { name: "Install" })).toBeNull();
-    await user.click(await screen.findByRole("button", { name: "Get llama3.1:8b" }));
-    await waitFor(() => expect(fake.called("open_official_link")[0]!.args).toEqual({ url: "https://ollama.com/library/llama3.1:8b" }));
+    await user.click(await screen.findByRole("button", { name: "Get Qwen3.6 27B" }));
+    await waitFor(() => expect(fake.called("open_official_link")[0]!.args).toEqual({ url: "https://ollama.com/library/qwen3.6:27b-q4_K_M" }));
     expect(fake.apiCall("POST", "/api/v1/nodes/n1/models")).toHaveLength(0);
     await user.click(await screen.findByRole("button", { name: "Rescan models" }));
     expect(await screen.findByText("gpu-box has 1 model installed")).toBeInTheDocument();
@@ -78,7 +77,8 @@ describe("nodes", () => {
     const fake = signedIn()
       .route("GET /api/v1/nodes", [NODE])
       .route("GET /api/v1/nodes/:id", NODE)
-      .route("GET /api/v1/nodes/:id/llm-recommendations", [])
+      .route("GET /api/v1/nodes/:id/hardware", HARDWARE)
+      .route("GET /api/v1/nodes/:id/recommendations", recommendations())
       .route("DELETE /api/v1/nodes/:id", null);
     renderApp(fake);
     const user = userEvent.setup();
