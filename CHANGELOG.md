@@ -33,6 +33,12 @@ adheres to [Semantic Versioning](https://semver.org/).
   - Regional endpoints are a choice of the documented URLs only; a look-alike
     host is refused.
 
+### Changed
+
+- **README** brought up to date for Sprint 17 (the agent in CLI sessions,
+  terminal commands, hardware detection, best models, the provider catalog)
+  and a new **docs/ARCHITECTURE.md**.
+
 ### Fixed
 
 - **A controller restart no longer leaves a CLI agent stuck in "running"**
