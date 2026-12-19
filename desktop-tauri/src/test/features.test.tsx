@@ -258,6 +258,43 @@ describe("providers", () => {
     expect(dialog).toHaveTextContent("ChatGPT Plus is not API access");
   });
 
+  it("labels billing, flags a rejected key and replaces it in place with Update key", async () => {
+    const PROVIDER = { ...OPENAI, billing_label: "API key, billed by the provider" };
+    const REJECTED = { ...ACCOUNT, billing_label: "API key, billed by the provider", credential_status: "invalid", credential_fix: "update_key", last_test_detail: "The provider rejected the credential; check or replace the API key" };
+    const fake = signedIn()
+      .route("GET /api/v1/llm/providers", [PROVIDER])
+      .route("GET /api/v1/llm/accounts", [REJECTED])
+      .route("PATCH /api/v1/llm/accounts/:id", { ...REJECTED, credential_status: "untested" })
+      .route("POST /api/v1/llm/accounts/:id/test", { status: "ready", models_available: 3, latency_ms: 40 });
+    renderApp(fake);
+    await go("Providers");
+    expect((await screen.findAllByText("API key, billed by the provider")).length).toBeGreaterThan(0);
+    expect(screen.getByText("The provider rejected this key. Update the key.")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Update key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Update key · Work" });
+    expect(within(dialog).getByRole("button", { name: "Save key" })).toBeDisabled();
+    await user.type(within(dialog).getByLabelText("New API key"), "sk-new-key-1234");
+    await user.click(within(dialog).getByRole("button", { name: "Save key" }));
+    expect(await within(dialog).findByText("Connected. 3 model(s) available (40 ms).")).toBeInTheDocument();
+    const sent = fake.apiCall("PATCH", "/api/v1/llm/accounts/a1")[0]!;
+    expect(sent.body).toEqual({ api_key: "sk-new-key-1234" });
+    expect(sent.secret).toBe(true);
+    expect(within(dialog).queryByLabelText("New API key")).toBeNull(); // the key is not kept on screen
+  });
+
+  it("shows a free tier that may train on your data, and no Update key for sign-in plans", async () => {
+    const GEMINI = { ...OPENAI, id: "gemini", display_name: "Google Gemini", billing_label: "API key, billed by the provider", free_may_train: true, free_may_train_label: "Free, may train on your data", data_notice: "Free quota prompts may be used." };
+    const CHATGPT = { ...OPENAI, id: "chatgpt", display_name: "ChatGPT plan", group: "plans", auth_methods: ["oauth_subscription"], billing_label: "Plan sign-in (your subscription)" };
+    const PLAN = { ...ACCOUNT, id: "c1", provider: "chatgpt", provider_name: "ChatGPT plan", label: "Plus", auth_method: "oauth_subscription", credential_status: "invalid", credential_fix: "sign_in_again" };
+    renderApp(signedIn().route("GET /api/v1/llm/providers", [GEMINI, CHATGPT]).route("GET /api/v1/llm/accounts", [PLAN]));
+    await go("Providers");
+    expect(await screen.findByText("Free, may train on your data")).toBeInTheDocument();
+    expect(screen.getByText("Plan sign-in (your subscription)")).toBeInTheDocument();
+    expect(screen.getByText("The provider rejected this key. Sign in again.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update key" })).toBeNull();
+  });
+
   it("connects an account with a key sent as a secret", async () => {
     const fake = signedIn().route("GET /api/v1/llm/providers", [OPENAI]).route("POST /api/v1/llm/accounts", ACCOUNT);
     renderApp(fake);
@@ -407,6 +444,38 @@ describe("chat screen", () => {
     await user.type(await screen.findByLabelText("Message"), "hello{Enter}");
     expect(await screen.findByText("Hi there")).toBeInTheDocument();
     expect(screen.getByText("hello")).toBeInTheDocument();
+  });
+});
+
+describe("chat: a rejected key", () => {
+  const ACCOUNT = { id: "a1", provider: "openai", provider_name: "OpenAI", label: "Work", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "https://api.openai.com/v1", is_local: false, status: "active", api_access: "unknown", credential_configured: true };
+  const MODELS = { models: [{ id: "gpt-x", ref: "openai:gpt-x", display_name: "GPT X", provider: "openai", account_id: "a1" }] };
+  const rejected = (fake: ReturnType<typeof signedIn>) => {
+    fake.streamHandler = async (_c, onEvent) => {
+      onEvent({ event: "error", data: { code: "provider_auth_failed", message: "The provider rejected the credential; check or replace the API key", account_id: "a1", fix: "update_key" } });
+    };
+  };
+
+  it("offers Update key under the error", async () => {
+    const fake = signedIn().route("GET /api/v1/llm/accounts", [ACCOUNT]).route("GET /api/v1/llm/providers", []).route("GET /api/v1/llm/accounts/:id/models", MODELS);
+    rejected(fake);
+    renderApp(fake);
+    await go("Chat");
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Message"), "hello{Enter}");
+    expect(await screen.findByText(/rejected the credential/)).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Update key" }));
+    expect(await screen.findByRole("dialog", { name: "Update key · Work" })).toBeInTheDocument();
+  });
+
+  it("tells an operator who can fix a shared account", async () => {
+    const fake = signedIn(OPERATOR).route("GET /api/v1/llm/accounts", [{ ...ACCOUNT, scope: "deployment", mine: false, manageable: false, label: "Team" }]).route("GET /api/v1/llm/accounts/:id/models", MODELS);
+    rejected(fake);
+    renderApp(fake);
+    await go("Chat");
+    await userEvent.setup().type(await screen.findByLabelText("Message"), "hello{Enter}");
+    expect(await screen.findByText(/“Team” is shared: ask an admin to update its key/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update key" })).toBeNull();
   });
 });
 

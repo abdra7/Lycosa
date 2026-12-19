@@ -293,6 +293,28 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
+  it("offers Update key when the agent's turn ends on a rejected key", async () => {
+    const { fake } = setupCli([agentSession("failed")]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "user", payload: { text: "read it" }, created_at: at(1) },
+      { seq: 2, kind: "error", payload: { message: "The provider rejected the credential; check or replace the API key", account_id: "o1", fix: "update_key" }, created_at: at(2) },
+    ]).route("GET /api/v1/llm/accounts", [{ id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "oauth_pkce", base_url: "https://openrouter.ai/api/v1", is_local: false, status: "active", api_access: "unknown", credential_configured: true }]);
+    renderApp(fake); await openCli();
+    expect(await screen.findByText(/rejected the credential/)).toBeInTheDocument();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Update key" }));
+    expect(await screen.findByRole("dialog", { name: "Update key · Personal" })).toBeInTheDocument();
+  });
+
+  it("offers Update key on a chat turn that failed on a rejected key", async () => {
+    const failed: TaskInfo = { id: "t1", type: "general", status: "failed", queued_at: "2026-11-06T10:00:00Z", payload: { prompt: "hi" }, error: "The provider rejected the credential; check or replace the API key (1 route entry tried)", result: { error_code: "provider_auth_failed", account_id: "o1", fix: "update_key" } };
+    const { fake } = setupCli([{ ...makeSession(), tasks: [failed] }]);
+    fake.route("GET /api/v1/llm/accounts", [{ id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "https://openrouter.ai/api/v1", is_local: false, status: "active", api_access: "unknown", credential_configured: true }]);
+    renderApp(fake); await openCli();
+    expect(await screen.findByText(/rejected the credential/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Update key" })).toBeInTheDocument();
+    expect(screen.queryByText(/error_code/)).toBeNull();
+  });
+
   it("sends prompts in a tool mode to the agent, not the task path", async () => {
     const { fake } = setupCli([{ ...makeSession(), settings: toolSettings("plan") }]);
     fake.route("POST /api/v1/cli/sessions/:id/agent/messages", { ...agentSession("running"), settings: toolSettings("plan") })

@@ -295,7 +295,8 @@ async def _execute(
             api_key_id=created_by_api_key_id,
         )
         if "error" in outcome:
-            return await _finish(db, task, TaskStatus.FAILED, error=outcome["error"])
+            info = outcome.get("error_info")
+            return await _finish(db, task, TaskStatus.FAILED, result=info, error=outcome["error"])
         await audit(
             db,
             action="task.routing",

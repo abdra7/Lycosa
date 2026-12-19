@@ -6,6 +6,7 @@ import { Icon } from "../../components/icons";
 import { Button, IconButton, Spinner, useCopy } from "../../components/ui";
 import { activeProfile, useSession } from "../../state/session";
 import { chatStore, isReady, isSending, useChat, type ChatState, type ChatTurn } from "./chatStore";
+import { CredentialAction } from "../llm/UpdateKey";
 
 /** Chat with any connected model, including a Claude plan through a node's
  * Claude Code (ADR-032). Answers stream in through Lycosa's LLM layer; the
@@ -171,6 +172,11 @@ function Bubble({ turn }: { turn: ChatTurn }) {
         <div className="row">
           <Icon name="warning" size={16} />
           <span>{turn.error}</span>
+        </div>
+      )}
+      {turn.error && turn.problem && (
+        <div className="row">
+          <CredentialAction problem={turn.problem} />
         </div>
       )}
       {!mine && !turn.streaming && !turn.error && (

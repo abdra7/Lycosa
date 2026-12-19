@@ -27,6 +27,7 @@ import { useToast } from "../../state/toast";
 import { CapabilityChips, ModelsDialog, PromptTestDialog, RoutingDialog } from "./LlmDialogs";
 import { ClaudeSubscriptionDialog } from "./ClaudeSubscriptionDialog";
 import { ConnectAccountDialog } from "./ConnectAccountDialog";
+import { UpdateKeyDialog } from "./UpdateKey";
 
 /** Shown when a connected account's key is refused: account and API access
  * are separate things (consumer subscriptions are not API access). */
@@ -231,6 +232,16 @@ function ProviderCard({
             Personal plan
           </Chip>
         )}
+        {provider.billing_label && (
+          <Chip small title="Who bills calls through this provider, and how it signs in">
+            {provider.billing_label}
+          </Chip>
+        )}
+        {provider.free_may_train_label && (
+          <Chip small title={provider.data_notice ?? undefined}>
+            {provider.free_may_train_label}
+          </Chip>
+        )}
         <span className="spacer" />
         {provider.key_url && (
           <Button variant="text" icon="key" onClick={() => open(provider.key_url!)}>
@@ -307,6 +318,14 @@ function ProviderCard({
   );
 }
 
+/** Why the account's key needs attention, and what fixes it. */
+export function credentialNote(a: LlmAccount): string | null {
+  const how = a.credential_fix === "sign_in_again" ? "Sign in again" : a.manageable ? "Update the key" : "Ask an admin to update the key";
+  if (a.credential_status === "invalid") return `The provider rejected this key. ${how}.`;
+  if (a.credential_status === "missing") return `No key is stored for this account. ${how}.`;
+  return null;
+}
+
 function accessText(a: LlmAccount): string {
   if (accountIsNodeRun(a)) {
     return a.api_access === "available"
@@ -346,9 +365,13 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [models, setModels] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const keyBroken = a.credential_status === "invalid" || a.credential_status === "missing";
   const dot = !accountIsActive(a)
     ? "var(--text-2)"
-    : a.api_access === "available"
+    : keyBroken
+      ? "var(--error)"
+      : a.api_access === "available"
       ? "var(--success)"
       : a.api_access === "unavailable"
         ? "var(--error)"
@@ -399,8 +422,10 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
     a.auth_method === "oauth_pkce" ? "Signed in" : null,
     accountIsNodeRun(a) ? `Runs on ${a.node_name ?? "a removed node"}` : null,
     !accountIsActive(a) ? "Disabled" : null,
+    a.billing_label ?? null,
     accessText(a),
   ].filter(Boolean);
+  const keyNote = credentialNote(a);
 
   return (
     <div className="row top" style={{ padding: "6px 0" }}>
@@ -410,8 +435,13 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
       <div className="grow" style={{ minWidth: 0 }}>
         <div>{a.label}</div>
         <div className="small muted pre-wrap">
-          {[details.join(" · "), a.last_test_detail || null, providerTakesBaseUrl(provider) ? a.base_url : null].filter(Boolean).join("\n")}
+          {[details.join(" · "), keyNote ? null : a.last_test_detail || null, providerTakesBaseUrl(provider) ? a.base_url : null].filter(Boolean).join("\n")}
         </div>
+        {keyNote && (
+          <div className="small" style={{ color: "var(--error)" }} role="status">
+            {keyNote}
+          </div>
+        )}
       </div>
       <div className="row wrap" style={{ justifyContent: "flex-end" }}>
         {busy && <Spinner small />}
@@ -424,6 +454,11 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
               Models
             </Button>
           </>
+        )}
+        {a.manageable && a.credential_fix === "update_key" && (
+          <Button variant={keyBroken ? "tonal" : "text"} onClick={() => setUpdating(true)}>
+            Update key
+          </Button>
         )}
         {a.manageable && (
           <Button variant="text" onClick={() => void toggle()}>
@@ -451,6 +486,16 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
         </Dialog>
       )}
       {models && <ModelsDialog account={a} onClose={() => setModels(false)} />}
+      {updating && (
+        <UpdateKeyDialog
+          account={a}
+          provider={provider}
+          onClose={(updated) => {
+            setUpdating(false);
+            if (updated) onChanged();
+          }}
+        />
+      )}
       {element}
     </div>
   );

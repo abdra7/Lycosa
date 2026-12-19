@@ -31,7 +31,16 @@ class LLMError(Exception):
         self.provider = provider
         self.status = status
         self.retry_after = retry_after
+        # set when an account's credential failed: which account, and the one
+        # action that fixes it ("update_key" or "sign_in_again"; Phase E)
+        self.account_id: str | None = None
+        self.fix: str | None = None
         super().__init__(self.public_message)
+
+    def credential_hint(self) -> dict[str, str]:
+        if self.account_id is None or self.fix is None:
+            return {}
+        return {"account_id": self.account_id, "fix": self.fix}
 
 
 class AuthenticationError(LLMError):

@@ -17,7 +17,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.agenturl import InvalidAgentUrl, normalize_agent_url
@@ -46,7 +46,14 @@ from app.llm.netpolicy import (
     system_resolver,
     validate_base_url,
 )
-from app.llm.spec import AuthMethod, BaseUrlMode, ProviderKind, ProviderSpec
+from app.llm.spec import (
+    BILLING_LABELS,
+    AuthMethod,
+    BaseUrlMode,
+    Billing,
+    ProviderKind,
+    ProviderSpec,
+)
 from app.llm.types import HealthStatus, LLMRequest, Message
 from app.models.llm import LLMProviderAccount, LLMRoutingPolicy
 from app.models.node import Node
@@ -123,6 +130,94 @@ def can_remove(account: LLMProviderAccount, actor: Actor) -> bool:
 
 
 _CHECKS = {"view": can_view, "use": can_use, "manage": can_manage, "remove": can_remove}
+
+
+# Sprint 17 Phase E: the stored outcome when the provider rejected the key
+# itself (not a missing permission or an empty balance)
+KEY_REJECTED = "rejected"
+_KEY_AUTH = (AuthMethod.API_KEY.value, AuthMethod.OAUTH_PKCE.value)
+_KEY_ERRORS = (AuthenticationError, CredentialUnavailableError)
+
+
+def account_billing(account: LLMProviderAccount) -> tuple[str, str]:
+    """(billing kind, label) for an account: the provider's, except that a
+    local runtime says where it runs."""
+    if not catalog.known(account.provider):
+        return Billing.API_KEY.value, BILLING_LABELS[Billing.API_KEY]
+    spec = catalog.spec(account.provider)
+    billing = spec.billing
+    if billing in (Billing.LOCAL, Billing.OWN_ENDPOINT) and account.is_local:
+        host = (urlsplit(account.base_url).hostname or "").lower()
+        try:
+            loopback = host == "localhost" or ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            loopback = False
+        return Billing.LOCAL.value, (
+            BILLING_LABELS[Billing.LOCAL] if loopback else "Runs on your network"
+        )
+    return billing.value, BILLING_LABELS[billing]
+
+
+def credential_fix(account: LLMProviderAccount) -> Literal["update_key", "sign_in_again"] | None:
+    """The one action that repairs this account's credential."""
+    if account.auth_method in _KEY_AUTH:
+        return "update_key"
+    if account.auth_method == AuthMethod.OAUTH_SUBSCRIPTION.value:
+        return "sign_in_again"
+    return None
+
+
+def credential_status(
+    account: LLMProviderAccount, has_key: bool
+) -> Literal["ok", "invalid", "missing", "untested", "not_needed"]:
+    if credential_fix(account) is None:
+        return "not_needed"
+    if not has_key:
+        return "missing"
+    if account.last_test_status == KEY_REJECTED:
+        return "invalid"
+    if account.last_test_status == "ready":
+        return "ok"
+    return "untested"
+
+
+async def note_credential_outcome(
+    db: AsyncSession, account_id: uuid.UUID, error: LLMError | None
+) -> None:
+    """Remember that a real call found the key rejected (or working again),
+    so every screen can offer the fix. By id: the account row may belong to
+    another session."""
+    if error is not None and not isinstance(error, _KEY_ERRORS):
+        return
+    values: dict[str, Any]
+    if error is None:
+        # only when it changes: a working call is the common case
+        values = {"last_test_status": "ready", "last_test_detail": None}
+        condition = or_(
+            LLMProviderAccount.last_test_status.is_(None),
+            LLMProviderAccount.last_test_status != "ready",
+        )
+    else:
+        values = {
+            "last_test_status": KEY_REJECTED,
+            "last_test_detail": error.public_message[:200],
+            "last_tested_at": datetime.now(UTC),
+        }
+        condition = LLMProviderAccount.id == account_id
+    await db.execute(
+        update(LLMProviderAccount)
+        .where(LLMProviderAccount.id == account_id, condition)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+
+
+def annotate_credential_error(error: LLMError, account: LLMProviderAccount) -> LLMError:
+    """Tell the caller which account's credential failed and how to fix it."""
+    if isinstance(error, _KEY_ERRORS):
+        error.account_id = str(account.id)
+        error.fix = credential_fix(account)
+    return error
 
 
 def _trusted_network_owner(account: LLMProviderAccount) -> bool:
@@ -434,6 +529,8 @@ async def update_account(
         except ValueError:
             raise AccountError(422, "Invalid API key format") from None
         account.api_access = "unknown"
+        # a new key has not been tried yet: forget the old key's outcome
+        account.last_test_status = account.last_test_detail = None
         changed.append("credential")
     if (
         account.base_url.startswith("http://")
@@ -621,6 +718,7 @@ async def probe_account(
     (which may incur a tiny provider charge). Updates the account status."""
     adapter = catalog.get(account.provider)
     started = time.monotonic()
+    rejected = False
     try:
         conn = await connection_for(db, account)
         if model:
@@ -639,11 +737,20 @@ async def probe_account(
             health = await adapter.health_check(conn)
     except (AuthenticationError, PermissionDeniedError, QuotaExceededError) as exc:
         health = HealthStatus(status="unauthorized", detail=exc.public_message)
+        rejected = isinstance(exc, AuthenticationError)
+    except CredentialUnavailableError as exc:
+        health = HealthStatus(status="unauthorized", detail=exc.public_message)
+        rejected = True
     except LLMError as exc:
         health = health_from_error(exc)
 
+    # adapters fold a listing failure into the health result: a rejected key
+    # is the one "unauthorized" that carries AuthenticationError's message
+    rejected = rejected or (
+        health.status == "unauthorized" and health.detail == AuthenticationError.message
+    )
     account.last_tested_at = datetime.now(UTC)
-    account.last_test_status = health.status
+    account.last_test_status = KEY_REJECTED if rejected else health.status
     account.last_test_detail = (health.detail or "")[:200] or None
     if health.status == "ready":
         account.api_access = "available"

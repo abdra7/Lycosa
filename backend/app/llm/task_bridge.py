@@ -69,7 +69,11 @@ async def complete_task(
     except LLMError as exc:
         tried = len(getattr(exc, "skipped", []) or [1])
         entries = "entry" if tried == 1 else "entries"
-        return {"error": f"{exc.public_message} ({tried} route {entries} tried)"}
+        return {
+            "error": f"{exc.public_message} ({tried} route {entries} tried)",
+            # which account's credential failed and how to fix it (Phase E)
+            "error_info": {"error_code": exc.code, **exc.credential_hint()},
+        }
 
     response = result.response
     if response.finish_reason == FinishReason.LENGTH:

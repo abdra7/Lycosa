@@ -405,19 +405,20 @@ async def _drive(session_id: uuid.UUID, actor: Actor) -> None:
         except RuntimeError_ as exc:
             await _fail(db, session_id, str(exc))
         except LLMError as exc:
-            await _fail(db, session_id, exc.public_message)
+            await _fail(db, session_id, exc.public_message, **exc.credential_hint())
         except Exception:  # noqa: BLE001 — never leave a session stuck in "running"
             logger.exception("agent session %s failed", session_id)
             await _fail(db, session_id, "The agent stopped unexpectedly")
 
 
-async def _fail(db: AsyncSession, session_id: uuid.UUID, message: str) -> None:
+async def _fail(db: AsyncSession, session_id: uuid.UUID, message: str, **hint: str) -> None:
+    """`hint` names the account whose credential failed and its fix (Phase E)."""
     await db.rollback()
     session = await db.get(AgentSession, session_id)
     if session is None:
         return
     session.status, session.last_error = "failed", message[:500]
-    await emit(db, session, "error", message=message[:500])
+    await emit(db, session, "error", message=message[:500], **hint)
     await db.commit()
 
 
@@ -1053,7 +1054,7 @@ async def _resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -
         except RuntimeError_ as exc:
             await _fail(db, session_id, str(exc))
         except LLMError as exc:
-            await _fail(db, session_id, exc.public_message)
+            await _fail(db, session_id, exc.public_message, **exc.credential_hint())
         except Exception:  # noqa: BLE001
             logger.exception("agent session %s failed after approval", session_id)
             await _fail(db, session_id, "The agent stopped unexpectedly")

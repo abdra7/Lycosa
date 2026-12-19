@@ -80,6 +80,16 @@ flowchart LR
 - **Accounts.** Personal or shared (deployment); plans a provider limits to
   one person are personal only. Keys live in the vault (OS keychain, or
   AES-256-GCM with the key kept apart) and are never returned or logged.
+- **Credential lifecycle** (ADR-053). Every provider and account says who
+  bills it and how it signs in. Replacing a key rewrites it in place;
+  deleting an account removes its keychain entry or stops if the keychain
+  refuses; an unavailable keychain is an error, never a plaintext fallback.
+  When a real call finds a key rejected, the error carries the account and
+  its fix (`update_key` or `sign_in_again`), the account is marked, and the
+  desktop offers **Update key** where the call failed. Canary tests check
+  that a stored key appears in no response, log, audit row, usage row,
+  agent event, prompt, tool call or task, and only in its own provider's
+  `Authorization` header.
 - **Routing.** Per-purpose chains (`default`, `coding`, `reasoning`, `vision`,
   `cheap`, `private`, `offline`) with fallbacks; `private` and `offline`
   resolve to local runtimes only.

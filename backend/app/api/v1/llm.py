@@ -36,7 +36,7 @@ from app.llm.accounts import (
 from app.llm.adapters.base import health_from_error
 from app.llm.adapters.claude_subscription import ClaudeSubscriptionAdapter
 from app.llm.errors import LLMError
-from app.llm.spec import AuthMethod
+from app.llm.spec import BILLING_LABELS, FREE_MAY_TRAIN_LABEL, AuthMethod
 from app.llm.types import LLMRequest, Message
 from app.models.llm import LLMProviderAccount, LLMRoutingPolicy, LLMUsage
 from app.models.node import Node
@@ -121,6 +121,10 @@ def _provider_out(provider: str) -> ProviderOut:
         personal_only=spec.personal_only,
         verified_sources=list(spec.verified_sources),
         verified_date=spec.verified_date,
+        billing=spec.billing.value,
+        billing_label=BILLING_LABELS[spec.billing],
+        free_may_train=spec.free_may_train,
+        free_may_train_label=FREE_MAY_TRAIN_LABEL if spec.free_may_train else None,
     )
 
 
@@ -645,7 +649,8 @@ async def _sse(
                 yield _sse_frame(event.type.value, event.model_dump_json(exclude_none=True))
             yield _sse_frame("done", "{}")
         except LLMError as exc:
-            yield _sse_frame("error", json.dumps({"code": exc.code, "message": exc.public_message}))
+            frame = {"code": exc.code, "message": exc.public_message, **exc.credential_hint()}
+            yield _sse_frame("error", json.dumps(frame))
         finally:
             try:
                 await session.commit()

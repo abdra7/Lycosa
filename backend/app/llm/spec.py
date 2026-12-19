@@ -36,6 +36,26 @@ class ProviderGroup(enum.StrEnum):
     PLANS = "plans"  # subscription plans used with their own key or sign-in
 
 
+class Billing(enum.StrEnum):
+    """Who pays for a call and how it is signed in (Sprint 17 Phase E)."""
+
+    API_KEY = "api_key"  # the provider bills the key's owner per use
+    PLAN_KEY = "plan_key"  # a key that draws on the person's subscription plan
+    PLAN_SIGN_IN = "plan_sign_in"  # a subscription sign-in, no key
+    LOCAL = "local"  # a runtime on this computer: no bill from anyone
+    OWN_ENDPOINT = "own_endpoint"  # an endpoint the operator runs or chose
+
+
+BILLING_LABELS = {
+    Billing.API_KEY: "API key, billed by the provider",
+    Billing.PLAN_KEY: "Plan key (your subscription)",
+    Billing.PLAN_SIGN_IN: "Plan sign-in (your subscription)",
+    Billing.LOCAL: "Runs on your computer",
+    Billing.OWN_ENDPOINT: "Your own endpoint",
+}
+FREE_MAY_TRAIN_LABEL = "Free, may train on your data"
+
+
 class BaseUrlMode(enum.StrEnum):
     FIXED = "fixed"  # the provider's official endpoint only
     OFFICIAL_CHOICE = "official_choice"  # one of the documented regional endpoints
@@ -81,6 +101,23 @@ class ProviderSpec:
             or self.plan_personal
             or AuthMethod.OAUTH_SUBSCRIPTION in self.auth_methods
         )
+
+    @property
+    def billing(self) -> Billing:
+        if self.kind == ProviderKind.NODE or AuthMethod.OAUTH_SUBSCRIPTION in self.auth_methods:
+            return Billing.PLAN_SIGN_IN
+        if self.group == ProviderGroup.PLANS:
+            return Billing.PLAN_KEY
+        if self.kind == ProviderKind.LOCAL:
+            return Billing.LOCAL
+        if self.kind == ProviderKind.COMPATIBLE:
+            return Billing.OWN_ENDPOINT
+        return Billing.API_KEY
+
+    @property
+    def free_may_train(self) -> bool:
+        """Free use (a free tier or free models) may train on prompts."""
+        return self.data_notice is not None
 
     @property
     def node_bound(self) -> bool:

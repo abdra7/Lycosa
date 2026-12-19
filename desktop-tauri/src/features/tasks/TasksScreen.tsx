@@ -3,7 +3,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 
 import { api } from "../../api/client";
 import { agentIsBusy, cliApi, DEFAULT_CLI_SETTINGS, sessionIsRunning, sessionTokens, usesTools, type CliSession } from "../../api/cli";
-import { friendly, isUnreachable } from "../../api/errors";
+import { credentialProblem, friendly, isUnreachable } from "../../api/errors";
 import { statusColor } from "../../api/format";
 import { useLlmRouting, useNodes } from "../../api/queries";
 import { routeFor, taskOutput, taskPrompt, type NodeInfo, type TaskInfo } from "../../api/types";
@@ -11,6 +11,7 @@ import { Icon } from "../../components/icons";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
 import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "./AgentTimeline";
+import { CredentialAction } from "../llm/UpdateKey";
 import { PhantomDialog } from "./PhantomDialog";
 import { SessionSettings } from "./SessionSettings";
 import { ArchiveDialog, DeleteDialog, HistoryDialog, NameDialog } from "./SessionDialogs";
@@ -216,5 +217,6 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
 
 export function TaskTranscript({ task }: { task: TaskInfo }) {
   const output = taskOutput(task);
-  return <div className="cli-turn"><p className="cli-prompt">› {taskPrompt(task)}</p><p className="cli-task-status"><StatusDot color={statusColor(task.status)} />{task.status}{task.result?.["model"] ? ` · ${String(task.result["model"])}` : ""}</p>{output !== null && <p className="cli-output">{output}</p>}{task.error && <p className="error-text">{task.error}</p>}{(task.executions?.length ?? 0) > 0 && <details className="cli-trace"><summary>Execution trace · {task.executions!.length} attempt(s)</summary>{task.executions!.map((attempt) => <p key={`${attempt.node_id}:${attempt.attempt}`}>attempt {attempt.attempt}: {attempt.status}{attempt.error ? ` — ${attempt.error}` : ""}</p>)}</details>}</div>;
+  const problem = task.status === "failed" ? credentialProblem(task.result?.["account_id"], task.result?.["fix"]) : null;
+  return <div className="cli-turn"><p className="cli-prompt">› {taskPrompt(task)}</p><p className="cli-task-status"><StatusDot color={statusColor(task.status)} />{task.status}{task.result?.["model"] ? ` · ${String(task.result["model"])}` : ""}</p>{output !== null && <p className="cli-output">{output}</p>}{task.error && <p className="error-text">{task.error}</p>}{problem && <CredentialAction problem={problem} />}{(task.executions?.length ?? 0) > 0 && <details className="cli-trace"><summary>Execution trace · {task.executions!.length} attempt(s)</summary>{task.executions!.map((attempt) => <p key={`${attempt.node_id}:${attempt.attempt}`}>attempt {attempt.attempt}: {attempt.status}{attempt.error ? ` — ${attempt.error}` : ""}</p>)}</details>}</div>;
 }

@@ -33,6 +33,19 @@ adheres to [Semantic Versioning](https://semver.org/).
   - Regional endpoints are a choice of the documented URLs only; a look-alike
     host is refused.
 
+- **Billing and sign-in labels** on every provider and account (Sprint 17
+  Phase E, ADR-053): "API key, billed by the provider", "Plan key (your
+  subscription)", "Plan sign-in (your subscription)", "Runs on your
+  computer" (or "on your network"), plus "Free, may train on your data"
+  where a free tier does.
+- **Update key.** When the provider rejects a key (or the controller can't
+  read it), Chat, the CLI (chat turns and agent turns) and Providers show a
+  typed error naming the account and an **Update key** button. The new key
+  replaces the old one in place and is checked straight away. Providers
+  marks such an account in red ("The provider rejected this key"); shared
+  accounts tell operators to ask an admin, and sign-in plans say to sign in
+  again.
+
 ### Changed
 
 - **README** brought up to date for Sprint 17 (the agent in CLI sessions,
@@ -41,6 +54,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Deleting an account always removes its key from the OS keychain.** A
+  keychain that refuses the delete now stops it ("nothing was changed")
+  instead of leaving the key behind, and switching the credential store from
+  the keychain to the database removes the old keychain entry.
 - **A controller restart no longer leaves a CLI agent stuck in "running"**
   (ADR-052). Agent turns now hold the same lease as tasks and workflow runs:
   the worker running a turn renews it every 15 s, and the leader fails

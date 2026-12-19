@@ -20,6 +20,12 @@ pub enum AppError {
         code: String,
         message: String,
         details: Vec<FieldError>,
+        /// The account whose credential failed, and the one action that fixes
+        /// it ("update_key" or "sign_in_again"), when the controller says so.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        account_id: Option<String>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fix: Option<String>,
     },
     /// DNS, connection refused, TLS or timeout: no answer from the controller.
     #[error("could not reach controller at {base_url}: {message}")]
@@ -96,11 +102,19 @@ impl AppError {
                     .collect()
             })
             .unwrap_or_default();
+        let optional = |key: &str| {
+            error
+                .and_then(|e| e.get(key))
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+        };
         Self::Api {
             status,
             code: text("code", "error"),
             message: text("message", "Request failed"),
             details,
+            account_id: optional("account_id"),
+            fix: optional("fix"),
         }
     }
 }
@@ -132,8 +146,22 @@ mod tests {
                     field: "email".into(),
                     message: "required".into()
                 }],
+                account_id: None,
+                fix: None,
             }
         );
+    }
+
+    #[test]
+    fn carries_the_credential_fix() {
+        let body = json!({"error": {"code": "provider_auth_failed", "message": "rejected",
+            "account_id": "a1", "fix": "update_key"}});
+        let error = AppError::from_envelope(502, &body);
+        let value = serde_json::to_value(&error).unwrap();
+        assert_eq!(value["account_id"], "a1");
+        assert_eq!(value["fix"], "update_key");
+        let plain = serde_json::to_value(AppError::from_envelope(404, &json!({}))).unwrap();
+        assert!(plain.get("fix").is_none() && plain.get("account_id").is_none());
     }
 
     #[test]
@@ -146,6 +174,8 @@ mod tests {
                 code: "error".into(),
                 message: "Request failed".into(),
                 details: vec![],
+                account_id: None,
+                fix: None,
             }
         );
     }

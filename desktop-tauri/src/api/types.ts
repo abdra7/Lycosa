@@ -222,6 +222,11 @@ export interface LlmProvider {
   personal_only?: boolean | null;
   verified_sources?: string[] | null;
   verified_date?: string | null;
+  // billing and sign-in label (Sprint 17 Phase E)
+  billing?: string | null; // api_key | plan_key | plan_sign_in | local | own_endpoint
+  billing_label?: string | null;
+  free_may_train?: boolean | null;
+  free_may_train_label?: string | null;
 }
 
 export type ProviderGroup = "cloud" | "network" | "plans";
@@ -272,7 +277,15 @@ export interface LlmAccount {
   last_tested_at?: string | null;
   node_id?: string | null;
   node_name?: string | null;
+  // Sprint 17 Phase E; absent from older controllers
+  billing?: string | null;
+  billing_label?: string | null;
+  credential_status?: CredentialStatus | null;
+  credential_fix?: CredentialFix | null;
 }
+
+export type CredentialStatus = "ok" | "invalid" | "missing" | "untested" | "not_needed";
+export type CredentialFix = "update_key" | "sign_in_again";
 
 export const accountIsNodeRun = (a: LlmAccount) => a.auth_method === "node_sign_in";
 export const accountIsActive = (a: LlmAccount) => a.status === "active";
