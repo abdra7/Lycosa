@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
@@ -8,6 +8,7 @@ import {
   accountIsActive,
   accountIsNodeRun,
   accountIsShared,
+  providerGroup,
   providerIsNodeRun,
   providerTakesBaseUrl,
   routeFor,
@@ -15,10 +16,12 @@ import {
   type LlmProbeResult,
   type LlmProvider,
   type LlmRouting,
+  type ProviderGroup,
   type RouteEntry,
 } from "../../api/types";
 import { Icon } from "../../components/icons";
-import { Button, Card, Chip, Dialog, IconButton, Spinner, StatusDot, useConfirm } from "../../components/ui";
+import { Banner, Button, Card, Chip, Dialog, IconButton, Spinner, StatusDot, useConfirm } from "../../components/ui";
+import { openProviderPage } from "../../ipc/links";
 import { useIsAdmin } from "../../state/session";
 import { useToast } from "../../state/toast";
 import { CapabilityChips, ModelsDialog, PromptTestDialog, RoutingDialog } from "./LlmDialogs";
@@ -67,17 +70,7 @@ export function ProvidersScreen() {
           <Spinner />
         </div>
       ) : (
-        providers.data.map((p) => (
-          <ProviderCard
-            key={p.id}
-            provider={p}
-            accounts={accounts.data.filter((a) => a.provider === p.id)}
-            isAdmin={isAdmin}
-            onChanged={refresh}
-            // Pro/Max plans have no API access; point to the plan card
-            planHint={p.id === "anthropic" && providers.data.some((o) => o.id === "claude_subscription")}
-          />
-        ))
+        <ProviderCatalog providers={providers.data} accounts={accounts.data} isAdmin={isAdmin} onChanged={refresh} />
       )}
       {dialog === "test" && <PromptTestDialog onClose={() => setDialog(null)} />}
       {dialog === "routing" && accounts.data && routing.data && (
@@ -92,6 +85,85 @@ export function ProvidersScreen() {
         />
       )}
     </div>
+  );
+}
+
+const GROUPS: { id: ProviderGroup; title: string; help: string }[] = [
+  { id: "cloud", title: "Cloud", help: "Hosted APIs and gateways, billed by the provider to your own account." },
+  { id: "network", title: "On your network", help: "Runtimes on this computer or your local network. Nothing leaves it." },
+  { id: "plans", title: "Subscription plans", help: "Plans you already pay for, used with their own key or sign-in." },
+];
+
+/** Every provider, grouped like the catalog (Cloud / On your network /
+ * Subscription plans), with a search box and a "connected only" filter.
+ * Connected providers come first in each group. */
+function ProviderCatalog({
+  providers,
+  accounts,
+  isAdmin,
+  onChanged,
+}: {
+  providers: LlmProvider[];
+  accounts: LlmAccount[];
+  isAdmin: boolean;
+  onChanged: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [connectedOnly, setConnectedOnly] = useState(false);
+  const connected = useMemo(() => new Set(accounts.map((a) => a.provider)), [accounts]);
+  const q = query.trim().toLowerCase();
+  const visible = providers.filter(
+    (p) =>
+      (!connectedOnly || connected.has(p.id)) &&
+      (!q || p.display_name.toLowerCase().includes(q) || p.id.includes(q) || (p.notes ?? []).some((n) => n.toLowerCase().includes(q))),
+  );
+  const hasClaudePlan = providers.some((o) => o.id === "claude_subscription");
+  return (
+    <>
+      <div className="row wrap" style={{ gap: 12 }}>
+        <input
+          className="input grow"
+          type="search"
+          aria-label="Search providers"
+          placeholder={`Search ${providers.length} providers`}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          style={{ minWidth: 220 }}
+        />
+        <label className="row small">
+          <input type="checkbox" checked={connectedOnly} onChange={(e) => setConnectedOnly(e.target.checked)} />
+          Connected only
+        </label>
+      </div>
+      {visible.length === 0 && <p className="small muted">No provider matches “{query}”.</p>}
+      {GROUPS.map((g) => {
+        const items = visible
+          .filter((p) => providerGroup(p) === g.id)
+          .sort((a, b) => Number(connected.has(b.id)) - Number(connected.has(a.id)) || a.display_name.localeCompare(b.display_name));
+        if (items.length === 0) return null;
+        return (
+          <section key={g.id} className="stack-12" aria-label={g.title}>
+            <div>
+              <h2 style={{ marginBottom: 2 }}>
+                {g.title} <span className="small muted">({items.length})</span>
+              </h2>
+              <p className="small muted">{g.help}</p>
+            </div>
+            {items.map((p) => (
+              <ProviderCard
+                key={p.id}
+                provider={p}
+                accounts={accounts.filter((a) => a.provider === p.id)}
+                isAdmin={isAdmin}
+                onChanged={onChanged}
+                // Pro/Max plans have no API access; point to the plan card
+                planHint={p.id === "anthropic" && hasClaudePlan}
+              />
+            ))}
+          </section>
+        );
+      })}
+    </>
   );
 }
 
@@ -143,12 +215,29 @@ function ProviderCard({
   planHint: boolean;
 }) {
   const [connecting, setConnecting] = useState(false);
+  const toast = useToast();
+  const open = (url: string) => void openProviderPage(url).catch((e) => toast.show(friendly(e), "error"));
   return (
     <Card>
       <div className="row wrap">
         <h2>{provider.display_name}</h2>
         <Chip small>{KIND_LABEL[provider.kind] ?? "Cloud"}</Chip>
+        {provider.personal_only && (
+          <Chip small title="The provider allows this plan for one person only">
+            Personal plan
+          </Chip>
+        )}
         <span className="spacer" />
+        {provider.key_url && (
+          <Button variant="text" icon="key" onClick={() => open(provider.key_url!)}>
+            Get a key
+          </Button>
+        )}
+        {provider.docs_url && (
+          <Button variant="text" icon="info" onClick={() => open(provider.docs_url)}>
+            Docs
+          </Button>
+        )}
         <Button variant="text" icon="link" onClick={() => setConnecting(true)}>
           {accounts.length === 0 ? "Connect" : "Add account"}
         </Button>
@@ -157,6 +246,18 @@ function ProviderCard({
         <CapabilityChips capabilities={provider.capabilities ?? {}} />
       </div>
       {providerIsNodeRun(provider) && provider.notes?.[0] && <p className="small muted" style={{ marginTop: 4 }}>{provider.notes[0]}</p>}
+      {provider.data_notice && (
+        <div style={{ marginTop: 6 }}>
+          <Banner kind="warning">
+            {provider.data_notice}{" "}
+            {provider.data_source && (
+              <button type="button" className="link-button" onClick={() => open(provider.data_source!)}>
+                Provider's terms
+              </button>
+            )}
+          </Banner>
+        </div>
+      )}
       {planHint && (
         <p className="small muted row" style={{ marginTop: 4 }}>
           <Icon name="info" size={14} />
@@ -173,6 +274,12 @@ function ProviderCard({
           accounts.map((a) => <AccountRow key={a.id} account={a} provider={provider} isAdmin={isAdmin} onChanged={onChanged} />)
         )}
       </div>
+      {provider.verified_date && (
+        <p className="small muted" style={{ marginTop: 4 }}>
+          Endpoint checked against the provider's docs on {provider.verified_date}
+          {provider.base_url_mode === "official_choice" ? " · pick your region when connecting" : ""}
+        </p>
+      )}
       {connecting &&
         (providerIsNodeRun(provider) ? (
           <ClaudeSubscriptionDialog

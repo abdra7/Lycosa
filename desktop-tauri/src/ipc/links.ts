@@ -13,3 +13,9 @@ export const RUNTIME_DOWNLOADS = {
 export async function openOfficialLink(url: string): Promise<boolean> {
   return transport().invoke<boolean>("open_official_link", { url });
 }
+
+/** Open a provider's own docs, "get a key" or data-policy page. The Rust side
+ * refuses any host outside its provider-page allowlist (Sprint 17 Phase D). */
+export async function openProviderPage(url: string): Promise<boolean> {
+  return transport().invoke<boolean>("open_provider_page", { url });
+}

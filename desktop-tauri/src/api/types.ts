@@ -214,7 +214,27 @@ export interface LlmProvider {
   docs_url: string;
   subscription_note?: string | null;
   notes?: string[] | null;
+  // catalog metadata (Sprint 17 Phase D); absent from older controllers
+  group?: string | null; // cloud | network | plans
+  key_url?: string | null;
+  data_notice?: string | null;
+  data_source?: string | null;
+  personal_only?: boolean | null;
+  verified_sources?: string[] | null;
+  verified_date?: string | null;
 }
+
+export type ProviderGroup = "cloud" | "network" | "plans";
+/** Where the Providers screen lists a provider (older controllers send no
+ * group: local runtimes go under "network", node-run plans under "plans"). */
+export const providerGroup = (p: LlmProvider): ProviderGroup =>
+  p.group === "network" || p.group === "plans" || p.group === "cloud"
+    ? p.group
+    : p.kind === "local" || p.kind === "compatible"
+      ? "network"
+      : p.kind === "node"
+        ? "plans"
+        : "cloud";
 
 export const providerIsNodeRun = (p: LlmProvider) => p.kind === "node";
 export const providerIsLocal = (p: LlmProvider) => p.kind === "local";

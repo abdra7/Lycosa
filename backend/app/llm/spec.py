@@ -28,6 +28,14 @@ class AuthMethod(enum.StrEnum):
     OAUTH_SUBSCRIPTION = "oauth_subscription"
 
 
+class ProviderGroup(enum.StrEnum):
+    """Where the desktop Providers screen lists a provider."""
+
+    CLOUD = "cloud"  # hosted APIs and gateways, billed by the provider
+    NETWORK = "network"  # runtimes on this computer or the local network
+    PLANS = "plans"  # subscription plans used with their own key or sign-in
+
+
 class BaseUrlMode(enum.StrEnum):
     FIXED = "fixed"  # the provider's official endpoint only
     OFFICIAL_CHOICE = "official_choice"  # one of the documented regional endpoints
@@ -48,6 +56,18 @@ class ProviderSpec:
     official_base_url_patterns: tuple[str, ...] = ()  # regexes for OFFICIAL_CHOICE
     subscription_note: str | None = None
     notes: tuple[str, ...] = field(default_factory=tuple)
+    # --- catalog metadata (config/llm_providers.yml, Sprint 17 Phase D) ---
+    group: ProviderGroup = ProviderGroup.CLOUD
+    key_url: str | None = None  # the provider's own page for creating a key
+    # what the provider does with your prompts, where it matters (e.g. a free
+    # tier that may train on them), and the page that says so
+    data_notice: str | None = None
+    data_source: str | None = None
+    # the provider's terms allow this plan for one person only (e.g. "for
+    # interactive use in coding tools, not backend services")
+    plan_personal: bool = False
+    verified_sources: tuple[str, ...] = ()
+    verified_date: str | None = None  # ISO date the endpoint was checked
 
     @property
     def credential_required(self) -> bool:
@@ -56,7 +76,11 @@ class ProviderSpec:
     @property
     def personal_only(self) -> bool:
         """A person's own plan: it may serve only its owner, never a deployment."""
-        return self.node_bound or AuthMethod.OAUTH_SUBSCRIPTION in self.auth_methods
+        return (
+            self.node_bound
+            or self.plan_personal
+            or AuthMethod.OAUTH_SUBSCRIPTION in self.auth_methods
+        )
 
     @property
     def node_bound(self) -> bool:

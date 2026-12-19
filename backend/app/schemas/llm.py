@@ -35,6 +35,14 @@ class ProviderOut(BaseModel):
     docs_url: str
     subscription_note: str | None
     notes: list[str]
+    # catalog metadata (Sprint 17 Phase D); additive, so old clients ignore it
+    group: str = "cloud"
+    key_url: str | None = None
+    data_notice: str | None = None
+    data_source: str | None = None
+    personal_only: bool = False
+    verified_sources: list[str] = Field(default_factory=list)
+    verified_date: str | None = None
 
 
 class AccountCreate(BaseModel):

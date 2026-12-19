@@ -114,6 +114,13 @@ def _provider_out(provider: str) -> ProviderOut:
         docs_url=spec.docs_url,
         subscription_note=spec.subscription_note,
         notes=list(spec.notes),
+        group=spec.group.value,
+        key_url=spec.key_url,
+        data_notice=spec.data_notice,
+        data_source=spec.data_source,
+        personal_only=spec.personal_only,
+        verified_sources=list(spec.verified_sources),
+        verified_date=spec.verified_date,
     )
 
 

@@ -319,6 +319,53 @@ describe("providers", () => {
     expect(fake.apiCall("POST", "/api/v1/llm/oauth/chatgpt/complete")).toHaveLength(0);
   });
 
+  it("groups providers, searches them and opens only their own pages", async () => {
+    const GROQ = { ...OPENAI, id: "groq", display_name: "Groq", group: "cloud", default_base_url: "https://api.groq.com/openai/v1", capabilities: { chat: true }, docs_url: "https://console.groq.com/docs/openai", key_url: "https://console.groq.com/keys", verified_date: "2026-12-20" };
+    const SGLANG = { ...OPENAI, id: "sglang", display_name: "SGLang", kind: "local", group: "network", auth_methods: ["none", "api_key"], credential_required: false, base_url_mode: "user", default_base_url: "http://localhost:30000/v1", capabilities: { chat: true }, docs_url: "https://docs.sglang.ai/basic_usage/openai_api_completions.html" };
+    const GEMINI = { ...OPENAI, id: "gemini", display_name: "Google Gemini", group: "cloud", docs_url: "https://ai.google.dev/api/generate-content", data_notice: "On the free (unpaid) quota, Google uses your prompts to improve its products.", data_source: "https://ai.google.dev/gemini-api/terms" };
+    const PLAN = { ...OPENAI, id: "alibaba_coding_plan", display_name: "Alibaba Cloud Coding Plan", group: "plans", personal_only: true, base_url_mode: "official_choice", official_base_urls: ["https://coding-intl.dashscope.aliyuncs.com/v1", "https://coding.dashscope.aliyuncs.com/v1"], default_base_url: "https://coding-intl.dashscope.aliyuncs.com/v1", docs_url: "" };
+    const fake = signedIn()
+      .route("GET /api/v1/llm/providers", [GROQ, SGLANG, GEMINI, PLAN])
+      .route("GET /api/v1/llm/accounts", [])
+      .on("open_provider_page", true);
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    const cloud = await screen.findByRole("region", { name: "Cloud" });
+    expect(within(cloud).getByText("Groq")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "On your network" })).getByText("SGLang")).toBeInTheDocument();
+    const plans = screen.getByRole("region", { name: "Subscription plans" });
+    expect(within(plans).getByText("Personal plan")).toBeInTheDocument();
+    expect(within(cloud).getByText(/Google uses your prompts/)).toBeInTheDocument();
+    expect(within(cloud).getByText(/checked against the provider's docs on 2026-12-20/)).toBeInTheDocument();
+    await user.click(within(cloud).getByRole("button", { name: "Get a key" }));
+    await user.click(within(cloud).getByRole("button", { name: "Provider's terms" }));
+    await waitFor(() => expect(fake.called("open_provider_page").map((c) => c.args["url"])).toEqual(["https://console.groq.com/keys", "https://ai.google.dev/gemini-api/terms"]));
+    await user.type(screen.getByLabelText("Search providers"), "sgl");
+    expect(screen.queryByText("Groq")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Cloud" })).toBeNull();
+    expect(screen.getByText("SGLang")).toBeInTheDocument();
+    await user.clear(screen.getByLabelText("Search providers"));
+    await user.type(screen.getByLabelText("Search providers"), "nothing-like-this");
+    expect(screen.getByText(/No provider matches/)).toBeInTheDocument();
+  });
+
+  it("connects a personal plan at its regional endpoint without offering to share it", async () => {
+    const PLAN = { ...OPENAI, id: "alibaba_coding_plan", display_name: "Alibaba Cloud Coding Plan", group: "plans", personal_only: true, base_url_mode: "official_choice", official_base_urls: ["https://coding-intl.dashscope.aliyuncs.com/v1", "https://coding.dashscope.aliyuncs.com/v1"], default_base_url: "https://coding-intl.dashscope.aliyuncs.com/v1", docs_url: "" };
+    const fake = signedIn().route("GET /api/v1/llm/providers", [PLAN]).route("POST /api/v1/llm/accounts", { ...ACCOUNT, provider: "alibaba_coding_plan" });
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = screen.getByRole("dialog", { name: "Connect Alibaba Cloud Coding Plan" });
+    expect(within(dialog).queryByText("Who can use it")).toBeNull();
+    await user.selectOptions(within(dialog).getByRole("combobox"), "https://coding.dashscope.aliyuncs.com/v1");
+    await user.type(within(dialog).getByLabelText("API key"), "sk-sp-test");
+    await user.click(within(dialog).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/llm/accounts")).toHaveLength(1));
+    expect(fake.apiCall("POST", "/api/v1/llm/accounts")[0]!.body).toEqual({ provider: "alibaba_coding_plan", label: "Personal", scope: "personal", base_url: "https://coding.dashscope.aliyuncs.com/v1", api_key: "sk-sp-test" });
+  });
+
   it("connects a Claude plan only through a ready node", async () => {
     const fake = signedIn()
       .route("GET /api/v1/llm/providers", [CLAUDE])

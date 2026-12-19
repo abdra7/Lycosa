@@ -401,6 +401,18 @@ pub fn open_official_link(app: AppHandle, url: String) -> AppResult<bool> {
     Ok(app.opener().open_url(url, None::<&str>).is_ok())
 }
 
+/// Open a provider's own docs, "get a key" or data-policy page (Sprint 17
+/// Phase D). Only hosts on `links::PROVIDER_PAGES` are ever opened.
+#[tauri::command]
+pub fn open_provider_page(app: AppHandle, url: String) -> AppResult<bool> {
+    if !links::is_provider_page(&url) {
+        return Err(AppError::invalid(
+            "only a provider's own pages can be opened",
+        ));
+    }
+    Ok(app.opener().open_url(url, None::<&str>).is_ok())
+}
+
 #[tauri::command]
 pub fn standalone_status(state: State<'_, AppState>) -> Status {
     state.supervisor.status()
