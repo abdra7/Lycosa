@@ -172,3 +172,15 @@ def test_unknown_gpu_memory_is_not_counted_until_the_owner_sets_it() -> None:
     assert machine.pool.names == ["MTT S80"]
     assert machine.uses_your_settings is True
     assert machine.confidence == "medium"
+
+
+def test_shared_gpu_memory_warns_when_ram_is_busy() -> None:
+    # live test, 2026-12-19: an i7 laptop's Intel iGPU shares its RAM, and only
+    # 6.2 GB of 15.7 GB was free while an 8B model needed up to 6.2 GB
+    hw = hardware("nvidia_igpu_windows")
+    hw.devices = [d for d in hw.devices if d.vendor == "intel"]
+    hw.available_ram_gb = 4.0
+    m = model("llama3.1-8b")
+    fit = estimate(m, m.quants[0], machine_from(hw), 4096)
+    assert fit.verdict == "gpu"
+    assert any("free right now" in w for w in fit.warnings)

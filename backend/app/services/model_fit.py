@@ -252,6 +252,17 @@ def estimate(model: CatalogModel, quant: Quant, machine: Machine, context: int) 
                 f"not enough free disk space: needs {_fmt(weights)} GB, "
                 f"{_fmt(machine.disk_free_gib)} GB free where Ollama stores models"
             )
+    if (
+        verdict == "gpu"
+        and pool is not None
+        and pool.unified
+        and machine.available_gib is not None
+        and machine.available_gib < high
+    ):  # unified/shared memory comes out of the RAM that is free right now
+        warnings.append(
+            f"only {_fmt(machine.available_gib)} GB of RAM is free right now; "
+            "close other apps first"
+        )
     if verdict in ("partial", "cpu") and machine.available_gib is not None:
         needed_ram = high - (gpu_layers / layers) * (weights + kv) if verdict == "partial" else high
         if machine.available_gib < needed_ram:
