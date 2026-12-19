@@ -6,6 +6,42 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Every OpenAI-compatible provider Hermes Agent supports** (Sprint 17
+  Phase D, ADR-051). The provider list is now data
+  (`backend/config/llm_providers.yml`, validated at startup) and grows from
+  17 to **48** providers:
+  - **Cloud:** Fireworks AI, NovitaAI, Vercel AI Gateway, Z.ai (GLM, global
+    or China), Kimi / Moonshot (global or China), Arcee AI, GMI Cloud,
+    Nebius Token Factory, MiniMax China, Kilo Code Gateway, Xiaomi MiMo,
+    Tencent TokenHub, Hugging Face Inference Providers, NVIDIA Build (NIM),
+    Ollama Cloud, StepFun (global or China), Meta Model API, DeepInfra,
+    Together AI, Groq and Cerebras.
+  - **Subscription plans:** Z.ai GLM Coding Plan, Alibaba Cloud Coding Plan
+    and Token Plan (personal only, as Alibaba's terms require), Command Code.
+  - **On your network:** SGLang, llama.cpp `llama-server`, LiteLLM proxy,
+    LocalAI, Jan and ClawRouter.
+  - Every base URL was checked against the provider's own docs; each entry
+    records where and when. Streaming, tools and the rest stay **unknown**
+    until verified, so nothing is shown as supported on faith.
+  - **Providers screen:** search, three groups (Cloud / On your network /
+    Subscription plans), **Get a key** and **Docs** links (opened only
+    through a new provider-page allowlist in the desktop app), and a warning
+    where a free tier may train on your prompts (Gemini, OpenRouter,
+    OpenCode Zen).
+  - Regional endpoints are a choice of the documented URLs only; a look-alike
+    host is refused.
+
+### Fixed
+
+- **A controller restart no longer leaves a CLI agent stuck in "running"**
+  (ADR-052). Agent turns now hold the same lease as tasks and workflow runs:
+  the worker running a turn renews it every 15 s, and the leader fails
+  turns whose lease lapsed (about 2¼ minutes after a crash), with an error
+  in the timeline and an `agent.session.reaped` audit entry. Migration
+  `0018`.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added

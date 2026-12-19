@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, Response
 
+from app.agent_runtime import runtime as agent_runtime
 from app.api.v1 import events
 from app.api.v1.router import api_v1_router
 from app.core.config import get_settings
@@ -16,6 +17,7 @@ from app.core.metrics import HTTP_DURATION, HTTP_REQUESTS, metrics_app
 from app.core.phantom_privacy import PhantomPrivacyMiddleware, is_phantom
 from app.core.ratelimit import RateLimitMiddleware
 from app.db.session import get_runtime_sessionmaker, get_sessionmaker
+from app.llm.provider_catalog import load_catalog as load_provider_catalog
 from app.llm.vault import get_cipher
 from app.services.knowledge.ingestion import heartbeat_live_ingestions, reap_stale_ingestions
 from app.services.llm_recommendation import load_catalog_v2
@@ -30,6 +32,7 @@ logger = logging.getLogger("lycosa.lifespan")
 settings = get_settings()
 registry()  # fail startup on invalid deployment-owned provider aliases
 load_catalog_v2()  # fail startup on an invalid model catalog (Sprint 17 Phase C)
+load_provider_catalog()  # and on an invalid provider catalog (Phase D, ADR-051)
 get_cipher()  # load (or create, once, across workers) the LLM credential key
 setup_logging(settings.log_level)
 
@@ -55,13 +58,14 @@ async def _offline_sweeper() -> None:
 
 
 async def _lease_tick() -> None:
-    """Every worker renews the lease on the workflow runs and tasks it is
-    executing; only the leader reaps the ones whose lease lapsed (ADR-034,
-    ADR-035)."""
+    """Every worker renews the lease on the workflow runs, tasks and agent
+    turns it is executing; only the leader reaps the ones whose lease lapsed
+    (ADR-034, ADR-035, ADR-052)."""
     interval = get_settings().workflow_heartbeat_interval_seconds
     async with get_runtime_sessionmaker()() as db:
         await heartbeat_live_runs(db)
         await heartbeat_live_tasks(db)
+        await agent_runtime.heartbeat_live_sessions(db)
     if not await get_leader_gate().try_lead("lease-reaper", ttl_seconds=max(15, interval * 3)):
         return
     async with get_runtime_sessionmaker()() as db:
@@ -72,6 +76,10 @@ async def _lease_tick() -> None:
         reaped = await reap_stale_tasks(db)
         if reaped:
             logger.warning("marked %d orphaned task(s) failed", reaped)
+    async with get_runtime_sessionmaker()() as db:
+        reaped = await agent_runtime.reap_stale_sessions(db)
+        if reaped:
+            logger.warning("marked %d orphaned agent turn(s) failed", reaped)
 
 
 async def _lease_loop() -> None:

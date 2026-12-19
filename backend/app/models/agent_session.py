@@ -38,6 +38,9 @@ class AgentSession(UUIDPkMixin, TimestampMixin, Base):
     state: Mapped[dict[str, Any]] = mapped_column(JSONVariant, default=dict)
     last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
     next_seq: Mapped[int] = mapped_column(Integer, default=1)
+    # lease on a running turn (ADR-052, migration 0018): renewed by the worker
+    # running it, so the leader can fail turns a crash or restart orphaned
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AgentEvent(UUIDPkMixin, Base):
