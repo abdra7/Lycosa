@@ -6,7 +6,44 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-19
+
 ### Added
+
+- **Smart hardware detection** (Sprint 17 Phase B). Each computer's
+  **Hardware** card now lists every device, whatever the vendor:
+  - **GPUs:** NVIDIA, AMD, Intel, Apple and unknown cards, each with its
+    memory, the backend Ollama would use (CUDA, ROCm, Metal or Vulkan) and
+    a chip saying how sure Lycosa is: **Detected**, **Estimated**,
+    **Unknown** or **Set by you**. Old or unsupported GPUs are shown with
+    the reason.
+  - **Unified memory:** Apple Silicon, AMD APUs and integrated GPUs are
+    estimated from shared RAM; large carve-outs (e.g. Strix Halo) count as
+    GPU memory. Memory from different vendors is never added together.
+  - **Also:** CPU SIMD level, sockets and NUMA; available RAM and container
+    or WSL limits; NPUs (listed, not used by current runtimes); free space
+    where Ollama keeps models; what Ollama actually has loaded.
+  - **Refresh** probes the computer again; **Edit** corrects a device's
+    memory or RAM, or adds a GPU Lycosa missed.
+  - **API:** `GET /api/v1/nodes/{id}/hardware`, `POST …/hardware/refresh`,
+    `PUT …/hardware/overrides`. Migration `0017`. The agent sends an
+    additive `hardware_profile.v2`; older controllers ignore it.
+- **Best models for this computer** (Sprint 17 Phase C). A new card on each
+  computer recommends models that fit it:
+  - **Catalog:** 32 current models from 1B to 70B (Gemma 4, Qwen3.5/3.6,
+    Ministral 3, gpt-oss, Devstral Small 2, DeepSeek-R1, Llama 3.x and
+    more), each with Ollama sizes per quantization, sources and a check
+    date.
+  - **Estimate:** weights + KV cache + runtime, for the context you pick.
+    Each model says **Fits on the GPU**, **Partly on the GPU**, **CPU only**
+    or **Doesn't fit**, with a memory range, a speed class and why.
+  - **Top pick** per use case (chat, coding, vision, reasoning); **Show
+    all** explains why a model doesn't fit.
+  - **Get it** opens the model's official Ollama page (or the publisher's
+    own Hugging Face file, pinned to a commit). Lycosa still never downloads
+    models; **Rescan** picks up what you installed.
+  - **API:** `GET /api/v1/nodes/{id}/recommendations?use_case=&context=`.
+    The old `/llm-recommendations` endpoint is unchanged.
 
 - **Terminal commands for the agent, like Claude Code** (ADR-049).
   - **Turn it on:** under **This computer**, next to the workspace folders.
@@ -730,7 +767,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.5.1...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/abdra7/Lycosa/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/abdra7/Lycosa/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/abdra7/Lycosa/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/abdra7/Lycosa/compare/v0.3.1...v0.4.0

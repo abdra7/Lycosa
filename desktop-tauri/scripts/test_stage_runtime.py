@@ -29,7 +29,7 @@ def test_backend_metadata_refresh_replaces_the_previous_version(
     unrelated.mkdir()
     (unrelated / "METADATA").write_text("Name: another-package\nVersion: 1.0\n")
 
-    monkeypatch.setattr(stage, "backend_version", lambda: "0.5.1")
+    monkeypatch.setattr(stage, "backend_version", lambda: "0.6.0")
     stage.write_backend_metadata(tmp_path)
     stage.write_backend_metadata(tmp_path)
 
@@ -37,7 +37,7 @@ def test_backend_metadata_refresh_replaces_the_previous_version(
         dist.version for dist in importlib.metadata.distributions(path=[str(site)])
         if dist.metadata["Name"] == "lycosa-backend"
     ]
-    assert versions == ["0.5.1"]
+    assert versions == ["0.6.0"]
     assert (unrelated / "METADATA").is_file()
 
 
