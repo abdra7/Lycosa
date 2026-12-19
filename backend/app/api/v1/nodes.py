@@ -3,6 +3,7 @@ from typing import Annotated
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -12,7 +13,9 @@ from app.core.config import get_settings
 from app.models import ApiKey
 from app.models.node import NodeStatus
 from app.models.user import ROLE_ADMIN, ROLE_NODE, ROLE_OPERATOR
+from app.schemas.hardware import HardwareOverridesPut, NodeHardwareOut
 from app.schemas.node import (
+    HardwareProfile,
     HeartbeatRequest,
     HeartbeatResponse,
     ModelInstallRequest,
@@ -22,15 +25,27 @@ from app.schemas.node import (
     NodePatch,
     NodeRegisterRequest,
 )
+from app.services import hardware as hardware_service
 from app.services import node as node_service
 from app.services.audit import audit
-from app.services.llm_recommendation import ModelRecommendation, recommend_models
+from app.services.llm_recommendation import (
+    DEFAULT_CONTEXT,
+    V2_CONTEXTS,
+    V2_USE_CASES,
+    ModelRecommendation,
+    RecommendationsV2,
+    recommend_models,
+    recommend_v2,
+)
 
 AGENT_TOKEN_HEADER = "X-Agent-Token"
 # Ollama pulls download multi-GB weights; give them room before giving up.
 MODEL_PULL_TIMEOUT_SECONDS = 900.0
 MODEL_RESCAN_TIMEOUT_SECONDS = 10.0
 MAX_RESCANNED_MODELS = 500
+# probing GPUs can run nvidia-smi / system_profiler on the node
+HARDWARE_REFRESH_TIMEOUT_SECONDS = 30.0
+MAX_HARDWARE_PROFILE_BYTES = 512 * 1024
 
 router = APIRouter(prefix="/nodes", tags=["nodes"])
 
@@ -146,6 +161,27 @@ async def llm_recommendations(
     )
 
 
+@router.get("/{node_id}/recommendations", response_model=RecommendationsV2)
+async def recommendations_v2(
+    node_id: uuid.UUID,
+    db: DbDep,
+    _principal: OperatorDep,
+    use_case: Annotated[str | None, Query(max_length=20)] = None,
+    context: Annotated[int, Query()] = DEFAULT_CONTEXT,
+) -> RecommendationsV2:
+    """The best models for this computer (v2): each with a fit verdict, an
+    estimated memory range, disk size, why, warnings and official links.
+    Lycosa never downloads models; "Get it" opens the official page."""
+    if use_case is not None and use_case not in V2_USE_CASES:
+        raise HTTPException(status_code=422, detail=f"use_case must be one of {V2_USE_CASES}")
+    if context not in V2_CONTEXTS:
+        raise HTTPException(status_code=422, detail=f"context must be one of {V2_CONTEXTS}")
+    node = await _node_or_404(db, node_id)
+    overrides = await hardware_service.list_overrides(db, node.id)
+    hardware = hardware_service.effective_hardware(node, overrides)
+    return recommend_v2(hardware, context=context, use_case=use_case)
+
+
 async def _online_agent(db, node_id: uuid.UUID, action: str):
     """The node and its validated agent origin, or the HTTP error explaining
     why the agent can't be reached for `action`."""
@@ -184,6 +220,15 @@ def _store_inventory(node, models: list[str]) -> None:
     else:
         runtimes.append({"name": "ollama", "models": models})
     profile["runtimes"] = runtimes
+    v2 = profile.get("v2")
+    if isinstance(v2, dict):  # the v2 view the recommendations read (Sprint 17 Phase C)
+        v2 = dict(v2)
+        runtime = dict(v2.get("runtime") or {})
+        ollama = dict(runtime.get("ollama") or {})
+        ollama.update(models=models, installed=True, running=True)
+        runtime["ollama"] = ollama
+        v2["runtime"] = runtime
+        profile["v2"] = v2
     node.hardware_profile = profile
     flag_modified(node, "hardware_profile")
 
@@ -232,6 +277,108 @@ async def rescan_models(
     )
     await db.commit()
     return ModelRescanResponse(models=models)
+
+
+async def _node_or_404(db, node_id: uuid.UUID):
+    node = await node_service.get_node(db, node_id)
+    if node is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
+    return node
+
+
+@router.get("/{node_id}/hardware", response_model=NodeHardwareOut)
+async def get_hardware(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) -> NodeHardwareOut:
+    """What this computer has: every device with its memory, backend and how
+    sure Lycosa is, plus the owner's corrections ("set by you")."""
+    node = await _node_or_404(db, node_id)
+    overrides = await hardware_service.list_overrides(db, node.id)
+    return hardware_service.effective_hardware(node, overrides)
+
+
+@router.post("/{node_id}/hardware/refresh", response_model=NodeHardwareOut)
+async def refresh_hardware(
+    node_id: uuid.UUID, principal: OperatorDep, request: Request, db: DbDep
+) -> NodeHardwareOut:
+    """Ask the node's agent to probe its hardware again (bypassing its
+    10-minute cache) and store the result. Read-only on the node; audited."""
+    node, base = await _online_agent(db, node_id, "refresh its hardware")
+    try:
+        async with httpx.AsyncClient(timeout=HARDWARE_REFRESH_TIMEOUT_SECONDS) as client:
+            response = await client.get(
+                f"{base}/hardware",
+                params={"refresh": "true"},
+                headers={AGENT_TOKEN_HEADER: node.agent_token},
+            )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Agent on {node.name!r} unreachable",
+        ) from exc
+    if response.status_code == status.HTTP_404_NOT_FOUND:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This computer's agent is too old to refresh its hardware; update Lycosa on it",
+        )
+    if response.status_code != 200 or len(response.content) > MAX_HARDWARE_PROFILE_BYTES:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Agent on {node.name!r} failed to report its hardware",
+        )
+    try:
+        profile = HardwareProfile.model_validate(response.json())
+    except (ValueError, ValidationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Agent on {node.name!r} returned an invalid hardware profile",
+        ) from exc
+    node_service.apply_profile(node, profile)
+    flag_modified(node, "hardware_profile")
+    await audit(
+        db,
+        action="node.hardware.refresh",
+        **principal.audit_actor(),
+        resource_type="node",
+        resource_id=str(node.id),
+        detail={"devices": len(profile.v2.gpus) if profile.v2 else len(profile.gpus)},
+        ip_address=_client_ip(request),
+    )
+    await db.commit()
+    await db.refresh(node)
+    overrides = await hardware_service.list_overrides(db, node.id)
+    return hardware_service.effective_hardware(node, overrides)
+
+
+@router.put("/{node_id}/hardware/overrides", response_model=NodeHardwareOut)
+async def put_hardware_overrides(
+    node_id: uuid.UUID,
+    body: HardwareOverridesPut,
+    principal: OperatorDep,
+    request: Request,
+    db: DbDep,
+) -> NodeHardwareOut:
+    """Correct what was detected: a device's memory, a device Lycosa missed,
+    or system RAM. The body replaces the node's whole list; audited."""
+    node = await _node_or_404(db, node_id)
+    try:
+        rows = await hardware_service.replace_overrides(
+            db, node.id, body, principal.id if principal.type == "user" else None
+        )
+    except ValueError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    await audit(
+        db,
+        action="node.hardware.override",
+        **principal.audit_actor(),
+        resource_type="node",
+        resource_id=str(node.id),
+        detail={"overrides": [r.device_key for r in rows]},
+        ip_address=_client_ip(request),
+    )
+    await db.commit()
+    await db.refresh(node)
+    overrides = await hardware_service.list_overrides(db, node.id)
+    return hardware_service.effective_hardware(node, overrides)
 
 
 @router.post("/{node_id}/models", response_model=ModelInstallResponse)

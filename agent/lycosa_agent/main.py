@@ -222,6 +222,9 @@ async def run(settings: AgentSettings) -> None:
         claude=claude,
         claude_owner=settings.claude_subscription_owner,
         tools=tools,
+        hardware=lambda refresh: _with_capabilities(
+            collect_profile(settings.ollama_url, refresh=refresh), settings
+        ),
     )
     if claude is not None:
         logger.info("Claude subscription runtime enabled (runs this machine's Claude Code)")

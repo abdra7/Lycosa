@@ -1,0 +1,134 @@
+{
+ "cpu_cores": 16,
+ "cpu_model": "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz",
+ "gpus": [],
+ "os": {
+  "arch": "x86_64",
+  "name": "Darwin",
+  "version": "23.0"
+ },
+ "ram_gb": 32.0,
+ "runtimes": [],
+ "storage_gb": 1000.0,
+ "v2": {
+  "collected_at": "2026-12-16T00:00:00+00:00",
+  "cpu": {
+   "arch": "x86_64",
+   "flags": [
+    "avx",
+    "avx2",
+    "f16c",
+    "fma"
+   ],
+   "logical_cores": 16,
+   "model": "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz",
+   "numa_nodes": 1,
+   "physical_cores": 8,
+   "simd": "avx2",
+   "sockets": 1
+  },
+  "disk": {
+   "exists": true,
+   "free_gb": 200.0,
+   "path": "/Users/u/.ollama/models",
+   "total_gb": 1000.0
+  },
+  "gpus": [
+   {
+    "backend": "none",
+    "compute": null,
+    "confidence": "medium",
+    "integrated": false,
+    "key": "mac:1",
+    "memory_free_gb": null,
+    "memory_gb": 8.0,
+    "memory_kind": "dedicated",
+    "name": "AMD Radeon Pro 5500M",
+    "pci_id": null,
+    "reason": "Ollama uses the CPU on Intel Macs",
+    "source": "system_profiler",
+    "unified": false,
+    "usable_by_ollama": false,
+    "vendor": "amd",
+    "virtual": false
+   },
+   {
+    "backend": "none",
+    "compute": null,
+    "confidence": "medium",
+    "integrated": true,
+    "key": "mac:0",
+    "memory_free_gb": null,
+    "memory_gb": 1.5,
+    "memory_kind": "shared",
+    "name": "Intel UHD Graphics 630",
+    "pci_id": null,
+    "reason": "Ollama uses the CPU on Intel Macs",
+    "source": "system_profiler",
+    "unified": false,
+    "usable_by_ollama": false,
+    "vendor": "intel",
+    "virtual": false
+   }
+  ],
+  "host": {
+   "arch": "x86_64",
+   "os": "Darwin",
+   "os_version": "23.0",
+   "virtualization": "none"
+  },
+  "memory": {
+   "available_gb": 20.0,
+   "limit_gb": null,
+   "pressure": false,
+   "swap_counted": false,
+   "swap_gb": 0.0,
+   "total_gb": 32.0,
+   "zram": false
+  },
+  "notes": [],
+  "npus": [],
+  "probes": {
+   "cpu": {
+    "confidence": "high",
+    "error": null,
+    "source": "sysctl"
+   },
+   "disk": {
+    "confidence": "high",
+    "error": null,
+    "source": "Ollama default"
+   },
+   "gpus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "system_profiler"
+   },
+   "memory": {
+    "confidence": "high",
+    "error": null,
+    "source": "psutil"
+   },
+   "npus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "darwin"
+   },
+   "runtime": {
+    "confidence": "medium",
+    "error": null,
+    "source": "not found"
+   }
+  },
+  "runtime": {
+   "ollama": {
+    "installed": false,
+    "loaded": [],
+    "models": [],
+    "running": false,
+    "version": null
+   }
+  },
+  "schema": "hardware_profile.v2"
+ }
+}

@@ -1,0 +1,114 @@
+{
+ "cpu_cores": 16,
+ "cpu_model": "Intel(R) Core(TM) i7-3770",
+ "gpus": [],
+ "os": {
+  "arch": "x86_64",
+  "name": "Linux",
+  "version": "6.8.0"
+ },
+ "ram_gb": 32.0,
+ "runtimes": [],
+ "storage_gb": 1000.0,
+ "v2": {
+  "collected_at": "2026-12-16T00:00:00+00:00",
+  "cpu": {
+   "arch": "x86_64",
+   "flags": [
+    "avx",
+    "f16c"
+   ],
+   "logical_cores": 16,
+   "model": "Intel(R) Core(TM) i7-3770",
+   "numa_nodes": 1,
+   "physical_cores": 8,
+   "simd": "avx",
+   "sockets": 1
+  },
+  "disk": {
+   "exists": true,
+   "free_gb": 400.0,
+   "path": "/home/user/.ollama/models",
+   "total_gb": 1000.0
+  },
+  "gpus": [
+   {
+    "backend": "none",
+    "compute": "3.0",
+    "confidence": "high",
+    "integrated": false,
+    "key": "pci:0000:01:00.0",
+    "memory_free_gb": 1.9,
+    "memory_gb": 2.0,
+    "memory_kind": "dedicated",
+    "name": "NVIDIA GeForce GTX 680",
+    "pci_id": "10de:1180",
+    "reason": "compute capability 3.0 is below Ollama's minimum 5.0",
+    "source": "/sys/class/drm + nvidia-smi",
+    "unified": false,
+    "usable_by_ollama": false,
+    "vendor": "nvidia",
+    "virtual": false
+   }
+  ],
+  "host": {
+   "arch": "x86_64",
+   "os": "Linux",
+   "os_version": "6.8.0",
+   "virtualization": "none"
+  },
+  "memory": {
+   "available_gb": 24.0,
+   "limit_gb": null,
+   "pressure": false,
+   "swap_counted": false,
+   "swap_gb": 8.0,
+   "total_gb": 32.0,
+   "zram": false
+  },
+  "notes": [],
+  "npus": [],
+  "probes": {
+   "cpu": {
+    "confidence": "high",
+    "error": null,
+    "source": "/proc/cpuinfo"
+   },
+   "disk": {
+    "confidence": "high",
+    "error": null,
+    "source": "Ollama default"
+   },
+   "gpus": {
+    "confidence": "high",
+    "error": null,
+    "source": "/sys/class/drm"
+   },
+   "memory": {
+    "confidence": "high",
+    "error": null,
+    "source": "psutil"
+   },
+   "npus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "linux"
+   },
+   "runtime": {
+    "confidence": "medium",
+    "error": null,
+    "source": "not found"
+   }
+  },
+  "runtime": {
+   "ollama": {
+    "installed": false,
+    "loaded": [],
+    "models": [],
+    "running": false,
+    "version": null
+   }
+  },
+  "schema": "hardware_profile.v2"
+ }
+}

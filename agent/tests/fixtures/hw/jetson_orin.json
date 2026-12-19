@@ -1,0 +1,29 @@
+{
+ "cpu_counts": {
+  "logical": 12,
+  "physical": 12
+ },
+ "disks": {
+  "/home/user/.ollama/models": {
+   "free": 429496729600,
+   "total": 1073741824000
+  }
+ },
+ "environ": {},
+ "files": {
+  "/proc/cpuinfo": "processor\t: 0\nFeatures\t: fp asimd asimddp\n",
+  "/proc/device-tree/model": "NVIDIA Jetson AGX Orin Developer Kit\u0000",
+  "/proc/swaps": "Filename Type Size Used Priority\n/swapfile file 8388604 0 -2\n",
+  "/proc/version": "Linux version 6.8.0 (gcc)",
+  "/sys/class/drm/card0/device/uevent": "DRIVER=tegra\n"
+ },
+ "home": "/home/user",
+ "machine": "aarch64",
+ "memory": {
+  "available": 59055800320,
+  "swap_total": 0,
+  "total": 68719476736
+ },
+ "release": "6.8.0",
+ "system": "Linux"
+}

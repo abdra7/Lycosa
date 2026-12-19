@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lycosa-backend"
-version = "0.5.1"
+version = "0.6.0"
 description = "Lycosa control plane — FastAPI services"
 authors = [{ name = "abdra7" }]
 requires-python = ">=3.11"
@@ -71,7 +71,13 @@ select = [
 # codebase predates it and is not yet annotated to mypy's standard.
 [tool.mypy]
 python_version = "3.11"
-files = ["app/llm"]
+files = [
+    "app/llm",
+    "app/services/hardware.py",
+    "app/services/model_fit.py",
+    "app/schemas/hardware.py",
+    "app/schemas/model_catalog.py",
+]
 check_untyped_defs = true
 warn_unused_ignores = true
 warn_redundant_casts = true

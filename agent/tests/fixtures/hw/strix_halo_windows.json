@@ -1,0 +1,39 @@
+{
+ "cpu_counts": {
+  "logical": 32,
+  "physical": 16
+ },
+ "disks": {
+  "C:\\Users\\u\\.ollama\\models": {
+   "free": 1610612736000,
+   "total": 2147483648000
+  }
+ },
+ "environ": {
+  "USERPROFILE": "C:\\Users\\u"
+ },
+ "home": "C:\\Users\\u",
+ "machine": "AMD64",
+ "memory": {
+  "available": 53687091200,
+  "swap_total": 8589934592,
+  "total": 68719476736
+ },
+ "registry": {
+  "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0": {
+   "ProcessorNameString": "AMD RYZEN AI MAX+ 395 w/ Radeon 8060S"
+  },
+  "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0000": {
+   "DriverDesc": "AMD Radeon(TM) 8060S Graphics",
+   "HardwareInformation.qwMemorySize": 68719476736,
+   "MatchingDeviceId": "PCI\\VEN_1002&DEV_1586"
+  }
+ },
+ "release": "11",
+ "system": "Windows",
+ "win_cpu_features": {
+  "avx": true,
+  "avx2": true,
+  "avx512f": true
+ }
+}

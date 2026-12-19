@@ -1,0 +1,172 @@
+{
+ "cpu_cores": 24,
+ "cpu_model": "13th Gen Intel(R) Core(TM) i7-13700K",
+ "gpus": [
+  {
+   "model": "NVIDIA GeForce RTX 4070",
+   "vram_gb": 12.0
+  }
+ ],
+ "os": {
+  "arch": "AMD64",
+  "name": "Windows",
+  "version": "11"
+ },
+ "ram_gb": 32.0,
+ "runtimes": [
+  {
+   "models": [
+    "llama3.2:3b"
+   ],
+   "name": "ollama",
+   "version": "0.13.0"
+  }
+ ],
+ "storage_gb": 1000.0,
+ "v2": {
+  "collected_at": "2026-12-16T00:00:00+00:00",
+  "cpu": {
+   "arch": "x86_64",
+   "flags": [
+    "avx",
+    "avx2"
+   ],
+   "logical_cores": 24,
+   "model": "13th Gen Intel(R) Core(TM) i7-13700K",
+   "numa_nodes": 1,
+   "physical_cores": 16,
+   "simd": "avx2",
+   "sockets": 1
+  },
+  "disk": {
+   "exists": true,
+   "free_gb": 300.0,
+   "path": "C:\\Users\\u\\.ollama\\models",
+   "total_gb": 1000.0
+  },
+  "gpus": [
+   {
+    "backend": "cuda",
+    "compute": "8.9",
+    "confidence": "high",
+    "integrated": false,
+    "key": "win:10de:2786:0001",
+    "memory_free_gb": 11.2,
+    "memory_gb": 12.0,
+    "memory_kind": "dedicated",
+    "name": "NVIDIA GeForce RTX 4070",
+    "pci_id": "10de:2786",
+    "reason": null,
+    "source": "registry (display class) + nvidia-smi",
+    "unified": false,
+    "usable_by_ollama": true,
+    "vendor": "nvidia",
+    "virtual": false
+   },
+   {
+    "backend": "vulkan",
+    "compute": null,
+    "confidence": "low",
+    "integrated": true,
+    "key": "win:8086:a780:0000",
+    "memory_free_gb": null,
+    "memory_gb": 16.0,
+    "memory_kind": "shared",
+    "name": "Intel(R) UHD Graphics 770",
+    "pci_id": "8086:a780",
+    "reason": "used through Vulkan (integrated GPUs can be unstable)",
+    "source": "registry (display class)",
+    "unified": true,
+    "usable_by_ollama": true,
+    "vendor": "intel",
+    "virtual": false
+   },
+   {
+    "backend": "none",
+    "compute": null,
+    "confidence": "low",
+    "integrated": false,
+    "key": "win:0000:0000:0002",
+    "memory_free_gb": null,
+    "memory_gb": null,
+    "memory_kind": "dedicated",
+    "name": "Microsoft Basic Display Adapter",
+    "pci_id": null,
+    "reason": "virtual display adapter",
+    "source": "registry (display class)",
+    "unified": false,
+    "usable_by_ollama": false,
+    "vendor": "virtual",
+    "virtual": true
+   }
+  ],
+  "host": {
+   "arch": "x86_64",
+   "os": "Windows",
+   "os_version": "11",
+   "virtualization": "none"
+  },
+  "memory": {
+   "available_gb": 20.0,
+   "limit_gb": null,
+   "pressure": false,
+   "swap_counted": false,
+   "swap_gb": 4.0,
+   "total_gb": 32.0,
+   "zram": false
+  },
+  "notes": [],
+  "npus": [],
+  "probes": {
+   "cpu": {
+    "confidence": "high",
+    "error": null,
+    "source": "registry + IsProcessorFeaturePresent"
+   },
+   "disk": {
+    "confidence": "high",
+    "error": null,
+    "source": "Ollama default"
+   },
+   "gpus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "registry"
+   },
+   "memory": {
+    "confidence": "high",
+    "error": null,
+    "source": "psutil"
+   },
+   "npus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "windows"
+   },
+   "runtime": {
+    "confidence": "high",
+    "error": null,
+    "source": "http://localhost:11434/api/tags + /api/ps"
+   }
+  },
+  "runtime": {
+   "ollama": {
+    "installed": true,
+    "loaded": [
+     {
+      "name": "llama3.2:3b",
+      "on_gpu": true,
+      "size_gb": 3.0,
+      "vram_gb": 3.0
+     }
+    ],
+    "models": [
+     "llama3.2:3b"
+    ],
+    "running": true,
+    "version": "0.13.0"
+   }
+  },
+  "schema": "hardware_profile.v2"
+ }
+}

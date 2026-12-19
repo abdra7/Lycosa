@@ -2,10 +2,11 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.core.agenturl import normalize_agent_url
 from app.models.node import NodeRole, NodeStatus
+from app.schemas.hardware import HardwareProfileV2
 
 
 class GpuInfo(BaseModel):
@@ -36,6 +37,19 @@ class HardwareProfile(BaseModel):
     os: OsInfo
     runtimes: list[RuntimeInfo] = []
     extra: dict[str, Any] = {}  # forward-compat escape hatch
+    # additive smart-detection profile (Sprint 17 Phase B); a malformed v2 is
+    # dropped rather than failing the registration
+    v2: HardwareProfileV2 | None = None
+
+    @field_validator("v2", mode="wrap")
+    @classmethod
+    def _lenient_v2(cls, value: Any, handler: Any) -> HardwareProfileV2 | None:
+        if value is None:
+            return None
+        try:
+            return handler(value)
+        except ValidationError:
+            return None
 
 
 class NodeRegisterRequest(BaseModel):

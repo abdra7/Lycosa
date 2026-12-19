@@ -7,7 +7,7 @@ Every request must carry the agent token this agent registered with
 import asyncio
 import hmac
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
 
 from fastapi import Depends, FastAPI, Header, HTTPException, status
@@ -103,6 +103,7 @@ def create_app(
     claude: ClaudeCodeRuntime | None = None,
     claude_owner: str = "",
     tools: ToolRunner | None = None,
+    hardware: Callable[[bool], dict] | None = None,
 ) -> FastAPI:
     app = FastAPI(title="Lycosa Local Agent", docs_url=None, redoc_url=None)
     app.state.running_tasks = 0
@@ -124,6 +125,14 @@ def create_app(
     @app.get("/models", dependencies=[Depends(check_token)])
     async def models() -> list[str]:
         return await adapter.list_models()
+
+    @app.get("/hardware", dependencies=[Depends(check_token)])
+    async def hardware_profile(refresh: bool = False) -> dict:
+        """This machine's hardware profile (v1 fields + v2), cached 10 minutes;
+        `refresh=true` probes again (Sprint 17 Phase B)."""
+        if hardware is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Hardware profile not available")
+        return await asyncio.to_thread(hardware, refresh)
 
     @app.get("/capabilities", dependencies=[Depends(check_token)])
     async def agent_capabilities() -> dict:

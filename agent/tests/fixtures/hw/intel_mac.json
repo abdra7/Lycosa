@@ -1,0 +1,29 @@
+{
+ "commands": {
+  "sysctl -n hw.memsize": "34359738368\n",
+  "sysctl -n machdep.cpu.brand_string": "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz\n",
+  "sysctl -n machdep.cpu.features": "FPU VME AVX1.0 FMA F16C\n",
+  "sysctl -n machdep.cpu.leaf7_features": "RDWRFSGS TSC_THREAD_OFFSET SGX BMI1 AVX2 SMEP\n",
+  "system_profiler -json SPDisplaysDataType": "{\"SPDisplaysDataType\": [{\"_name\": \"Intel UHD Graphics 630\", \"sppci_model\": \"Intel UHD Graphics 630\", \"spdisplays_vendor\": \"Intel\", \"spdisplays_vram_shared\": \"1536 MB\"}, {\"_name\": \"AMD Radeon Pro 5500M\", \"sppci_model\": \"AMD Radeon Pro 5500M\", \"spdisplays_vendor\": \"sppci_vendor_amd\", \"spdisplays_vram\": \"8 GB\"}]}"
+ },
+ "cpu_counts": {
+  "logical": 16,
+  "physical": 8
+ },
+ "disks": {
+  "/Users/u/.ollama/models": {
+   "free": 214748364800,
+   "total": 1073741824000
+  }
+ },
+ "environ": {},
+ "home": "/Users/u",
+ "machine": "x86_64",
+ "memory": {
+  "available": 21474836480,
+  "swap_total": 0,
+  "total": 34359738368
+ },
+ "release": "23.0",
+ "system": "Darwin"
+}

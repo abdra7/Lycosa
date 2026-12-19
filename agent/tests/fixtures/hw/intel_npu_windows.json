@@ -1,0 +1,42 @@
+{
+ "cpu_counts": {
+  "logical": 22,
+  "physical": 16
+ },
+ "disks": {
+  "C:\\Users\\u\\.ollama\\models": {
+   "free": 644245094400,
+   "total": 1073741824000
+  }
+ },
+ "environ": {
+  "USERPROFILE": "C:\\Users\\u"
+ },
+ "home": "C:\\Users\\u",
+ "machine": "AMD64",
+ "memory": {
+  "available": 23622320128,
+  "swap_total": 0,
+  "total": 34359738368
+ },
+ "registry": {
+  "HARDWARE\\DESCRIPTION\\System\\CentralProcessor\\0": {
+   "ProcessorNameString": "Intel(R) Core(TM) Ultra 7 155H"
+  },
+  "SYSTEM\\CurrentControlSet\\Control\\Class\\{4d36e968-e325-11ce-bfc1-08002be10318}\\0000": {
+   "DriverDesc": "Intel(R) Arc(TM) Graphics",
+   "HardwareInformation.qwMemorySize": 134217728,
+   "MatchingDeviceId": "PCI\\VEN_8086&DEV_7D55"
+  },
+  "SYSTEM\\CurrentControlSet\\Control\\Class\\{f01a9d53-3ff6-48d2-9f97-c8a7004be10c}\\0000": {
+   "DriverDesc": "Intel(R) AI Boost"
+  }
+ },
+ "release": "11",
+ "system": "Windows",
+ "win_cpu_features": {
+  "avx": true,
+  "avx2": true,
+  "avx512f": false
+ }
+}

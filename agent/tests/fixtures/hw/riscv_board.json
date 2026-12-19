@@ -1,0 +1,27 @@
+{
+ "cpu_counts": {
+  "logical": 4,
+  "physical": 4
+ },
+ "disks": {
+  "/home/user/.ollama/models": {
+   "free": 429496729600,
+   "total": 1073741824000
+  }
+ },
+ "environ": {},
+ "files": {
+  "/proc/cpuinfo": "processor\t: 0\nhart\t\t: 0\nisa\t\t: rv64imafdcv_zicsr_zifencei\nuarch\t\t: thead,c908\n",
+  "/proc/swaps": "Filename Type Size Used Priority\n/swapfile file 8388604 0 -2\n",
+  "/proc/version": "Linux version 6.8.0 (gcc)"
+ },
+ "home": "/home/user",
+ "machine": "riscv64",
+ "memory": {
+  "available": 3221225472,
+  "swap_total": 0,
+  "total": 4294967296
+ },
+ "release": "6.8.0",
+ "system": "Linux"
+}

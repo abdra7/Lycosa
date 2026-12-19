@@ -137,6 +137,10 @@ jobs:
           rm -f "$runtime/.gitkeep"
           cmp "$runtime/qdrant/qdrant" "$staged/qdrant/qdrant"
           rm "$appimage"
+          # --appimage-extract leaves 0700 directories; appimagetool (continuous
+          # builds since 2026-11) refuses an AppDir other users can't read
+          chmod -R a+rX squashfs-root
+          chmod a+rx squashfs-root/AppRun
           ARCH=x86_64 LDAI_OUTPUT="$appimage" APPIMAGE_EXTRACT_AND_RUN=1 "$plugin" --appdir squashfs-root
           ls -la "$appimage"
 

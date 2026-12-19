@@ -419,3 +419,133 @@ export interface AgentNodeWorkspaces {
   tools: { id: string; risk: string }[];
   commands: { available?: boolean; reason?: string };
 }
+
+// --- Smart hardware detection and best-fit models (Sprint 17 Phases B + C) ---
+
+/** How sure Lycosa is about a value: the desktop shows it next to the value. */
+export type ValueState = "detected" | "estimated" | "unknown" | "set_by_you";
+
+export interface HardwareDevice {
+  key: string;
+  vendor: string;
+  name: string;
+  backend: "cuda" | "rocm" | "metal" | "vulkan" | "none";
+  memory_gb: number | null;
+  memory_state: ValueState;
+  detected_memory_gb: number | null;
+  memory_kind: "dedicated" | "unified" | "shared";
+  unified: boolean;
+  integrated: boolean;
+  virtual: boolean;
+  usable_by_ollama: boolean | null;
+  reason: string | null;
+  compute: string | null;
+  confidence: "high" | "medium" | "low";
+  source: string;
+  added_by_you: boolean;
+  note: string | null;
+}
+
+export interface HardwareOverride {
+  device_key: string;
+  memory_gb?: number | null;
+  added?: boolean;
+  name?: string | null;
+  vendor?: string | null;
+  backend?: HardwareDevice["backend"] | null;
+  memory_kind?: HardwareDevice["memory_kind"] | null;
+  note?: string | null;
+}
+
+export interface NodeHardware {
+  node_id: string;
+  schema_version: "v1" | "v2";
+  collected_at: string | null;
+  host: { os: string | null; os_version: string | null; arch: string | null; virtualization: string };
+  cpu: {
+    model: string | null;
+    arch: string | null;
+    logical_cores: number | null;
+    physical_cores: number | null;
+    sockets: number;
+    numa_nodes: number;
+    flags: string[];
+    simd: string;
+  };
+  ram_gb: number | null;
+  ram_state: ValueState;
+  detected_ram_gb: number | null;
+  available_ram_gb: number | null;
+  memory: { swap_gb: number; pressure: boolean; limit_gb: number | null; zram: boolean };
+  devices: HardwareDevice[];
+  npus: { key: string; vendor: string; name: string; used_by_runtimes: boolean; note: string | null }[];
+  disk: { path: string | null; free_gb: number | null; total_gb: number | null; exists: boolean };
+  runtime: { ollama: { installed: boolean; running: boolean; version: string | null; models: string[] } };
+  probes: Record<string, { confidence: string; source: string; error: string | null }>;
+  notes: string[];
+  overrides: HardwareOverride[];
+}
+
+export type FitVerdict = "gpu" | "partial" | "cpu" | "no";
+export type UseCase = "chat" | "coding" | "vision" | "reasoning";
+
+export interface ModelRecommendationV2 {
+  id: string;
+  name: string;
+  family: string;
+  params_b: number;
+  active_params_b: number | null;
+  use_cases: UseCase[];
+  tools: boolean;
+  vision: boolean;
+  thinking: boolean;
+  license: string;
+  quality: number;
+  note: string;
+  quant: string;
+  tag: string;
+  size_gb: number;
+  verdict: FitVerdict;
+  speed: "fast" | "usable" | "slow" | null;
+  memory_low_gb: number;
+  memory_high_gb: number;
+  weights_gb: number;
+  kv_cache_gb: number;
+  context: number;
+  gpu_layers: number;
+  total_layers: number;
+  disk_ok: boolean | null;
+  why: string;
+  warnings: string[];
+  links: { ollama: string; huggingface: string | null; huggingface_download: string | null };
+  installed: boolean;
+  top_pick_for: UseCase[];
+  alternatives: { quant: string; tag: string; size_gb: number; verdict: FitVerdict; memory_high_gb: number }[];
+  confidence: string;
+  uses_your_settings: boolean;
+  checked: string;
+}
+
+export interface RecommendationsV2 {
+  node_id: string;
+  context: number;
+  use_case: UseCase | null;
+  machine: {
+    gpu_backend: string | null;
+    gpu_devices: string[];
+    gpu_usable_gb: number | null;
+    gpu_unified: boolean;
+    ram_gb: number;
+    ram_usable_gb: number;
+    available_ram_gb: number | null;
+    disk_free_gb: number | null;
+    confidence: string;
+    uses_your_settings: boolean;
+  };
+  top_picks: Partial<Record<UseCase, string>>;
+  models: ModelRecommendationV2[];
+  ollama_installed: boolean;
+  runtime_downloads: Record<string, string>;
+  notes: string[];
+  catalog_checked: string;
+}

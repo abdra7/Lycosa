@@ -1,0 +1,143 @@
+{
+ "cpu_cores": 256,
+ "cpu_model": "AMD EPYC 7763 64-Core Processor",
+ "gpus": [
+  {
+   "model": "NVIDIA A100-SXM4-80GB MIG 3g.40gb",
+   "vram_gb": 40.0
+  },
+  {
+   "model": "NVIDIA A100-SXM4-80GB MIG 2g.20gb",
+   "vram_gb": 20.0
+  }
+ ],
+ "os": {
+  "arch": "x86_64",
+  "name": "Linux",
+  "version": "6.8.0"
+ },
+ "ram_gb": 512.0,
+ "runtimes": [],
+ "storage_gb": 1000.0,
+ "v2": {
+  "collected_at": "2026-12-16T00:00:00+00:00",
+  "cpu": {
+   "arch": "x86_64",
+   "flags": [
+    "avx",
+    "avx2",
+    "f16c",
+    "fma"
+   ],
+   "logical_cores": 256,
+   "model": "AMD EPYC 7763 64-Core Processor",
+   "numa_nodes": 2,
+   "physical_cores": 128,
+   "simd": "avx2",
+   "sockets": 2
+  },
+  "disk": {
+   "exists": true,
+   "free_gb": 400.0,
+   "path": "/home/user/.ollama/models",
+   "total_gb": 1000.0
+  },
+  "gpus": [
+   {
+    "backend": "cuda",
+    "compute": "8.0",
+    "confidence": "high",
+    "integrated": false,
+    "key": "mig:MIG-11111111-aaaa",
+    "memory_free_gb": null,
+    "memory_gb": 40.0,
+    "memory_kind": "dedicated",
+    "name": "NVIDIA A100-SXM4-80GB MIG 3g.40gb",
+    "pci_id": "10de:20b2",
+    "reason": null,
+    "source": "nvidia-smi -L (MIG)",
+    "unified": false,
+    "usable_by_ollama": true,
+    "vendor": "nvidia",
+    "virtual": false
+   },
+   {
+    "backend": "cuda",
+    "compute": "8.0",
+    "confidence": "high",
+    "integrated": false,
+    "key": "mig:MIG-22222222-bbbb",
+    "memory_free_gb": null,
+    "memory_gb": 20.0,
+    "memory_kind": "dedicated",
+    "name": "NVIDIA A100-SXM4-80GB MIG 2g.20gb",
+    "pci_id": "10de:20b2",
+    "reason": null,
+    "source": "nvidia-smi -L (MIG)",
+    "unified": false,
+    "usable_by_ollama": true,
+    "vendor": "nvidia",
+    "virtual": false
+   }
+  ],
+  "host": {
+   "arch": "x86_64",
+   "os": "Linux",
+   "os_version": "6.8.0",
+   "virtualization": "none"
+  },
+  "memory": {
+   "available_gb": 480.0,
+   "limit_gb": null,
+   "pressure": false,
+   "swap_counted": false,
+   "swap_gb": 0.0,
+   "total_gb": 512.0,
+   "zram": false
+  },
+  "notes": [],
+  "npus": [],
+  "probes": {
+   "cpu": {
+    "confidence": "high",
+    "error": null,
+    "source": "/proc/cpuinfo"
+   },
+   "disk": {
+    "confidence": "high",
+    "error": null,
+    "source": "Ollama default"
+   },
+   "gpus": {
+    "confidence": "high",
+    "error": null,
+    "source": "/sys/class/drm"
+   },
+   "memory": {
+    "confidence": "high",
+    "error": null,
+    "source": "psutil"
+   },
+   "npus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "linux"
+   },
+   "runtime": {
+    "confidence": "medium",
+    "error": null,
+    "source": "not found"
+   }
+  },
+  "runtime": {
+   "ollama": {
+    "installed": false,
+    "loaded": [],
+    "models": [],
+    "running": false,
+    "version": null
+   }
+  },
+  "schema": "hardware_profile.v2"
+ }
+}

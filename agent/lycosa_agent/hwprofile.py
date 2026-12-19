@@ -1,84 +1,72 @@
-"""Hardware profile collection: what this machine is, in the controller's schema."""
+"""Hardware profile collection: what this machine is, in the controller's schema.
+
+The v1 fields are kept exactly as older controllers expect them. The full
+picture from the probes (every GPU, unified memory, NPUs, confidence, the
+model store's free space, what Ollama actually uses) travels alongside as the
+additive `v2` key, which older controllers ignore.
+"""
+
+from __future__ import annotations
 
 import platform
 import shutil
-import subprocess
+from typing import Any
 
-import httpx
-import psutil
+from lycosa_agent.probes import HostEnv, collect_v2
 
 _GB = 1024**3
 
 
-def _cpu_model() -> str:
-    model = platform.processor()
-    if not model and platform.system() == "Linux":
+def v1_from_v2(v2: dict[str, Any], env: HostEnv) -> dict[str, Any]:
+    cpu = v2.get("cpu") or {}
+    memory = v2.get("memory") or {}
+    disk = v2.get("disk") or {}
+    ollama = (v2.get("runtime") or {}).get("ollama") or {}
+    # v1 `gpus` only lists dedicated GPU memory Ollama can use: shared/unified
+    # memory or an unknown size would mislead the v1 scheduler and recommender
+    gpus = [
+        {"model": d.get("name") or "GPU", "vram_gb": d["memory_gb"]}
+        for d in v2.get("gpus") or []
+        if d.get("usable_by_ollama")
+        and not d.get("unified")
+        and d.get("memory_kind") == "dedicated"
+        and (d.get("memory_gb") or 0) > 0
+    ]
+    storage = disk.get("total_gb")
+    if not storage:
         try:
-            with open("/proc/cpuinfo") as f:
-                for line in f:
-                    if line.startswith("model name"):
-                        model = line.split(":", 1)[1].strip()
-                        break
+            storage = round(shutil.disk_usage("/").total / _GB, 1)
         except OSError:
-            pass
-    return model or platform.machine() or "unknown"
-
-
-def _detect_gpus() -> list[dict]:
-    """NVIDIA via nvidia-smi; other vendors report none (extend later)."""
-    if shutil.which("nvidia-smi") is None:
-        return []
-    try:
-        out = subprocess.run(
-            ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-            check=True,
-        ).stdout
-    except (subprocess.SubprocessError, OSError):
-        return []
-    gpus = []
-    for line in out.strip().splitlines():
-        name, _, mem_mb = line.partition(",")
-        try:
-            gpus.append({"model": name.strip(), "vram_gb": round(float(mem_mb) / 1024, 1)})
-        except ValueError:
-            continue
-    return gpus
-
-
-def _detect_runtimes(ollama_url: str) -> list[dict]:
+            storage = 1.0
     runtimes = []
-    try:
-        response = httpx.get(f"{ollama_url}/api/tags", timeout=3)
-        response.raise_for_status()
-        models = [m["name"] for m in response.json().get("models", [])]
-        version = None
-        try:
-            version = httpx.get(f"{ollama_url}/api/version", timeout=3).json().get("version")
-        except (httpx.HTTPError, ValueError):
-            pass
-        runtimes.append({"name": "ollama", "version": version, "models": models})
-    except (httpx.HTTPError, ValueError):
-        if shutil.which("ollama"):  # installed but not running
-            runtimes.append({"name": "ollama", "version": None, "models": []})
-    return runtimes
-
-
-def collect_profile(ollama_url: str = "http://localhost:11434") -> dict:
-    """Snapshot this machine as a controller-schema hardware profile."""
-    disk = shutil.disk_usage("/")
+    if ollama.get("installed"):
+        runtimes.append(
+            {"name": "ollama", "version": ollama.get("version"), "models": ollama.get("models", [])}
+        )
     return {
-        "cpu_model": _cpu_model(),
-        "cpu_cores": psutil.cpu_count(logical=True) or 1,
-        "ram_gb": round(psutil.virtual_memory().total / _GB, 1),
-        "gpus": _detect_gpus(),
-        "storage_gb": round(disk.total / _GB, 1),
+        "cpu_model": cpu.get("model") or platform.machine() or "unknown",
+        "cpu_cores": cpu.get("logical_cores") or 1,
+        "ram_gb": memory.get("total_gb") or 1.0,
+        "gpus": gpus,
+        "storage_gb": storage,
         "os": {
-            "name": platform.system(),
-            "version": platform.release(),
-            "arch": platform.machine(),
+            "name": env.system or platform.system(),
+            "version": (env.release or "")[:50] or None,
+            "arch": (env.machine or "")[:20] or None,
         },
-        "runtimes": _detect_runtimes(ollama_url),
+        "runtimes": runtimes,
     }
+
+
+def collect_profile(
+    ollama_url: str = "http://localhost:11434",
+    *,
+    refresh: bool = False,
+    env: HostEnv | None = None,
+) -> dict[str, Any]:
+    """Snapshot this machine as a controller-schema hardware profile (v1 + v2)."""
+    host = env or HostEnv()
+    v2 = collect_v2(ollama_url, refresh=refresh, env=env)
+    profile = v1_from_v2(v2, host)
+    profile["v2"] = v2
+    return profile

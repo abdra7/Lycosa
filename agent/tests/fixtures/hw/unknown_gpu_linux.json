@@ -1,0 +1,30 @@
+{
+ "cpu_counts": {
+  "logical": 16,
+  "physical": 8
+ },
+ "disks": {
+  "/home/user/.ollama/models": {
+   "free": 429496729600,
+   "total": 1073741824000
+  }
+ },
+ "environ": {},
+ "files": {
+  "/proc/cpuinfo": "processor\t: 0\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 1\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 2\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 3\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 4\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 5\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 6\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 7\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 8\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 9\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 10\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\nprocessor\t: 11\nvendor_id\t: GenuineIntel\nmodel name\t: Intel(R) Core(TM) i5-12400\nphysical id\t: 0\nflags\t\t: fpu sse sse2 ssse3 sse4_1 sse4_2 avx avx2 fma f16c\n\n",
+  "/proc/swaps": "Filename Type Size Used Priority\n/swapfile file 8388604 0 -2\n",
+  "/proc/version": "Linux version 6.8.0 (gcc)",
+  "/sys/class/drm/card0/device/device": "0x0301",
+  "/sys/class/drm/card0/device/uevent": "DRIVER=mtgpu\nPCI_SLOT_NAME=0000:01:00.0\n",
+  "/sys/class/drm/card0/device/vendor": "0x1ed5"
+ },
+ "home": "/home/user",
+ "machine": "x86_64",
+ "memory": {
+  "available": 25769803776,
+  "swap_total": 8589934592,
+  "total": 34359738368
+ },
+ "release": "6.8.0",
+ "system": "Linux"
+}

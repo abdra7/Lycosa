@@ -49,6 +49,11 @@ mod tests {
             "https://huggingface.co/org/repo/blob/abc123/model-Q4_K_M.gguf",
             "https://lmstudio.ai/download",
             "https://github.com/ggml-org/llama.cpp/releases",
+            // Sprint 17 Phase C: quantization tags and pinned GGUF downloads
+            "https://ollama.com/library/qwen3.6:27b-q4_K_M",
+            "https://ollama.com/library/deepseek-r1:8b-0528-qwen3-q4_K_M",
+            "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/blob/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf",
+            "https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf?download=true",
         ] {
             assert!(is_official_download(url), "{url}");
         }

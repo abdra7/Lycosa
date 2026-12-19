@@ -1,0 +1,124 @@
+{
+ "cpu_cores": 16,
+ "cpu_model": "Intel(R) Core(TM) i9-14900K",
+ "gpus": [
+  {
+   "model": "NVIDIA GeForce RTX 4090",
+   "vram_gb": 24.0
+  }
+ ],
+ "os": {
+  "arch": "x86_64",
+  "name": "Linux",
+  "version": "6.8.0"
+ },
+ "ram_gb": 8.0,
+ "runtimes": [],
+ "storage_gb": 1000.0,
+ "v2": {
+  "collected_at": "2026-12-16T00:00:00+00:00",
+  "cpu": {
+   "arch": "x86_64",
+   "flags": [
+    "avx",
+    "avx2",
+    "f16c",
+    "fma"
+   ],
+   "logical_cores": 16,
+   "model": "Intel(R) Core(TM) i9-14900K",
+   "numa_nodes": 1,
+   "physical_cores": 8,
+   "simd": "avx2",
+   "sockets": 1
+  },
+  "disk": {
+   "exists": true,
+   "free_gb": 400.0,
+   "path": "/home/user/.ollama/models",
+   "total_gb": 1000.0
+  },
+  "gpus": [
+   {
+    "backend": "cuda",
+    "compute": "8.9",
+    "confidence": "high",
+    "integrated": false,
+    "key": "nvidia:0000:01:00.0",
+    "memory_free_gb": 22.5,
+    "memory_gb": 24.0,
+    "memory_kind": "dedicated",
+    "name": "NVIDIA GeForce RTX 4090",
+    "pci_id": null,
+    "reason": null,
+    "source": "nvidia-smi",
+    "unified": false,
+    "usable_by_ollama": true,
+    "vendor": "nvidia",
+    "virtual": false
+   }
+  ],
+  "host": {
+   "arch": "x86_64",
+   "os": "Linux",
+   "os_version": "6.8.0",
+   "virtualization": "wsl"
+  },
+  "memory": {
+   "available_gb": 6.0,
+   "limit_gb": 8.0,
+   "pressure": false,
+   "swap_counted": false,
+   "swap_gb": 8.0,
+   "total_gb": 8.0,
+   "zram": false
+  },
+  "notes": [
+   "memory limited by the container/cgroup",
+   "running inside WSL"
+  ],
+  "npus": [],
+  "probes": {
+   "cpu": {
+    "confidence": "high",
+    "error": null,
+    "source": "/proc/cpuinfo"
+   },
+   "disk": {
+    "confidence": "high",
+    "error": null,
+    "source": "Ollama default"
+   },
+   "gpus": {
+    "confidence": "high",
+    "error": null,
+    "source": "/sys/class/drm"
+   },
+   "memory": {
+    "confidence": "high",
+    "error": null,
+    "source": "psutil + cgroup"
+   },
+   "npus": {
+    "confidence": "medium",
+    "error": null,
+    "source": "linux"
+   },
+   "runtime": {
+    "confidence": "medium",
+    "error": null,
+    "source": "not found"
+   }
+  },
+  "runtime": {
+   "ollama": {
+    "installed": false,
+    "loaded": [],
+    "models": [],
+    "running": false,
+    "version": null
+   }
+  },
+  "schema": "hardware_profile.v2"
+ }
+}

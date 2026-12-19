@@ -1,0 +1,29 @@
+{
+ "commands": {
+  "sysctl -n hw.memsize": "68719476736\n",
+  "sysctl -n hw.optional.arm.FEAT_I8MM": "1\n",
+  "sysctl -n iogpu.wired_limit_mb": "57344\n",
+  "sysctl -n machdep.cpu.brand_string": "Apple M3 Max\n",
+  "system_profiler -json SPDisplaysDataType": "{\"SPDisplaysDataType\": [{\"_name\": \"Apple M3 Max\", \"sppci_model\": \"Apple M3 Max\", \"sppci_cores\": \"40\", \"sppci_vendor\": \"sppci_vendor_Apple\", \"sppci_device_type\": \"spdisplays_gpu\"}]}"
+ },
+ "cpu_counts": {
+  "logical": 16,
+  "physical": 16
+ },
+ "disks": {
+  "/Users/u/.ollama/models": {
+   "free": 966367641600,
+   "total": 2147483648000
+  }
+ },
+ "environ": {},
+ "home": "/Users/u",
+ "machine": "arm64",
+ "memory": {
+  "available": 42949672960,
+  "swap_total": 0,
+  "total": 68719476736
+ },
+ "release": "24.1.0",
+ "system": "Darwin"
+}

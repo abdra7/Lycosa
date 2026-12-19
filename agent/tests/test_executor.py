@@ -115,3 +115,26 @@ async def test_pull_reports_failure_without_crashing() -> None:
     body = response.json()
     assert body["status"] == "failed"
     assert "registry unreachable" in body["error"]
+
+
+async def test_hardware_profile_endpoint_requires_token_and_passes_refresh() -> None:
+    calls: list[bool] = []
+
+    def hardware(refresh: bool) -> dict:
+        calls.append(refresh)
+        return {"cpu_model": "x", "v2": {"schema": "hardware_profile.v2"}}
+
+    app = create_app(FakeAdapter(), token=TOKEN, hardware=hardware)
+    transport = ASGITransport(app=app)
+    async with AsyncClient(transport=transport, base_url="http://agent") as client:
+        assert (await client.get("/hardware")).status_code == 401
+        ok = await client.get("/hardware", headers={AGENT_TOKEN_HEADER: TOKEN})
+        assert ok.json()["v2"]["schema"] == "hardware_profile.v2"
+        await client.get("/hardware?refresh=true", headers={AGENT_TOKEN_HEADER: TOKEN})
+    assert calls == [False, True]
+
+
+async def test_hardware_profile_absent_without_a_collector() -> None:
+    async with make_client() as client:
+        response = await client.get("/hardware", headers={AGENT_TOKEN_HEADER: TOKEN})
+    assert response.status_code == 404
