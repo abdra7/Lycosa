@@ -135,7 +135,11 @@ function ProviderCatalog({
           Connected only
         </label>
       </div>
-      {visible.length === 0 && <p className="small muted">No provider matches “{query}”.</p>}
+      {visible.length === 0 && (
+        <p className="small muted">
+          {q ? `No provider matches “${query.trim()}”${connectedOnly ? " among your connected ones" : ""}.` : "No provider is connected yet. Untick Connected only to see them all."}
+        </p>
+      )}
       {GROUPS.map((g) => {
         const items = visible
           .filter((p) => providerGroup(p) === g.id)

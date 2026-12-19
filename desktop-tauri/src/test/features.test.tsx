@@ -347,7 +347,10 @@ describe("providers", () => {
     expect(screen.getByText("SGLang")).toBeInTheDocument();
     await user.clear(screen.getByLabelText("Search providers"));
     await user.type(screen.getByLabelText("Search providers"), "nothing-like-this");
-    expect(screen.getByText(/No provider matches/)).toBeInTheDocument();
+    expect(screen.getByText(/No provider matches “nothing-like-this”/)).toBeInTheDocument();
+    await user.clear(screen.getByLabelText("Search providers"));
+    await user.click(screen.getByLabelText("Connected only"));
+    expect(screen.getByText("No provider is connected yet. Untick Connected only to see them all.")).toBeInTheDocument();
   });
 
   it("connects a personal plan at its regional endpoint without offering to share it", async () => {

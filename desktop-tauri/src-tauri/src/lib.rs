@@ -193,3 +193,42 @@ pub fn run() {
         _ => {}
     });
 }
+
+#[cfg(test)]
+mod acl_tests {
+    //! Every command the webview can invoke must also be declared in build.rs
+    //! (which generates its permission) and allowed in the capability file;
+    //! otherwise Tauri refuses it at runtime with "not allowed by ACL"
+    //! (found live, Sprint 17 Phase D: open_provider_page).
+
+    const LIB: &str = include_str!("lib.rs");
+    const BUILD: &str = include_str!("../build.rs");
+    const CAPS: &str = include_str!("../capabilities/main.json");
+
+    fn handler_commands() -> Vec<String> {
+        let start = LIB.find("generate_handler![").expect("generate_handler") + 18;
+        let end = start + LIB[start..].find(']').expect("end of handler list");
+        LIB[start..end]
+            .split(',')
+            .filter_map(|item| item.trim().rsplit("::").next().map(str::to_owned))
+            .filter(|name| !name.is_empty())
+            .collect()
+    }
+
+    #[test]
+    fn every_invoked_command_has_a_permission_and_is_allowed() {
+        let commands = handler_commands();
+        assert!(commands.len() > 20, "parsed {commands:?}");
+        for name in commands {
+            assert!(
+                BUILD.contains(&format!("\"{name}\"")),
+                "{name} is missing from build.rs"
+            );
+            let permission = format!("\"allow-{}\"", name.replace('_', "-"));
+            assert!(
+                CAPS.contains(&permission),
+                "{permission} is missing from capabilities/main.json"
+            );
+        }
+    }
+}
