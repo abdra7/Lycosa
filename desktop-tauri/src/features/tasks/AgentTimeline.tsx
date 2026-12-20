@@ -192,6 +192,11 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     }
     case "stopped":
       return <p className="small muted">Stopped.</p>;
+    case "knowledge": {
+      const sources = Array.isArray(p["sources"]) ? (p["sources"] as { collection?: string; file?: string }[]) : [];
+      const files = [...new Set(sources.map((x) => `${x.collection}/${x.file}`))];
+      return <p className="small muted">{files.length ? `Knowledge: ${files.join(", ")}` : "Knowledge: nothing matched this prompt"}</p>;
+    }
     default:
       return null;
   }

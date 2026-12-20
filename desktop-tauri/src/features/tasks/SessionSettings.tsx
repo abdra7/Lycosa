@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { DEFAULT_CLI_SETTINGS, type CliSession, type CliSettings } from "../../api/cli";
 import { friendly } from "../../api/errors";
-import { useAccountModels, useLlmAccounts, useNodes } from "../../api/queries";
+import { useAccountModels, useCollections, useLlmAccounts, useNodes } from "../../api/queries";
 import { accountIsActive, accountIsNodeRun, type AgentMode } from "../../api/types";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
 import { AGENT_MODES } from "./AgentTimeline";
@@ -42,6 +42,14 @@ export function SessionSettings({ session, onClose, onSave }: {
   const folder = agent.workspace && allowed.includes(agent.workspace) ? agent.workspace : allowed[0] ?? null;
   const cloud = account ? !account.is_local : route !== "node" && !LOCAL_ROUTES.includes(route);
   // like Chat: an account's models in a list, the first preselected
+  const collections = useCollections();
+  const knowledgeOptions = [
+    { value: "", label: "None" },
+    ...(collections.data ?? []).map((c) => ({ value: c.name, label: `Collection: ${c.name}` })),
+    ...(settings.knowledge_collection && !(collections.data ?? []).some((c) => c.name === settings.knowledge_collection)
+      ? [{ value: settings.knowledge_collection, label: collections.isPending ? settings.knowledge_collection : `${settings.knowledge_collection} (not found)` }]
+      : []),
+  ];
   const accountModels = useAccountModels(account?.id ?? null);
   const modelList = accountModels.data ?? [];
   const pickModel = !!account && modelList.length > 0;
@@ -92,8 +100,8 @@ export function SessionSettings({ session, onClose, onSave }: {
       <SelectField label="Provider" value={settings.provider} onChange={(provider) => setSettings((previous) => ({ ...previous, provider, model: null }))} disabled={route !== "node" || save.isPending} options={providers.map((p) => ({ value: p, label: PROVIDER_LABELS[p] ?? p }))} />
       {account ? <p className="small muted">{accountIsNodeRun(account) ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan. Model: sonnet, opus, haiku, or blank for the plan default.` : pickModel ? "Runs on this account only. Pick the model to use." : "Runs on this account only. Enter the model to use."}</p> : route !== "node" ? <p className="small muted">The route picks the account and model configured under Providers.</p> : settings.provider !== "ollama" ? <p className="small muted">This external provider receives your prompt and retrieved context. Configure its key in Admin → Legacy provider keys.{settings.provider === "openrouter" ? " Enter any OpenRouter model id (for example anthropic/claude-sonnet-5), or leave Model blank to let OpenRouter Auto choose. Usage is billed to your OpenRouter account." : ""}</p> : <p className="small muted">Your selected node runs the model. Auto-select lets Lycosa choose an available node.</p>}
       <div className="cli-settings-row"><SelectField label="Type" value={settings.type ?? "auto"} onChange={(value) => update("type", value === "auto" ? null : value)} options={["auto", "coding", "retrieval", "tool", "vision", "general"].map((value) => ({ value, label: value }))} />{!account ? <TextField label="Model (optional)" value={settings.model ?? ""} onChange={(value) => update("model", value)} /> : accountModels.isPending ? <Spinner small /> : pickModel ? <SelectField label="Model" value={model ?? ""} onChange={(value) => update("model", value || null)} disabled={save.isPending} options={modelOptions} /> : <TextField label="Model" value={settings.model ?? ""} onChange={(value) => update("model", value)} />}</div>
-      <TextField label="Knowledge query (optional)" value={settings.knowledge_query ?? ""} onChange={(value) => update("knowledge_query", value)} />
-      <TextField label="Knowledge collection (optional)" value={settings.knowledge_collection ?? ""} onChange={(value) => update("knowledge_collection", value)} help="Leave blank to search all accessible collections." />
+      <SelectField label="Knowledge" value={settings.knowledge_collection ?? ""} onChange={(value) => update("knowledge_collection", value || null)} disabled={save.isPending} options={knowledgeOptions} />
+      <TextField label="Knowledge query (optional)" value={settings.knowledge_query ?? ""} onChange={(value) => update("knowledge_query", value)} help={settings.knowledge_collection ? "Leave blank to search the collection for each prompt." : "Searches every collection for this text on each prompt. Leave blank to use no knowledge."} />
       {save.isError && <p className="error-text" role="alert">{friendly(save.error)}</p>}
     </form>
   </Dialog>;

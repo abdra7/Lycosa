@@ -54,6 +54,15 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Knowledge in CLI sessions works as set.** Choosing a collection now
+  searches it with each prompt (before, it was ignored unless a fixed
+  knowledge query was also typed, so the model answered without the
+  documents). A session with no knowledge is no longer turned into a
+  grounded search because a prompt says "search" or "docs" (that is what
+  returned "I cannot answer this based on the retrieved knowledge"). Plan,
+  Agent and Autonomous turns now get the excerpts too, and the timeline
+  shows which files were used. The collection is picked from a list, and a
+  wrong name says so.
 - **Deleting an account always removes its key from the OS keychain.** A
   keychain that refuses the delete now stops it ("nothing was changed")
   instead of leaving the key behind, and switching the credential store from

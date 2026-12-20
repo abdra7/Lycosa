@@ -32,7 +32,7 @@ from app.models.task import TaskType
 from app.schemas.task import TaskCreate
 from app.services.audit import audit
 from app.services.classifier import classify, preferred_roles
-from app.services.knowledge.router import retrieve
+from app.services.knowledge.router import UnknownCollectionError, retrieve
 from app.services.openrouter import complete as complete_openrouter
 from app.services.provider_adapters import complete as complete_provider
 from app.services.provider_secrets import SecretStoreUnavailable, provider_key
@@ -78,6 +78,20 @@ def _executing(task_id: uuid.UUID) -> Iterator[None]:
         yield
     finally:
         _live_tasks.discard(task_id)
+
+
+def knowledge_query_for(body: TaskCreate, task_type: TaskType, *, implicit: bool) -> str | None:
+    if body.knowledge_query:
+        return body.knowledge_query
+    if body.knowledge_collection:
+        return body.prompt  # a collection was chosen: search it for this prompt
+    if implicit and task_type == TaskType.RETRIEVAL:
+        return body.prompt
+    return None
+
+
+def unknown_collection_message(name: str | None) -> str:
+    return f"No knowledge collection is named “{name}”. Check the name under Knowledge."
 
 
 def _grounded_prompt(context_text: str, task_prompt: str) -> str:
@@ -155,7 +169,11 @@ async def submit_task(
     *,
     cli_session_id: uuid.UUID | None = None,
     execution_prompt: str | None = None,
+    implicit_knowledge: bool = True,
 ) -> Task:
+    """`implicit_knowledge=False` (CLI sessions): knowledge is used only when
+    the caller named a collection or query, never because the prompt happens
+    to read like a search."""
     task_type = classify(body.prompt, body.type)
     task = Task(
         type=task_type,
@@ -207,6 +225,7 @@ async def submit_task(
             created_by_user_id,
             created_by_api_key_id,
             execution_prompt=execution_prompt,
+            implicit_knowledge=implicit_knowledge,
         )
 
 
@@ -219,6 +238,7 @@ async def _execute(
     created_by_api_key_id: uuid.UUID | None,
     *,
     execution_prompt: str | None = None,
+    implicit_knowledge: bool = True,
 ) -> Task:
     if body.provider != "ollama" and body.requires_privacy:
         return await _finish(
@@ -228,12 +248,12 @@ async def _execute(
             error="Privacy requires local execution; external providers are denied",
         )
 
-    # knowledge injection: explicit query wins; retrieval-type tasks use the
-    # prompt itself. The agent never learns where knowledge lives (FR-9).
+    # knowledge injection: an explicit query wins; a named collection searches
+    # with the prompt itself, and so do retrieval-type tasks unless the caller
+    # only wants knowledge it asked for. The agent never learns where
+    # knowledge lives (FR-9).
     prompt = execution_prompt if execution_prompt is not None else body.prompt
-    knowledge_query = body.knowledge_query or (
-        body.prompt if task_type == TaskType.RETRIEVAL else None
-    )
+    knowledge_query = knowledge_query_for(body, task_type, implicit=implicit_knowledge)
     if knowledge_query:
         retrieval_failed = False
         knowledge = None
@@ -245,6 +265,13 @@ async def _execute(
                 requested_by_user_id=created_by_user_id,
                 requested_by_api_key_id=created_by_api_key_id,
                 min_score=get_settings().retrieval_min_score,
+            )
+        except UnknownCollectionError:
+            return await _finish(
+                db,
+                task,
+                TaskStatus.FAILED,
+                error=unknown_collection_message(body.knowledge_collection),
             )
         except Exception:
             if body.provider != "ollama" or body.uses_llm_layer:

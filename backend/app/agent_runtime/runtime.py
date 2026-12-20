@@ -298,13 +298,40 @@ def _set_state(session: AgentSession, **values: Any) -> None:
 # --- creating and running sessions ------------------------------------------------
 
 
-async def start_turn(db: AsyncSession, session: AgentSession, actor: Actor, text: str) -> None:
+KNOWLEDGE_PREAMBLE = (
+    "Excerpts from the knowledge base that may help with this request. Each starts "
+    "with [collection/file]. Use them where they apply and say which file you used; "
+    "they may be incomplete."
+)
+
+
+async def start_turn(
+    db: AsyncSession,
+    session: AgentSession,
+    actor: Actor,
+    text: str,
+    *,
+    knowledge: Any = None,
+) -> None:
+    """`knowledge` (a RetrievalResult) adds the retrieved excerpts to what the
+    model reads; the timeline shows the prompt and which files they came from."""
     if session.status in ("running", "awaiting_approval"):
         raise RuntimeError_(409, "The agent is busy; wait for it or stop it first")
-    _append(session, Message(role="user", content=text))
+    chunks = list(knowledge.chunks) if knowledge is not None else []
+    content = text
+    if chunks:
+        excerpts = f"{KNOWLEDGE_PREAMBLE}\n\n{knowledge.context_text}"
+        content = f"{text}\n\n<knowledge>\n{excerpts}\n</knowledge>"
+    _append(session, Message(role="user", content=content))
     session.status, session.last_error = "running", None
     session.heartbeat_at = datetime.now(UTC)  # the turn's lease starts now (ADR-052)
     await emit(db, session, "user", text=text)
+    if knowledge is not None:
+        sources = [
+            {"collection": c.collection, "file": c.source, "score": round(c.score, 2)}
+            for c in chunks
+        ]
+        await emit(db, session, "knowledge", sources=sources)
     await db.commit()
     spawn(session.id, actor)
 

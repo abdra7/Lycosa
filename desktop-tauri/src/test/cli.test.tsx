@@ -125,7 +125,8 @@ describe("CLI sessions", () => {
       { id: "a1", provider: "openai", provider_name: "OpenAI", label: "Work", usable: true, auth_method: "api_key", status: "active" },
       { id: "c1", provider: "claude_subscription", provider_name: "Claude subscription", label: "My Claude", usable: true, auth_method: "node_sign_in", status: "active", node_name: "desk" },
     ];
-    const { fake } = setupCli([{ ...makeSession(), node_id: "n1" }]); fake.route("GET /api/v1/llm/accounts", accounts);
+    const { fake } = setupCli([{ ...makeSession(), node_id: "n1" }]); fake.route("GET /api/v1/llm/accounts", accounts)
+      .route("GET /api/v1/knowledge/collections", [{ id: "k1", name: "docs", embedding_backend: "keyword" }]);
     renderApp(fake); await openCli(); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
     await user.selectOptions(screen.getByLabelText("Route"), "account:a1");
@@ -133,8 +134,10 @@ describe("CLI sessions", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Enter the model to use with Work.");
     await user.selectOptions(screen.getByLabelText("Route"), "account:c1");
     expect(screen.getByText(/Runs Claude Code on desk/)).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Collection: docs" })).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Knowledge"), "docs");
+    expect(screen.getByText("Leave blank to search the collection for each prompt.")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Knowledge query (optional)"), "auth");
-    await user.type(screen.getByLabelText("Knowledge collection (optional)"), "docs");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({ node_id: null, settings: { llm_account_id: "c1", model: "default", knowledge_query: "auth", knowledge_collection: "docs" } }));
   });
@@ -291,6 +294,16 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(screen.getByText((_, el) => el?.tagName === "PRE" && el.textContent === "body {\n  margin: 0;\n}")).toBeInTheDocument();
     expect(screen.getByText(/Undone: restored 1/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("shows which knowledge files the agent's turn started with", async () => {
+    const { fake } = setupCli([agentSession("idle")]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "user", payload: { text: "Is it dangerous?" }, created_at: at(1) },
+      { seq: 2, kind: "knowledge", payload: { sources: [{ collection: "test", file: "venom.txt", score: 0.7 }, { collection: "test", file: "venom.txt", score: 0.5 }, { collection: "test", file: "paper.pdf", score: 0.3 }] }, created_at: at(2) },
+    ]);
+    renderApp(fake); await openCli();
+    expect(await screen.findByText("Knowledge: test/venom.txt, test/paper.pdf")).toBeInTheDocument();
   });
 
   it("offers Update key when the agent's turn ends on a rejected key", async () => {
