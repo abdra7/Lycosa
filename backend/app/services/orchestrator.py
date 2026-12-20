@@ -80,6 +80,25 @@ def _executing(task_id: uuid.UUID) -> Iterator[None]:
         _live_tasks.discard(task_id)
 
 
+_USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
+
+
+def node_usage(outcome: dict[str, Any]) -> dict[str, int]:
+    """The token counts a node's runtime reported, as the LLM layer stores them;
+    an older agent sends none, and nothing is ever estimated."""
+    raw = outcome.get("usage")
+    if not isinstance(raw, dict):
+        return {}
+    usage = {
+        key: raw[key]
+        for key in _USAGE_KEYS
+        if isinstance(raw.get(key), int) and not isinstance(raw[key], bool) and raw[key] >= 0
+    }
+    if "total_tokens" not in usage and {"prompt_tokens", "completion_tokens"} <= usage.keys():
+        usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
+    return usage
+
+
 def knowledge_query_for(body: TaskCreate, task_type: TaskType, *, implicit: bool) -> str | None:
     if body.knowledge_query:
         return body.knowledge_query
@@ -452,6 +471,7 @@ async def _execute(
                     "model": model,
                     "node": str(node.id),
                     "routing": routing,
+                    **({"usage": usage} if (usage := node_usage(outcome)) else {}),
                 },
             )
 

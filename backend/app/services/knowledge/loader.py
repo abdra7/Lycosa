@@ -212,30 +212,67 @@ _MAX_REPLACEMENT_CHARS = 4
 _MAX_REPLACEMENT_RATIO = 0.05
 
 
+SUPPORTED_FORMATS = (
+    "PDF, Word (.docx), Excel (.xlsx), PowerPoint (.pptx), OpenDocument (.odt, .ods, .odp), "
+    "EPUB, HTML, RTF, CSV, TSV, JSON, Markdown and other plain text"
+)
+
+
+def _utf16_text(data: bytes) -> str | None:
+    """UTF-16 with a BOM, if it really is text: binary that happens to start
+    with those two bytes decodes to control, format and unassigned characters."""
+    import unicodedata
+
+    try:
+        text = data.decode("utf-16")
+    except UnicodeDecodeError:
+        return None
+    if not text:
+        return None
+    odd = sum(1 for ch in text if unicodedata.category(ch)[0] == "C" and ch not in "\n\r\t")
+    return text if odd / len(text) <= _MAX_REPLACEMENT_RATIO else None
+
+
 def _decode_text(filename: str, data: bytes) -> str:
-    """UTF-8 fallback for md/txt/code, refusing binary content: silently
+    """Plain text (md/txt/code/xml/yaml...) as UTF-8, or UTF-16 with a BOM (what
+    Windows Notepad saves as "Unicode"), refusing binary content: silently
     embedding undecodable bytes stores unsearchable junk as 'embedded' (#28)."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        decoded = _utf16_text(data)
+        if decoded is not None:
+            return decoded
     if data.startswith(_ZIP_MAGIC) or data.startswith(_OLE2_MAGIC):
         raise ExtractionError(
-            f"{filename!r} is a binary document format with no loader — "
-            "supported formats: .pdf, .docx, .csv, .json, and plain text"
+            f"{filename!r} is a binary document format with no loader. "
+            f"Supported: {SUPPORTED_FORMATS}"
         )
-    text = data.decode("utf-8", errors="replace")
+    text = data.decode("utf-8-sig", errors="replace")
     replacements = text.count("�")
     if "\x00" in text or (
         replacements > _MAX_REPLACEMENT_CHARS and replacements / len(text) > _MAX_REPLACEMENT_RATIO
     ):
         raise ExtractionError(
-            f"{filename!r} is not UTF-8 text — "
-            "supported formats: .pdf, .docx, .csv, .json, and plain text"
+            f"{filename!r} is not UTF-8 text and not a supported document. "
+            f"Supported: {SUPPORTED_FORMATS}"
         )
     return text
 
 
 def extract_text(filename: str, data: bytes) -> str:
     """PDF via pypdf; DOCX via python-docx; CSV/JSON parsed structure-aware
-    (ADR-024); everything else must decode as UTF-8 text (md/txt/code)."""
+    (ADR-024); Excel, PowerPoint, OpenDocument, EPUB, HTML, RTF and TSV via
+    `formats`; everything else must decode as text (md/txt/code)."""
+    from app.services.knowledge.formats import EXTRACTORS, LEGACY_OFFICE
+
     name = filename.lower()
+    suffix = name[name.rfind(".") :] if "." in name else ""
+    if suffix in EXTRACTORS:
+        return EXTRACTORS[suffix](filename, data)
+    if suffix in LEGACY_OFFICE:
+        raise ExtractionError(
+            f"{filename!r} is an old binary Office file. Open it and save it as "
+            f"{LEGACY_OFFICE[suffix]} (File → Save As), then upload that"
+        )
     if name.endswith(".pdf"):
         return _extract_pdf(filename, data)
     if name.endswith(".docx"):

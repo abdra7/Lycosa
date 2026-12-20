@@ -141,6 +141,13 @@ export interface CollectionInfo {
   embedding_backend: string;
 }
 
+/** One picked file's upload: the stored document, or why it failed. */
+export interface UploadOutcome {
+  filename: string;
+  document?: DocumentInfo;
+  error?: string;
+}
+
 export interface DocumentInfo {
   id: string;
   filename: string;

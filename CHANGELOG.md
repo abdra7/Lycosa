@@ -46,6 +46,15 @@ adheres to [Semantic Versioning](https://semver.org/).
   accounts tell operators to ask an admin, and sign-in plans say to sign in
   again.
 
+- **Every common document type in Knowledge.** Besides PDF, Word (.docx),
+  CSV, JSON, Markdown and plain text, the knowledge base now reads Excel
+  (.xlsx, .xlsm, one record per row with the header as labels), PowerPoint
+  (.pptx, slide text and speaker notes), OpenDocument (.odt, .ods, .odp),
+  EPUB books, HTML pages, RTF and TSV, plus UTF-16 text (Windows Notepad's
+  "Unicode"). Old binary .doc/.xls/.ppt files get a clear "save it as
+  .docx/.xlsx/.pptx" message. **Upload documents** picks several files at
+  once, filters to the supported types and reports each file.
+
 ### Changed
 
 - **README** brought up to date for Sprint 17 (the agent in CLI sessions,
@@ -54,6 +63,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Token counts for local models.** A CLI session on a computer's own model
+  (Ollama through the node) now shows the tokens Ollama reported (the node
+  used to drop them), and streamed chats on LM Studio, llama.cpp
+  (`llama-server`), SGLang and the LiteLLM proxy ask for usage as their docs
+  describe. Counts always come from the runtime; nothing is estimated.
 - **Knowledge in CLI sessions works as set.** Choosing a collection now
   searches it with each prompt (before, it was ignored unless a fixed
   knowledge query was also typed, so the model answered without the

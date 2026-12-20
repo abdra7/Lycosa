@@ -7,6 +7,18 @@ import httpx
 from lycosa_agent.runtimes.chat import RuntimeRequest, RuntimeResponse
 
 
+def token_usage(prompt: Any, completion: Any) -> dict[str, int]:
+    """OpenAI-style usage from counts a runtime reported; nothing is estimated."""
+    counts = {
+        key: value
+        for key, value in (("prompt_tokens", prompt), ("completion_tokens", completion))
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    }
+    if len(counts) == 2:
+        counts["total_tokens"] = counts["prompt_tokens"] + counts["completion_tokens"]
+    return counts
+
+
 class OllamaAdapter:
     name = "ollama"
 
@@ -26,12 +38,19 @@ class OllamaAdapter:
         response.raise_for_status()
 
     async def generate(self, model: str, prompt: str, options: dict[str, Any] | None = None) -> str:
+        return (await self.generate_with_usage(model, prompt, options))[0]
+
+    async def generate_with_usage(
+        self, model: str, prompt: str, options: dict[str, Any] | None = None
+    ) -> tuple[str, dict[str, int]]:
+        """The reply and Ollama's own token counts (empty when it reports none)."""
         response = await self._client.post(
             "/api/generate",
             json={"model": model, "prompt": prompt, "stream": False, "options": options or {}},
         )
         response.raise_for_status()
-        return response.json()["response"]
+        data = response.json()
+        return data["response"], token_usage(data.get("prompt_eval_count"), data.get("eval_count"))
 
     async def aclose(self) -> None:
         await self._client.aclose()

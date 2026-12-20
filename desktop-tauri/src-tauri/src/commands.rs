@@ -266,26 +266,85 @@ pub fn api_stream_cancel(state: State<'_, AppState>, stream_id: String) {
     state.streams.cancel(&stream_id);
 }
 
-/// Pick a file with the OS dialog and upload it. The webview never learns
-/// the path and cannot name one: it can only start the picker.
+/// The document types the knowledge base reads (the picker's filter; "All
+/// files" stays available and the controller explains anything it refuses).
+pub const KNOWLEDGE_EXTENSIONS: &[&str] = &[
+    "pdf", "docx", "xlsx", "xlsm", "pptx", "odt", "ods", "odp", "epub", "html", "htm", "xhtml",
+    "rtf", "csv", "tsv", "json", "txt", "md", "markdown", "xml", "yaml", "yml", "log", "rst",
+    "tex", "ini", "toml",
+];
+
+/// One picked file's result: the stored document, or why it failed.
+#[derive(Debug, serde::Serialize)]
+pub struct UploadOutcome {
+    pub filename: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Pick files with the OS dialog and upload each. The webview never learns
+/// the paths and cannot name one: it can only start the picker.
 #[tauri::command]
 pub async fn knowledge_upload(
     app: AppHandle,
     state: State<'_, AppState>,
     collection_id: String,
-) -> AppResult<Option<Value>> {
+) -> AppResult<Option<Vec<UploadOutcome>>> {
     let (base_url, token) = active_session(&state)?;
-    let picked =
-        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_file())
-            .await
-            .map_err(|e| AppError::internal(e.to_string()))?;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .add_filter("Documents", KNOWLEDGE_EXTENSIONS)
+            .add_filter("All files", &["*"])
+            .blocking_pick_files()
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?;
     let Some(picked) = picked else {
         return Ok(None);
     };
-    let path = picked
-        .into_path()
-        .map_err(|_| AppError::invalid("that location cannot be read as a file"))?;
-    let size = std::fs::metadata(&path)?.len();
+    let mut outcomes = Vec::with_capacity(picked.len());
+    for file in picked {
+        let Ok(path) = file.into_path() else {
+            outcomes.push(UploadOutcome {
+                filename: "document".into(),
+                document: None,
+                error: Some("that location cannot be read as a file".into()),
+            });
+            continue;
+        };
+        let filename = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "document".into());
+        let result = upload_one(&state, &base_url, &token, &collection_id, &path, &filename).await;
+        outcomes.push(match result {
+            Ok(document) => UploadOutcome {
+                filename,
+                document: Some(document),
+                error: None,
+            },
+            Err(e) => UploadOutcome {
+                filename,
+                document: None,
+                error: Some(e.to_string()),
+            },
+        });
+    }
+    Ok(Some(outcomes))
+}
+
+async fn upload_one(
+    state: &AppState,
+    base_url: &str,
+    token: &str,
+    collection_id: &str,
+    path: &std::path::Path,
+    filename: &str,
+) -> AppResult<Value> {
+    let size = std::fs::metadata(path)?.len();
     if size > MAX_UPLOAD_BYTES {
         return Err(AppError::invalid(format!(
             "the file is {} MB; uploads are limited to {} MB",
@@ -293,21 +352,8 @@ pub async fn knowledge_upload(
             MAX_UPLOAD_BYTES / (1024 * 1024)
         )));
     }
-    let filename = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "document".into());
-    let bytes = tokio::fs::read(&path).await?;
-    http::upload(
-        &state.http,
-        &base_url,
-        &token,
-        &collection_id,
-        &filename,
-        bytes,
-    )
-    .await
-    .map(Some)
+    let bytes = tokio::fs::read(path).await?;
+    http::upload(&state.http, base_url, token, collection_id, filename, bytes).await
 }
 
 pub fn events_sink(app: &AppHandle) -> Sink {

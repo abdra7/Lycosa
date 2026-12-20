@@ -384,9 +384,12 @@ providers:
   docs_url: https://lmstudio.ai/docs/developer/openai-compat
   notes:
   - API tokens are optional and enabled in LM Studio's server settings.
+  stream_usage: true
   verified:
-    source: https://lmstudio.ai/docs/developer/openai-compat
-    date: '2026-10-02'
+    source:
+    - https://lmstudio.ai/docs/developer/openai-compat
+    - https://lmstudio.ai/docs/developer/api-changelog
+    date: '2026-12-20'
 - id: vllm
   display_name: vLLM
   kind: local
@@ -970,6 +973,7 @@ providers:
   - >-
     Start it with `python -m sglang.launch_server --model-path <model>`; add --api-key to
     require a key.
+  stream_usage: true
   verified:
     source: https://docs.sglang.ai/basic_usage/openai_api_completions.html
     date: '2026-12-20'
@@ -989,8 +993,11 @@ providers:
   docs_url: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
   notes:
   - Start it with `llama-server -m <model.gguf>`; add --api-key to require a key.
+  stream_usage: true  # since #16052 usage is streamed only when asked
   verified:
-    source: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+    source:
+    - https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+    - https://github.com/ggml-org/llama.cpp/pull/16052
     date: '2026-12-20'
 - id: litellm
   display_name: LiteLLM proxy
@@ -1008,8 +1015,11 @@ providers:
   docs_url: https://docs.litellm.ai/docs/proxy/user_keys
   notes:
   - Use a LiteLLM virtual key if your proxy has a master key set.
+  stream_usage: true
   verified:
-    source: https://docs.litellm.ai/docs/proxy/user_keys
+    source:
+    - https://docs.litellm.ai/docs/proxy/user_keys
+    - https://docs.litellm.ai/docs/completion/usage
     date: '2026-12-20'
 - id: localai
   display_name: LocalAI

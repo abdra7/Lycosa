@@ -159,7 +159,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
             }
         if request.reasoning_effort is not None:
             payload["reasoning_effort"] = request.reasoning_effort
-        if stream and self.send_stream_usage:
+        if stream and (self.send_stream_usage or self.spec.stream_usage):
             payload["stream_options"] = {"include_usage": True}
         return payload
 

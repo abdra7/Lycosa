@@ -214,7 +214,11 @@ describe("knowledge", () => {
       .route("GET /api/v1/knowledge/collections", [{ id: "c1", name: "docs", description: "Manuals", embedding_backend: "hashing" }])
       .route("POST /api/v1/knowledge/collections", { id: "c2", name: "new", embedding_backend: "hashing" })
       .route("GET /api/v1/knowledge/collections/:id/documents", [{ id: "d1", filename: "guide.pdf", status: "embedded", chunk_count: 4, size_bytes: 2048 }])
-      .on("knowledge_upload", { id: "d2", filename: "notes.txt", status: "embedded", chunk_count: 1, size_bytes: 10 })
+      .on("knowledge_upload", [
+        { filename: "notes.txt", document: { id: "d2", filename: "notes.txt", status: "embedded", chunk_count: 1, size_bytes: 10 } },
+        { filename: "sheet.xlsx", document: { id: "d3", filename: "sheet.xlsx", status: "failed", chunk_count: 0, size_bytes: 10, error: "contained no extractable text" } },
+        { filename: "huge.pdf", error: "the file is 90 MB; uploads are limited to 64 MB" },
+      ])
       .route("POST /api/v1/knowledge/retrieve", { chunks: [{ text: "Reset the router", source: "guide.pdf", collection: "docs", score: 0.91 }] });
     renderApp(fake);
     await go("Knowledge");
@@ -222,8 +226,10 @@ describe("knowledge", () => {
     const user = userEvent.setup();
     await user.click(screen.getByText("docs"));
     expect(await screen.findByText("4 chunks · 2.0 KB")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Upload document" }));
+    await user.click(screen.getByRole("button", { name: "Upload documents" }));
     expect(await screen.findByText("notes.txt: embedded as 1 chunk")).toBeInTheDocument();
+    expect(screen.getByText("sheet.xlsx: failed — contained no extractable text")).toBeInTheDocument();
+    expect(screen.getByText("huge.pdf: the file is 90 MB; uploads are limited to 64 MB")).toBeInTheDocument();
     expect(fake.called("knowledge_upload")[0]!.args).toEqual({ collectionId: "c1" });
     await user.type(screen.getByLabelText("Query"), "router");
     await user.click(screen.getByRole("button", { name: "Retrieve" }));

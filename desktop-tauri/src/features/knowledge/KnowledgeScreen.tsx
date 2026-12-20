@@ -141,14 +141,11 @@ function CollectionDetail({ id, name }: { id: string; name: string }) {
   const upload = async () => {
     setUploading(true);
     try {
-      const doc = await api.uploadDocument(id);
-      if (doc) {
-        toast.show(
-          doc.status === "embedded"
-            ? `${doc.filename}: embedded as ${chunksLabel(doc.chunk_count)}`
-            : `${doc.filename}: ${doc.status} — ${doc.error ?? ""}`,
-          doc.status === "embedded" ? "info" : "error",
-        );
+      for (const outcome of (await api.uploadDocuments(id)) ?? []) {
+        const doc = outcome.document;
+        if (doc?.status === "embedded") toast.show(`${doc.filename}: embedded as ${chunksLabel(doc.chunk_count)}`, "info");
+        else if (doc) toast.show(`${doc.filename}: ${doc.status} — ${doc.error ?? ""}`, "error");
+        else toast.show(`${outcome.filename}: ${outcome.error ?? "upload failed"}`, "error");
       }
     } catch (e) {
       toast.show(friendly(e), "error");
@@ -164,7 +161,7 @@ function CollectionDetail({ id, name }: { id: string; name: string }) {
       <div className="row">
         <h1 className="grow ellipsis">{name}</h1>
         <Button icon="upload" busy={uploading} onClick={() => void upload()}>
-          Upload document
+          Upload documents
         </Button>
       </div>
       <div style={{ flex: 2, overflow: "auto", minHeight: 80 }}>

@@ -86,6 +86,7 @@ class ProviderSpec:
     # the provider's terms allow this plan for one person only (e.g. "for
     # interactive use in coding tools, not backend services")
     plan_personal: bool = False
+    stream_usage: bool = False  # stream_options.include_usage is documented
     verified_sources: tuple[str, ...] = ()
     verified_date: str | None = None  # ISO date the endpoint was checked
 

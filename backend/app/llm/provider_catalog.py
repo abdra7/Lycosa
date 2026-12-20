@@ -120,6 +120,9 @@ class ProviderEntry(BaseModel):
     data_notice: str | None = Field(default=None, max_length=400)
     data_source: str | None = None
     personal_only: bool = False
+    # ask for usage in streamed replies (stream_options.include_usage) where
+    # the server documents it; non-streamed replies always carry usage
+    stream_usage: bool = False
     verified: Verified
 
     @field_validator("adapter")
@@ -215,6 +218,7 @@ class ProviderEntry(BaseModel):
             data_notice=self.data_notice,
             data_source=self.data_source,
             plan_personal=self.personal_only,
+            stream_usage=self.stream_usage,
             verified_sources=tuple(self.verified.source),
             verified_date=self.verified.date.isoformat(),
         )
