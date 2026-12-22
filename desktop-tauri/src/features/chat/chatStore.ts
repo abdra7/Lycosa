@@ -4,7 +4,7 @@
 import { useSyncExternalStore } from "react";
 
 import { api } from "../../api/client";
-import { friendly } from "../../api/errors";
+import { credentialProblem, credentialProblemOf, friendly, type CredentialProblem } from "../../api/errors";
 import type { ChatMessage } from "../../api/types";
 import type { SseEvent } from "../../ipc/transport";
 
@@ -13,6 +13,8 @@ export interface ChatTurn {
   text: string;
   streaming: boolean;
   error: string | null;
+  /** the account whose key failed and its fix, when the controller said so */
+  problem?: CredentialProblem | null;
   provider: string | null;
   model: string | null;
   totalTokens: number | null;
@@ -134,7 +136,8 @@ export class ChatStore {
       );
       if (this.streamId === id) this.updateLast((t) => ({ ...t, streaming: false }));
     } catch (e) {
-      if (this.streamId === id) this.updateLast((t) => ({ ...t, streaming: false, error: friendly(e) || "The chat stream broke off" }));
+      if (this.streamId === id)
+        this.updateLast((t) => ({ ...t, streaming: false, error: friendly(e) || "The chat stream broke off", problem: credentialProblemOf(e) }));
     } finally {
       if (this.streamId === id) this.streamId = null;
     }
@@ -163,6 +166,7 @@ export class ChatStore {
           ...t,
           streaming: false,
           error: typeof data["message"] === "string" ? (data["message"] as string) : "The model call failed",
+          problem: credentialProblem(data["account_id"], data["fix"]),
         }));
         break;
       case "done":

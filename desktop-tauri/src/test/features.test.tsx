@@ -1,7 +1,8 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
+import { displayPath } from "../api/format";
 import { OPERATOR, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
 import { HARDWARE, recommendations } from "./hwFixtures";
 import { renderApp } from "./render";
@@ -214,7 +215,11 @@ describe("knowledge", () => {
       .route("GET /api/v1/knowledge/collections", [{ id: "c1", name: "docs", description: "Manuals", embedding_backend: "hashing" }])
       .route("POST /api/v1/knowledge/collections", { id: "c2", name: "new", embedding_backend: "hashing" })
       .route("GET /api/v1/knowledge/collections/:id/documents", [{ id: "d1", filename: "guide.pdf", status: "embedded", chunk_count: 4, size_bytes: 2048 }])
-      .on("knowledge_upload", { id: "d2", filename: "notes.txt", status: "embedded", chunk_count: 1, size_bytes: 10 })
+      .on("knowledge_upload", [
+        { filename: "notes.txt", document: { id: "d2", filename: "notes.txt", status: "embedded", chunk_count: 1, size_bytes: 10 } },
+        { filename: "sheet.xlsx", document: { id: "d3", filename: "sheet.xlsx", status: "failed", chunk_count: 0, size_bytes: 10, error: "contained no extractable text" } },
+        { filename: "huge.pdf", error: "the file is 90 MB; uploads are limited to 64 MB" },
+      ])
       .route("POST /api/v1/knowledge/retrieve", { chunks: [{ text: "Reset the router", source: "guide.pdf", collection: "docs", score: 0.91 }] });
     renderApp(fake);
     await go("Knowledge");
@@ -222,8 +227,11 @@ describe("knowledge", () => {
     const user = userEvent.setup();
     await user.click(screen.getByText("docs"));
     expect(await screen.findByText("4 chunks · 2.0 KB")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Upload document" }));
-    expect(await screen.findByText("notes.txt: embedded as 1 chunk")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Upload documents" }));
+    const results = await screen.findByRole("alert");
+    expect(within(results).getByText("1 of 3 documents added")).toBeInTheDocument();
+    expect(results).toHaveTextContent("sheet.xlsx: contained no extractable text");
+    expect(results).toHaveTextContent("huge.pdf: the file is 90 MB; uploads are limited to 64 MB");
     expect(fake.called("knowledge_upload")[0]!.args).toEqual({ collectionId: "c1" });
     await user.type(screen.getByLabelText("Query"), "router");
     await user.click(screen.getByRole("button", { name: "Retrieve" }));
@@ -233,6 +241,60 @@ describe("knowledge", () => {
     await user.type(screen.getByLabelText("Name"), "new");
     await user.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/knowledge/collections")[0]!.body).toEqual({ name: "new" }));
+  });
+});
+
+describe("upload results", () => {
+  const doc = (filename: string, extra = {}) => ({ id: filename, filename, status: "embedded", chunk_count: 2, size_bytes: 10, ...extra });
+  const open = async (outcomes: unknown) => {
+    const fake = signedIn()
+      .route("GET /api/v1/knowledge/collections", [{ id: "c1", name: "docs", embedding_backend: "hashing" }])
+      .route("GET /api/v1/knowledge/collections/:id/documents", [])
+      .on("knowledge_upload", outcomes);
+    renderApp(fake);
+    await go("Knowledge");
+    const user = userEvent.setup();
+    await user.click(await screen.findByText("docs"));
+    await user.click(screen.getByRole("button", { name: "Upload documents" }));
+    return user;
+  };
+
+  it("keeps every failure of a big upload on screen until dismissed", async () => {
+    // toasts kept only the last four: the missing first file went unnoticed
+    const added = Array.from({ length: 10 }, (_, i) => ({ filename: `f${i}.txt`, document: doc(`f${i}.txt`) }));
+    const user = await open([{ filename: "gone.pdf", error: "The system cannot find the file specified." }, ...added]);
+    const results = await screen.findByRole("alert");
+    expect(results).toHaveTextContent("10 of 11 documents added");
+    expect(results).toHaveTextContent("gone.pdf: The system cannot find the file specified.");
+    await user.click(screen.getByRole("button", { name: "Dismiss upload results" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says what one file became, and nothing when the picker is cancelled", async () => {
+    await open([{ filename: "notes.md", document: doc("notes.md") }]);
+    expect(await screen.findByText("notes.md: embedded as 2 chunks")).toBeInTheDocument();
+    cleanup();
+    await open(null);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload documents" })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Dismiss upload results" })).not.toBeInTheDocument();
+  });
+});
+
+describe("folder paths", () => {
+  it("are shown as people write them", () => {
+    expect(displayPath("\\\\?\\C:\\Users\\me\\lab")).toBe("C:\\Users\\me\\lab");
+    expect(displayPath("\\\\?\\UNC\\server\\share")).toBe("\\\\server\\share");
+    expect(displayPath("/home/me/lab")).toBe("/home/me/lab");
+  });
+
+  it("keep their stored form when one is removed on This computer", async () => {
+    const fake = signedIn().on("standalone_status", { ...STANDALONE_OFF, localNode: true, workspaceFolders: ["\\\\?\\C:\\lab", "\\\\?\\C:\\old"] });
+    fake.on("standalone_set_workspace_folders", { ...STANDALONE_OFF, localNode: true, workspaceFolders: [] });
+    renderApp(fake);
+    await go("This computer");
+    expect(await screen.findByText("C:\\lab")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "Remove" })[1]!);
+    await waitFor(() => expect(fake.called("standalone_set_workspace_folders")[0]!.args).toEqual({ folders: ["\\\\?\\C:\\lab"] }));
   });
 });
 
@@ -254,8 +316,46 @@ describe("providers", () => {
     expect(screen.getByText(/Personal · API access: not tested yet/)).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Test" }));
     const dialog = await screen.findByRole("dialog", { name: "Test · Work" });
-    expect(dialog).toHaveTextContent("API access is not available through this subscription.");
+    expect(dialog).toHaveTextContent("OpenAI rejected this key. Check that it was copied whole, or replace it with Update key.");
+    expect(dialog).not.toHaveTextContent(/connected/i); // "Account connected" sat above the rejection
     expect(dialog).toHaveTextContent("ChatGPT Plus is not API access");
+  });
+
+  it("labels billing, flags a rejected key and replaces it in place with Update key", async () => {
+    const PROVIDER = { ...OPENAI, billing_label: "API key, billed by the provider" };
+    const REJECTED = { ...ACCOUNT, billing_label: "API key, billed by the provider", credential_status: "invalid", credential_fix: "update_key", last_test_detail: "The provider rejected the credential; check or replace the API key" };
+    const fake = signedIn()
+      .route("GET /api/v1/llm/providers", [PROVIDER])
+      .route("GET /api/v1/llm/accounts", [REJECTED])
+      .route("PATCH /api/v1/llm/accounts/:id", { ...REJECTED, credential_status: "untested" })
+      .route("POST /api/v1/llm/accounts/:id/test", { status: "ready", models_available: 3, latency_ms: 40 });
+    renderApp(fake);
+    await go("Providers");
+    expect((await screen.findAllByText("API key, billed by the provider")).length).toBeGreaterThan(0);
+    expect(screen.getByText("The provider rejected this key. Update the key.")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Update key" }));
+    const dialog = await screen.findByRole("dialog", { name: "Update key · Work" });
+    expect(within(dialog).getByRole("button", { name: "Save key" })).toBeDisabled();
+    await user.type(within(dialog).getByLabelText("New API key"), "sk-new-key-1234");
+    await user.click(within(dialog).getByRole("button", { name: "Save key" }));
+    expect(await within(dialog).findByText("Connected. 3 model(s) available (40 ms).")).toBeInTheDocument();
+    const sent = fake.apiCall("PATCH", "/api/v1/llm/accounts/a1")[0]!;
+    expect(sent.body).toEqual({ api_key: "sk-new-key-1234" });
+    expect(sent.secret).toBe(true);
+    expect(within(dialog).queryByLabelText("New API key")).toBeNull(); // the key is not kept on screen
+  });
+
+  it("shows a free tier that may train on your data, and no Update key for sign-in plans", async () => {
+    const GEMINI = { ...OPENAI, id: "gemini", display_name: "Google Gemini", billing_label: "API key, billed by the provider", free_may_train: true, free_may_train_label: "Free, may train on your data", data_notice: "Free quota prompts may be used." };
+    const CHATGPT = { ...OPENAI, id: "chatgpt", display_name: "ChatGPT plan", group: "plans", auth_methods: ["oauth_subscription"], billing_label: "Plan sign-in (your subscription)" };
+    const PLAN = { ...ACCOUNT, id: "c1", provider: "chatgpt", provider_name: "ChatGPT plan", label: "Plus", auth_method: "oauth_subscription", credential_status: "invalid", credential_fix: "sign_in_again" };
+    renderApp(signedIn().route("GET /api/v1/llm/providers", [GEMINI, CHATGPT]).route("GET /api/v1/llm/accounts", [PLAN]));
+    await go("Providers");
+    expect(await screen.findByText("Free, may train on your data")).toBeInTheDocument();
+    expect(screen.getByText("Plan sign-in (your subscription)")).toBeInTheDocument();
+    expect(screen.getByText("The provider rejected this key. Sign in again.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update key" })).toBeNull();
   });
 
   it("connects an account with a key sent as a secret", async () => {
@@ -319,6 +419,56 @@ describe("providers", () => {
     expect(fake.apiCall("POST", "/api/v1/llm/oauth/chatgpt/complete")).toHaveLength(0);
   });
 
+  it("groups providers, searches them and opens only their own pages", async () => {
+    const GROQ = { ...OPENAI, id: "groq", display_name: "Groq", group: "cloud", default_base_url: "https://api.groq.com/openai/v1", capabilities: { chat: true }, docs_url: "https://console.groq.com/docs/openai", key_url: "https://console.groq.com/keys", verified_date: "2026-12-20" };
+    const SGLANG = { ...OPENAI, id: "sglang", display_name: "SGLang", kind: "local", group: "network", auth_methods: ["none", "api_key"], credential_required: false, base_url_mode: "user", default_base_url: "http://localhost:30000/v1", capabilities: { chat: true }, docs_url: "https://docs.sglang.ai/basic_usage/openai_api_completions.html" };
+    const GEMINI = { ...OPENAI, id: "gemini", display_name: "Google Gemini", group: "cloud", docs_url: "https://ai.google.dev/api/generate-content", data_notice: "On the free (unpaid) quota, Google uses your prompts to improve its products.", data_source: "https://ai.google.dev/gemini-api/terms" };
+    const PLAN = { ...OPENAI, id: "alibaba_coding_plan", display_name: "Alibaba Cloud Coding Plan", group: "plans", personal_only: true, base_url_mode: "official_choice", official_base_urls: ["https://coding-intl.dashscope.aliyuncs.com/v1", "https://coding.dashscope.aliyuncs.com/v1"], default_base_url: "https://coding-intl.dashscope.aliyuncs.com/v1", docs_url: "" };
+    const fake = signedIn()
+      .route("GET /api/v1/llm/providers", [GROQ, SGLANG, GEMINI, PLAN])
+      .route("GET /api/v1/llm/accounts", [])
+      .on("open_provider_page", true);
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    const cloud = await screen.findByRole("region", { name: "Cloud" });
+    expect(within(cloud).getByText("Groq")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "On your network" })).getByText("SGLang")).toBeInTheDocument();
+    const plans = screen.getByRole("region", { name: "Subscription plans" });
+    expect(within(plans).getByText("Personal plan")).toBeInTheDocument();
+    expect(within(cloud).getByText(/Google uses your prompts/)).toBeInTheDocument();
+    expect(within(cloud).getByText(/checked against the provider's docs on 2026-12-20/)).toBeInTheDocument();
+    await user.click(within(cloud).getByRole("button", { name: "Get a key" }));
+    await user.click(within(cloud).getByRole("button", { name: "Provider's terms" }));
+    await waitFor(() => expect(fake.called("open_provider_page").map((c) => c.args["url"])).toEqual(["https://console.groq.com/keys", "https://ai.google.dev/gemini-api/terms"]));
+    await user.type(screen.getByLabelText("Search providers"), "sgl");
+    expect(screen.queryByText("Groq")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Cloud" })).toBeNull();
+    expect(screen.getByText("SGLang")).toBeInTheDocument();
+    await user.clear(screen.getByLabelText("Search providers"));
+    await user.type(screen.getByLabelText("Search providers"), "nothing-like-this");
+    expect(screen.getByText(/No provider matches “nothing-like-this”/)).toBeInTheDocument();
+    await user.clear(screen.getByLabelText("Search providers"));
+    await user.click(screen.getByLabelText("Connected only"));
+    expect(screen.getByText("No provider is connected yet. Untick Connected only to see them all.")).toBeInTheDocument();
+  });
+
+  it("connects a personal plan at its regional endpoint without offering to share it", async () => {
+    const PLAN = { ...OPENAI, id: "alibaba_coding_plan", display_name: "Alibaba Cloud Coding Plan", group: "plans", personal_only: true, base_url_mode: "official_choice", official_base_urls: ["https://coding-intl.dashscope.aliyuncs.com/v1", "https://coding.dashscope.aliyuncs.com/v1"], default_base_url: "https://coding-intl.dashscope.aliyuncs.com/v1", docs_url: "" };
+    const fake = signedIn().route("GET /api/v1/llm/providers", [PLAN]).route("POST /api/v1/llm/accounts", { ...ACCOUNT, provider: "alibaba_coding_plan" });
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = screen.getByRole("dialog", { name: "Connect Alibaba Cloud Coding Plan" });
+    expect(within(dialog).queryByText("Who can use it")).toBeNull();
+    await user.selectOptions(within(dialog).getByRole("combobox"), "https://coding.dashscope.aliyuncs.com/v1");
+    await user.type(within(dialog).getByLabelText("API key"), "sk-sp-test");
+    await user.click(within(dialog).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/llm/accounts")).toHaveLength(1));
+    expect(fake.apiCall("POST", "/api/v1/llm/accounts")[0]!.body).toEqual({ provider: "alibaba_coding_plan", label: "Personal", scope: "personal", base_url: "https://coding.dashscope.aliyuncs.com/v1", api_key: "sk-sp-test" });
+  });
+
   it("connects a Claude plan only through a ready node", async () => {
     const fake = signedIn()
       .route("GET /api/v1/llm/providers", [CLAUDE])
@@ -357,6 +507,59 @@ describe("chat screen", () => {
     await user.type(await screen.findByLabelText("Message"), "hello{Enter}");
     expect(await screen.findByText("Hi there")).toBeInTheDocument();
     expect(screen.getByText("hello")).toBeInTheDocument();
+  });
+});
+
+describe("chat: a rejected key", () => {
+  const ACCOUNT = { id: "a1", provider: "openai", provider_name: "OpenAI", label: "Work", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "https://api.openai.com/v1", is_local: false, status: "active", api_access: "unknown", credential_configured: true };
+  const MODELS = { models: [{ id: "gpt-x", ref: "openai:gpt-x", display_name: "GPT X", provider: "openai", account_id: "a1" }] };
+  const rejected = (fake: ReturnType<typeof signedIn>) => {
+    fake.streamHandler = async (_c, onEvent) => {
+      onEvent({ event: "error", data: { code: "provider_auth_failed", message: "The provider rejected the credential; check or replace the API key", account_id: "a1", fix: "update_key" } });
+    };
+  };
+
+  it("offers Update key under the error", async () => {
+    const fake = signedIn().route("GET /api/v1/llm/accounts", [ACCOUNT]).route("GET /api/v1/llm/providers", []).route("GET /api/v1/llm/accounts/:id/models", MODELS);
+    rejected(fake);
+    renderApp(fake);
+    await go("Chat");
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Message"), "hello{Enter}");
+    expect(await screen.findByText(/rejected the credential/)).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Update key" }));
+    expect(await screen.findByRole("dialog", { name: "Update key · Work" })).toBeInTheDocument();
+  });
+
+  it("says why there is no model to pick, with Update key, when listing them is what fails", async () => {
+    // the live case: a wrong key fails here first, so Send is never enabled
+    const fake = signedIn().route("GET /api/v1/llm/accounts", [ACCOUNT]).route("GET /api/v1/llm/providers", [])
+      .route("GET /api/v1/llm/accounts/:id/models", () => {
+        throw { ...apiError(502, "The provider rejected the credential; check or replace the API key", "provider_auth_failed"), account_id: "a1", fix: "update_key" };
+      });
+    renderApp(fake);
+    await go("Chat");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not list this account's models: The provider rejected the credential");
+    await userEvent.setup().click(within(alert).getByRole("button", { name: "Update key" }));
+    expect(await screen.findByRole("dialog", { name: "Update key · Work" })).toBeInTheDocument();
+  });
+
+  it("does not start on an account whose key is known to be rejected", async () => {
+    const fake = signedIn().route("GET /api/v1/llm/accounts", [{ ...ACCOUNT, id: "bad", label: "Broken", credential_status: "invalid" }, ACCOUNT]).route("GET /api/v1/llm/accounts/:id/models", MODELS);
+    renderApp(fake);
+    await go("Chat");
+    await waitFor(() => expect(screen.getByLabelText("Chat target")).toHaveValue("a1"));
+  });
+
+  it("tells an operator who can fix a shared account", async () => {
+    const fake = signedIn(OPERATOR).route("GET /api/v1/llm/accounts", [{ ...ACCOUNT, scope: "deployment", mine: false, manageable: false, label: "Team" }]).route("GET /api/v1/llm/accounts/:id/models", MODELS);
+    rejected(fake);
+    renderApp(fake);
+    await go("Chat");
+    await userEvent.setup().type(await screen.findByLabelText("Message"), "hello{Enter}");
+    expect(await screen.findByText(/“Team” is shared: ask an admin to update its key/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Update key" })).toBeNull();
   });
 });
 

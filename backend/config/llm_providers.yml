@@ -1,0 +1,1080 @@
+# AI providers Lycosa can call (Sprint 17 Phase D, ADR-051).
+#
+# Validated at startup by app.llm.provider_catalog: a bad entry stops the
+# controller. Adding an OpenAI-compatible provider means adding an entry here
+# (adapter: OpenAICompatibleAdapter) plus nothing else in code.
+#
+# Rules:
+# - every base URL comes from the provider's own documentation; `verified`
+#   records where and when it was checked;
+# - capabilities: true = documented, false = documented absence; a missing
+#   key means unknown and is never shown as supported;
+# - cloud/aggregator endpoints are fixed or one of the documented choices
+#   (official_base_url_patterns); only local runtimes take a user URL;
+# - docs_url / key_url hosts must be on the desktop's provider-page
+#   allowlist (desktop-tauri/src-tauri/src/links.rs, PROVIDER_PAGE_HOSTS);
+# - group: cloud | network | plans (the desktop Providers screen sections).
+version: 1
+providers:
+- id: openai
+  display_name: OpenAI
+  kind: cloud
+  group: cloud
+  adapter: OpenAIAdapter
+  default_base_url: https://api.openai.com/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    tool_calling: true
+    parallel_tools: true
+    structured_output: true
+    json_mode: true
+    embeddings: false
+  docs_url: https://developers.openai.com/api/reference/resources/chat
+  subscription_note: >-
+    ChatGPT Plus/Pro is a consumer subscription and does not include API access. Create an
+    API key in the OpenAI platform dashboard; API usage is billed separately.
+  verified:
+    source: https://developers.openai.com/api/reference/resources/chat
+    date: '2026-10-02'
+  key_url: https://platform.openai.com/api-keys
+- id: chatgpt
+  display_name: ChatGPT plan (Sign in with ChatGPT)
+  kind: cloud
+  group: plans
+  adapter: ChatGPTPlanAdapter
+  default_base_url: https://api.openai.com/v1
+  base_url_mode: fixed
+  auth_methods:
+  - oauth_subscription
+  capabilities:
+    chat: true
+    streaming: true
+    embeddings: false
+  docs_url: https://developers.openai.com/siwc/token-sharing-open-source
+  notes:
+  - >-
+    Uses your own ChatGPT Plus or Pro plan through OpenAI's official Sign in with ChatGPT
+    for open-source apps; usage counts against your plan.
+  - 'Personal: a plan serves only its owner.'
+  verified:
+    source: https://developers.openai.com/siwc/token-sharing-open-source
+    date: '2026-12-15'
+- id: anthropic
+  display_name: Anthropic (Claude)
+  kind: cloud
+  group: cloud
+  adapter: AnthropicAdapter
+  default_base_url: https://api.anthropic.com/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    tool_calling: true
+    parallel_tools: true
+    json_mode: false
+    embeddings: false
+  docs_url: https://platform.claude.com/docs/en/api/messages
+  notes:
+  - Models newer than Opus 4.6 accept only the default temperature.
+  subscription_note: >-
+    Claude Pro/Max are consumer subscriptions. Anthropic does not permit their sign-in to
+    be used by third-party tools, and they do not include API access. Create an API key in
+    the Claude Console.
+  verified:
+    source: https://platform.claude.com/docs/en/api/messages
+    date: '2026-10-02'
+  key_url: https://platform.claude.com
+- id: claude_subscription
+  display_name: Claude subscription
+  kind: node
+  group: plans
+  adapter: ClaudeSubscriptionAdapter
+  default_base_url: ''
+  base_url_mode: user
+  auth_methods:
+  - node_sign_in
+  capabilities:
+    chat: true
+    streaming: true
+    tool_calling: false
+    parallel_tools: false
+    structured_output: false
+    json_mode: false
+    vision: false
+    embeddings: false
+  docs_url: https://code.claude.com/docs/en/legal-and-compliance
+  notes:
+  - >-
+    Runs Claude Code on one of your nodes, signed in with your own Claude plan (`claude auth
+    login` on that machine). Lycosa never sees your Claude credentials.
+  - >-
+    Personal use only: Anthropic does not allow one person's plan to serve other users, so
+    these accounts cannot be shared or used in deployment routes.
+  - Calls count against your plan's usage limits, which assume ordinary individual use.
+  verified:
+    source: https://code.claude.com/docs/en/legal-and-compliance
+    date: '2026-10-02'
+- id: gemini
+  display_name: Google Gemini
+  kind: cloud
+  group: cloud
+  adapter: GeminiAdapter
+  default_base_url: https://generativelanguage.googleapis.com/v1beta
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    tool_calling: true
+    parallel_tools: true
+    structured_output: true
+    json_mode: true
+    embeddings: false
+  docs_url: https://ai.google.dev/api/generate-content
+  notes:
+  - >-
+    Gemini API OAuth requires a deployment-owned Google Cloud OAuth client and is not offered
+    here; use an API key.
+  subscription_note: >-
+    A Gemini app subscription is a consumer subscription and does not include API access.
+    Create an API key in Google AI Studio; API usage is billed separately.
+  verified:
+    source: https://ai.google.dev/api/generate-content
+    date: '2026-10-02'
+  key_url: https://aistudio.google.com/apikey
+  data_notice: >-
+    On the free (unpaid) quota, Google uses your prompts and responses to improve its products,
+    and human reviewers may read them. Paid use is not used this way.
+  data_source: https://ai.google.dev/gemini-api/terms
+- id: deepseek
+  display_name: DeepSeek
+  kind: cloud
+  group: cloud
+  adapter: DeepSeekAdapter
+  default_base_url: https://api.deepseek.com
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    tool_calling: true
+    json_mode: true
+    reasoning: true
+    embeddings: false
+  docs_url: https://api-docs.deepseek.com/
+  verified:
+    source: https://api-docs.deepseek.com/
+    date: '2026-10-02'
+  key_url: https://platform.deepseek.com
+- id: qwen
+  display_name: Qwen (Alibaba Cloud Model Studio)
+  kind: cloud
+  group: cloud
+  adapter: QwenAdapter
+  default_base_url: https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+  base_url_mode: official_choice
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    tool_calling: true
+    embeddings: false
+  docs_url: https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope
+  official_base_urls:
+  - https://dashscope-intl.aliyuncs.com/compatible-mode/v1
+  - https://dashscope-us.aliyuncs.com/compatible-mode/v1
+  - https://dashscope.aliyuncs.com/compatible-mode/v1
+  - https://{WorkspaceId}.{region}.maas.aliyuncs.com/compatible-mode/v1
+  official_base_url_patterns:
+  - https://dashscope(-intl|-us)?\.aliyuncs\.com/compatible-mode/v1
+  - https://[a-z0-9-]{1,64}\.[a-z0-9-]{1,32}\.maas\.aliyuncs\.com/compatible-mode/v1
+  notes:
+  - >-
+    Pick the endpoint of the region your API key belongs to; the legacy dashscope domains
+    stop receiving new features after 2026-09-30.
+  verified:
+    source: https://www.alibabacloud.com/help/en/model-studio/compatibility-of-openai-with-dashscope
+    date: '2026-10-02'
+- id: xai
+  display_name: xAI (Grok)
+  kind: cloud
+  group: cloud
+  adapter: XAIAdapter
+  default_base_url: https://api.x.ai/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    tool_calling: true
+    parallel_tools: true
+    structured_output: true
+    reasoning: true
+    embeddings: false
+  docs_url: https://docs.x.ai/developers/rest-api-reference/inference/chat-completions
+  notes:
+  - >-
+    Uses xAI's Chat Completions endpoint, which xAI marks as legacy but supported; new xAI
+    features ship on its Responses API first.
+  verified:
+    source: https://docs.x.ai/developers/rest-api-reference/inference/chat-completions
+    date: '2026-10-02'
+  key_url: https://console.x.ai
+- id: mistral
+  display_name: Mistral AI
+  kind: cloud
+  group: cloud
+  adapter: MistralAdapter
+  default_base_url: https://api.mistral.ai/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    tool_calling: true
+    parallel_tools: true
+    structured_output: true
+    json_mode: true
+    embeddings: false
+  docs_url: https://docs.mistral.ai/api/
+  verified:
+    source: https://docs.mistral.ai/api/
+    date: '2026-10-02'
+  key_url: https://console.mistral.ai
+- id: openrouter
+  display_name: OpenRouter
+  kind: aggregator
+  group: cloud
+  adapter: OpenRouterAdapter
+  default_base_url: https://openrouter.ai/api/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  - oauth_pkce
+  capabilities:
+    chat: true
+    streaming: true
+    embeddings: false
+  docs_url: https://openrouter.ai/docs/api/reference/overview
+  notes:
+  - >-
+    Per-model tool, JSON, reasoning and vision support comes from OpenRouter's model list.
+    Sign in with OpenRouter creates a key you can revoke there.
+  verified:
+    source: https://openrouter.ai/docs/api/reference/overview
+    date: '2026-10-02'
+  key_url: https://openrouter.ai/settings/keys
+  data_notice: >-
+    Some providers behind OpenRouter, free models especially, may train on your prompts. Turn
+    that off in your OpenRouter privacy settings.
+  data_source: https://openrouter.ai/docs/guides/privacy/logging
+- id: opencode_zen
+  display_name: OpenCode Zen
+  kind: aggregator
+  group: cloud
+  adapter: OpenCodeZenAdapter
+  default_base_url: https://opencode.ai/inference/openai/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://opencode.ai/docs/en/zen/
+  notes:
+  - Pay-as-you-go gateway; use an OpenCode Console API key.
+  - >-
+    Some free models may use your data to improve the model during their free period; do not
+    send personal or confidential data to them.
+  verified:
+    source: https://opencode.ai/docs/en/zen/
+    date: '2026-12-15'
+  key_url: https://opencode.ai
+  data_notice: Free models may use your data to improve the model during their free period.
+  data_source: https://opencode.ai/docs/en/zen/
+- id: opencode_go
+  display_name: OpenCode Go (subscription)
+  kind: aggregator
+  group: plans
+  adapter: OpenCodeZenAdapter
+  default_base_url: https://opencode.ai/inference/go/openai/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://opencode.ai/docs/console/harnesses
+  notes:
+  - Your OpenCode Go subscription, with your OpenCode Console API key.
+  verified:
+    source: https://opencode.ai/docs/console/harnesses
+    date: '2026-12-15'
+  key_url: https://opencode.ai
+- id: minimax
+  display_name: MiniMax (API or M Plan)
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.minimax.io/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://platform.minimax.io/docs/m-plan/other-tools
+  notes:
+  - >-
+    Use a MiniMax API key, or the M Plan key from Plan Details to use your M Plan subscription
+    (MiniMax documents it for any tool that takes a base URL and key).
+  verified:
+    source: https://platform.minimax.io/docs/m-plan/other-tools
+    date: '2026-12-15'
+  key_url: https://platform.minimax.io
+- id: ollama
+  display_name: Ollama
+  kind: local
+  group: network
+  adapter: OllamaAdapter
+  default_base_url: http://localhost:11434
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    structured_output: true
+    json_mode: true
+    embeddings: false
+  docs_url: https://docs.ollama.com/api
+  notes:
+  - Per-model tool, vision and thinking support comes from /api/show.
+  verified:
+    source: https://docs.ollama.com/api
+    date: '2026-10-02'
+- id: lmstudio
+  display_name: LM Studio
+  kind: local
+  group: network
+  adapter: LMStudioAdapter
+  default_base_url: http://localhost:1234/v1
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    tool_calling: true
+    structured_output: true
+    embeddings: false
+  docs_url: https://lmstudio.ai/docs/developer/openai-compat
+  notes:
+  - API tokens are optional and enabled in LM Studio's server settings.
+  stream_usage: true
+  verified:
+    source:
+    - https://lmstudio.ai/docs/developer/openai-compat
+    - https://lmstudio.ai/docs/developer/api-changelog
+    date: '2026-12-20'
+- id: vllm
+  display_name: vLLM
+  kind: local
+  group: network
+  adapter: VLLMAdapter
+  default_base_url: http://localhost:8000/v1
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    structured_output: true
+    embeddings: false
+  docs_url: https://docs.vllm.ai/en/latest/serving/online_serving/
+  notes:
+  - >-
+    Tool calling requires the server to run with --enable-auto-tool-choice and a --tool-call-parser.
+  verified:
+    source: https://docs.vllm.ai/en/latest/serving/online_serving/
+    date: '2026-10-02'
+- id: openai_compatible
+  display_name: OpenAI-compatible endpoint
+  kind: compatible
+  group: network
+  adapter: OpenAICompatibleAdapter
+  default_base_url: ''
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    streaming: true
+    embeddings: false
+  docs_url: https://developers.openai.com/api/reference/resources/chat
+  notes:
+  - Any server implementing /chat/completions; capabilities are unknown.
+  verified:
+    source: https://developers.openai.com/api/reference/resources/chat
+    date: '2026-10-02'
+- id: fireworks
+  display_name: Fireworks AI
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.fireworks.ai/inference/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.fireworks.ai/tools-sdks/openai-compatibility
+  key_url: https://app.fireworks.ai/settings/users/api-keys
+  verified:
+    source: https://docs.fireworks.ai/tools-sdks/openai-compatibility
+    date: '2026-12-20'
+- id: novita
+  display_name: NovitaAI
+  kind: aggregator
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.novita.ai/openai/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.novita.ai/guides/llm-api
+  key_url: https://novita.ai
+  verified:
+    source: https://docs.novita.ai/guides/llm-api
+    date: '2026-12-20'
+- id: vercel_ai_gateway
+  display_name: Vercel AI Gateway
+  kind: aggregator
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://ai-gateway.vercel.sh/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-chat-completions
+  key_url: https://vercel.com/dashboard
+  notes:
+  - Model ids are prefixed with their creator, e.g. anthropic/<model>.
+  verified:
+    source: https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-chat-completions
+    date: '2026-12-20'
+- id: zai
+  display_name: Z.ai (GLM)
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.z.ai/api/paas/v4
+  base_url_mode: official_choice
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.z.ai/api-reference/introduction
+  official_base_urls:
+  - https://api.z.ai/api/paas/v4
+  - https://open.bigmodel.cn/api/paas/v4
+  official_base_url_patterns:
+  - https://api\.z\.ai/api/paas/v4
+  - https://open\.bigmodel\.cn/api/paas/v4
+  key_url: https://z.ai
+  notes:
+  - >-
+    Global (api.z.ai, USD) or mainland China (open.bigmodel.cn, CNY): pick the endpoint of
+    the platform that issued your key.
+  verified:
+    source: https://docs.z.ai/api-reference/introduction
+    date: '2026-12-20'
+- id: zai_coding
+  display_name: Z.ai GLM Coding Plan
+  kind: cloud
+  group: plans
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.z.ai/api/coding/paas/v4
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.z.ai/api-reference/introduction
+  key_url: https://z.ai
+  notes:
+  - Your GLM Coding Plan subscription; it has its own endpoint, separate from pay-as-you-go.
+  verified:
+    source: https://docs.z.ai/api-reference/introduction
+    date: '2026-12-20'
+- id: moonshot
+  display_name: Kimi (Moonshot AI)
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.moonshot.ai/v1
+  base_url_mode: official_choice
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://platform.kimi.ai/docs/api/overview
+  official_base_urls:
+  - https://api.moonshot.ai/v1
+  - https://api.moonshot.cn/v1
+  official_base_url_patterns:
+  - https://api\.moonshot\.ai/v1
+  - https://api\.moonshot\.cn/v1
+  key_url: https://platform.kimi.ai
+  notes:
+  - >-
+    Global (api.moonshot.ai) or mainland China (api.moonshot.cn): keys only work on the platform
+    that issued them.
+  verified:
+    source:
+    - https://platform.kimi.ai/docs/api/overview
+    - https://platform.kimi.com/docs/api/chat
+    date: '2026-12-20'
+- id: arcee
+  display_name: Arcee AI
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.arcee.ai/api/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.arcee.ai/api-reference/your-first-api-call
+  key_url: https://platform.arcee.ai
+  verified:
+    source: https://docs.arcee.ai/api-reference/your-first-api-call
+    date: '2026-12-20'
+- id: gmi_cloud
+  display_name: GMI Cloud
+  kind: aggregator
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.gmi-serving.com/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://www.gmicloud.ai/developers
+  key_url: https://console.gmicloud.ai
+  verified:
+    source: https://www.gmicloud.ai/developers
+    date: '2026-12-20'
+- id: nebius
+  display_name: Nebius Token Factory
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.tokenfactory.nebius.com/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.tokenfactory.nebius.com/api-reference/introduction
+  key_url: https://tokenfactory.nebius.com
+  verified:
+    source: https://docs.tokenfactory.nebius.com/api-reference/introduction
+    date: '2026-12-20'
+- id: minimax_cn
+  display_name: MiniMax (China)
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.minimaxi.com/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://platform.minimaxi.com/docs/api-reference/text-openai-api
+  key_url: https://platform.minimaxi.com
+  notes:
+  - >-
+    For keys from MiniMax's mainland China platform (minimaxi.com); keys are not shared with
+    the global platform.
+  verified:
+    source: https://platform.minimaxi.com/docs/api-reference/text-openai-api
+    date: '2026-12-20'
+- id: alibaba_coding_plan
+  display_name: Alibaba Cloud Coding Plan
+  kind: cloud
+  group: plans
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://coding-intl.dashscope.aliyuncs.com/v1
+  base_url_mode: official_choice
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://www.alibabacloud.com/help/en/model-studio/coding-plan
+  official_base_urls:
+  - https://coding-intl.dashscope.aliyuncs.com/v1
+  - https://coding.dashscope.aliyuncs.com/v1
+  official_base_url_patterns:
+  - https://coding(-intl)?\.dashscope\.aliyuncs\.com/v1
+  notes:
+  - >-
+    Use the Coding Plan key (sk-sp-...) with the plan's own endpoint; pay-as-you-go keys and
+    endpoints do not mix with it.
+  - >-
+    The provider allows this plan only for interactive use in AI coding tools, not for backend
+    services, so the account is personal and cannot be shared.
+  personal_only: true
+  verified:
+    source:
+    - https://www.alibabacloud.com/help/en/model-studio/coding-plan
+    - https://help.aliyun.com/en/model-studio/coding-plan-faq
+    date: '2026-12-20'
+- id: alibaba_token_plan
+  display_name: Alibaba Cloud Token Plan
+  kind: cloud
+  group: plans
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1
+  base_url_mode: official_choice
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://www.alibabacloud.com/help/en/model-studio/token-plan-team-quickstart
+  official_base_urls:
+  - https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1
+  - https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+  official_base_url_patterns:
+  - https://token-plan\.(ap-southeast-1|cn-beijing)\.maas\.aliyuncs\.com/compatible-mode/v1
+  notes:
+  - Use the Token Plan key with the plan's own endpoint (Singapore or Beijing).
+  - >-
+    The provider allows this plan only for interactive use in AI coding tools, not for backend
+    services, so the account is personal and cannot be shared.
+  personal_only: true
+  verified:
+    source:
+    - https://www.alibabacloud.com/help/en/model-studio/base-url
+    - https://help.aliyun.com/en/model-studio/more-tools
+    date: '2026-12-20'
+- id: kilo_code
+  display_name: Kilo Code Gateway
+  kind: aggregator
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://ai-gateway.kilo.ai/api/v1
+  base_url_mode: official_choice
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://kilo.ai/docs/gateway/api-reference
+  official_base_urls:
+  - https://ai-gateway.kilo.ai/api/v1
+  - https://api.kilo.ai/api/gateway
+  official_base_url_patterns:
+  - https://ai-gateway\.kilo\.ai/api/v1
+  - https://api\.kilo\.ai/api/gateway
+  key_url: https://app.kilo.ai
+  notes:
+  - Kilo documents both endpoints; the API reference uses ai-gateway.kilo.ai.
+  verified:
+    source:
+    - https://kilo.ai/docs/gateway/api-reference
+    - https://kilo.ai/docs/gateway/quickstart
+    date: '2026-12-20'
+- id: xiaomi_mimo
+  display_name: Xiaomi MiMo
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.xiaomimimo.com/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://mimo.mi.com/docs/en-US/quick-start/summary/first-api-call
+  key_url: https://platform.xiaomimimo.com
+  notes:
+  - >-
+    Pay-as-you-go keys (sk-...). Token Plan subscriptions use their own regional endpoint
+    and are not listed yet.
+  verified:
+    source: https://mimo.mi.com/docs/en-US/quick-start/summary/first-api-call
+    date: '2026-12-20'
+- id: tencent_tokenhub
+  display_name: Tencent TokenHub
+  kind: aggregator
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://tokenhub-intl.tencentcloudmaas.com/v1
+  base_url_mode: official_choice
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://www.tencentcloud.com/document/product/1300/80632
+  official_base_urls:
+  - https://tokenhub-intl.tencentcloudmaas.com/v1
+  - https://tokenhub.tencentcloudmaas.com/v1
+  official_base_url_patterns:
+  - https://tokenhub(-intl)?\.tencentcloudmaas\.com/v1
+  notes:
+  - Singapore (global) or Guangzhou (mainland China) endpoint.
+  verified:
+    source: https://www.tencentcloud.com/document/product/1300/80632
+    date: '2026-12-20'
+- id: commandcode
+  display_name: Command Code Provider
+  kind: aggregator
+  group: plans
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.commandcode.ai/provider/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://commandcode.ai/docs/provider
+  key_url: https://commandcode.ai
+  notes:
+  - >-
+    Calls draw from your Command Code plan (Provider plan or higher), with your Command Code
+    Studio key.
+  verified:
+    source: https://commandcode.ai/docs/provider
+    date: '2026-12-20'
+- id: huggingface
+  display_name: Hugging Face Inference Providers
+  kind: aggregator
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://router.huggingface.co/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://huggingface.co/docs/inference-providers/index
+  key_url: >-
+    https://huggingface.co/settings/tokens/new?ownUserPermissions=inference.serverless.write&tokenType=fineGrained
+  notes:
+  - Use a fine-grained token with the 'Make calls to Inference Providers' permission.
+  verified:
+    source: https://huggingface.co/docs/inference-providers/index
+    date: '2026-12-20'
+- id: nvidia
+  display_name: NVIDIA Build (NIM)
+  kind: aggregator
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://integrate.api.nvidia.com/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.api.nvidia.com/nim/reference/llm-apis
+  key_url: https://build.nvidia.com/settings/api-keys
+  verified:
+    source: https://docs.api.nvidia.com/nim/reference/llm-apis
+    date: '2026-12-20'
+- id: ollama_cloud
+  display_name: Ollama Cloud
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://ollama.com/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.ollama.com/api/openai-compatibility
+  key_url: https://ollama.com/settings/keys
+  notes:
+  - Cloud models straight from ollama.com with an Ollama API key; no local Ollama needed.
+  verified:
+    source:
+    - https://docs.ollama.com/api/openai-compatibility
+    - https://docs.ollama.com/api/authentication
+    date: '2026-12-20'
+- id: stepfun
+  display_name: StepFun
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.stepfun.ai/v1
+  base_url_mode: official_choice
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://platform.stepfun.ai/docs/en/guides/developer/openai
+  official_base_urls:
+  - https://api.stepfun.ai/v1
+  - https://api.stepfun.com/v1
+  official_base_url_patterns:
+  - https://api\.stepfun\.(ai|com)/v1
+  key_url: https://platform.stepfun.ai
+  notes:
+  - >-
+    Global (api.stepfun.ai) or mainland China (api.stepfun.com): the two platforms do not
+    share keys.
+  verified:
+    source:
+    - https://platform.stepfun.ai/docs/en/guides/developer/openai
+    - https://platform.stepfun.com/docs/zh/quickstart/overview
+    date: '2026-12-20'
+- id: meta
+  display_name: Meta Model API
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.meta.ai/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://ai.developer.meta.com/docs/features/chat-completion
+  key_url: https://dev.meta.ai
+  verified:
+    source: https://ai.developer.meta.com/docs/features/chat-completion
+    date: '2026-12-20'
+- id: deepinfra
+  display_name: DeepInfra
+  kind: aggregator
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.deepinfra.com/v1/openai
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.deepinfra.com/chat/overview
+  key_url: https://deepinfra.com/dash/api_keys
+  verified:
+    source: https://docs.deepinfra.com/chat/overview
+    date: '2026-12-20'
+- id: together
+  display_name: Together AI
+  kind: aggregator
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.together.ai/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.together.ai/docs/inference/openai-compatibility
+  key_url: https://api.together.ai/settings/api-keys
+  verified:
+    source: https://docs.together.ai/docs/inference/openai-compatibility
+    date: '2026-12-20'
+- id: groq
+  display_name: Groq
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.groq.com/openai/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://console.groq.com/docs/openai
+  key_url: https://console.groq.com/keys
+  verified:
+    source: https://console.groq.com/docs/openai
+    date: '2026-12-20'
+- id: cerebras
+  display_name: Cerebras
+  kind: cloud
+  group: cloud
+  adapter: OpenAICompatibleAdapter
+  default_base_url: https://api.cerebras.ai/v1
+  base_url_mode: fixed
+  auth_methods:
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://inference-docs.cerebras.ai/resources/openai
+  key_url: https://cloud.cerebras.ai
+  verified:
+    source: https://inference-docs.cerebras.ai/resources/openai
+    date: '2026-12-20'
+- id: sglang
+  display_name: SGLang
+  kind: local
+  group: network
+  adapter: OpenAICompatibleAdapter
+  default_base_url: http://localhost:30000/v1
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.sglang.ai/basic_usage/openai_api_completions.html
+  notes:
+  - >-
+    Start it with `python -m sglang.launch_server --model-path <model>`; add --api-key to
+    require a key.
+  stream_usage: true
+  verified:
+    source: https://docs.sglang.ai/basic_usage/openai_api_completions.html
+    date: '2026-12-20'
+- id: llamacpp
+  display_name: llama.cpp (llama-server)
+  kind: local
+  group: network
+  adapter: OpenAICompatibleAdapter
+  default_base_url: http://localhost:8080/v1
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+  notes:
+  - Start it with `llama-server -m <model.gguf>`; add --api-key to require a key.
+  stream_usage: true  # since #16052 usage is streamed only when asked
+  verified:
+    source:
+    - https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
+    - https://github.com/ggml-org/llama.cpp/pull/16052
+    date: '2026-12-20'
+- id: litellm
+  display_name: LiteLLM proxy
+  kind: local
+  group: network
+  adapter: OpenAICompatibleAdapter
+  default_base_url: http://localhost:4000/v1
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://docs.litellm.ai/docs/proxy/user_keys
+  notes:
+  - Use a LiteLLM virtual key if your proxy has a master key set.
+  stream_usage: true
+  verified:
+    source:
+    - https://docs.litellm.ai/docs/proxy/user_keys
+    - https://docs.litellm.ai/docs/completion/usage
+    date: '2026-12-20'
+- id: localai
+  display_name: LocalAI
+  kind: local
+  group: network
+  adapter: OpenAICompatibleAdapter
+  default_base_url: http://localhost:8080/v1
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://localai.io/docs/basics/try/
+  verified:
+    source: https://localai.io/docs/basics/try/
+    date: '2026-12-20'
+- id: jan
+  display_name: Jan
+  kind: local
+  group: network
+  adapter: OpenAICompatibleAdapter
+  default_base_url: http://localhost:1337/v1
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://www.jan.ai/docs/desktop/api-server
+  notes:
+  - Start it in Jan under Settings > Local API Server; Jan asks for the API key you set there.
+  verified:
+    source: https://www.jan.ai/docs/desktop/api-server
+    date: '2026-12-20'
+- id: clawrouter
+  display_name: ClawRouter
+  kind: local
+  group: network
+  adapter: OpenAICompatibleAdapter
+  default_base_url: http://localhost:8402/v1
+  base_url_mode: user
+  auth_methods:
+  - none
+  - api_key
+  capabilities:
+    chat: true
+    embeddings: false
+  docs_url: https://github.com/BlockRunAI/ClawRouter
+  notes:
+  - >-
+    A local router (npx @blockrun/clawrouter) that pays upstream models from its own USDC
+    wallet; Lycosa only talks to the local proxy.
+  verified:
+    source: https://github.com/BlockRunAI/ClawRouter
+    date: '2026-12-20'

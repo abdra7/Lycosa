@@ -216,7 +216,7 @@ export function ConnectAccountDialog({
           </p>
         ))}
         <TextField label="Account label" value={label} onChange={setLabel} placeholder="Personal, Work…" disabled={busy} />
-        {isAdmin && (
+        {isAdmin && !p.personal_only && (
           <label className="field">
             <span className="small muted">Who can use it</span>
             <select className="select" value={scope} disabled={busy} onChange={(e) => setScope(e.target.value)}>

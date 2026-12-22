@@ -6,6 +6,7 @@ whose timeline, approvals, stop and undo are served by /agent/sessions/{id}.
 """
 
 import asyncio
+import logging
 import uuid
 from typing import Annotated
 
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.agent_runtime import runtime as agent_runtime
 from app.api.deps import DbDep, Principal, require_roles
 from app.api.v1.tasks import _log_orphaned_dispatch
+from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
 from app.llm.accounts import AccountError, Actor, require_account
 from app.llm.routing import LOCAL_ONLY, is_local_target
@@ -35,9 +37,11 @@ from app.schemas.cli import (
 )
 from app.schemas.task import TaskCreate, TaskOut
 from app.services.audit import audit
-from app.services.orchestrator import submit_task
+from app.services.knowledge.router import RetrievalResult, UnknownCollectionError, retrieve
+from app.services.orchestrator import submit_task, unknown_collection_message
 
 router = APIRouter(prefix="/cli", tags=["cli"])
+logger = logging.getLogger(__name__)
 OperatorDep = Annotated[Principal, Depends(require_roles(ROLE_ADMIN, ROLE_OPERATOR))]
 _UNFINISHED = (TaskStatus.QUEUED, TaskStatus.ASSIGNED, TaskStatus.RUNNING)
 _AGENT_BUSY = ("running", "awaiting_approval")
@@ -452,6 +456,7 @@ async def run_session(
                 created_by_api_key_id=principal.id if principal.type == "api_key" else None,
                 cli_session_id=session_id,
                 execution_prompt=_execution_prompt(history, task_body.prompt),
+                implicit_knowledge=False,  # only the knowledge the settings name
             )
 
     # The task and its session link survive a disconnected/reloaded desktop.
@@ -463,6 +468,32 @@ async def run_session(
 
     dispatch.add_done_callback(log_unexpected_failure)
     return TaskOut.model_validate(await asyncio.shield(dispatch))
+
+
+async def _agent_knowledge(
+    db: AsyncSession, principal: Principal, settings: CliSettings, prompt: str
+) -> RetrievalResult | None:
+    """The knowledge a tool-mode turn starts with, when the session names a
+    collection or query: the same retrieval a chat-mode turn gets."""
+    if not (settings.knowledge_query or settings.knowledge_collection):
+        return None
+    try:
+        return await retrieve(
+            db,
+            settings.knowledge_query or prompt,
+            collection_name=settings.knowledge_collection,
+            requested_by_user_id=principal.id if principal.type == "user" else None,
+            requested_by_api_key_id=principal.id if principal.type == "api_key" else None,
+            min_score=get_settings().retrieval_min_score,
+        )
+    except UnknownCollectionError:
+        message = unknown_collection_message(settings.knowledge_collection)
+        raise HTTPException(409, message) from None
+    except Exception:
+        logger.exception("knowledge retrieval failed for an agent turn")
+        raise HTTPException(
+            502, "Knowledge retrieval failed, so nothing was sent to the model. Try again."
+        ) from None
 
 
 @router.post(
@@ -487,9 +518,11 @@ async def prompt_agent(
     await _validate_agent(db, principal, session.node_id, settings)
     agent = await _sync_agent(db, principal, session, settings)
     assert agent is not None
+    prompt = body.prompt.strip()
+    knowledge = await _agent_knowledge(db, principal, settings, prompt)
     try:
         await agent_runtime.start_turn(
-            db, agent, Actor.from_principal(principal), body.prompt.strip()
+            db, agent, Actor.from_principal(principal), prompt, knowledge=knowledge
         )
     except agent_runtime.RuntimeError_ as exc:
         raise HTTPException(exc.status, str(exc)) from None

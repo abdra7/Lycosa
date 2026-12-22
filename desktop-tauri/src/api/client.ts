@@ -15,6 +15,7 @@ import type {
   ClaudeNode,
   CollectionInfo,
   DocumentInfo,
+  UploadOutcome,
   LlmAccount,
   LlmAnswer,
   LlmModel,
@@ -150,9 +151,10 @@ export const api = {
     post<CollectionInfo>("/api/v1/knowledge/collections", compact({ name, description })),
   deleteCollection: (id: string) => del(`/api/v1/knowledge/collections/${enc(id)}`),
   listDocuments: (id: string) => get<DocumentInfo[]>(`/api/v1/knowledge/collections/${enc(id)}/documents`),
-  /** Opens the OS file picker in Rust; null when the user cancelled. */
-  uploadDocument: (collectionId: string) =>
-    transport().invoke<DocumentInfo | null>("knowledge_upload", { collectionId }),
+  /** Opens the OS file picker in Rust (several files at once); null when the
+   * user cancelled. One outcome per picked file. */
+  uploadDocuments: (collectionId: string) =>
+    transport().invoke<UploadOutcome[] | null>("knowledge_upload", { collectionId }),
   retrieve: async (query: string, collection: string | null, topK = 5) => {
     const body = await post<{ chunks?: RetrievedChunk[] }>("/api/v1/knowledge/retrieve", compact({ query, collection, top_k: topK }));
     return body?.chunks ?? [];

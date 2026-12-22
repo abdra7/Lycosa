@@ -129,8 +129,12 @@ async def store_credential(
         row.store, row.key_id, row.nonce, row.ciphertext = "keyring", None, None, None
     else:
         cipher = get_cipher()
+        previous = row.store
         row.nonce, row.ciphertext = cipher.encrypt(secret, account.id)
         row.store, row.key_id = "db", cipher.key_id
+        if previous == "keyring":
+            # the store changed: the old key must not stay behind in the OS vault
+            await _remove_from_keyring(account.id)
     db.add(row)
     await db.flush()
 
@@ -159,10 +163,22 @@ async def delete_credential(db: AsyncSession, account: LLMProviderAccount) -> No
     if row is None:
         return
     if row.store == "keyring":
-        vault = _keyring()
-        try:
-            await asyncio.to_thread(vault.delete_password, KEYRING_SERVICE, str(account.id))
-        except Exception:
-            pass  # already absent; the row below is what grants access
+        await _remove_from_keyring(account.id)
     await db.delete(row)
     await db.flush()
+
+
+async def _remove_from_keyring(account_id: uuid.UUID) -> None:
+    """Delete the OS-vault entry. Absent is fine; a vault that refuses must
+    stop the caller, so no key is ever left behind without an account."""
+    from keyring.errors import PasswordDeleteError
+
+    vault = _keyring()
+    try:
+        await asyncio.to_thread(vault.delete_password, KEYRING_SERVICE, str(account_id))
+    except PasswordDeleteError:
+        return  # already absent
+    except Exception:
+        raise CredentialUnavailableError(
+            "The controller OS credential vault could not remove the key; nothing was changed"
+        ) from None

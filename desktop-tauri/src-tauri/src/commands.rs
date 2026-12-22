@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -266,26 +266,89 @@ pub fn api_stream_cancel(state: State<'_, AppState>, stream_id: String) {
     state.streams.cancel(&stream_id);
 }
 
-/// Pick a file with the OS dialog and upload it. The webview never learns
-/// the path and cannot name one: it can only start the picker.
+/// The document types the knowledge base reads (the picker's filter; "All
+/// files" stays available and the controller explains anything it refuses).
+pub const KNOWLEDGE_EXTENSIONS: &[&str] = &[
+    "pdf", "docx", "xlsx", "xlsm", "pptx", "odt", "ods", "odp", "epub", "html", "htm", "xhtml",
+    "rtf", "csv", "tsv", "json", "txt", "md", "markdown", "xml", "yaml", "yml", "log", "rst",
+    "tex", "ini", "toml",
+];
+
+/// One picked file's result: the stored document, or why it failed.
+#[derive(Debug, serde::Serialize)]
+pub struct UploadOutcome {
+    pub filename: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub document: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+}
+
+/// Pick files with the OS dialog and upload each. The webview never learns
+/// the paths and cannot name one: it can only start the picker. The picker
+/// belongs to the window: on its own it slipped behind the app, whose button
+/// then just kept spinning.
 #[tauri::command]
 pub async fn knowledge_upload(
-    app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, AppState>,
     collection_id: String,
-) -> AppResult<Option<Value>> {
+) -> AppResult<Option<Vec<UploadOutcome>>> {
     let (base_url, token) = active_session(&state)?;
-    let picked =
-        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_file())
-            .await
-            .map_err(|e| AppError::internal(e.to_string()))?;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .add_filter("Documents", KNOWLEDGE_EXTENSIONS)
+            .add_filter("All files", &["*"])
+            .blocking_pick_files()
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?;
     let Some(picked) = picked else {
         return Ok(None);
     };
-    let path = picked
-        .into_path()
-        .map_err(|_| AppError::invalid("that location cannot be read as a file"))?;
-    let size = std::fs::metadata(&path)?.len();
+    let mut outcomes = Vec::with_capacity(picked.len());
+    for file in picked {
+        let Ok(path) = file.into_path() else {
+            outcomes.push(UploadOutcome {
+                filename: "document".into(),
+                document: None,
+                error: Some("that location cannot be read as a file".into()),
+            });
+            continue;
+        };
+        let filename = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "document".into());
+        let result = upload_one(&state, &base_url, &token, &collection_id, &path, &filename).await;
+        outcomes.push(match result {
+            Ok(document) => UploadOutcome {
+                filename,
+                document: Some(document),
+                error: None,
+            },
+            Err(e) => UploadOutcome {
+                filename,
+                document: None,
+                error: Some(e.to_string()),
+            },
+        });
+    }
+    Ok(Some(outcomes))
+}
+
+async fn upload_one(
+    state: &AppState,
+    base_url: &str,
+    token: &str,
+    collection_id: &str,
+    path: &std::path::Path,
+    filename: &str,
+) -> AppResult<Value> {
+    let size = std::fs::metadata(path)?.len();
     if size > MAX_UPLOAD_BYTES {
         return Err(AppError::invalid(format!(
             "the file is {} MB; uploads are limited to {} MB",
@@ -293,21 +356,8 @@ pub async fn knowledge_upload(
             MAX_UPLOAD_BYTES / (1024 * 1024)
         )));
     }
-    let filename = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "document".into());
-    let bytes = tokio::fs::read(&path).await?;
-    http::upload(
-        &state.http,
-        &base_url,
-        &token,
-        &collection_id,
-        &filename,
-        bytes,
-    )
-    .await
-    .map(Some)
+    let bytes = tokio::fs::read(path).await?;
+    http::upload(&state.http, base_url, token, collection_id, filename, bytes).await
 }
 
 pub fn events_sink(app: &AppHandle) -> Sink {
@@ -401,6 +451,18 @@ pub fn open_official_link(app: AppHandle, url: String) -> AppResult<bool> {
     Ok(app.opener().open_url(url, None::<&str>).is_ok())
 }
 
+/// Open a provider's own docs, "get a key" or data-policy page (Sprint 17
+/// Phase D). Only hosts on `links::PROVIDER_PAGES` are ever opened.
+#[tauri::command]
+pub fn open_provider_page(app: AppHandle, url: String) -> AppResult<bool> {
+    if !links::is_provider_page(&url) {
+        return Err(AppError::invalid(
+            "only a provider's own pages can be opened",
+        ));
+    }
+    Ok(app.opener().open_url(url, None::<&str>).is_ok())
+}
+
 #[tauri::command]
 pub fn standalone_status(state: State<'_, AppState>) -> Status {
     state.supervisor.status()
@@ -489,11 +551,16 @@ pub async fn standalone_set_agent_commands(
 
 /// The OS folder picker; returns the chosen absolute path, or None.
 #[tauri::command]
-pub async fn pick_folder(app: AppHandle) -> AppResult<Option<String>> {
-    let picked =
-        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
-            .await
-            .map_err(|e| AppError::internal(e.to_string()))?;
+pub async fn pick_folder(window: WebviewWindow) -> AppResult<Option<String>> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?;
     Ok(picked
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned()))

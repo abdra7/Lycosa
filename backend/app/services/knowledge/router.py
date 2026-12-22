@@ -12,18 +12,27 @@ import time
 import uuid
 
 from pydantic import BaseModel
+from qdrant_client.models import ScoredPoint
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.metrics import RETRIEVAL_DURATION, RETRIEVALS_TOTAL
 from app.models import KnowledgeCollection, RetrievalRequest
-from app.services.knowledge.embedder import get_embedder
+from app.services.knowledge.embedder import (
+    HashingEmbedder,
+    KeywordQuery,
+    get_embedder,
+)
 from app.services.knowledge.store import qdrant_name, search
 
 # Upper bound on a retrieval query (ADR-030). The API rejects longer queries;
 # internal callers (a task prompt reused as the query, rendered workflow
 # queries) are clipped so embedding cost and the persisted row stay bounded.
 MAX_QUERY_CHARS = 8192
+
+# Keyword collections: how many hash-vector matches are re-scored by their
+# actual words (ADR-055). Collisions rank some right answers well below the top.
+KEYWORD_CANDIDATES = 200
 
 
 class RetrievedChunk(BaseModel):
@@ -46,6 +55,29 @@ class UnknownCollectionError(LookupError):
 
 def _build_context(chunks: list[RetrievedChunk]) -> str:
     return "\n\n---\n\n".join(f"[{c.collection}/{c.source}] {c.text}" for c in chunks)
+
+
+# relevance, the text's own share of it, reading order
+Rank = tuple[float, float, int]
+
+
+def _rank(
+    points: list[ScoredPoint], collection: str, by_keyword: KeywordQuery | None
+) -> list[tuple[Rank, RetrievedChunk]]:
+    ranked = []
+    for point in points:
+        payload = point.payload or {}
+        text, source = payload.get("text", ""), payload.get("filename", "unknown")
+        score, own = by_keyword.score(source, text) if by_keyword else (point.score, 0.0)
+        chunk = RetrievedChunk(
+            text=text,
+            source=source,
+            collection=collection,
+            score=score,
+            document_id=payload.get("document_id", ""),
+        )
+        ranked.append(((score, own, -payload.get("chunk_index", 0)), chunk))
+    return ranked
 
 
 async def retrieve(
@@ -80,29 +112,28 @@ async def retrieve(
 
     # embed the query once per distinct backend (collections may differ)
     query_vectors: dict[str, list[float]] = {}
-    chunks: list[RetrievedChunk] = []
+    by_keyword = KeywordQuery(query)
+    ranked: list[tuple[Rank, RetrievedChunk]] = []
     for collection in collections:
         backend = collection.embedding_backend
         if backend not in query_vectors:
             # CPU-bound: keep it off the event loop that serves every client
             vectors = await asyncio.to_thread(get_embedder(backend).embed, [query])
             query_vectors[backend] = vectors[0]
-        points = await search(qdrant_name(collection.id), query_vectors[backend], top_k)
-        for point in points:
-            payload = point.payload or {}
-            chunks.append(
-                RetrievedChunk(
-                    text=payload.get("text", ""),
-                    source=payload.get("filename", "unknown"),
-                    collection=collection.name,
-                    score=point.score,
-                    document_id=payload.get("document_id", ""),
-                )
-            )
+        keyword = backend == HashingEmbedder.name
+        limit = max(top_k, KEYWORD_CANDIDATES) if keyword else top_k
+        points = await search(qdrant_name(collection.id), query_vectors[backend], limit)
+        # scoring reads every candidate's words: CPU-bound as well
+        ranked += await asyncio.to_thread(
+            _rank, points, collection.name, by_keyword if keyword else None
+        )
 
-    # merge across collections by relevance; collection order (freshness)
-    # already breaks exact ties because sort is stable
-    chunks.sort(key=lambda c: c.score, reverse=True)
+    # merge across collections by relevance; equal passages come in reading
+    # order, so a question with no matching word ("what is this about?") gets
+    # the openings. Collection order (freshness) breaks the remaining ties
+    # because sort is stable.
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    chunks = [chunk for _, chunk in ranked]
     if min_score > 0.0:
         chunks = [c for c in chunks if c.score >= min_score]
     chunks = chunks[:top_k]

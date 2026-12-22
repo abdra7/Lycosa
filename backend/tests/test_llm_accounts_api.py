@@ -122,6 +122,45 @@ async def test_qwen_accepts_a_documented_regional_endpoint(client, tokens):
     assert response.status_code == 201, response.text
 
 
+async def test_catalogue_carries_group_key_page_and_provenance(client, tokens):
+    """Sprint 17 Phase D: catalog metadata reaches the desktop."""
+    providers = {
+        p["id"]: p
+        for p in (await client.get("/api/v1/llm/providers", headers=tokens["operator"])).json()
+    }
+    groq = providers["groq"]
+    assert groq["group"] == "cloud" and groq["key_url"] == "https://console.groq.com/keys"
+    assert groq["verified_date"] == "2026-12-20" and groq["verified_sources"]
+    assert groq["capabilities"]["tool_calling"] is None  # unknown until verified
+    assert providers["sglang"]["group"] == "network"
+    assert providers["alibaba_coding_plan"]["group"] == "plans"
+    assert providers["alibaba_coding_plan"]["personal_only"] is True
+    assert providers["gemini"]["data_notice"] and providers["gemini"]["data_source"]
+
+
+async def test_a_plan_the_provider_limits_to_one_person_cannot_be_shared(client, tokens):
+    body = {"provider": "alibaba_coding_plan", "api_key": "sk-sp-test-not-real"}
+    shared = await connect(client, tokens["admin"], label="Org", scope="deployment", **body)
+    assert shared.status_code == 422 and "personal" in shared.text
+    mine = await connect(
+        client,
+        tokens["operator"],
+        label="Mine",
+        base_url="https://coding.dashscope.aliyuncs.com/v1",
+        **body,
+    )
+    assert mine.status_code == 201, mine.text
+    assert mine.json()["base_url"] == "https://coding.dashscope.aliyuncs.com/v1"
+    lookalike = await connect(
+        client,
+        tokens["operator"],
+        label="Other",
+        base_url="https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        **body,
+    )
+    assert lookalike.status_code == 422
+
+
 # --- endpoint policy (SSRF) ----------------------------------------------------
 
 

@@ -24,7 +24,12 @@ from app.core.config import get_settings
 from app.core.logging import request_id_var
 from app.core.metrics import LLM_FALLBACKS
 from app.llm import catalog, discovery, usage
-from app.llm.accounts import Actor, connection_for
+from app.llm.accounts import (
+    Actor,
+    annotate_credential_error,
+    connection_for,
+    note_credential_outcome,
+)
 from app.llm.errors import LLMError, LLMTimeoutError, MalformedResponseError, NoRouteError
 from app.llm.routing import Target
 from app.llm.types import (
@@ -243,6 +248,8 @@ async def generate(
             )
         except LLMError as exc:
             attempts = getattr(exc, "attempts", attempts)
+            annotate_credential_error(exc, target.account)
+            await note_credential_outcome(db, target.account.id, exc)
             await _record(
                 db,
                 ctx,
@@ -267,6 +274,7 @@ async def generate(
             continue
         response = _redact(response, credential)
         credential = None
+        await note_credential_outcome(db, target.account.id, None)
         cost, source, latency_ms = await _record(
             db,
             ctx,
@@ -315,6 +323,8 @@ async def stream(
             )
             conn = await connection_for(db, target.account, private_only=ctx.requires_privacy)
         except LLMError as exc:
+            annotate_credential_error(exc, target.account)
+            await note_credential_outcome(db, target.account.id, exc)
             await _record(
                 db,
                 ctx,
@@ -358,6 +368,8 @@ async def stream(
                 if not emitted and exc.retryable and attempts <= max_retries:
                     await sleep(backoff_delay(attempts - 1, exc.retry_after))
                     continue
+                annotate_credential_error(exc, target.account)
+                await note_credential_outcome(db, target.account.id, exc)
                 await _record(
                     db,
                     ctx,
@@ -375,6 +387,7 @@ async def stream(
                 _note_fallback(ctx, target, index, len(targets), exc)
                 last_error = exc
                 break
+            await note_credential_outcome(db, target.account.id, None)
             await _record(
                 db,
                 ctx,

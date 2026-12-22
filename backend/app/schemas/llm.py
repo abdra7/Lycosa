@@ -35,6 +35,19 @@ class ProviderOut(BaseModel):
     docs_url: str
     subscription_note: str | None
     notes: list[str]
+    # catalog metadata (Sprint 17 Phase D); additive, so old clients ignore it
+    group: str = "cloud"
+    key_url: str | None = None
+    data_notice: str | None = None
+    data_source: str | None = None
+    personal_only: bool = False
+    verified_sources: list[str] = Field(default_factory=list)
+    verified_date: str | None = None
+    # billing and sign-in label (Sprint 17 Phase E)
+    billing: str = "api_key"
+    billing_label: str = ""
+    free_may_train: bool = False
+    free_may_train_label: str | None = None
 
 
 class AccountCreate(BaseModel):
@@ -79,6 +92,12 @@ class AccountOut(BaseModel):
     last_test_detail: str | None
     node_id: uuid.UUID | None = None
     node_name: str | None = None
+    # Sprint 17 Phase E: who pays, whether the credential works, and the one
+    # action that fixes it ("update_key" or "sign_in_again")
+    billing: str = "api_key"
+    billing_label: str = ""
+    credential_status: Literal["ok", "invalid", "missing", "untested", "not_needed"] = "untested"
+    credential_fix: Literal["update_key", "sign_in_again"] | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -307,7 +326,14 @@ def account_out(
     node_name: str | None = None,
 ) -> AccountOut:
     from app.llm import catalog
+    from app.llm.accounts import (
+        KEY_REJECTED,
+        account_billing,
+        credential_fix,
+        credential_status,
+    )
 
+    billing, billing_label = account_billing(account)
     return AccountOut(
         id=account.id,
         provider=account.provider,
@@ -327,10 +353,18 @@ def account_out(
         api_access=account.api_access,
         credential_configured=has_key,
         last_tested_at=account.last_tested_at,
-        last_test_status=account.last_test_status,
+        # "rejected" is stored to tell a bad key from a missing permission;
+        # the API keeps its old value and credential_status carries the rest
+        last_test_status="unauthorized"
+        if account.last_test_status == KEY_REJECTED
+        else account.last_test_status,
         last_test_detail=account.last_test_detail,
         node_id=account.node_id,
         node_name=node_name,
+        billing=billing,
+        billing_label=billing_label,
+        credential_status=credential_status(account, has_key),
+        credential_fix=credential_fix(account),
         created_at=account.created_at,
         updated_at=account.updated_at,
     )

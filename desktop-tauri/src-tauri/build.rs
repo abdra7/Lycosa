@@ -25,6 +25,7 @@ const COMMANDS: &[&str] = &[
     "oauth_loopback_cancel",
     "open_sign_in_page",
     "open_official_link",
+    "open_provider_page",
     "standalone_set_workspace_folders",
     "standalone_set_agent_commands",
     "pick_folder",

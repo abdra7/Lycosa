@@ -3,9 +3,11 @@ import { useQuery } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
 import { agentIsBusy, type CliSession } from "../../api/cli";
+import { credentialProblem } from "../../api/errors";
 import type { AgentBackgroundCommand, AgentEvent } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
+import { CredentialAction } from "../llm/UpdateKey";
 
 export const AGENT_MODES = [
   { value: "chat", label: "Chat", help: "No tools; plain answers through the selected route." },
@@ -184,10 +186,17 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     }
     case "downgraded":
       return <p className="small muted">This session is now in Chat mode.</p>;
-    case "error":
-      return <p className="error-text">{String(p["message"])}</p>;
+    case "error": {
+      const problem = credentialProblem(p["account_id"], p["fix"]);
+      return <><p className="error-text">{String(p["message"])}</p>{problem && <CredentialAction problem={problem} />}</>;
+    }
     case "stopped":
       return <p className="small muted">Stopped.</p>;
+    case "knowledge": {
+      const sources = Array.isArray(p["sources"]) ? (p["sources"] as { collection?: string; file?: string }[]) : [];
+      const files = [...new Set(sources.map((x) => `${x.collection}/${x.file}`))];
+      return <p className="small muted">{files.length ? `Knowledge: ${files.join(", ")}` : "Knowledge: nothing matched this prompt"}</p>;
+    }
     default:
       return null;
   }

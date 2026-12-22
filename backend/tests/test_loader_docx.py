@@ -98,10 +98,14 @@ def test_undecodable_binary_txt_is_rejected() -> None:
 
 
 def test_nul_bytes_are_rejected_as_binary() -> None:
-    # UTF-16 bytes decode as "valid" UTF-8 full of NULs — that is not text we
-    # can chunk meaningfully, so it must be refused, not embedded
-    with pytest.raises(ExtractionError, match="utf16.txt"):
-        extract_text("utf16.txt", "hello world".encode("utf-16"))
+    # bytes full of NULs are not text we can chunk meaningfully
+    with pytest.raises(ExtractionError, match="nul.txt"):
+        extract_text("nul.txt", b"hello\x00world\x00" * 20)
+
+
+def test_utf16_with_a_bom_is_text() -> None:
+    # what Windows Notepad saves as "Unicode" (owner request 2026-12-20)
+    assert extract_text("utf16.txt", "hello world".encode("utf-16")) == "hello world"
 
 
 def test_mostly_valid_utf8_with_a_stray_byte_is_still_accepted() -> None:

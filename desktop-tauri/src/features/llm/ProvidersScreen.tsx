@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
@@ -8,6 +8,7 @@ import {
   accountIsActive,
   accountIsNodeRun,
   accountIsShared,
+  providerGroup,
   providerIsNodeRun,
   providerTakesBaseUrl,
   routeFor,
@@ -15,20 +16,18 @@ import {
   type LlmProbeResult,
   type LlmProvider,
   type LlmRouting,
+  type ProviderGroup,
   type RouteEntry,
 } from "../../api/types";
 import { Icon } from "../../components/icons";
-import { Button, Card, Chip, Dialog, IconButton, Spinner, StatusDot, useConfirm } from "../../components/ui";
+import { Banner, Button, Card, Chip, Dialog, IconButton, Spinner, StatusDot, useConfirm } from "../../components/ui";
+import { openProviderPage } from "../../ipc/links";
 import { useIsAdmin } from "../../state/session";
 import { useToast } from "../../state/toast";
 import { CapabilityChips, ModelsDialog, PromptTestDialog, RoutingDialog } from "./LlmDialogs";
 import { ClaudeSubscriptionDialog } from "./ClaudeSubscriptionDialog";
 import { ConnectAccountDialog } from "./ConnectAccountDialog";
-
-/** Shown when a connected account's key is refused: account and API access
- * are separate things (consumer subscriptions are not API access). */
-export const API_ACCESS_UNAVAILABLE =
-  "Account connected\n\nAPI access is not available through this subscription.\n\nConfigure the provider's API access separately.";
+import { UpdateKeyDialog } from "./UpdateKey";
 
 /** Providers: connect accounts, test them, browse models, set the default
  * model and fallback routes (ADR-031). */
@@ -67,17 +66,7 @@ export function ProvidersScreen() {
           <Spinner />
         </div>
       ) : (
-        providers.data.map((p) => (
-          <ProviderCard
-            key={p.id}
-            provider={p}
-            accounts={accounts.data.filter((a) => a.provider === p.id)}
-            isAdmin={isAdmin}
-            onChanged={refresh}
-            // Pro/Max plans have no API access; point to the plan card
-            planHint={p.id === "anthropic" && providers.data.some((o) => o.id === "claude_subscription")}
-          />
-        ))
+        <ProviderCatalog providers={providers.data} accounts={accounts.data} isAdmin={isAdmin} onChanged={refresh} />
       )}
       {dialog === "test" && <PromptTestDialog onClose={() => setDialog(null)} />}
       {dialog === "routing" && accounts.data && routing.data && (
@@ -92,6 +81,89 @@ export function ProvidersScreen() {
         />
       )}
     </div>
+  );
+}
+
+const GROUPS: { id: ProviderGroup; title: string; help: string }[] = [
+  { id: "cloud", title: "Cloud", help: "Hosted APIs and gateways, billed by the provider to your own account." },
+  { id: "network", title: "On your network", help: "Runtimes on this computer or your local network. Nothing leaves it." },
+  { id: "plans", title: "Subscription plans", help: "Plans you already pay for, used with their own key or sign-in." },
+];
+
+/** Every provider, grouped like the catalog (Cloud / On your network /
+ * Subscription plans), with a search box and a "connected only" filter.
+ * Connected providers come first in each group. */
+function ProviderCatalog({
+  providers,
+  accounts,
+  isAdmin,
+  onChanged,
+}: {
+  providers: LlmProvider[];
+  accounts: LlmAccount[];
+  isAdmin: boolean;
+  onChanged: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [connectedOnly, setConnectedOnly] = useState(false);
+  const connected = useMemo(() => new Set(accounts.map((a) => a.provider)), [accounts]);
+  const q = query.trim().toLowerCase();
+  const visible = providers.filter(
+    (p) =>
+      (!connectedOnly || connected.has(p.id)) &&
+      (!q || p.display_name.toLowerCase().includes(q) || p.id.includes(q) || (p.notes ?? []).some((n) => n.toLowerCase().includes(q))),
+  );
+  const hasClaudePlan = providers.some((o) => o.id === "claude_subscription");
+  return (
+    <>
+      <div className="row wrap" style={{ gap: 12 }}>
+        <input
+          className="input grow"
+          type="search"
+          aria-label="Search providers"
+          placeholder={`Search ${providers.length} providers`}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          style={{ minWidth: 220 }}
+        />
+        <label className="row small">
+          <input type="checkbox" checked={connectedOnly} onChange={(e) => setConnectedOnly(e.target.checked)} />
+          Connected only
+        </label>
+      </div>
+      {visible.length === 0 && (
+        <p className="small muted">
+          {q ? `No provider matches “${query.trim()}”${connectedOnly ? " among your connected ones" : ""}.` : "No provider is connected yet. Untick Connected only to see them all."}
+        </p>
+      )}
+      {GROUPS.map((g) => {
+        const items = visible
+          .filter((p) => providerGroup(p) === g.id)
+          .sort((a, b) => Number(connected.has(b.id)) - Number(connected.has(a.id)) || a.display_name.localeCompare(b.display_name));
+        if (items.length === 0) return null;
+        return (
+          <section key={g.id} className="stack-12" aria-label={g.title}>
+            <div>
+              <h2 style={{ marginBottom: 2 }}>
+                {g.title} <span className="small muted">({items.length})</span>
+              </h2>
+              <p className="small muted">{g.help}</p>
+            </div>
+            {items.map((p) => (
+              <ProviderCard
+                key={p.id}
+                provider={p}
+                accounts={accounts.filter((a) => a.provider === p.id)}
+                isAdmin={isAdmin}
+                onChanged={onChanged}
+                // Pro/Max plans have no API access; point to the plan card
+                planHint={p.id === "anthropic" && hasClaudePlan}
+              />
+            ))}
+          </section>
+        );
+      })}
+    </>
   );
 }
 
@@ -143,12 +215,39 @@ function ProviderCard({
   planHint: boolean;
 }) {
   const [connecting, setConnecting] = useState(false);
+  const toast = useToast();
+  const open = (url: string) => void openProviderPage(url).catch((e) => toast.show(friendly(e), "error"));
   return (
     <Card>
       <div className="row wrap">
         <h2>{provider.display_name}</h2>
         <Chip small>{KIND_LABEL[provider.kind] ?? "Cloud"}</Chip>
+        {provider.personal_only && (
+          <Chip small title="The provider allows this plan for one person only">
+            Personal plan
+          </Chip>
+        )}
+        {provider.billing_label && (
+          <Chip small title="Who bills calls through this provider, and how it signs in">
+            {provider.billing_label}
+          </Chip>
+        )}
+        {provider.free_may_train_label && (
+          <Chip small title={provider.data_notice ?? undefined}>
+            {provider.free_may_train_label}
+          </Chip>
+        )}
         <span className="spacer" />
+        {provider.key_url && (
+          <Button variant="text" icon="key" onClick={() => open(provider.key_url!)}>
+            Get a key
+          </Button>
+        )}
+        {provider.docs_url && (
+          <Button variant="text" icon="info" onClick={() => open(provider.docs_url)}>
+            Docs
+          </Button>
+        )}
         <Button variant="text" icon="link" onClick={() => setConnecting(true)}>
           {accounts.length === 0 ? "Connect" : "Add account"}
         </Button>
@@ -157,6 +256,18 @@ function ProviderCard({
         <CapabilityChips capabilities={provider.capabilities ?? {}} />
       </div>
       {providerIsNodeRun(provider) && provider.notes?.[0] && <p className="small muted" style={{ marginTop: 4 }}>{provider.notes[0]}</p>}
+      {provider.data_notice && (
+        <div style={{ marginTop: 6 }}>
+          <Banner kind="warning">
+            {provider.data_notice}{" "}
+            {provider.data_source && (
+              <button type="button" className="link-button" onClick={() => open(provider.data_source!)}>
+                Provider's terms
+              </button>
+            )}
+          </Banner>
+        </div>
+      )}
       {planHint && (
         <p className="small muted row" style={{ marginTop: 4 }}>
           <Icon name="info" size={14} />
@@ -173,6 +284,12 @@ function ProviderCard({
           accounts.map((a) => <AccountRow key={a.id} account={a} provider={provider} isAdmin={isAdmin} onChanged={onChanged} />)
         )}
       </div>
+      {provider.verified_date && (
+        <p className="small muted" style={{ marginTop: 4 }}>
+          Endpoint checked against the provider's docs on {provider.verified_date}
+          {provider.base_url_mode === "official_choice" ? " · pick your region when connecting" : ""}
+        </p>
+      )}
       {connecting &&
         (providerIsNodeRun(provider) ? (
           <ClaudeSubscriptionDialog
@@ -196,6 +313,14 @@ function ProviderCard({
   );
 }
 
+/** Why the account's key needs attention, and what fixes it. */
+export function credentialNote(a: LlmAccount): string | null {
+  const how = a.credential_fix === "sign_in_again" ? "Sign in again" : a.manageable ? "Update the key" : "Ask an admin to update the key";
+  if (a.credential_status === "invalid") return `The provider rejected this key. ${how}.`;
+  if (a.credential_status === "missing") return `No key is stored for this account. ${how}.`;
+  return null;
+}
+
 function accessText(a: LlmAccount): string {
   if (accountIsNodeRun(a)) {
     return a.api_access === "available"
@@ -211,6 +336,12 @@ function accessText(a: LlmAccount): string {
       : "API access: not tested yet";
 }
 
+function rejectedMessage(a: LlmAccount): string {
+  if (a.credential_fix === "sign_in_again") return `${a.provider_name} no longer accepts this sign-in. Disconnect the account, then connect it again.`;
+  const how = a.manageable ? "Check that it was copied whole, or replace it with Update key." : "Ask an admin to replace it.";
+  return `${a.provider_name} rejected this key. ${how}`;
+}
+
 export function probeMessage(a: LlmAccount, r: LlmProbeResult): string {
   const detail = r.detail ?? "";
   switch (r.status) {
@@ -219,7 +350,8 @@ export function probeMessage(a: LlmAccount, r: LlmProbeResult): string {
       return `Connected. ${r.models_available ?? 0} model(s) available${r.latency_ms != null ? ` (${r.latency_ms} ms)` : ""}.`;
     case "unauthorized":
       if (accountIsNodeRun(a)) return detail;
-      return [API_ACCESS_UNAVAILABLE, r.subscription_note, detail || null].filter(Boolean).join("\n\n");
+      // the note says when a consumer plan is mistaken for API access
+      return [rejectedMessage(a), r.subscription_note].filter(Boolean).join("\n\n");
     case "offline":
       return `Offline: ${detail}`;
     case "unknown":
@@ -235,9 +367,13 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<string | null>(null);
   const [models, setModels] = useState(false);
+  const [updating, setUpdating] = useState(false);
+  const keyBroken = a.credential_status === "invalid" || a.credential_status === "missing";
   const dot = !accountIsActive(a)
     ? "var(--text-2)"
-    : a.api_access === "available"
+    : keyBroken
+      ? "var(--error)"
+      : a.api_access === "available"
       ? "var(--success)"
       : a.api_access === "unavailable"
         ? "var(--error)"
@@ -288,8 +424,10 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
     a.auth_method === "oauth_pkce" ? "Signed in" : null,
     accountIsNodeRun(a) ? `Runs on ${a.node_name ?? "a removed node"}` : null,
     !accountIsActive(a) ? "Disabled" : null,
+    a.billing_label ?? null,
     accessText(a),
   ].filter(Boolean);
+  const keyNote = credentialNote(a);
 
   return (
     <div className="row top" style={{ padding: "6px 0" }}>
@@ -299,8 +437,13 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
       <div className="grow" style={{ minWidth: 0 }}>
         <div>{a.label}</div>
         <div className="small muted pre-wrap">
-          {[details.join(" · "), a.last_test_detail || null, providerTakesBaseUrl(provider) ? a.base_url : null].filter(Boolean).join("\n")}
+          {[details.join(" · "), keyNote ? null : a.last_test_detail || null, providerTakesBaseUrl(provider) ? a.base_url : null].filter(Boolean).join("\n")}
         </div>
+        {keyNote && (
+          <div className="small" style={{ color: "var(--error)" }} role="status">
+            {keyNote}
+          </div>
+        )}
       </div>
       <div className="row wrap" style={{ justifyContent: "flex-end" }}>
         {busy && <Spinner small />}
@@ -313,6 +456,11 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
               Models
             </Button>
           </>
+        )}
+        {a.manageable && a.credential_fix === "update_key" && (
+          <Button variant={keyBroken ? "tonal" : "text"} onClick={() => setUpdating(true)}>
+            Update key
+          </Button>
         )}
         {a.manageable && (
           <Button variant="text" onClick={() => void toggle()}>
@@ -340,6 +488,16 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
         </Dialog>
       )}
       {models && <ModelsDialog account={a} onClose={() => setModels(false)} />}
+      {updating && (
+        <UpdateKeyDialog
+          account={a}
+          provider={provider}
+          onClose={(updated) => {
+            setUpdating(false);
+            if (updated) onChanged();
+          }}
+        />
+      )}
       {element}
     </div>
   );

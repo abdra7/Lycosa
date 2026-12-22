@@ -352,6 +352,14 @@ def write_backend_metadata(python_root: Path) -> None:
     (dist / "RECORD").write_text("", encoding="utf-8")
 
 
+def stamp_backend_version(out: Path) -> None:
+    """This computer shows the bundled versions from runtime.json: a refresh
+    changes the backend, so the version it was first staged with must go."""
+    path = out / "runtime.json"
+    info = json.loads(path.read_text(encoding="utf-8")) | {"backend": backend_version()}
+    path.write_text(json.dumps(info, indent=2) + "\n", encoding="utf-8")
+
+
 def smoke_check(python_root: Path, out: Path) -> None:
     """Import what the supervisor will run, from the staged tree only."""
     env = clean_env()
@@ -430,6 +438,7 @@ def main() -> None:
         write_backend_metadata(python_root)
         compile_application_bytecode(python_root, out)
         smoke_check(python_root, out)
+        stamp_backend_version(out)
         log(f"refreshed application sources and checked bytecode at {out}")
         return
     target = host_target()

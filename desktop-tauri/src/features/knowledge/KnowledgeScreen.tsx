@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
 import { chunksLabel, searchKind, statusColor } from "../../api/format";
 import { useCollections, useDocuments } from "../../api/queries";
-import type { RetrievedChunk } from "../../api/types";
+import type { RetrievedChunk, UploadOutcome } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { Button, Dialog, IconButton, Spinner, TextField, useConfirm } from "../../components/ui";
 import { useToast } from "../../state/toast";
@@ -137,19 +137,13 @@ function CollectionDetail({ id, name }: { id: string; name: string }) {
   const queries = useQueryClient();
   const toast = useToast();
   const [uploading, setUploading] = useState(false);
+  const [outcomes, setOutcomes] = useState<UploadOutcome[]>([]);
 
   const upload = async () => {
     setUploading(true);
     try {
-      const doc = await api.uploadDocument(id);
-      if (doc) {
-        toast.show(
-          doc.status === "embedded"
-            ? `${doc.filename}: embedded as ${chunksLabel(doc.chunk_count)}`
-            : `${doc.filename}: ${doc.status} — ${doc.error ?? ""}`,
-          doc.status === "embedded" ? "info" : "error",
-        );
-      }
+      const done = await api.uploadDocuments(id);
+      if (done) setOutcomes(done); // null: the picker was cancelled
     } catch (e) {
       toast.show(friendly(e), "error");
     } finally {
@@ -164,9 +158,10 @@ function CollectionDetail({ id, name }: { id: string; name: string }) {
       <div className="row">
         <h1 className="grow ellipsis">{name}</h1>
         <Button icon="upload" busy={uploading} onClick={() => void upload()}>
-          Upload document
+          Upload documents
         </Button>
       </div>
+      {outcomes.length > 0 && <UploadResults outcomes={outcomes} onDismiss={() => setOutcomes([])} />}
       <div style={{ flex: 2, overflow: "auto", minHeight: 80 }}>
         {documents.isPending ? (
           <Spinner />
@@ -196,6 +191,29 @@ function CollectionDetail({ id, name }: { id: string; name: string }) {
       <div style={{ flex: 3, minHeight: 0, display: "flex", flexDirection: "column" }}>
         <Playground collection={name} />
       </div>
+    </div>
+  );
+}
+
+/** What became of the picked files, until dismissed: toasts keep the last four
+ * for a few seconds, and a file that never reached the controller (missing, too
+ * big) is not in the list below. */
+function UploadResults({ outcomes, onDismiss }: { outcomes: UploadOutcome[]; onDismiss: () => void }) {
+  const failed = outcomes.filter((o) => o.document?.status !== "embedded");
+  const only = outcomes.length === 1 && !failed.length ? outcomes[0]!.document! : null;
+  const done = outcomes.length - failed.length;
+  return (
+    <div className={`banner ${failed.length ? "warning" : ""}`} role={failed.length ? "alert" : "status"}>
+      <Icon name={failed.length ? "warning" : "check"} />
+      <div className="grow" style={{ minWidth: 0, maxHeight: 140, overflow: "auto" }}>
+        <div>{only ? `${only.filename}: embedded as ${chunksLabel(only.chunk_count)}` : `${done} of ${outcomes.length} document${outcomes.length === 1 ? "" : "s"} added`}</div>
+        {failed.map((o, i) => (
+          <div key={i} className="small">
+            <strong>{o.filename}</strong>: {o.document?.error ?? o.error ?? "upload failed"}
+          </div>
+        ))}
+      </div>
+      <IconButton icon="close" label="Dismiss upload results" onClick={onDismiss} />
     </div>
   );
 }

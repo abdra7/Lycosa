@@ -21,12 +21,14 @@ from app.llm import catalog, chatgpt_oauth, discovery, gateway, node_runtime, oa
 from app.llm.accounts import (
     AccountError,
     Actor,
+    annotate_credential_error,
     can_manage,
     can_use,
     connection_for,
     create_account,
     delete_account,
     known_chatgpt_client_id,
+    note_credential_outcome,
     probe_account,
     require_account,
     update_account,
@@ -36,7 +38,7 @@ from app.llm.accounts import (
 from app.llm.adapters.base import health_from_error
 from app.llm.adapters.claude_subscription import ClaudeSubscriptionAdapter
 from app.llm.errors import LLMError
-from app.llm.spec import AuthMethod
+from app.llm.spec import BILLING_LABELS, FREE_MAY_TRAIN_LABEL, AuthMethod
 from app.llm.types import LLMRequest, Message
 from app.models.llm import LLMProviderAccount, LLMRoutingPolicy, LLMUsage
 from app.models.node import Node
@@ -114,6 +116,17 @@ def _provider_out(provider: str) -> ProviderOut:
         docs_url=spec.docs_url,
         subscription_note=spec.subscription_note,
         notes=list(spec.notes),
+        group=spec.group.value,
+        key_url=spec.key_url,
+        data_notice=spec.data_notice,
+        data_source=spec.data_source,
+        personal_only=spec.personal_only,
+        verified_sources=list(spec.verified_sources),
+        verified_date=spec.verified_date,
+        billing=spec.billing.value,
+        billing_label=BILLING_LABELS[spec.billing],
+        free_may_train=spec.free_may_train,
+        free_may_train_label=FREE_MAY_TRAIN_LABEL if spec.free_may_train else None,
     )
 
 
@@ -329,7 +342,14 @@ async def account_models(
         account = await require_account(db, actor, account_id, "use")
     except AccountError as exc:
         raise _http(exc) from None
-    models = await discovery.models_for(db, account, refresh=refresh)
+    try:
+        models = await discovery.models_for(db, account, refresh=refresh)
+    except LLMError as exc:
+        # usually the first call an app makes with a key: say what fixes it
+        annotate_credential_error(exc, account)
+        await note_credential_outcome(db, account.id, exc)
+        await db.commit()
+        raise
     return ModelListOut(models=[_model_out(account, m) for m in models])
 
 
@@ -638,7 +658,8 @@ async def _sse(
                 yield _sse_frame(event.type.value, event.model_dump_json(exclude_none=True))
             yield _sse_frame("done", "{}")
         except LLMError as exc:
-            yield _sse_frame("error", json.dumps({"code": exc.code, "message": exc.public_message}))
+            frame = {"code": exc.code, "message": exc.public_message, **exc.credential_hint()}
+            yield _sse_frame("error", json.dumps(frame))
         finally:
             try:
                 await session.commit()

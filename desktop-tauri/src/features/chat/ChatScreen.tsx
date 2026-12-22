@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { credentialProblemOf, friendly } from "../../api/errors";
 import { useAccountModels, useLlmAccounts } from "../../api/queries";
 import { accountIsActive, accountIsNodeRun, type LlmAccount } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { Button, IconButton, Spinner, useCopy } from "../../components/ui";
 import { activeProfile, useSession } from "../../state/session";
 import { chatStore, isReady, isSending, useChat, type ChatState, type ChatTurn } from "./chatStore";
+import { CredentialAction } from "../llm/UpdateKey";
 
 /** Chat with any connected model, including a Claude plan through a node's
  * Claude Code (ADR-032). Answers stream in through Lycosa's LLM layer; the
@@ -24,11 +26,12 @@ export function ChatScreen() {
   const sending = isSending(chat);
 
   // a sensible target once accounts load: your Claude plan if connected,
-  // else your first usable account, else the default route
+  // else your first usable account whose key wasn't rejected, else the
+  // default route
   useEffect(() => {
     if (!accounts.isSuccess || chat.targetChosen) return;
     if (chat.accountId && usable.some((a) => a.id === chat.accountId)) return;
-    const preferred = usable.find(accountIsNodeRun) ?? usable[0];
+    const preferred = usable.find(accountIsNodeRun) ?? usable.find((a) => a.credential_status !== "invalid" && a.credential_status !== "missing");
     if (preferred) chatStore.selectTarget(preferred.id, null, true);
   }, [accounts.isSuccess, usable, chat.targetChosen, chat.accountId]);
 
@@ -59,6 +62,7 @@ export function ChatScreen() {
             ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan; usage counts toward its limits.`
             : `${account.provider_name} · ${account.label}`}
       </p>
+      <ModelsProblem accountId={account?.id ?? null} />
       <div ref={scroller} className="card grow" style={{ overflow: "auto", minHeight: 200 }}>
         {chat.turns.length === 0 ? (
           <div className="fill-center col">
@@ -100,6 +104,27 @@ export function ChatScreen() {
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Why there is no model to pick, and what fixes it: with a rejected key this
+ * is the first call to fail, and nothing can be sent until it is replaced. */
+function ModelsProblem({ accountId }: { accountId: string | null }) {
+  const models = useAccountModels(accountId);
+  if (!accountId || !models.isError) return null;
+  const problem = credentialProblemOf(models.error);
+  return (
+    <div className="banner error" role="alert">
+      <Icon name="warning" />
+      <span className="grow">Could not list this account's models: {friendly(models.error)}</span>
+      {problem ? (
+        <CredentialAction problem={problem} />
+      ) : (
+        <Button variant="text" busy={models.isFetching} onClick={() => void models.refetch()}>
+          Retry
+        </Button>
+      )}
     </div>
   );
 }
@@ -171,6 +196,11 @@ function Bubble({ turn }: { turn: ChatTurn }) {
         <div className="row">
           <Icon name="warning" size={16} />
           <span>{turn.error}</span>
+        </div>
+      )}
+      {turn.error && turn.problem && (
+        <div className="row">
+          <CredentialAction problem={turn.problem} />
         </div>
       )}
       {!mine && !turn.streaming && !turn.error && (

@@ -11,10 +11,12 @@ jobs whose lease lapsed (ADR-036).
 
 import asyncio
 import hashlib
+import logging
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,14 +24,22 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from app.core.config import get_settings
 from app.models import Document, DocumentStatus, EmbeddingJob, JobStatus, KnowledgeCollection
-from app.services.knowledge.embedder import get_embedder
+from app.services.knowledge.embedder import (
+    KEYWORD_INDEX_VERSION,
+    HashingEmbedder,
+    get_embedder,
+    searchable_text,
+)
 from app.services.knowledge.loader import chunk_text, extract_text
 from app.services.knowledge.store import (
     drop_collection,
     ensure_collection,
     qdrant_name,
+    reindex_points,
     upsert_chunks,
 )
+
+logger = logging.getLogger("lycosa.knowledge")
 
 # Safety net against a stuck pipeline (Qdrant lock, hung model download):
 # past this, the run is cancelled and recorded as FAILED instead of leaving
@@ -126,7 +136,8 @@ async def _extract_embed_store(
         raise ValueError("no extractable text in document")
 
     # embedding is CPU-bound (ONNX inference); keep it off the event loop
-    vectors = await asyncio.to_thread(embedder.embed, chunks)
+    texts = [searchable_text(filename, chunk) for chunk in chunks]
+    vectors = await asyncio.to_thread(embedder.embed, texts)
     name = qdrant_name(collection.id)
     await ensure_collection(name, collection.embedding_dim)
     await upsert_chunks(
@@ -139,6 +150,7 @@ async def _extract_embed_store(
                 "filename": filename,
                 "chunk_index": index,
                 "text": chunk,
+                "index_version": KEYWORD_INDEX_VERSION,
             }
             for index, chunk in enumerate(chunks)
         ],
@@ -227,3 +239,40 @@ async def _run_pipeline(
         raise
     await db.refresh(document)
     return document
+
+
+async def reindex_outdated_collections(db: AsyncSession) -> int:
+    """Bring keyword collections indexed by an older version up to date, from
+    the text stored with each vector, so nobody has to upload a document again
+    (ADR-055). One collection's failure doesn't stop the others; the first is
+    raised at the end so the caller tries again. Returns the chunks updated."""
+    collections = (
+        await db.execute(
+            select(KnowledgeCollection.id, KnowledgeCollection.embedding_dim).where(
+                KnowledgeCollection.embedding_backend == HashingEmbedder.name
+            )
+        )
+    ).all()
+    await db.commit()  # the vector store's turn: hold no transaction meanwhile
+    updated = 0
+    failure: Exception | None = None
+    for collection_id, dim in collections:
+        embedder = HashingEmbedder(dim=dim)
+
+        def embed(
+            payloads: list[dict[str, Any]], embedder: HashingEmbedder = embedder
+        ) -> list[list[float]]:
+            return embedder.embed(
+                [searchable_text(p.get("filename", ""), p.get("text", "")) for p in payloads]
+            )
+
+        try:
+            updated += await reindex_points(
+                qdrant_name(collection_id), KEYWORD_INDEX_VERSION, embed
+            )
+        except Exception as exc:
+            logger.warning("could not re-index knowledge collection %s: %s", collection_id, exc)
+            failure = failure or exc
+    if failure is not None:
+        raise failure
+    return updated

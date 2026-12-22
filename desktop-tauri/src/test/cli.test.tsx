@@ -125,7 +125,8 @@ describe("CLI sessions", () => {
       { id: "a1", provider: "openai", provider_name: "OpenAI", label: "Work", usable: true, auth_method: "api_key", status: "active" },
       { id: "c1", provider: "claude_subscription", provider_name: "Claude subscription", label: "My Claude", usable: true, auth_method: "node_sign_in", status: "active", node_name: "desk" },
     ];
-    const { fake } = setupCli([{ ...makeSession(), node_id: "n1" }]); fake.route("GET /api/v1/llm/accounts", accounts);
+    const { fake } = setupCli([{ ...makeSession(), node_id: "n1" }]); fake.route("GET /api/v1/llm/accounts", accounts)
+      .route("GET /api/v1/knowledge/collections", [{ id: "k1", name: "docs", embedding_backend: "keyword" }]);
     renderApp(fake); await openCli(); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
     await user.selectOptions(screen.getByLabelText("Route"), "account:a1");
@@ -133,8 +134,10 @@ describe("CLI sessions", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Enter the model to use with Work.");
     await user.selectOptions(screen.getByLabelText("Route"), "account:c1");
     expect(screen.getByText(/Runs Claude Code on desk/)).toBeInTheDocument();
+    expect(await screen.findByRole("option", { name: "Collection: docs" })).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Knowledge"), "docs");
+    expect(screen.getByText("Leave blank to search the collection for each prompt.")).toBeInTheDocument();
     await user.type(screen.getByLabelText("Knowledge query (optional)"), "auth");
-    await user.type(screen.getByLabelText("Knowledge collection (optional)"), "docs");
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({ node_id: null, settings: { llm_account_id: "c1", model: "default", knowledge_query: "auth", knowledge_collection: "docs" } }));
   });
@@ -237,6 +240,20 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     }));
   });
 
+  it("says why the model list is empty and offers Update key", async () => {
+    const { fake } = setupCli([{ ...makeSession(), settings: { ...DEFAULT_CLI_SETTINGS, llm_account_id: "g1" } }]);
+    fake.route("GET /api/v1/llm/accounts", [{ id: "g1", provider: "groq", provider_name: "Groq", label: "Broken", usable: true, manageable: true, auth_method: "api_key", status: "active", is_local: false }])
+      .route("GET /api/v1/llm/providers", [])
+      .route("GET /api/v1/llm/accounts/:id/models", () => {
+        throw { ...apiError(502, "The provider rejected the credential; check or replace the API key", "provider_auth_failed"), account_id: "g1", fix: "update_key" };
+      });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+    const note = (await screen.findByText(/Could not list this account's models: The provider rejected the credential/)).parentElement!;
+    await user.click(within(note).getByRole("button", { name: "Update key" }));
+    expect(await screen.findByRole("dialog", { name: "Update key · Broken" })).toBeInTheDocument();
+  });
+
   it("picks the model from the account's list, like Chat, and keeps a saved one", async () => {
     const OPENROUTER = { id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", usable: true, auth_method: "api_key", status: "active", is_local: false };
     const model = (id: string, display: string, tools: boolean | null) => ({ ref: `o1:${id}`, id, provider: "openrouter", account_id: "o1", account_label: "Personal", display_name: display, capabilities: { tool_calling: tools } });
@@ -291,6 +308,38 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(screen.getByText((_, el) => el?.tagName === "PRE" && el.textContent === "body {\n  margin: 0;\n}")).toBeInTheDocument();
     expect(screen.getByText(/Undone: restored 1/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("shows which knowledge files the agent's turn started with", async () => {
+    const { fake } = setupCli([agentSession("idle")]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "user", payload: { text: "Is it dangerous?" }, created_at: at(1) },
+      { seq: 2, kind: "knowledge", payload: { sources: [{ collection: "test", file: "venom.txt", score: 0.7 }, { collection: "test", file: "venom.txt", score: 0.5 }, { collection: "test", file: "paper.pdf", score: 0.3 }] }, created_at: at(2) },
+    ]);
+    renderApp(fake); await openCli();
+    expect(await screen.findByText("Knowledge: test/venom.txt, test/paper.pdf")).toBeInTheDocument();
+  });
+
+  it("offers Update key when the agent's turn ends on a rejected key", async () => {
+    const { fake } = setupCli([agentSession("failed")]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "user", payload: { text: "read it" }, created_at: at(1) },
+      { seq: 2, kind: "error", payload: { message: "The provider rejected the credential; check or replace the API key", account_id: "o1", fix: "update_key" }, created_at: at(2) },
+    ]).route("GET /api/v1/llm/accounts", [{ id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "oauth_pkce", base_url: "https://openrouter.ai/api/v1", is_local: false, status: "active", api_access: "unknown", credential_configured: true }]);
+    renderApp(fake); await openCli();
+    expect(await screen.findByText(/rejected the credential/)).toBeInTheDocument();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Update key" }));
+    expect(await screen.findByRole("dialog", { name: "Update key · Personal" })).toBeInTheDocument();
+  });
+
+  it("offers Update key on a chat turn that failed on a rejected key", async () => {
+    const failed: TaskInfo = { id: "t1", type: "general", status: "failed", queued_at: "2026-11-06T10:00:00Z", payload: { prompt: "hi" }, error: "The provider rejected the credential; check or replace the API key (1 route entry tried)", result: { error_code: "provider_auth_failed", account_id: "o1", fix: "update_key" } };
+    const { fake } = setupCli([{ ...makeSession(), tasks: [failed] }]);
+    fake.route("GET /api/v1/llm/accounts", [{ id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "https://openrouter.ai/api/v1", is_local: false, status: "active", api_access: "unknown", credential_configured: true }]);
+    renderApp(fake); await openCli();
+    expect(await screen.findByText(/rejected the credential/)).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Update key" })).toBeInTheDocument();
+    expect(screen.queryByText(/error_code/)).toBeNull();
   });
 
   it("sends prompts in a tool mode to the agent, not the task path", async () => {

@@ -6,6 +6,119 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+**48 providers, keys you can fix where they fail, and a knowledge base that
+reads your documents and finds the right passage in any language.** Agent
+turns also survive a controller restart, and local models show their tokens.
+
+### Added
+
+- **Every OpenAI-compatible provider Hermes Agent supports** (Sprint 17
+  Phase D, ADR-051). The provider list is now data
+  (`backend/config/llm_providers.yml`, validated at startup) and grows from
+  17 to **48** providers:
+  - **Cloud:** Fireworks AI, NovitaAI, Vercel AI Gateway, Z.ai (GLM, global
+    or China), Kimi / Moonshot (global or China), Arcee AI, GMI Cloud,
+    Nebius Token Factory, MiniMax China, Kilo Code Gateway, Xiaomi MiMo,
+    Tencent TokenHub, Hugging Face Inference Providers, NVIDIA Build (NIM),
+    Ollama Cloud, StepFun (global or China), Meta Model API, DeepInfra,
+    Together AI, Groq and Cerebras.
+  - **Subscription plans:** Z.ai GLM Coding Plan, Alibaba Cloud Coding Plan
+    and Token Plan (personal only, as Alibaba's terms require), Command Code.
+  - **On your network:** SGLang, llama.cpp `llama-server`, LiteLLM proxy,
+    LocalAI, Jan and ClawRouter.
+  - Every base URL was checked against the provider's own docs; each entry
+    records where and when. Streaming, tools and the rest stay **unknown**
+    until verified, so nothing is shown as supported on faith.
+  - **Providers screen:** search, three groups (Cloud / On your network /
+    Subscription plans), **Get a key** and **Docs** links (opened only
+    through a new provider-page allowlist in the desktop app), and a warning
+    where a free tier may train on your prompts (Gemini, OpenRouter,
+    OpenCode Zen).
+  - Regional endpoints are a choice of the documented URLs only; a look-alike
+    host is refused.
+
+- **Billing and sign-in labels** on every provider and account (Sprint 17
+  Phase E, ADR-053): "API key, billed by the provider", "Plan key (your
+  subscription)", "Plan sign-in (your subscription)", "Runs on your
+  computer" (or "on your network"), plus "Free, may train on your data"
+  where a free tier does.
+- **Update key.** When the provider rejects a key (or the controller can't
+  read it), Chat, the CLI (chat turns and agent turns) and Providers show a
+  typed error naming the account and an **Update key** button. The new key
+  replaces the old one in place and is checked straight away. Chat and a
+  CLI session's settings show the same when a wrong key already stops the
+  model list from loading, and Chat no longer starts on such an account.
+  Providers marks it in red ("The provider rejected this key"); shared
+  accounts tell operators to ask an admin, and sign-in plans say to sign in
+  again.
+
+- **Every common document type in Knowledge.** Besides PDF, Word (.docx),
+  CSV, JSON, Markdown and plain text, the knowledge base now reads Excel
+  (.xlsx, .xlsm, one record per row with the header as labels), PowerPoint
+  (.pptx, slide text and speaker notes), OpenDocument (.odt, .ods, .odp),
+  EPUB books, HTML pages, RTF and TSV, plus UTF-16 text (Windows Notepad's
+  "Unicode"). Old binary .doc/.xls/.ppt files get a clear "save it as
+  .docx/.xlsx/.pptx" message. **Upload documents** picks several files at
+  once, filters to the supported types and reports each file.
+
+### Changed
+
+- **README** brought up to date for Sprint 17 (the agent in CLI sessions,
+  terminal commands, hardware detection, best models, the provider catalog)
+  and a new **docs/ARCHITECTURE.md**.
+
+### Fixed
+
+- **Keyword search finds the right passage, in any language** (ADR-055).
+  Search only knew the letters a-z, so an Arabic document (or any text in
+  another script) was never found. It now compares words in every script
+  (with or without accents and Arabic vowel marks, "المكتبة" and "مكتبة"
+  alike, ٢٠٢٦ and 2026), leaves common words out of the ranking ("Who owns
+  the Vega telescope?" is decided by *Vega* and *telescope*), and looks at
+  the file's name, so "What does hello.md say?" opens hello.md. Existing
+  collections are re-indexed by themselves when the controller starts;
+  nothing has to be uploaded again.
+- **A CLI chat with a knowledge collection is a conversation.** The model is
+  told to answer from the passages and name the file, and to say so when
+  they don't cover the question, instead of replying "I cannot answer this
+  based on the retrieved knowledge" to every follow-up or thank-you. Tasks
+  and workflows keep the strict wording.
+- **Upload results stay until you dismiss them.** After a big upload the
+  messages for the first files were gone before they could be read, so a
+  file that was missing or too big went unnoticed.
+- **Testing a wrong key says the key is wrong.** The result used to open with
+  "Account connected" and "not available through this subscription".
+- **The file and folder pickers belong to the Lycosa window.** One click on
+  the app used to hide the picker behind it while the button kept spinning.
+- Session names are no longer squeezed out of narrow CLI cards by the mode
+  chip, and Windows folders are shown without the `\\?\` prefix.
+- **Token counts for local models.** A CLI session on a computer's own model
+  (Ollama through the node) now shows the tokens Ollama reported (the node
+  used to drop them), and streamed chats on LM Studio, llama.cpp
+  (`llama-server`), SGLang and the LiteLLM proxy ask for usage as their docs
+  describe. Counts always come from the runtime; nothing is estimated.
+- **Knowledge in CLI sessions works as set.** Choosing a collection now
+  searches it with each prompt (before, it was ignored unless a fixed
+  knowledge query was also typed, so the model answered without the
+  documents). A session with no knowledge is no longer turned into a
+  grounded search because a prompt says "search" or "docs" (that is what
+  returned "I cannot answer this based on the retrieved knowledge"). Plan,
+  Agent and Autonomous turns now get the excerpts too, and the timeline
+  shows which files were used. The collection is picked from a list, and a
+  wrong name says so.
+- **Deleting an account always removes its key from the OS keychain.** A
+  keychain that refuses the delete now stops it ("nothing was changed")
+  instead of leaving the key behind, and switching the credential store from
+  the keychain to the database removes the old keychain entry.
+- **A controller restart no longer leaves a CLI agent stuck in "running"**
+  (ADR-052). Agent turns now hold the same lease as tasks and workflow runs:
+  the worker running a turn renews it every 15 s, and the leader fails
+  turns whose lease lapsed (about 2¼ minutes after a crash), with an error
+  in the timeline and an `agent.session.reaped` audit entry. Migration
+  `0018`.
+
 ## [0.6.0] - 2026-12-19
 
 ### Added
@@ -767,7 +880,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/abdra7/Lycosa/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/abdra7/Lycosa/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/abdra7/Lycosa/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/abdra7/Lycosa/compare/v0.4.0...v0.5.0

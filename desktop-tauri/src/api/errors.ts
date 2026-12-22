@@ -8,7 +8,7 @@ export interface FieldError {
 }
 
 export type AppError =
-  | { kind: "api"; status: number; code: string; message: string; details: FieldError[] }
+  | { kind: "api"; status: number; code: string; message: string; details: FieldError[]; account_id?: string; fix?: string }
   | { kind: "unreachable"; base_url: string; message: string }
   | { kind: "not_signed_in" }
   | { kind: "invalid" | "insecure" | "keychain" | "supervisor" | "internal"; message: string };
@@ -44,4 +44,20 @@ export function friendly(error: unknown): string {
   }
   if (error instanceof Error) return error.message;
   return typeof error === "string" ? error : "Request failed";
+}
+
+/** The account whose credential failed and the one action that fixes it,
+ * when the controller named them (Sprint 17 Phase E). */
+export interface CredentialProblem {
+  accountId: string;
+  fix: "update_key" | "sign_in_again";
+}
+
+export function credentialProblem(accountId: unknown, fix: unknown): CredentialProblem | null {
+  if (typeof accountId !== "string" || !accountId) return null;
+  return fix === "update_key" || fix === "sign_in_again" ? { accountId, fix } : null;
+}
+
+export function credentialProblemOf(error: unknown): CredentialProblem | null {
+  return isApiError(error) ? credentialProblem(error.account_id, error.fix) : null;
 }

@@ -31,6 +31,7 @@ def error_response(
     details: list[dict[str, Any]] | None = None,
     headers: dict[str, str] | None = None,
     code: str | None = None,
+    extra: dict[str, str] | None = None,
 ) -> JSONResponse:
     body: dict[str, Any] = {
         "error": {
@@ -40,6 +41,8 @@ def error_response(
     }
     if details:
         body["error"]["details"] = details
+    if extra:
+        body["error"].update(extra)
     return JSONResponse(status_code=status_code, content=body, headers=headers)
 
 
@@ -52,7 +55,13 @@ def register_error_handlers(app: FastAPI) -> None:
         headers = None
         if exc.retry_after is not None and exc.http_status in (429, 503):
             headers = {"Retry-After": str(int(exc.retry_after))}
-        return error_response(exc.http_status, exc.public_message, headers=headers, code=exc.code)
+        return error_response(
+            exc.http_status,
+            exc.public_message,
+            headers=headers,
+            code=exc.code,
+            extra=exc.credential_hint(),
+        )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:

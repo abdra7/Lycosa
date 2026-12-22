@@ -1,10 +1,20 @@
 """Qdrant vector store access. One Qdrant collection per KnowledgeCollection."""
 
+import asyncio
 import uuid
+from collections.abc import Callable
 from typing import Any
 
 from qdrant_client import AsyncQdrantClient
-from qdrant_client.models import Distance, PointStruct, ScoredPoint, VectorParams
+from qdrant_client.models import (
+    Distance,
+    FieldCondition,
+    Filter,
+    MatchValue,
+    PointStruct,
+    ScoredPoint,
+    VectorParams,
+)
 
 from app.core.config import get_settings
 
@@ -87,3 +97,40 @@ async def search(name: str, vector: list[float], top_k: int) -> list[ScoredPoint
         collection_name=name, query=vector, limit=top_k, with_payload=True
     )
     return list(response.points)
+
+
+REINDEX_BATCH = 256
+
+
+async def reindex_points(
+    name: str, version: int, embed: Callable[[list[dict[str, Any]]], list[list[float]]]
+) -> int:
+    """Re-embed, in place, the points whose payload `index_version` isn't
+    `version`; `embed` turns their payloads into vectors. Safe to interrupt:
+    each batch is marked as it is written. Returns how many were updated."""
+    client = get_qdrant()
+    if not await client.collection_exists(name):
+        return 0
+    outdated = Filter(
+        must_not=[FieldCondition(key="index_version", match=MatchValue(value=version))]
+    )
+    updated, offset = 0, None
+    while True:
+        records, offset = await client.scroll(
+            name, scroll_filter=outdated, limit=REINDEX_BATCH, offset=offset, with_payload=True
+        )
+        if records:
+            payloads = [record.payload or {} for record in records]
+            vectors = await asyncio.to_thread(embed, payloads)
+            await client.upsert(
+                collection_name=name,
+                points=[
+                    PointStruct(
+                        id=record.id, vector=vector, payload={**payload, "index_version": version}
+                    )
+                    for record, payload, vector in zip(records, payloads, vectors, strict=True)
+                ],
+            )
+            updated += len(records)
+        if offset is None:
+            return updated

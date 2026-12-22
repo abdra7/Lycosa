@@ -27,9 +27,10 @@
 .cli-card { min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; box-shadow: 0 2px 3px #23395203; }
 .cli-card.selected { border-color: color-mix(in srgb,var(--cli-accent) 55%,var(--border)); box-shadow: 0 0 0 1px color-mix(in srgb,var(--cli-accent) 10%,transparent); }
 .cli-card-header { min-height: 48px; flex-shrink: 0; display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; padding: 10px 12px; background: var(--cli-surface); border-bottom: 1px solid var(--border); }
-.cli-card-title { flex: 1; min-width: 100px; gap: 7px; }
-.cli-session-select { border: 0; padding: 2px 0; background: transparent; cursor: pointer; font-size: 12px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
-.cli-token { font-size: 9px; color: #9b650c; background: #fffbeb; border: 1px solid #f2d99e; padding: 3px 7px; border-radius: 12px; white-space: nowrap; }
+/* on a row of its own when name, tokens and mode don't fit beside the actions */
+.cli-card-title { flex: 1 1 auto; min-width: 0; max-width: 100%; gap: 7px; }
+.cli-session-select { min-width: 60px; border: 0; padding: 2px 0; background: transparent; cursor: pointer; font-size: 12px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.cli-token { flex-shrink: 0; font-size: 9px; color: #9b650c; background: #fffbeb; border: 1px solid #f2d99e; padding: 3px 7px; border-radius: 12px; white-space: nowrap; }
 :root[data-theme="dark"] .cli-token { color: #edc573; border-color: #655332; background: #3c3425; }
 .cli-card-actions { gap: 4px; margin-left: auto; max-width: 100%; }
 .cli-card-actions .icon-btn { width: 23px; height: 25px; border-radius: 6px; }

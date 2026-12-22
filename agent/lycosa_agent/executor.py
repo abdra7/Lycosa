@@ -18,6 +18,7 @@ from lycosa_agent.knowledge import GroundedRequest, GroundedResponse, answer, ca
 from lycosa_agent.runtimes.base import LocalRuntimeAdapter
 from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
+from lycosa_agent.runtimes.ollama import token_usage
 from lycosa_agent.runtimes.registry import provider_registry
 from lycosa_agent.workspace.tools import ToolRunner
 
@@ -43,6 +44,8 @@ class ExecuteResponse(BaseModel):
     status: str  # succeeded | failed
     output: str | None = None
     error: str | None = None
+    # token counts the runtime reported (prompt/completion/total); empty if none
+    usage: dict[str, int] = Field(default_factory=dict)
 
 
 class ClaudeCompleteRequest(BaseModel):
@@ -266,8 +269,16 @@ def create_app(
                 )
                 result = await registry[body.provider].complete(request, x_provider_credential)
                 output = result.output
+                usage = token_usage(
+                    result.usage.get("input_tokens", result.usage.get("prompt_tokens")),
+                    result.usage.get("output_tokens", result.usage.get("completion_tokens")),
+                )
+            elif hasattr(adapter, "generate_with_usage"):
+                output, usage = await adapter.generate_with_usage(
+                    body.model, body.prompt, body.options
+                )
             else:
-                output = await adapter.generate(body.model, body.prompt, body.options)
+                output, usage = await adapter.generate(body.model, body.prompt, body.options), {}
         except Exception as exc:  # noqa: BLE001 — report, don't crash the agent
             return ExecuteResponse(
                 status="failed",
@@ -276,6 +287,6 @@ def create_app(
         finally:
             app.state.running_tasks -= 1
             x_provider_credential = None
-        return ExecuteResponse(status="succeeded", output=output)
+        return ExecuteResponse(status="succeeded", output=output, usage=usage)
 
     return app

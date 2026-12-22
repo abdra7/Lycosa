@@ -42,6 +42,13 @@ export function searchKind(embeddingBackend: string): string {
   return `${embeddingBackend} search`;
 }
 
+/** A Windows path as people write it: the node resolves folders to the
+ * `\\?\` form, which is for programs. Display only; send the original back. */
+export function displayPath(path: string): string {
+  if (path.startsWith("\\\\?\\UNC\\")) return `\\\\${path.slice(8)}`;
+  return path.startsWith("\\\\?\\") ? path.slice(4) : path;
+}
+
 export function localTime(iso: string | null | undefined): string {
   if (!iso) return "—";
   const d = new Date(iso);

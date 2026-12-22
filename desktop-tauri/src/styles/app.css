@@ -130,6 +130,7 @@ p { margin: 0; }
 .banner { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-2); border: 1px solid var(--border); }
 .banner.warning { border-color: var(--warning); }
 .banner.error { border-color: var(--error); background: var(--error-container); color: var(--on-error-container); }
+.link-button { background: none; border: 0; padding: 0; color: var(--primary); text-decoration: underline; cursor: pointer; font: inherit; }
 .code {
   width: 100%; padding: 10px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--border);
   white-space: pre-wrap; word-break: break-all; user-select: text;

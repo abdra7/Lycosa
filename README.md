@@ -34,13 +34,26 @@ history. Both cloud adapters and Phantom execution require explicit setup.
 
 ## Features
 
-- **Universal LLM layer** — one provider-independent interface for OpenAI,
-  Anthropic (Claude), Google Gemini, DeepSeek, Qwen, xAI (Grok), Mistral,
-  OpenRouter, Ollama, LM Studio, vLLM and any OpenAI-compatible endpoint.
-  Users connect their own provider accounts (several per provider), keys are
-  encrypted on the controller, models are discovered with their documented
-  capabilities, and per-purpose routes give a default model with automatic
-  fallback, retries, streaming and usage/cost tracking.
+- **Universal LLM layer** — one provider-independent interface for **48
+  providers**: OpenAI, Anthropic (Claude), Google Gemini, DeepSeek, Qwen,
+  xAI (Grok), Mistral, OpenRouter, Groq, Cerebras, Together, Fireworks,
+  DeepInfra, NVIDIA Build, Hugging Face, Kimi, Z.ai, MiniMax, StepFun and every
+  other OpenAI-compatible provider Hermes Agent supports, plus local Ollama,
+  LM Studio, vLLM, llama.cpp, SGLang, LocalAI, Jan and LiteLLM. The list is
+  data (`backend/config/llm_providers.yml`): every endpoint was checked
+  against the provider's own docs. Users connect their own accounts (several
+  per provider), keys are encrypted on the controller, models are discovered
+  with their documented capabilities, and per-purpose routes give a default
+  model with automatic fallback, retries, streaming and usage/cost tracking.
+- **An agent inside your CLI sessions** — pick Plan, Agent or Autonomous in a
+  session and the model reads, writes and edits files and runs terminal
+  commands in a folder you allow, with Claude Code-style permissions,
+  approvals, Stop and Undo. Works with any connected account, including your
+  ChatGPT or Claude plan.
+- **Best models for this computer** — vendor-neutral hardware detection
+  (NVIDIA, AMD, Intel, Apple, APUs, containers/WSL) and a memory-fit estimate
+  pick the models that fit each machine, each with its official download
+  link. Lycosa never downloads or hosts models itself.
 - **Phantom Agents** — opt-in local CPU inference in a fresh, network-disabled
   Docker container for each request. Output is returned after container removal
   is confirmed and cleared from the desktop dialog after 60 seconds.
@@ -60,8 +73,10 @@ history. Both cloud adapters and Phantom execution require explicit setup.
   additional sessions share it and can run concurrently.
 - **Task scheduling** — the scheduler places work by role and
   capacity and retries on the next best candidate when a node drops.
-- **Knowledge routing (RAG)** — upload documents into collections, embed
-  them locally, and retrieve across the fabric with a built-in playground.
+- **Knowledge routing (RAG)** — upload documents into collections (PDF, Word,
+  Excel, PowerPoint, OpenDocument, EPUB, HTML, RTF, CSV, JSON, Markdown and
+  more), index them locally, search them in any language, and use them in CLI
+  sessions and tasks; a built-in playground shows what a question retrieves.
 - **Workflows with approval gates** — multi-step runs that pause for a
   human decision before continuing.
 - **LAN discovery** — running agents announce themselves over mDNS; the
@@ -87,9 +102,13 @@ history. Both cloud adapters and Phantom execution require explicit setup.
 ### Universal LLM layer
 
 Open **Providers** in the desktop app and connect an account: an API key for a
-cloud provider (including OpenCode Zen and MiniMax), an official sign-in
-(OpenRouter, ChatGPT plan), or the address of a local
-Ollama, LM Studio or vLLM server (no key needed). Each user can connect
+cloud provider, an official sign-in (OpenRouter, ChatGPT plan), a plan's own
+key (OpenCode Go, MiniMax M Plan, Z.ai GLM Coding Plan, Alibaba Cloud Coding
+and Token Plans, Command Code), or the address of a local runtime (Ollama,
+LM Studio, vLLM, llama.cpp, SGLang, LocalAI, Jan, LiteLLM, ClawRouter; no key
+needed). The screen groups providers into **Cloud**, **On your network** and
+**Subscription plans**, has a search box, and links each provider's own
+**Get a key** and **Docs** pages. Each user can connect
 several accounts per provider; administrators can add shared deployment
 accounts. **Test** makes a real call and shows whether the account has API
 access, **Models** lists what the provider reports, and **Routing & fallback**
@@ -106,7 +125,8 @@ REST API is under `/api/v1/llm`.
   |---|---|
   | **ChatGPT Plus/Pro** | **Continue with ChatGPT**: OpenAI's official Sign in with ChatGPT for open-source apps. The controller keeps the tokens, refreshes them, and revokes them when you remove the account. Usage counts against your plan |
   | **Claude Pro/Max** | Through your own Claude Code on a node (see *Claude subscription* below). Anthropic does not allow its subscription sign-in in third-party apps |
-  | **OpenCode Go, MiniMax M Plan** | With the plan's own key |
+  | **OpenCode Go, MiniMax M Plan, Z.ai GLM Coding Plan, Command Code** | With the plan's own key |
+  | **Alibaba Cloud Coding Plan, Token Plan** | With the plan's own key. Alibaba allows them only for interactive use in coding tools, so the account is personal |
   | **Google AI Pro/Ultra, GitHub Copilot** | Not supported: their terms do not allow third-party apps to use these sign-ins. Use a Gemini API key instead |
 
   OpenRouter's PKCE sign-in yields an ordinary, revocable API key.
@@ -114,7 +134,12 @@ REST API is under `/api/v1/llm`.
   `CREDENTIAL_ENCRYPTION_KEY` or generated once in the controller's data volume
   (back it up with the database), or stored in the OS keyring with
   `LLM_CREDENTIAL_STORE=keyring`. Keys are never returned, logged or shown.
-- **Endpoints** of cloud providers are fixed to their official URLs. Local and
+- **Endpoints** of cloud providers are fixed to their official URLs, or one of
+  the regional URLs the provider documents (e.g. global or China); a
+  look-alike host is refused. Each provider's capabilities stay *unknown*
+  until verified, and free tiers that may train on your prompts say so
+  (Gemini's free quota, some OpenRouter providers, OpenCode Zen's free
+  models). Local and
   custom endpoints must resolve to networks allowed by `LLM_LOCAL_NETWORKS`
   (administrators) or `LLM_USER_ENDPOINT_NETWORKS` (other users, empty by
   default). Every connection is checked again at connect time; cloud metadata
@@ -127,27 +152,60 @@ REST API is under `/api/v1/llm`.
 `python backend/scripts/smoke_llm.py --execute --email <admin>` checks a running
 controller's accounts with real calls.
 
-### File agent
+### Agent in CLI sessions
 
-The **Agent** screen lets a model create, read, edit, move and delete files in
-a folder you allow:
+The agent lives in your **CLI** sessions; there is no separate screen.
 
 1. Allow a folder on the computer that runs the tools:
    - in the desktop app: **This computer → Local node → Agent workspace
-     folders → Add folder**;
-   - on any other node: `LYCOSA_WORKSPACE_ROOTS='["/path/to/folder"]'`.
-2. Open **Agent → New**, then pick a model account and model, the computer,
-   the folder and a mode:
+     folders → Add folder**, and tick **Let the agent run terminal commands
+     in these folders** if you want commands too;
+   - on any other node: `LYCOSA_WORKSPACE_ROOTS='["/path/to/folder"]'` and,
+     for commands, `LYCOSA_AGENT_COMMANDS=true`.
+2. In a CLI session's settings, pick the model (any connected account or a
+   route), the computer, the folder and a mode:
    - **Chat:** no tools;
-   - **Plan:** read-only;
-   - **Agent:** every change asks you;
-   - **Autonomous:** changes run, but deletes and overwrites still ask.
-3. Describe the task. Each tool call, result and approval request appears in
-   the timeline, and **Undo** restores a change from its checkpoint.
+   - **Plan:** read-only (files, search, git status/diff and read-only
+     commands);
+   - **Agent:** every change and every command that isn't read-only asks you;
+   - **Autonomous:** changes run, but deletes, overwrites and commands still
+     follow your rules.
+3. Type the task. Each tool call, command output and approval request appears
+   inline in the session.
 
-Tools run only on the chosen computer and only inside the allowed folders.
-Links are never followed, and a repository's git programs never run. Running
-shell commands is not available yet. See ADR-046 and ADR-047.
+**Tools** (Local Agent, ADR-046): read, list, search, create, edit, move,
+copy and delete files; git status and diff. They run only on the chosen
+computer, only inside the allowed folders; links are never followed, and a
+repository's git hooks and filters never run. Every write is checkpointed,
+and **Undo** restores it without overwriting later changes.
+
+**Terminal commands work like Claude Code's Bash tool** (ADR-049): a real
+shell (Git Bash or PowerShell on Windows, bash elsewhere) with a working
+directory that stays inside the folder. Read-only commands run without
+asking; others ask **Yes**, **Yes, and don't ask again** (saves a rule for
+that folder) or **No** with a note to the model. Commands can run in the
+background and be stopped. The environment carries no Lycosa tokens or API
+keys. Not a sandbox: an approved command runs with your account's rights.
+
+**Models without native tool calling** (the Claude plan, some local models)
+use a strict prompt-JSON protocol with the same approvals (ADR-048). **Stop**
+ends a turn mid-step; a controller restart never leaves a session stuck in
+"running": turns hold a lease and an orphaned one is failed within about two
+minutes (ADR-052). Cloud models need your explicit consent before workspace
+content is sent to the provider.
+
+### Hardware and best models
+
+Each computer's **Hardware** card (in its node page) lists every CPU, GPU and
+NPU with its memory, the backend Ollama would use (CUDA, ROCm, Metal or
+Vulkan) and how sure Lycosa is (**Detected / Estimated / Unknown / Set by
+you**). **Edit** corrects a value Lycosa got wrong. **Best models for this
+computer** estimates memory for ~30 current models (weights + KV cache +
+overhead, never summed across GPU vendors) and shows whether each fits on the
+GPU, partly, on the CPU only, or not at all, with a speed class (no
+tokens-per-second promises). **Get it** opens the model's official page
+(ollama.com or the publisher's pinned Hugging Face file); after installing,
+**Rescan** picks it up (ADR-044, ADR-050).
 
 ### Claude subscription
 
@@ -207,6 +265,9 @@ flowchart LR
     subgraph controller["FastAPI controller"]
         API["Authenticated API"]
         TASK["Persistent task orchestrator\nRouting, RAG and workflows"]
+        AGENT["Agent runtime\nCLI-session agent loop, modes,\napprovals, leases"]
+        GATEWAY["Universal LLM gateway\n48-provider catalog, routing,\nfallback, encrypted keys"]
+        FIT["Hardware view + model fit\nBest models, official links"]
         PROVIDERS["Controller cloud routes\nLiteLLM adapters / native OpenRouter"]
         PHANTOM["Separate Phantom API\nNo task or audit writes"]
     end
@@ -218,7 +279,8 @@ flowchart LR
     end
 
     subgraph fabric["Registered LAN devices"]
-        LOCAL["Local Agents\nOllama, capabilities and Usage"]
+        LOCAL["Local Agents\nOllama, hardware probes, Usage"]
+        TOOLS["Workspace tools + terminal\nallowed folders only"]
         TRUSTED["Trusted HTTPS agent\nNative Anthropic route"]
     end
 
@@ -237,6 +299,14 @@ flowchart LR
     TASK <--> QD
     API <--> REDIS
     TASK --> LOCAL
+    TASK --> GATEWAY
+    API --> AGENT
+    AGENT --> GATEWAY
+    AGENT -- "signed tool calls" --> TOOLS
+    GATEWAY --> CLOUD
+    GATEWAY --> LOCAL
+    API --> FIT
+    LOCAL -- "hardware_profile.v2" --> FIT
     TASK --> TRUSTED
     TASK --> PROVIDERS
     PROVIDERS --> CLOUD
@@ -262,8 +332,10 @@ Phantom additionally requires the explicit Linux host setup above. Multi-worker
 controllers require Redis for shared throttling, events and coordination;
 Phantom capacity limits apply separately to each controller worker.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development conventions;
-the detailed architecture decision log is maintained in the project vault.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the components, the agent
+loop, the provider catalog and the security boundaries, and
+[CONTRIBUTING.md](CONTRIBUTING.md) for development conventions; the detailed
+architecture decision log is maintained in the project vault.
 
 ## Installation
 
@@ -435,20 +507,32 @@ controller can actually reach.
 
 ## Roadmap
 
-Sprint 12 Usage telemetry and runtime routing, bounded Agent MCP/RAG capabilities,
-Phantom Agents and Provider Adapters are implemented on `main`. Integration CI
-passes; a source merge does not imply that an existing release installer includes
-these changes. See the [validation record](docs/VALIDATION_PHANTOM_PROVIDERS.md)
-for evidence and remaining deployment acceptance.
+**Sprint 17 — universal agent runtime** (in progress):
 
-The next acceptance work covers real Linux Docker/GGUF execution, native desktop
-Phantom behavior and explicitly selected provider accounts/models. Physical GPU
-verification remains a separate Sprint 12 follow-up.
+- ✅ Agent inside CLI sessions with workspace tools, approvals, checkpoints and
+  Undo; prompt-JSON tool calls for models without native tools.
+- ✅ Terminal commands like Claude Code (permissions, rules, background
+  commands, Stop).
+- ✅ Smart hardware detection and best models for each computer, with official
+  download links (v0.6.0).
+- ✅ Every OpenAI-compatible provider Hermes Agent supports, as data, plus a
+  lease and reaper for agent turns (v0.7.0).
+- ✅ Credentials: billing and sign-in labels on every account, key
+  replacement and removal from the keychain, an **Update key** flow for
+  invalid or expired keys, and leak tests (v0.7.0).
+- ✅ Knowledge: every common document type, keyword search in any language
+  and by file name, and knowledge in every CLI mode (v0.7.0).
+- Next: Bedrock, Vertex AI and Azure adapters; more official subscription
+  sign-ins where providers allow them; a controller-side tool registry and MCP
+  client; an enforceable OS sandbox for commands; diffs and a file explorer in
+  the desktop; live updates instead of polling.
+
+Longer term:
 
 - Async task queue behind `POST /tasks` (202 + polling)
 - Re-embed job when a knowledge collection switches embedding backend
 - mTLS / enrollment handshake for agent exec API hardening
-- Distributed load testing and race-safe ingestion recovery
+- Distributed load testing
 - Kubernetes deployment manifests
 
 The detailed backlog is maintained in the project vault.
@@ -457,8 +541,13 @@ The detailed backlog is maintained in the project vault.
 
 | Directory | Contents |
 |---|---|
-| `backend/` | FastAPI controller, task/workflow orchestration, RAG, provider adapters and Phantom API |
+| `backend/` | FastAPI controller: task/workflow orchestration, RAG, Phantom API |
+| `backend/app/llm/` | Universal LLM layer: provider catalog loader, adapters, gateway, routing, credential vault |
+| `backend/app/agent_runtime/` | Agent loop for CLI sessions: modes, approvals, prompt-JSON tools, terminal-command permissions, leases |
+| `backend/config/` | Data validated at startup: `llm_providers.yml` (providers), `llm_catalog.yml` (models), pricing, role rules |
 | `agent/` | Local Agent runtime, Usage telemetry and optional MCP companion |
+| `agent/lycosa_agent/probes/` | Vendor-neutral hardware probes (CPU, memory, GPU, NPU, disk, runtime) |
+| `agent/lycosa_agent/workspace/` | Workspace tools and the confined terminal the agent uses |
 | `desktop-tauri/` | The desktop app: React + TypeScript UI, Rust shell and the supervisor of the standalone controller (Tauri 2) |
 | `infra/` | Docker Compose, Prometheus/Grafana configuration and isolated Phantom worker image |
 | `docs/` | Public feature guides, validation notes and brand assets; internal context lives in the project Vault |

@@ -26,12 +26,13 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.agent_runtime import commands, prompt_tools
 from app.core.agenturl import InvalidAgentUrl, normalize_agent_url
+from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
 from app.llm import gateway, routing
 from app.llm.accounts import Actor
@@ -297,12 +298,40 @@ def _set_state(session: AgentSession, **values: Any) -> None:
 # --- creating and running sessions ------------------------------------------------
 
 
-async def start_turn(db: AsyncSession, session: AgentSession, actor: Actor, text: str) -> None:
+KNOWLEDGE_PREAMBLE = (
+    "Excerpts from the knowledge base that may help with this request. Each starts "
+    "with [collection/file]. Use them where they apply and say which file you used; "
+    "they may be incomplete."
+)
+
+
+async def start_turn(
+    db: AsyncSession,
+    session: AgentSession,
+    actor: Actor,
+    text: str,
+    *,
+    knowledge: Any = None,
+) -> None:
+    """`knowledge` (a RetrievalResult) adds the retrieved excerpts to what the
+    model reads; the timeline shows the prompt and which files they came from."""
     if session.status in ("running", "awaiting_approval"):
         raise RuntimeError_(409, "The agent is busy; wait for it or stop it first")
-    _append(session, Message(role="user", content=text))
+    chunks = list(knowledge.chunks) if knowledge is not None else []
+    content = text
+    if chunks:
+        excerpts = f"{KNOWLEDGE_PREAMBLE}\n\n{knowledge.context_text}"
+        content = f"{text}\n\n<knowledge>\n{excerpts}\n</knowledge>"
+    _append(session, Message(role="user", content=content))
     session.status, session.last_error = "running", None
+    session.heartbeat_at = datetime.now(UTC)  # the turn's lease starts now (ADR-052)
     await emit(db, session, "user", text=text)
+    if knowledge is not None:
+        sources = [
+            {"collection": c.collection, "file": c.source, "score": round(c.score, 2)}
+            for c in chunks
+        ]
+        await emit(db, session, "knowledge", sources=sources)
     await db.commit()
     spawn(session.id, actor)
 
@@ -313,6 +342,76 @@ def spawn(session_id: uuid.UUID, actor: Actor) -> None:
     task.add_done_callback(
         lambda t: _tasks.pop(session_id, None) if _tasks.get(session_id) is t else None
     )
+
+
+# --- lease on running turns (ADR-052; ADR-034's lease for workflow runs) ----------
+
+STALE_SESSION_ERROR = (
+    "The agent's turn was interrupted (the controller crashed or restarted mid-turn). "
+    "Nothing more will run; check the workspace, then send the prompt again."
+)
+
+
+def live_sessions() -> list[uuid.UUID]:
+    """The sessions whose turn this worker is running right now."""
+    return [sid for sid, task in _tasks.items() if not task.done()]
+
+
+async def heartbeat_live_sessions(db: AsyncSession) -> int:
+    """Renew the lease on every running turn of this worker. Returns how many."""
+    live = live_sessions()
+    if not live:
+        return 0
+    result = await db.execute(
+        update(AgentSession)
+        .where(AgentSession.id.in_(live), AgentSession.status == "running")
+        .values(heartbeat_at=datetime.now(UTC))
+        .execution_options(synchronize_session=False)
+    )
+    await db.commit()
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def reap_stale_sessions(db: AsyncSession) -> int:
+    """Fail `running` sessions whose lease lapsed: the worker running the turn
+    crashed or restarted, so nothing will ever finish it. A turn that a worker
+    is still running renews its lease every interval, however long a command
+    or model call takes. Waiting for an approval holds no lease and is never
+    reaped (approving resumes it on any worker). Returns how many were reaped."""
+    stale_after = get_settings().workflow_stale_after_seconds
+    cutoff = datetime.now(UTC) - timedelta(seconds=stale_after)
+    last_beat = func.coalesce(AgentSession.heartbeat_at, AgentSession.updated_at)
+    stale = (AgentSession.status == "running", last_beat < cutoff)
+    reaped = 0
+    for session in (await db.execute(select(AgentSession).where(*stale))).scalars().all():
+        if session.id in _tasks and not _tasks[session.id].done():
+            continue  # this worker is running it; its next beat renews the lease
+        claimed = await db.execute(  # compare-and-set: a late heartbeat keeps it
+            update(AgentSession)
+            .where(AgentSession.id == session.id, *stale)
+            .values(status="failed", last_error=STALE_SESSION_ERROR)
+            .execution_options(synchronize_session=False)
+        )
+        if getattr(claimed, "rowcount", 0) != 1:
+            continue
+        await db.refresh(session)
+        last = session.heartbeat_at or session.updated_at
+        _set_state(session, pending=[], iterations=0)
+        await emit(db, session, "error", message=STALE_SESSION_ERROR)
+        await audit(
+            db,
+            action="agent.session.reaped",
+            actor_user_id=session.owner_user_id,
+            resource_type="agent_session",
+            resource_id=str(session.id),
+            detail={
+                "last_heartbeat": last.isoformat() if last else None,
+                "stale_after_seconds": stale_after,
+            },
+        )
+        await db.commit()
+        reaped += 1
+    return reaped
 
 
 async def wait(session_id: uuid.UUID) -> None:
@@ -333,19 +432,20 @@ async def _drive(session_id: uuid.UUID, actor: Actor) -> None:
         except RuntimeError_ as exc:
             await _fail(db, session_id, str(exc))
         except LLMError as exc:
-            await _fail(db, session_id, exc.public_message)
+            await _fail(db, session_id, exc.public_message, **exc.credential_hint())
         except Exception:  # noqa: BLE001 — never leave a session stuck in "running"
             logger.exception("agent session %s failed", session_id)
             await _fail(db, session_id, "The agent stopped unexpectedly")
 
 
-async def _fail(db: AsyncSession, session_id: uuid.UUID, message: str) -> None:
+async def _fail(db: AsyncSession, session_id: uuid.UUID, message: str, **hint: str) -> None:
+    """`hint` names the account whose credential failed and its fix (Phase E)."""
     await db.rollback()
     session = await db.get(AgentSession, session_id)
     if session is None:
         return
     session.status, session.last_error = "failed", message[:500]
-    await emit(db, session, "error", message=message[:500])
+    await emit(db, session, "error", message=message[:500], **hint)
     await db.commit()
 
 
@@ -830,6 +930,9 @@ async def decide(
         notes[approval.call_id] = feedback.strip()[:2000]
         _set_state(session, feedback=notes)
     session.status = "running"
+    # a waiting session holds no lease: take a fresh one with the decision, or
+    # a long wait would get the resumed turn reaped (ADR-034's rule for runs)
+    session.heartbeat_at = datetime.now(UTC)
     await emit(
         db,
         session,
@@ -978,7 +1081,7 @@ async def _resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -
         except RuntimeError_ as exc:
             await _fail(db, session_id, str(exc))
         except LLMError as exc:
-            await _fail(db, session_id, exc.public_message)
+            await _fail(db, session_id, exc.public_message, **exc.credential_hint())
         except Exception:  # noqa: BLE001
             logger.exception("agent session %s failed after approval", session_id)
             await _fail(db, session_id, "The agent stopped unexpectedly")

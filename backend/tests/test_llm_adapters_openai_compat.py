@@ -36,7 +36,7 @@ COMPAT = {
     "xai": ("max_completion_tokens", True),
     "mistral": ("max_tokens", False),
     "openrouter": ("max_tokens", True),
-    "lmstudio": ("max_tokens", False),
+    "lmstudio": ("max_tokens", True),  # documented in LM Studio 0.3.18 (stream_usage)
     "vllm": ("max_tokens", True),
 }
 
