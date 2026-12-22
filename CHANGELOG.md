@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-22
+
+**48 providers, keys you can fix where they fail, and a knowledge base that
+reads your documents and finds the right passage in any language.** Agent
+turns also survive a controller restart, and local models show their tokens.
+
 ### Added
 
 - **Every OpenAI-compatible provider Hermes Agent supports** (Sprint 17
@@ -874,7 +880,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/abdra7/Lycosa/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/abdra7/Lycosa/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/abdra7/Lycosa/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/abdra7/Lycosa/compare/v0.4.0...v0.5.0

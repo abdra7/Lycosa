@@ -73,8 +73,10 @@ history. Both cloud adapters and Phantom execution require explicit setup.
   additional sessions share it and can run concurrently.
 - **Task scheduling** — the scheduler places work by role and
   capacity and retries on the next best candidate when a node drops.
-- **Knowledge routing (RAG)** — upload documents into collections, embed
-  them locally, and retrieve across the fabric with a built-in playground.
+- **Knowledge routing (RAG)** — upload documents into collections (PDF, Word,
+  Excel, PowerPoint, OpenDocument, EPUB, HTML, RTF, CSV, JSON, Markdown and
+  more), index them locally, search them in any language, and use them in CLI
+  sessions and tasks; a built-in playground shows what a question retrieves.
 - **Workflows with approval gates** — multi-step runs that pause for a
   human decision before continuing.
 - **LAN discovery** — running agents announce themselves over mDNS; the
@@ -514,10 +516,12 @@ controller can actually reach.
 - ✅ Smart hardware detection and best models for each computer, with official
   download links (v0.6.0).
 - ✅ Every OpenAI-compatible provider Hermes Agent supports, as data, plus a
-  lease and reaper for agent turns.
-- ⏳ Credentials: billing and sign-in labels on every account, key
+  lease and reaper for agent turns (v0.7.0).
+- ✅ Credentials: billing and sign-in labels on every account, key
   replacement and removal from the keychain, an **Update key** flow for
-  invalid or expired keys, and leak tests.
+  invalid or expired keys, and leak tests (v0.7.0).
+- ✅ Knowledge: every common document type, keyword search in any language
+  and by file name, and knowledge in every CLI mode (v0.7.0).
 - Next: Bedrock, Vertex AI and Azure adapters; more official subscription
   sign-ins where providers allow them; a controller-side tool registry and MCP
   client; an enforceable OS sandbox for commands; diffs and a file explorer in
