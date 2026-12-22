@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
@@ -285,17 +285,21 @@ pub struct UploadOutcome {
 }
 
 /// Pick files with the OS dialog and upload each. The webview never learns
-/// the paths and cannot name one: it can only start the picker.
+/// the paths and cannot name one: it can only start the picker. The picker
+/// belongs to the window: on its own it slipped behind the app, whose button
+/// then just kept spinning.
 #[tauri::command]
 pub async fn knowledge_upload(
-    app: AppHandle,
+    window: WebviewWindow,
     state: State<'_, AppState>,
     collection_id: String,
 ) -> AppResult<Option<Vec<UploadOutcome>>> {
     let (base_url, token) = active_session(&state)?;
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
+        window
+            .dialog()
             .file()
+            .set_parent(&window)
             .add_filter("Documents", KNOWLEDGE_EXTENSIONS)
             .add_filter("All files", &["*"])
             .blocking_pick_files()
@@ -547,11 +551,16 @@ pub async fn standalone_set_agent_commands(
 
 /// The OS folder picker; returns the chosen absolute path, or None.
 #[tauri::command]
-pub async fn pick_folder(app: AppHandle) -> AppResult<Option<String>> {
-    let picked =
-        tauri::async_runtime::spawn_blocking(move || app.dialog().file().blocking_pick_folder())
-            .await
-            .map_err(|e| AppError::internal(e.to_string()))?;
+pub async fn pick_folder(window: WebviewWindow) -> AppResult<Option<String>> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?;
     Ok(picked
         .and_then(|p| p.into_path().ok())
         .map(|p| p.to_string_lossy().into_owned()))

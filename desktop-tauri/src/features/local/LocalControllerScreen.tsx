@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { friendly } from "../../api/errors";
+import { displayPath } from "../../api/format";
 import { Banner, Button, Card, Chip, LinearProgress, StatusDot, useConfirm } from "../../components/ui";
 import { transport } from "../../ipc/transport";
 import { activeProfile, useSession } from "../../state/session";
@@ -275,7 +276,7 @@ function WorkspaceFolders({ status }: { status: StandaloneStatus }) {
       {folders.map((f) => (
         <div key={f} className="row">
           <span className="grow small" style={{ wordBreak: "break-all" }}>
-            {f}
+            {displayPath(f)}
           </span>
           <Button variant="text" disabled={busy} onClick={() => void save(folders.filter((x) => x !== f))}>
             Remove

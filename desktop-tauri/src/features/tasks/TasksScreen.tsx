@@ -4,7 +4,7 @@ import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/
 import { api } from "../../api/client";
 import { agentIsBusy, cliApi, DEFAULT_CLI_SETTINGS, sessionIsRunning, sessionTokens, usesTools, type CliSession } from "../../api/cli";
 import { credentialProblem, friendly, isUnreachable } from "../../api/errors";
-import { statusColor } from "../../api/format";
+import { displayPath, statusColor } from "../../api/format";
 import { useLlmRouting, useNodes } from "../../api/queries";
 import { routeFor, taskOutput, taskPrompt, type NodeInfo, type TaskInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
@@ -195,11 +195,11 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
   };
   return <section className={`cli-card ${selected ? "selected" : ""}`} aria-label={session.name}>
     <header className="cli-card-header">
-      <div className="cli-card-title"><button className="cli-session-select" aria-pressed={selected} title={`Select ${session.name}`} onClick={onSelect}>{session.name}</button><span className="cli-token" title={tokens === null ? "The provider has not reported token usage" : "Reported token usage across this session"}>Tokens {tokens === null ? "—" : tokens.toLocaleString()}</span>{tools && <Chip small title={session.settings.agent.workspace ?? undefined}>{modeLabel}{session.agent ? ` · ${session.agent.status.replace("_", " ")}` : ""}</Chip>}</div>
+      <div className="cli-card-title"><button className="cli-session-select" aria-pressed={selected} title={`Select ${session.name}`} onClick={onSelect}>{session.name}</button><span className="cli-token" title={tokens === null ? "The provider has not reported token usage" : "Reported token usage across this session"}>Tokens {tokens === null ? "—" : tokens.toLocaleString()}</span>{tools && <Chip small title={session.settings.agent.workspace ? displayPath(session.settings.agent.workspace) : undefined}>{modeLabel}{session.agent ? ` · ${session.agent.status.replace("_", " ")}` : ""}</Chip>}</div>
       <div className="cli-card-actions"><div className="cli-node-picker"><span className="cli-node-label"><StatusDot color={node?.status === "online" ? "var(--success)" : session.node_id ? "var(--warning)" : "var(--text-2)"} />Node</span><select aria-label={`Node for ${session.name}`} title={viaLlm || controllerProvider ? "The selected route or provider determines execution. Change it in session settings." : "Run on this node, or let Lycosa choose"} value={session.node_id ?? ""} disabled={running || session.archived || viaLlm || controllerProvider || nodeBusy || nodesError} onChange={async (e) => { setNodeBusy(true); try { await onNode(e.target.value || null); } finally { setNodeBusy(false); } }}><option value="">{viaLlm ? "From route / account" : controllerProvider ? "Controller" : nodesError ? "Nodes unavailable" : "Auto-select"}</option>{session.node_id && !node && <option value={session.node_id}>Unavailable node</option>}{nodes.map((n) => <option key={n.id} value={n.id} disabled={n.status !== "online"}>{n.name}{n.status !== "online" ? ` (${n.status})` : ""}</option>)}</select></div>{agentBusy && agentId && <IconButton icon="stop" label={`Stop ${session.name}`} disabled={agentWorking} onClick={() => void agentAct(() => api.stopAgentSession(agentId))} />}<IconButton icon="settings" label={`Settings for ${session.name}`} disabled={running || session.archived} onClick={onSettings} /><IconButton icon="close" label={`Delete ${session.name}`} disabled={running} onClick={onDelete} /></div>
     </header>
     <div className="cli-terminal" ref={transcript} role="log" aria-label={`Transcript for ${session.name}`} aria-live="polite">
-      <p className="cli-terminal-label">LYCOSA / {workspaceName}{tools && session.settings.agent.workspace ? ` · ${modeLabel} in ${session.settings.agent.workspace}` : ""}</p>
+      <p className="cli-terminal-label">LYCOSA / {workspaceName}{tools && session.settings.agent.workspace ? ` · ${modeLabel} in ${displayPath(session.settings.agent.workspace)}` : ""}</p>
       {!timeline.length && !submitted && <><p className="cli-welcome">A fresh session. A clear workspace.</p><p>Your conversation starts here. Send an instruction to your connected model.</p><p className="cli-ready">› Ready when you are.</p></>}
       {timeline.map((item) => item.node)}
       {session.agent?.status === "running" && <p className="cli-task-status"><Spinner small /> Working…</p>}

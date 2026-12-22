@@ -63,6 +63,27 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Keyword search finds the right passage, in any language** (ADR-055).
+  Search only knew the letters a-z, so an Arabic document (or any text in
+  another script) was never found. It now compares words in every script
+  (with or without accents and Arabic vowel marks, "المكتبة" and "مكتبة"
+  alike, ٢٠٢٦ and 2026), leaves common words out of the ranking ("Who owns
+  the Vega telescope?" is decided by *Vega* and *telescope*), and looks at
+  the file's name, so "What does hello.md say?" opens hello.md. Existing
+  collections are re-indexed by themselves when the controller starts;
+  nothing has to be uploaded again.
+- **A CLI chat with a knowledge collection is a conversation.** The model is
+  told to answer from the passages and name the file, and to say so when
+  they don't cover the question, instead of replying "I cannot answer this
+  based on the retrieved knowledge" to every follow-up or thank-you. Tasks
+  and workflows keep the strict wording.
+- **Upload results stay until you dismiss them.** After a big upload the
+  messages for the first files were gone before they could be read, so a
+  file that was missing or too big went unnoticed.
+- **The file and folder pickers belong to the Lycosa window.** One click on
+  the app used to hide the picker behind it while the button kept spinning.
+- Session names are no longer squeezed out of narrow CLI cards by the mode
+  chip, and Windows folders are shown without the `\\?\` prefix.
 - **Token counts for local models.** A CLI session on a computer's own model
   (Ollama through the node) now shows the tokens Ollama reported (the node
   used to drop them), and streamed chats on LM Studio, llama.cpp

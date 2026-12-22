@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { DEFAULT_CLI_SETTINGS, type CliSession, type CliSettings } from "../../api/cli";
 import { friendly } from "../../api/errors";
+import { displayPath } from "../../api/format";
 import { useAccountModels, useCollections, useLlmAccounts, useNodes } from "../../api/queries";
 import { accountIsActive, accountIsNodeRun, type AgentMode } from "../../api/types";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
@@ -94,7 +95,7 @@ export function SessionSettings({ session, onClose, onSave }: {
         {route === "node" && <p className="error-text small">Agent modes need an account or an LLM route. Choose one above.</p>}
         {account && accountIsNodeRun(account) && <p className="small muted">Your Claude plan works through JSON tool calls: Lycosa checks each one, asks you where the mode requires it, and runs it on the computer below. Claude Code's own tools stay off. Each step is one Claude Code run on your plan (at most 12 per prompt).</p>}
         <SelectField label="Computer (runs the tools)" value={agentNode ?? ""} onChange={(id) => setAgent((previous) => ({ ...previous, node_id: id || null, workspace: null }))} disabled={save.isPending} options={online.length ? online.map((n) => ({ value: n.id, label: n.name })) : [{ value: "", label: nodes.isPending ? "Loading computers…" : "No computer is online" }]} />
-        {agentNode && (folders.isPending ? <Spinner small /> : folders.isError ? <p className="error-text small">{friendly(folders.error)}</p> : allowed.length ? <SelectField label="Workspace folder" value={folder ?? ""} onChange={(workspace) => setAgent((previous) => ({ ...previous, workspace }))} disabled={save.isPending} options={allowed.map((w) => ({ value: w, label: w }))} /> : <p className="small muted">No folder is allowed on this computer yet. Add one under This computer → Agent workspace folders.</p>)}
+        {agentNode && (folders.isPending ? <Spinner small /> : folders.isError ? <p className="error-text small">{friendly(folders.error)}</p> : allowed.length ? <SelectField label="Workspace folder" value={folder ?? ""} onChange={(workspace) => setAgent((previous) => ({ ...previous, workspace }))} disabled={save.isPending} options={allowed.map((w) => ({ value: w, label: displayPath(w) }))} /> : <p className="small muted">No folder is allowed on this computer yet. Add one under This computer → Agent workspace folders.</p>)}
         {cloud && <label className="row small"><input type="checkbox" checked={agent.cloud_consent} onChange={(e) => setAgent((previous) => ({ ...previous, cloud_consent: e.target.checked }))} />This model runs in the cloud. Files the agent reads may be sent to the provider.</label>}
       </div>}
       <SelectField label="Provider" value={settings.provider} onChange={(provider) => setSettings((previous) => ({ ...previous, provider, model: null }))} disabled={route !== "node" || save.isPending} options={providers.map((p) => ({ value: p, label: PROVIDER_LABELS[p] ?? p }))} />

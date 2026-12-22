@@ -1,7 +1,8 @@
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
+import { displayPath } from "../api/format";
 import { OPERATOR, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
 import { HARDWARE, recommendations } from "./hwFixtures";
 import { renderApp } from "./render";
@@ -227,9 +228,10 @@ describe("knowledge", () => {
     await user.click(screen.getByText("docs"));
     expect(await screen.findByText("4 chunks · 2.0 KB")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Upload documents" }));
-    expect(await screen.findByText("notes.txt: embedded as 1 chunk")).toBeInTheDocument();
-    expect(screen.getByText("sheet.xlsx: failed — contained no extractable text")).toBeInTheDocument();
-    expect(screen.getByText("huge.pdf: the file is 90 MB; uploads are limited to 64 MB")).toBeInTheDocument();
+    const results = await screen.findByRole("alert");
+    expect(within(results).getByText("1 of 3 documents added")).toBeInTheDocument();
+    expect(results).toHaveTextContent("sheet.xlsx: contained no extractable text");
+    expect(results).toHaveTextContent("huge.pdf: the file is 90 MB; uploads are limited to 64 MB");
     expect(fake.called("knowledge_upload")[0]!.args).toEqual({ collectionId: "c1" });
     await user.type(screen.getByLabelText("Query"), "router");
     await user.click(screen.getByRole("button", { name: "Retrieve" }));
@@ -239,6 +241,60 @@ describe("knowledge", () => {
     await user.type(screen.getByLabelText("Name"), "new");
     await user.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/knowledge/collections")[0]!.body).toEqual({ name: "new" }));
+  });
+});
+
+describe("upload results", () => {
+  const doc = (filename: string, extra = {}) => ({ id: filename, filename, status: "embedded", chunk_count: 2, size_bytes: 10, ...extra });
+  const open = async (outcomes: unknown) => {
+    const fake = signedIn()
+      .route("GET /api/v1/knowledge/collections", [{ id: "c1", name: "docs", embedding_backend: "hashing" }])
+      .route("GET /api/v1/knowledge/collections/:id/documents", [])
+      .on("knowledge_upload", outcomes);
+    renderApp(fake);
+    await go("Knowledge");
+    const user = userEvent.setup();
+    await user.click(await screen.findByText("docs"));
+    await user.click(screen.getByRole("button", { name: "Upload documents" }));
+    return user;
+  };
+
+  it("keeps every failure of a big upload on screen until dismissed", async () => {
+    // toasts kept only the last four: the missing first file went unnoticed
+    const added = Array.from({ length: 10 }, (_, i) => ({ filename: `f${i}.txt`, document: doc(`f${i}.txt`) }));
+    const user = await open([{ filename: "gone.pdf", error: "The system cannot find the file specified." }, ...added]);
+    const results = await screen.findByRole("alert");
+    expect(results).toHaveTextContent("10 of 11 documents added");
+    expect(results).toHaveTextContent("gone.pdf: The system cannot find the file specified.");
+    await user.click(screen.getByRole("button", { name: "Dismiss upload results" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says what one file became, and nothing when the picker is cancelled", async () => {
+    await open([{ filename: "notes.md", document: doc("notes.md") }]);
+    expect(await screen.findByText("notes.md: embedded as 2 chunks")).toBeInTheDocument();
+    cleanup();
+    await open(null);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload documents" })).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Dismiss upload results" })).not.toBeInTheDocument();
+  });
+});
+
+describe("folder paths", () => {
+  it("are shown as people write them", () => {
+    expect(displayPath("\\\\?\\C:\\Users\\me\\lab")).toBe("C:\\Users\\me\\lab");
+    expect(displayPath("\\\\?\\UNC\\server\\share")).toBe("\\\\server\\share");
+    expect(displayPath("/home/me/lab")).toBe("/home/me/lab");
+  });
+
+  it("keep their stored form when one is removed on This computer", async () => {
+    const fake = signedIn().on("standalone_status", { ...STANDALONE_OFF, localNode: true, workspaceFolders: ["\\\\?\\C:\\lab", "\\\\?\\C:\\old"] });
+    fake.on("standalone_set_workspace_folders", { ...STANDALONE_OFF, localNode: true, workspaceFolders: [] });
+    renderApp(fake);
+    await go("This computer");
+    expect(await screen.findByText("C:\\lab")).toBeInTheDocument();
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "Remove" })[1]!);
+    await waitFor(() => expect(fake.called("standalone_set_workspace_folders")[0]!.args).toEqual({ folders: ["\\\\?\\C:\\lab"] }));
   });
 });
 
