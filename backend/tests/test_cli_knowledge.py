@@ -11,6 +11,7 @@ import httpx
 import respx
 
 from app.agent_runtime import runtime
+from app.services.orchestrator import GROUNDED_REFUSAL
 from tests.conftest import ADMIN_EMAIL, bearer, login, make_node
 from tests.llm_helpers import make_account, openai_completion
 from tests.test_knowledge_ingest import create_collection, upload
@@ -73,6 +74,62 @@ async def test_a_named_collection_is_searched_with_each_prompt(client, db_sessio
     sent = _sent(route)
     assert "Lycosa venom is mild" in sent and "venom-facts/venom.txt" in sent
     assert "Is a wolf spider bite dangerous?" in sent
+
+
+async def _ask(client, headers, session, prompt, answer="ok"):
+    """One chat-mode prompt; returns the task and what the model was sent."""
+    with respx.mock(assert_all_mocked=False) as mock:
+        route = mock.post(OPENAI_CHAT).mock(
+            return_value=httpx.Response(200, json=openai_completion(answer))
+        )
+        task = await client.post(
+            f"/api/v1/cli/sessions/{session['id']}/tasks", headers=headers, json={"prompt": prompt}
+        )
+    assert task.json()["status"] == "succeeded", task.text
+    assert route.called, task.text  # never answered with a canned refusal
+    return task.json(), _sent(route)
+
+
+async def test_a_session_with_knowledge_is_still_a_conversation(client, db_session, users, qdrant):
+    """Live test 2026-12-22: "answer ONLY from the context, else reply with
+    exactly this sentence" turned every follow-up into a refusal."""
+    headers, account, workspace_id = await _setup(client, db_session, users)
+    settings = {
+        "llm_account_id": str(account.id),
+        "model": "gpt-x",
+        "knowledge_collection": "venom-facts",
+    }
+    session = await _session(client, headers, workspace_id, settings)
+    _, first = await _ask(client, headers, session, "What does venom.txt say?", "It is mild.")
+    assert "Lycosa venom is mild" in first and "venom-facts/venom.txt" in first
+    task, second = await _ask(client, headers, session, "Thanks! Say that in Arabic.", "إنه خفيف.")
+    assert task["result"]["output"] == "إنه خفيف."
+    assert "It is mild." in second  # the conversation so far
+    for sent in (first, second):
+        assert GROUNDED_REFUSAL not in sent and "ONLY" not in sent
+
+    await create_collection(client, headers["Authorization"][7:], name="empty")
+    session = await _session(
+        client, headers, workspace_id, {**settings, "knowledge_collection": "empty"}
+    )
+    _, sent = await _ask(client, headers, session, "Hello there")
+    assert "Passages" not in sent
+
+
+async def test_a_task_outside_a_session_stays_strictly_grounded(client, db_session, users, qdrant):
+    headers, account, _ = await _setup(client, db_session, users)
+    body = {
+        "prompt": "Is the venom dangerous?",
+        "llm_account_id": str(account.id),
+        "model": "gpt-x",
+        "knowledge_collection": "venom-facts",
+    }
+    with respx.mock(assert_all_mocked=False) as mock:
+        route = mock.post(OPENAI_CHAT).mock(
+            return_value=httpx.Response(200, json=openai_completion("ok"))
+        )
+        await client.post("/api/v1/tasks", headers=headers, json=body)
+    assert GROUNDED_REFUSAL in _sent(route)
 
 
 async def test_a_session_without_knowledge_is_never_grounded_by_a_search_word(

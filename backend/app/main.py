@@ -19,7 +19,11 @@ from app.core.ratelimit import RateLimitMiddleware
 from app.db.session import get_runtime_sessionmaker, get_sessionmaker
 from app.llm.provider_catalog import load_catalog as load_provider_catalog
 from app.llm.vault import get_cipher
-from app.services.knowledge.ingestion import heartbeat_live_ingestions, reap_stale_ingestions
+from app.services.knowledge.ingestion import (
+    heartbeat_live_ingestions,
+    reap_stale_ingestions,
+    reindex_outdated_collections,
+)
 from app.services.llm_recommendation import load_catalog_v2
 from app.services.node import sweep_offline_nodes
 from app.services.orchestrator import heartbeat_live_tasks, reap_stale_tasks
@@ -117,12 +121,30 @@ async def _ingest_lease_loop() -> None:
             logger.exception("ingest lease tick failed; will retry next interval")
 
 
+async def _reindex_knowledge() -> None:
+    """Once per start, by one worker: re-index keyword collections from an
+    older version (ADR-055). Retried until it succeeds, since the vector store
+    may come up after the API."""
+    while True:
+        try:
+            if await get_leader_gate().try_lead("knowledge-reindex", ttl_seconds=600):
+                async with get_runtime_sessionmaker()() as db:
+                    updated = await reindex_outdated_collections(db)
+                if updated:
+                    logger.info("re-indexed %d knowledge chunk(s) for keyword search", updated)
+                return
+        except Exception:
+            logger.exception("re-indexing knowledge failed; will retry")
+        await asyncio.sleep(get_settings().ingest_heartbeat_interval_seconds)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     tasks = [
         asyncio.create_task(_offline_sweeper()),
         asyncio.create_task(_lease_loop()),
         asyncio.create_task(_ingest_lease_loop()),
+        asyncio.create_task(_reindex_knowledge()),
     ]
     yield
     for task in tasks:
