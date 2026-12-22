@@ -29,11 +29,6 @@ import { ClaudeSubscriptionDialog } from "./ClaudeSubscriptionDialog";
 import { ConnectAccountDialog } from "./ConnectAccountDialog";
 import { UpdateKeyDialog } from "./UpdateKey";
 
-/** Shown when a connected account's key is refused: account and API access
- * are separate things (consumer subscriptions are not API access). */
-export const API_ACCESS_UNAVAILABLE =
-  "Account connected\n\nAPI access is not available through this subscription.\n\nConfigure the provider's API access separately.";
-
 /** Providers: connect accounts, test them, browse models, set the default
  * model and fallback routes (ADR-031). */
 export function ProvidersScreen() {
@@ -341,6 +336,12 @@ function accessText(a: LlmAccount): string {
       : "API access: not tested yet";
 }
 
+function rejectedMessage(a: LlmAccount): string {
+  if (a.credential_fix === "sign_in_again") return `${a.provider_name} no longer accepts this sign-in. Disconnect the account, then connect it again.`;
+  const how = a.manageable ? "Check that it was copied whole, or replace it with Update key." : "Ask an admin to replace it.";
+  return `${a.provider_name} rejected this key. ${how}`;
+}
+
 export function probeMessage(a: LlmAccount, r: LlmProbeResult): string {
   const detail = r.detail ?? "";
   switch (r.status) {
@@ -349,7 +350,8 @@ export function probeMessage(a: LlmAccount, r: LlmProbeResult): string {
       return `Connected. ${r.models_available ?? 0} model(s) available${r.latency_ms != null ? ` (${r.latency_ms} ms)` : ""}.`;
     case "unauthorized":
       if (accountIsNodeRun(a)) return detail;
-      return [API_ACCESS_UNAVAILABLE, r.subscription_note, detail || null].filter(Boolean).join("\n\n");
+      // the note says when a consumer plan is mistaken for API access
+      return [rejectedMessage(a), r.subscription_note].filter(Boolean).join("\n\n");
     case "offline":
       return `Offline: ${detail}`;
     case "unknown":

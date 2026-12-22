@@ -21,12 +21,14 @@ from app.llm import catalog, chatgpt_oauth, discovery, gateway, node_runtime, oa
 from app.llm.accounts import (
     AccountError,
     Actor,
+    annotate_credential_error,
     can_manage,
     can_use,
     connection_for,
     create_account,
     delete_account,
     known_chatgpt_client_id,
+    note_credential_outcome,
     probe_account,
     require_account,
     update_account,
@@ -340,7 +342,14 @@ async def account_models(
         account = await require_account(db, actor, account_id, "use")
     except AccountError as exc:
         raise _http(exc) from None
-    models = await discovery.models_for(db, account, refresh=refresh)
+    try:
+        models = await discovery.models_for(db, account, refresh=refresh)
+    except LLMError as exc:
+        # usually the first call an app makes with a key: say what fixes it
+        annotate_credential_error(exc, account)
+        await note_credential_outcome(db, account.id, exc)
+        await db.commit()
+        raise
     return ModelListOut(models=[_model_out(account, m) for m in models])
 
 

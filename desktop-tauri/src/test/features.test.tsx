@@ -316,7 +316,8 @@ describe("providers", () => {
     expect(screen.getByText(/Personal · API access: not tested yet/)).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Test" }));
     const dialog = await screen.findByRole("dialog", { name: "Test · Work" });
-    expect(dialog).toHaveTextContent("API access is not available through this subscription.");
+    expect(dialog).toHaveTextContent("OpenAI rejected this key. Check that it was copied whole, or replace it with Update key.");
+    expect(dialog).not.toHaveTextContent(/connected/i); // "Account connected" sat above the rejection
     expect(dialog).toHaveTextContent("ChatGPT Plus is not API access");
   });
 
@@ -528,6 +529,27 @@ describe("chat: a rejected key", () => {
     expect(await screen.findByText(/rejected the credential/)).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Update key" }));
     expect(await screen.findByRole("dialog", { name: "Update key · Work" })).toBeInTheDocument();
+  });
+
+  it("says why there is no model to pick, with Update key, when listing them is what fails", async () => {
+    // the live case: a wrong key fails here first, so Send is never enabled
+    const fake = signedIn().route("GET /api/v1/llm/accounts", [ACCOUNT]).route("GET /api/v1/llm/providers", [])
+      .route("GET /api/v1/llm/accounts/:id/models", () => {
+        throw { ...apiError(502, "The provider rejected the credential; check or replace the API key", "provider_auth_failed"), account_id: "a1", fix: "update_key" };
+      });
+    renderApp(fake);
+    await go("Chat");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Could not list this account's models: The provider rejected the credential");
+    await userEvent.setup().click(within(alert).getByRole("button", { name: "Update key" }));
+    expect(await screen.findByRole("dialog", { name: "Update key · Work" })).toBeInTheDocument();
+  });
+
+  it("does not start on an account whose key is known to be rejected", async () => {
+    const fake = signedIn().route("GET /api/v1/llm/accounts", [{ ...ACCOUNT, id: "bad", label: "Broken", credential_status: "invalid" }, ACCOUNT]).route("GET /api/v1/llm/accounts/:id/models", MODELS);
+    renderApp(fake);
+    await go("Chat");
+    await waitFor(() => expect(screen.getByLabelText("Chat target")).toHaveValue("a1"));
   });
 
   it("tells an operator who can fix a shared account", async () => {

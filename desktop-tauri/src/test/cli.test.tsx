@@ -240,6 +240,20 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     }));
   });
 
+  it("says why the model list is empty and offers Update key", async () => {
+    const { fake } = setupCli([{ ...makeSession(), settings: { ...DEFAULT_CLI_SETTINGS, llm_account_id: "g1" } }]);
+    fake.route("GET /api/v1/llm/accounts", [{ id: "g1", provider: "groq", provider_name: "Groq", label: "Broken", usable: true, manageable: true, auth_method: "api_key", status: "active", is_local: false }])
+      .route("GET /api/v1/llm/providers", [])
+      .route("GET /api/v1/llm/accounts/:id/models", () => {
+        throw { ...apiError(502, "The provider rejected the credential; check or replace the API key", "provider_auth_failed"), account_id: "g1", fix: "update_key" };
+      });
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+    const note = (await screen.findByText(/Could not list this account's models: The provider rejected the credential/)).parentElement!;
+    await user.click(within(note).getByRole("button", { name: "Update key" }));
+    expect(await screen.findByRole("dialog", { name: "Update key · Broken" })).toBeInTheDocument();
+  });
+
   it("picks the model from the account's list, like Chat, and keeps a saved one", async () => {
     const OPENROUTER = { id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", usable: true, auth_method: "api_key", status: "active", is_local: false };
     const model = (id: string, display: string, tools: boolean | null) => ({ ref: `o1:${id}`, id, provider: "openrouter", account_id: "o1", account_label: "Personal", display_name: display, capabilities: { tool_calling: tools } });

@@ -370,6 +370,30 @@ async def test_a_rejected_key_is_typed_marked_and_fixed_by_a_new_key(client, tok
 
 
 @respx.mock
+async def test_listing_models_with_a_rejected_key_carries_the_fix(client, tokens):
+    """Live test 2026-12-22: Chat asks for the models first, so with a wrong
+    key this is the call that fails; it said neither which account nor how."""
+    account = await connect(client, tokens["operator"])
+    route = respx.get("https://api.openai.com/v1/models").mock(return_value=httpx.Response(401))
+    url = f"/api/v1/llm/accounts/{account['id']}"
+    response = await client.get(f"{url}/models", headers=tokens["operator"])
+    assert response.status_code == 502
+    error = response.json()["error"]
+    assert error["account_id"] == account["id"] and error["fix"] == "update_key"
+    marked = (await client.get(url, headers=tokens["operator"])).json()
+    assert marked["credential_status"] == "invalid"
+
+    # a provider that is down says nothing about the key
+    route.mock(return_value=httpx.Response(200, json={"data": []}))
+    await client.patch(url, headers=tokens["operator"], json={"api_key": "sk-new-0123456789abcdef"})
+    route.mock(side_effect=httpx.ConnectError("down"))
+    response = await client.get(f"{url}/models?refresh=true", headers=tokens["operator"])
+    assert "fix" not in response.json()["error"]
+    marked = (await client.get(url, headers=tokens["operator"])).json()
+    assert marked["credential_status"] == "untested"
+
+
+@respx.mock
 async def test_a_rejected_key_while_streaming_names_the_account(client, tokens):
     account = await connect(client, tokens["operator"])
     respx.post(OPENAI_CHAT).mock(return_value=httpx.Response(401))

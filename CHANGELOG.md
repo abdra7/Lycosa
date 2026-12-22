@@ -41,8 +41,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 - **Update key.** When the provider rejects a key (or the controller can't
   read it), Chat, the CLI (chat turns and agent turns) and Providers show a
   typed error naming the account and an **Update key** button. The new key
-  replaces the old one in place and is checked straight away. Providers
-  marks such an account in red ("The provider rejected this key"); shared
+  replaces the old one in place and is checked straight away. Chat and a
+  CLI session's settings show the same when a wrong key already stops the
+  model list from loading, and Chat no longer starts on such an account.
+  Providers marks it in red ("The provider rejected this key"); shared
   accounts tell operators to ask an admin, and sign-in plans say to sign in
   again.
 
@@ -80,6 +82,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - **Upload results stay until you dismiss them.** After a big upload the
   messages for the first files were gone before they could be read, so a
   file that was missing or too big went unnoticed.
+- **Testing a wrong key says the key is wrong.** The result used to open with
+  "Account connected" and "not available through this subscription".
 - **The file and folder pickers belong to the Lycosa window.** One click on
   the app used to hide the picker behind it while the button kept spinning.
 - Session names are no longer squeezed out of narrow CLI cards by the mode
