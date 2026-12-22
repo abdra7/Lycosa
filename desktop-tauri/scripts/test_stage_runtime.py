@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import importlib.util
+import json
 import os
 import py_compile
 import subprocess
@@ -39,6 +40,26 @@ def test_backend_metadata_refresh_replaces_the_previous_version(
     ]
     assert versions == ["0.6.0"]
     assert (unrelated / "METADATA").is_file()
+
+
+def test_refresh_updates_the_version_this_computer_shows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a refreshed 0.7.0 runtime still said "Lycosa API 0.4.0"
+    out = tmp_path / "runtime"
+    python = out / "python"
+    python.mkdir(parents=True)
+    (python / "python").write_text("")
+    (out / "runtime.json").write_text('{"target": "t", "postgres": "16.15.0", "backend": "0.4.0"}')
+    for step in ("stage_sources", "write_backend_metadata", "compile_application_bytecode", "smoke_check"):
+        monkeypatch.setattr(stage, step, lambda *_: None)
+    monkeypatch.setattr(stage, "python_exe", lambda _: python / "python")
+    monkeypatch.setattr(stage, "backend_version", lambda: "0.7.0")
+    monkeypatch.setattr(sys, "argv", ["stage_runtime.py", "--refresh-sources", "--out", str(out)])
+    stage.main()
+    assert json.loads((out / "runtime.json").read_text()) == {
+        "target": "t", "postgres": "16.15.0", "backend": "0.7.0",
+    }
 
 
 def test_application_refresh_replaces_unchecked_bytecode_and_detects_later_edits(
