@@ -355,7 +355,7 @@ export function PromptTestDialog({ account, onClose }: { account?: LlmAccount; o
             <p className="pre-wrap" style={{ userSelect: "text" }}>
               {answer.content}
             </p>
-            <p className="small" style={{ color: answer.fallback_index > 0 ? "var(--warning)" : "var(--text-2)" }}>
+            <p className="small" style={{ color: answer.fallback_index > 0 ? "var(--warning-text)" : "var(--text-2)" }}>
               {[
                 `${answer.provider}:${answer.model}`,
                 answer.fallback_index > 0 ? `fallback #${answer.fallback_index}` : null,

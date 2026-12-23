@@ -227,7 +227,7 @@ function ModelRow({ model, pick, onOpen }: { model: ModelRecommendationV2; pick?
         <div className="small muted">{model.why}</div>
         {model.note && <div className="small">{model.note}</div>}
         {model.warnings.map((w) => (
-          <div key={w} className="small" style={{ color: "var(--warning)" }}>
+          <div key={w} className="small" style={{ color: "var(--warning-text)" }}>
             {w}
           </div>
         ))}

@@ -67,7 +67,7 @@ function Body({ node, data }: { node: NodeInfo; data: NodeModels }) {
         </div>
       ))}
       {missing && (
-        <p className="small" style={{ color: "var(--warning)" }}>
+        <p className="small" style={{ color: "var(--warning-text)" }}>
           {saved} is no longer on this computer. Choose another default.
         </p>
       )}

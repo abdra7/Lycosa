@@ -137,7 +137,7 @@ function UsageCard({ node }: { node: NodeInfo }) {
  * field aliases. */
 export function GpuUsage({ metrics }: { metrics: Record<string, unknown> }) {
   const gpus = Array.isArray(metrics["gpus"]) ? (metrics["gpus"] as Record<string, unknown>[]) : [];
-  if (gpus.length === 0) return <p>GPU: Not Available</p>;
+  if (gpus.length === 0) return <p>GPU usage: not reported</p>;
   return (
     <div className="stack-8">
       {gpus.map((gpu, index) => {

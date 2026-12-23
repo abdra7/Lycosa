@@ -244,6 +244,21 @@ describe("knowledge", () => {
   });
 });
 
+describe("knowledge collections", () => {
+  it("open with the keyboard, like with the mouse", async () => {
+    renderApp(
+      signedIn()
+        .route("GET /api/v1/knowledge/collections", [{ id: "c1", name: "docs", embedding_backend: "hashing" }])
+        .route("GET /api/v1/knowledge/collections/:id/documents", [{ id: "d1", filename: "guide.pdf", status: "embedded", chunk_count: 4, size_bytes: 2048 }]),
+    );
+    await go("Knowledge");
+    const item = (await screen.findByText("docs")).closest<HTMLElement>("[role=button]")!;
+    item.focus();
+    await userEvent.setup().keyboard("{Enter}");
+    expect(await screen.findByText("guide.pdf")).toBeInTheDocument();
+  });
+});
+
 describe("upload results", () => {
   const doc = (filename: string, extra = {}) => ({ id: filename, filename, status: "embedded", chunk_count: 2, size_bytes: 10, ...extra });
   const open = async (outcomes: unknown) => {

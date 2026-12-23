@@ -74,7 +74,7 @@ function CommandOutput({ text }: { text: string }) {
 function CommandResult({ p }: { p: Record<string, unknown> }) {
   const c = (p["command"] ?? {}) as Record<string, unknown>;
   const ok = p["status"] === "succeeded";
-  if (!ok) return <p className="cli-agent-result small" style={{ color: "var(--error)" }}><Icon name="warning" size={12} /> {String(p["tool"])}: {String(p["error"] ?? p["status"])}</p>;
+  if (!ok) return <p className="cli-agent-result small" style={{ color: "var(--error-text)" }}><Icon name="warning" size={12} /> {String(p["tool"])}: {String(p["error"] ?? p["status"])}</p>;
   const exit = c["exit_code"];
   const notes: string[] = [];
   if (c["timed_out"]) notes.push("timed out; stopped");
@@ -156,7 +156,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
       if (p["command"] || ["run_command", "read_command_output", "stop_command"].includes(String(p["tool"]))) return <CommandResult p={p} />;
       const paths = (p["affected_paths"] as { path: string; change: string }[] | undefined) ?? [];
       const ok = p["status"] === "succeeded";
-      return <p className="cli-agent-result small" style={{ color: ok ? "var(--success)" : "var(--error)" }}>
+      return <p className="cli-agent-result small" style={{ color: ok ? "var(--success-text)" : "var(--error-text)" }}>
         <Icon name={ok ? "check" : "warning"} size={12} /> {String(p["tool"])}: {ok ? "done" : String(p["error"] ?? p["status"])}
         {paths.length > 0 && <span className="muted"> · {paths.map((x) => `${x.change} ${x.path}`).join(", ")}</span>}
         {ok && typeof p["checkpoint_id"] === "string" && onUndo && !undone && <Button variant="text" onClick={() => onUndo(String(p["checkpoint_id"]))}>Undo</Button>}

@@ -440,7 +440,7 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
           {[details.join(" · "), keyNote ? null : a.last_test_detail || null, providerTakesBaseUrl(provider) ? a.base_url : null].filter(Boolean).join("\n")}
         </div>
         {keyNote && (
-          <div className="small" style={{ color: "var(--error)" }} role="status">
+          <div className="small" style={{ color: "var(--error-text)" }} role="status">
             {keyNote}
           </div>
         )}

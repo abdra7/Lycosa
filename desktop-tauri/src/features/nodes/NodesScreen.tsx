@@ -81,7 +81,7 @@ function NodesTable({ nodes }: { nodes: NodeInfo[] }) {
           <th>Status</th>
           <th>Role</th>
           <th>Recommended</th>
-          <th>Usage</th>
+          <th>Last seen</th>
           <th>CPU</th>
           <th>RAM</th>
         </tr>
@@ -168,7 +168,7 @@ export function DiscoveryPanel({ registered, onAdd }: { registered: Map<string, 
                 tabIndex={0}
                 onClick={() => (nodeId ? nav.push({ kind: "node", nodeId }) : onAdd())}
               >
-                <span style={{ color: nodeId ? "var(--success)" : "var(--warning)" }}>
+                <span style={{ color: nodeId ? "var(--success-text)" : "var(--warning-text)" }}>
                   <Icon name={nodeId ? "check" : "info"} />
                 </span>
                 <div className="grow">
