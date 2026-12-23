@@ -154,6 +154,15 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA 'Lycosa'
           $exe = Join-Path $dir 'lycosa-desktop.exe'
           if (-not (Test-Path $exe)) { Get-ChildItem -Recurse -Depth 1 $dir; throw "not installed at $exe" }
+          # an upgrade in place must not keep files only the older version had
+          $site = Join-Path $dir 'runtime\python\Lib\site-packages'
+          $old = Join-Path $site 'lycosa_backend-0.0.1.dist-info'
+          New-Item -ItemType Directory -Force $old | Out-Null
+          Set-Content (Join-Path $old 'METADATA') "Metadata-Version: 2.1`nName: lycosa-backend`nVersion: 0.0.1"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installing over it exited with $($p.ExitCode)" }
+          $found = @(Get-ChildItem $site -Filter 'lycosa_backend-*.dist-info')
+          if ($found.Count -ne 1 -or (Test-Path $old)) { throw "an older version is still there: $($found.Name)" }
           $report = Join-Path $env:RUNNER_TEMP 'smoke.json'
           $s = Start-Process -FilePath $exe -ArgumentList '--smoke-test', '--data-dir', (Join-Path $env:RUNNER_TEMP 'lycosa-smoke'), '--report', $report -Wait -PassThru -NoNewWindow
           Get-Content $report
