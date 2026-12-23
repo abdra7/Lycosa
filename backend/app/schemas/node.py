@@ -139,5 +139,7 @@ class NodeOut(BaseModel):
     last_heartbeat_at: datetime | None
     metrics: dict[str, Any] | None
     agent_url: str | None  # agent_token is deliberately never exposed
+    # {ok, code, message, checked_at}: whether tasks can reach this computer
+    reachability: dict[str, Any] | None = None
     created_at: datetime
     updated_at: datetime

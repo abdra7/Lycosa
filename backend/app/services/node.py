@@ -24,6 +24,7 @@ from app.models.node import NodeStatus
 from app.models.node_hardware import NodeHardwareOverride
 from app.schemas.node import HardwareProfile, NodeMetrics, NodePatch, NodeRegisterRequest
 from app.services.audit import audit
+from app.services.node_link import not_checked_yet
 from app.services.recommendation import get_recommender
 
 
@@ -69,6 +70,8 @@ async def register_node(
         created = True
 
     if body.agent_url is not None:
+        if (body.agent_url, body.agent_token) != (node.agent_url, node.agent_token):
+            node.reachability = not_checked_yet()
         node.agent_url = body.agent_url
     if body.agent_token is not None:
         node.agent_token = body.agent_token

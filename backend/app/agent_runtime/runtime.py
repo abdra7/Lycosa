@@ -25,13 +25,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.agent_runtime import commands, prompt_tools
-from app.core.agenturl import InvalidAgentUrl, normalize_agent_url
 from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
 from app.llm import gateway, routing
@@ -43,11 +41,12 @@ from app.llm.types import MAX_TEXT_CHARS, LLMRequest, Message, Role, ToolCall, T
 from app.models import CliSession, LLMProviderAccount, Node
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.node import NodeStatus
+from app.services import node_link
 from app.services.audit import audit
+from app.services.node_link import AgentTarget, NodeLinkError
 
 logger = logging.getLogger("lycosa.agent")
 
-AGENT_TOKEN_HEADER = "X-Agent-Token"
 MODES = ("chat", "plan", "agent", "autonomous")
 READ, WRITE, DESTRUCTIVE = "read", "write", "destructive"
 # terminal commands (ADR-049): whether one asks is decided per command
@@ -76,7 +75,7 @@ NATIVE, PROMPT_JSON = "native", "prompt_json"
 MAX_MESSAGES = 200
 MAX_TOOL_RESULT_CHARS = 20_000
 APPROVAL_TTL = timedelta(minutes=10)
-TOOL_TIMEOUT = httpx.Timeout(90.0, connect=10.0)
+TOOL_ANSWER_SECONDS = 90.0
 COMMAND_DEFAULT_MS, COMMAND_MAX_MS = 120_000, 600_000
 MAX_COMMAND_OUTPUT_CHARS = 30_000
 MAX_BACKGROUND_REMEMBERED = 20
@@ -109,7 +108,7 @@ _tasks: dict[uuid.UUID, asyncio.Task] = {}
 _stopping: set[uuid.UUID] = set()
 _model_calls: dict[uuid.UUID, asyncio.Task] = {}
 # a foreground command running on a node, so Stop can cancel it there
-_running_commands: dict[uuid.UUID, tuple[str, str, str]] = {}  # base, token, call id
+_running_commands: dict[uuid.UUID, tuple[AgentTarget, str]] = {}  # node, call id
 STOP_WAIT_SECONDS = 30.0
 
 
@@ -180,27 +179,24 @@ def risk_of(tool: dict[str, Any], arguments: dict[str, Any]) -> str:
 # --- node agent -------------------------------------------------------------------
 
 
-async def _node_base(db: AsyncSession, node_id: uuid.UUID | None) -> tuple[Node, str]:
+async def _node_target(db: AsyncSession, node_id: uuid.UUID | None) -> AgentTarget:
     node = await db.get(Node, node_id) if node_id else None
     if node is None:
         raise RuntimeError_(409, "The session's computer no longer exists")
     if node.status != NodeStatus.ONLINE or not node.agent_url or not node.agent_token:
         raise RuntimeError_(409, f"{node.name} is offline; start its agent and try again")
     try:
-        return node, normalize_agent_url(node.agent_url)
-    except InvalidAgentUrl:
-        raise RuntimeError_(409, f"{node.name} has an invalid agent address") from None
+        return node_link.target_of(node)
+    except NodeLinkError as exc:
+        raise RuntimeError_(409, str(exc)) from None
 
 
 async def node_tools(db: AsyncSession, node_id: uuid.UUID | None) -> dict[str, Any]:
-    node, base = await _node_base(db, node_id)
+    node = await _node_target(db, node_id)
     try:
-        async with httpx.AsyncClient(timeout=10.0) as client:
-            response = await client.get(
-                f"{base}/tools", headers={AGENT_TOKEN_HEADER: node.agent_token}
-            )
-    except httpx.HTTPError:
-        raise RuntimeError_(502, f"{node.name}'s agent did not answer") from None
+        response = await node_link.request(node, "GET", "/tools", answer_seconds=10.0)
+    except NodeLinkError as exc:
+        raise RuntimeError_(502, str(exc)) from None
     if response.status_code == 404:
         raise RuntimeError_(
             409,
@@ -220,24 +216,13 @@ async def _node_post(
     node_id: uuid.UUID | None,
     path: str,
     body: dict,
-    http_timeout: httpx.Timeout = TOOL_TIMEOUT,
-):
-    node, base = await _node_base(db, node_id)
+    answer_seconds: float = TOOL_ANSWER_SECONDS,
+) -> Any:
+    node = await _node_target(db, node_id)
     try:
-        async with httpx.AsyncClient(timeout=http_timeout) as client:
-            response = await client.post(
-                f"{base}{path}", json=body, headers={AGENT_TOKEN_HEADER: node.agent_token}
-            )
-    except httpx.HTTPError:
-        raise RuntimeError_(502, f"{node.name}'s agent did not answer") from None
-    if not response.is_success:
-        detail = (
-            response.json().get("detail")
-            if response.headers.get("content-type", "").startswith("application/json")
-            else None
-        )
-        raise RuntimeError_(502, detail or f"{node.name}'s agent refused the request")
-    return node, response.json()
+        return await node_link.call(node, "POST", path, json=body, answer_seconds=answer_seconds)
+    except NodeLinkError as exc:
+        raise RuntimeError_(502, str(exc)) from None
 
 
 # --- events -----------------------------------------------------------------------
@@ -755,7 +740,7 @@ async def _execute(
     db: AsyncSession, session: AgentSession, actor: Actor, call: ToolCall, risk: str
 ) -> None:
     arguments = dict(call.arguments)
-    http_timeout = TOOL_TIMEOUT
+    answer_seconds = TOOL_ANSWER_SECONDS
     if call.name == "run_command":
         # the working directory is the session's, never the model's
         arguments["cwd"] = str(session.state.get("cwd") or ".")
@@ -763,7 +748,7 @@ async def _execute(
             requested = arguments.get("timeout")
             wait_ms = requested if isinstance(requested, int) and requested > 0 else 0
             wait_ms = min(wait_ms or COMMAND_DEFAULT_MS, COMMAND_MAX_MS)
-            http_timeout = httpx.Timeout(wait_ms / 1000 + 60.0, connect=10.0)
+            answer_seconds = wait_ms / 1000 + 60.0
     body: dict[str, Any] = {
         "call_id": call.id,
         "tool": call.name,
@@ -782,11 +767,11 @@ async def _execute(
     if risk in (DESTRUCTIVE, COMMAND):
         # the agent runs destructive actions and every command only with this
         # signature, bound to the exact arguments (cwd included) and workspace
-        node, _ = await _node_base(db, session.node_id)
+        node = await _node_target(db, session.node_id)
         expires = int((datetime.now(UTC) + timedelta(minutes=5)).timestamp())
         body["approval"] = {
             "signature": sign_approval(
-                node.agent_token,
+                node.token,
                 call_id=call.id,
                 tool=call.name,
                 arguments=arguments,
@@ -796,10 +781,9 @@ async def _execute(
             "expires_at": expires,
         }
     if call.name == "run_command" and not arguments.get("run_in_background"):
-        node, base = await _node_base(db, session.node_id)
-        _running_commands[session.id] = (base, node.agent_token, call.id)
+        _running_commands[session.id] = (await _node_target(db, session.node_id), call.id)
     try:
-        _, result = await _node_post(db, session.node_id, "/tools/execute", body, http_timeout)
+        result = await _node_post(db, session.node_id, "/tools/execute", body, answer_seconds)
     except RuntimeError_ as exc:
         result = {"status": "failed", "error": str(exc), "error_code": "agent_unreachable"}
     finally:
@@ -998,19 +982,10 @@ async def background_commands(db: AsyncSession, session: AgentSession) -> list[d
     known = {t["task_id"]: t for t in session.state.get("background") or []}
     if not known:
         return []
-    node, base = await _node_base(db, session.node_id)
-    try:
-        async with httpx.AsyncClient(timeout=TOOL_TIMEOUT) as client:
-            response = await client.post(
-                f"{base}/tools/background",
-                json={"workspace": session.workspace},
-                headers={AGENT_TOKEN_HEADER: node.agent_token},
-            )
-    except httpx.HTTPError:
-        raise RuntimeError_(502, f"{node.name}'s agent did not answer") from None
-    if not response.is_success:
-        raise RuntimeError_(502, f"{node.name}'s agent refused the request")
-    live = {t["task_id"]: t for t in response.json().get("tasks", [])}
+    answer = await _node_post(
+        db, session.node_id, "/tools/background", {"workspace": session.workspace}
+    )
+    live = {t["task_id"]: t for t in answer.get("tasks", [])}
     return [
         {**known[task_id], **live.get(task_id, {"status": "gone"}), "task_id": task_id}
         for task_id in known
@@ -1022,7 +997,7 @@ async def stop_background(
 ) -> dict[str, Any]:
     if task_id not in {t["task_id"] for t in session.state.get("background") or []}:
         raise RuntimeError_(404, "No such background command in this session")
-    _, result = await _node_post(
+    result = await _node_post(
         db,
         session.node_id,
         "/tools/execute",
@@ -1095,16 +1070,13 @@ async def _halt(session_id: uuid.UUID) -> None:
     _stopping.add(session_id)
     task.add_done_callback(lambda _: _stopping.discard(session_id))
     if (running := _running_commands.get(session_id)) is not None:
-        base, token, call_id = running
+        target, call_id = running
         try:  # a command can run for minutes: end it on the node
-            async with httpx.AsyncClient(timeout=httpx.Timeout(15.0)) as client:
-                await client.post(
-                    f"{base}/tools/cancel",
-                    json={"call_id": call_id},
-                    headers={AGENT_TOKEN_HEADER: token},
-                )
-        except httpx.HTTPError:
-            logger.warning("could not cancel the running command of session %s", session_id)
+            await node_link.request(
+                target, "POST", "/tools/cancel", json={"call_id": call_id}, answer_seconds=15.0
+            )
+        except NodeLinkError as exc:
+            logger.warning("could not cancel session %s's running command: %s", session_id, exc)
     loop = asyncio.get_running_loop()
     deadline = loop.time() + STOP_WAIT_SECONDS
     while not task.done() and loop.time() < deadline:
@@ -1133,7 +1105,7 @@ async def stop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
 
 
 async def rollback(db: AsyncSession, session: AgentSession, actor: Actor, checkpoint_id: str):
-    _, outcome = await _node_post(
+    outcome = await _node_post(
         db,
         session.node_id,
         "/tools/rollback",

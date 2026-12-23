@@ -26,6 +26,7 @@ from app.services.knowledge.ingestion import (
 )
 from app.services.llm_recommendation import load_catalog_v2
 from app.services.node import sweep_offline_nodes
+from app.services.node_link import check_due_nodes
 from app.services.orchestrator import heartbeat_live_tasks, reap_stale_tasks
 from app.services.provider_registry import registry
 from app.services.workflow import heartbeat_live_runs, reap_stale_runs
@@ -59,6 +60,20 @@ async def _offline_sweeper() -> None:
                     logger.info("marked %d node(s) offline", flipped)
         except Exception:
             logger.exception("offline sweep failed; will retry next interval")
+
+
+async def _reachability_loop() -> None:
+    """Background loop: test the way back to each online node (Sprint 18),
+    by the leader only. A node can be online and still get no tasks."""
+    while True:
+        interval = get_settings().offline_sweep_interval_seconds
+        await asyncio.sleep(interval)
+        try:
+            # the lock outlives a slow round of checks
+            if await get_leader_gate().try_lead("node-reachability", ttl_seconds=60):
+                await check_due_nodes(get_runtime_sessionmaker())
+        except Exception:
+            logger.exception("checking the nodes' connections failed; will retry")
 
 
 async def _lease_tick() -> None:
@@ -142,6 +157,7 @@ async def _reindex_knowledge() -> None:
 async def lifespan(app: FastAPI):
     tasks = [
         asyncio.create_task(_offline_sweeper()),
+        asyncio.create_task(_reachability_loop()),
         asyncio.create_task(_lease_loop()),
         asyncio.create_task(_ingest_lease_loop()),
         asyncio.create_task(_reindex_knowledge()),

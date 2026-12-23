@@ -17,30 +17,29 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.agenturl import normalize_agent_url
 from app.core.config import get_settings
 from app.core.events import get_event_bus
 from app.core.logging import task_id_var
 from app.core.metrics import TASK_DURATION, TASK_FAILOVERS, TASKS_TOTAL
 from app.llm.task_bridge import complete_task as complete_llm_task
 from app.models import ExecutionStatus, Node, Task, TaskExecution, TaskStatus
+from app.models.node import NodeStatus
 from app.models.task import TaskType
 from app.schemas.task import TaskCreate
+from app.services import node_link
 from app.services.audit import audit
 from app.services.classifier import classify, preferred_roles
 from app.services.knowledge.router import UnknownCollectionError, retrieve
+from app.services.node_link import NodeLinkError
 from app.services.openrouter import complete as complete_openrouter
 from app.services.provider_adapters import complete as complete_provider
 from app.services.provider_secrets import SecretStoreUnavailable, provider_key
 from app.services.scheduler import route_candidates
 
 logger = logging.getLogger("lycosa.orchestrator")
-
-AGENT_TOKEN_HEADER = "X-Agent-Token"
 
 # Grounding (ADR-019): the exact sentence a grounded task returns when the
 # retrieved knowledge does not contain the answer. Kept as a constant so the
@@ -146,17 +145,30 @@ def _select_model(node: Node, requested: str | None) -> str | None:
     return None
 
 
+def _why_not(node_id: uuid.UUID | None, node: Node | None) -> str | None:
+    """Why a computer the user chose can't take a task now; None when the cause
+    is the task itself (its type, model or limits)."""
+    if node_id is None:
+        return None
+    if node is None:
+        return "that computer is no longer in Lycosa."
+    if node.status != NodeStatus.ONLINE:
+        return f"{node.name} is offline. Start lycosa-agent on it."
+    reason = node_link.unreachable_reason(node)
+    return f"{node.name} is online, but can't receive tasks. {reason}" if reason else None
+
+
 async def _dispatch(node: Node, model: str, prompt: str, options: dict[str, Any]) -> dict[str, Any]:
-    """POST to the agent's exec API. Raises httpx errors on transport failure."""
-    timeout = get_settings().task_dispatch_timeout_seconds
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(
-            f"{normalize_agent_url(node.agent_url)}/execute",
-            json={"model": model, "prompt": prompt, "options": options},
-            headers={AGENT_TOKEN_HEADER: node.agent_token},
-        )
-        response.raise_for_status()
-        return response.json()
+    """POST to the agent's exec API. Raises NodeLinkError when it gives no
+    usable answer."""
+    outcome = await node_link.call(
+        node,
+        "POST",
+        "/execute",
+        json={"model": model, "prompt": prompt, "options": options},
+        answer_seconds=get_settings().task_dispatch_timeout_seconds,
+    )
+    return outcome if isinstance(outcome, dict) else {}
 
 
 async def _dispatch_cloud(node: Node, body: TaskCreate, prompt: str) -> dict[str, Any]:
@@ -165,32 +177,36 @@ async def _dispatch_cloud(node: Node, body: TaskCreate, prompt: str) -> dict[str
         credential = provider_key(body.provider)
         if not credential:
             return {"status": "failed", "error": "Provider credential unavailable"}
-        async with httpx.AsyncClient(
-            timeout=get_settings().task_dispatch_timeout_seconds, follow_redirects=False
-        ) as client:
-            response = await client.post(
-                f"{normalize_agent_url(node.agent_url)}/execute",
-                json={
-                    "provider": body.provider,
-                    "model": body.model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": body.max_tokens,
-                    "temperature": body.temperature,
-                },
-                headers={AGENT_TOKEN_HEADER: node.agent_token, "X-Provider-Credential": credential},
-            )
-            if response.is_success:
-                result = response.json()
-                if (
-                    isinstance(result, dict)
-                    and result.get("status") == "succeeded"
-                    and isinstance(result.get("output"), str)
-                ):
-                    return {
-                        "status": "succeeded",
-                        "output": result["output"].replace(credential, "[REDACTED]"),
-                    }
-    except (httpx.HTTPError, SecretStoreUnavailable, ValueError, TypeError):
+        response = await node_link.request(
+            node,
+            "POST",
+            "/execute",
+            json={
+                "provider": body.provider,
+                "model": body.model,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": body.max_tokens,
+                "temperature": body.temperature,
+            },
+            headers={"X-Provider-Credential": credential},
+            answer_seconds=get_settings().task_dispatch_timeout_seconds,
+        )
+        if response.is_success:
+            result = response.json()
+            if (
+                isinstance(result, dict)
+                and result.get("status") == "succeeded"
+                and isinstance(result.get("output"), str)
+            ):
+                return {
+                    "status": "succeeded",
+                    "output": result["output"].replace(credential, "[REDACTED]"),
+                    "usage": result.get("usage"),
+                }
+    except NodeLinkError as exc:
+        # its text is Lycosa's own: never the credential or a response body
+        return {"status": "failed", "error": str(exc)}
+    except (SecretStoreUnavailable, ValueError, TypeError):
         pass
     finally:
         credential = None
@@ -398,6 +414,10 @@ async def _execute(
             credentials_available = bool(provider_key(body.provider))
         except SecretStoreUnavailable:
             pass
+    chosen = await db.get(Node, body.node_id) if body.node_id is not None else None
+    if chosen is not None and node_link.unreachable_reason(chosen) is not None:
+        # the user chose it, perhaps after fixing it: ask again before refusing
+        await node_link.check_node(db, chosen)
     decisions = await route_candidates(
         db, task_type, body, credentials_available=credentials_available
     )
@@ -410,6 +430,14 @@ async def _execute(
 
     if not candidates:
         roles = ", ".join(preferred_roles(task_type))
+        reason = _why_not(body.node_id, chosen)
+        if reason is not None:
+            return await _finish(
+                db,
+                task,
+                TaskStatus.FAILED,
+                error=f"Selected node can't run this: {reason} No other node was used.",
+            )
         return await _finish(
             db,
             task,
@@ -472,10 +500,10 @@ async def _execute(
                 if body.provider != "ollama"
                 else await _dispatch(node, model, prompt, options)
             )
-        except httpx.HTTPError as exc:
-            last_error = f"node {node.name}: {exc}"
+        except NodeLinkError as exc:
+            last_error = str(exc)
             logger.warning("dispatch attempt %d failed: %s", attempt, last_error)
-            await _finish_execution(db, execution, ExecutionStatus.FAILED, error=str(exc))
+            await _finish_execution(db, execution, ExecutionStatus.FAILED, error=last_error)
             continue
 
         if outcome.get("status") == "succeeded":

@@ -1,7 +1,6 @@
 import uuid
 from typing import Annotated
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -27,6 +26,7 @@ from app.schemas.node import (
 )
 from app.services import hardware as hardware_service
 from app.services import node as node_service
+from app.services import node_link
 from app.services.audit import audit
 from app.services.llm_recommendation import (
     DEFAULT_CONTEXT,
@@ -37,8 +37,8 @@ from app.services.llm_recommendation import (
     recommend_models,
     recommend_v2,
 )
+from app.services.node_link import NodeLinkError
 
-AGENT_TOKEN_HEADER = "X-Agent-Token"
 # Ollama pulls download multi-GB weights; give them room before giving up.
 MODEL_PULL_TIMEOUT_SECONDS = 900.0
 MODEL_RESCAN_TIMEOUT_SECONDS = 10.0
@@ -183,8 +183,8 @@ async def recommendations_v2(
 
 
 async def _online_agent(db, node_id: uuid.UUID, action: str):
-    """The node and its validated agent origin, or the HTTP error explaining
-    why the agent can't be reached for `action`."""
+    """The node, or the HTTP error explaining why its agent can't be asked for
+    `action`."""
     node = await node_service.get_node(db, node_id)
     if node is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
@@ -199,13 +199,17 @@ async def _online_agent(db, node_id: uuid.UUID, action: str):
             detail=f"Node is {node.status.value}; the agent must be online to {action}",
         )
     try:
-        base = normalize_agent_url(node.agent_url)
+        normalize_agent_url(node.agent_url)
     except InvalidAgentUrl as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Node's registered agent_url is not a valid origin; re-register the agent",
         ) from exc
-    return node, base
+    return node
+
+
+def _agent_failed(exc: NodeLinkError) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
 
 def _store_inventory(node, models: list[str]) -> None:
@@ -242,19 +246,13 @@ async def rescan_models(
 ) -> ModelRescanResponse:
     """Re-read the models installed on the node (after the user downloaded one
     from its official page). Read-only on the node; audited."""
-    node, base = await _online_agent(db, node_id, "rescan its models")
+    node = await _online_agent(db, node_id, "rescan its models")
     try:
-        async with httpx.AsyncClient(timeout=MODEL_RESCAN_TIMEOUT_SECONDS) as client:
-            response = await client.get(
-                f"{base}/models", headers={AGENT_TOKEN_HEADER: node.agent_token}
-            )
-            response.raise_for_status()
-            reported = response.json()
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Agent on {node.name!r} unreachable or failed to list its models",
-        ) from exc
+        reported = await node_link.call(
+            node, "GET", "/models", answer_seconds=MODEL_RESCAN_TIMEOUT_SECONDS
+        )
+    except NodeLinkError as exc:
+        raise _agent_failed(exc) from exc
     if (
         not isinstance(reported, list)
         or len(reported) > MAX_RESCANNED_MODELS
@@ -301,19 +299,17 @@ async def refresh_hardware(
 ) -> NodeHardwareOut:
     """Ask the node's agent to probe its hardware again (bypassing its
     10-minute cache) and store the result. Read-only on the node; audited."""
-    node, base = await _online_agent(db, node_id, "refresh its hardware")
+    node = await _online_agent(db, node_id, "refresh its hardware")
     try:
-        async with httpx.AsyncClient(timeout=HARDWARE_REFRESH_TIMEOUT_SECONDS) as client:
-            response = await client.get(
-                f"{base}/hardware",
-                params={"refresh": "true"},
-                headers={AGENT_TOKEN_HEADER: node.agent_token},
-            )
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Agent on {node.name!r} unreachable",
-        ) from exc
+        response = await node_link.request(
+            node,
+            "GET",
+            "/hardware",
+            params={"refresh": "true"},
+            answer_seconds=HARDWARE_REFRESH_TIMEOUT_SECONDS,
+        )
+    except NodeLinkError as exc:
+        raise _agent_failed(exc) from exc
     if response.status_code == status.HTTP_404_NOT_FOUND:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -398,20 +394,17 @@ async def install_model(
             detail="Lycosa no longer installs models. Open the model's official download "
             "page from its recommendation, install it, then rescan the node's models",
         )
-    node, base = await _online_agent(db, node_id, "install a model")
-    headers = {AGENT_TOKEN_HEADER: node.agent_token}
+    node = await _online_agent(db, node_id, "install a model")
     try:
-        async with httpx.AsyncClient(timeout=MODEL_PULL_TIMEOUT_SECONDS) as client:
-            response = await client.post(
-                f"{base}/models/pull", json={"model": body.model}, headers=headers
-            )
-            response.raise_for_status()
-            result = response.json()
-    except httpx.HTTPError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Agent on {node.name!r} unreachable or failed: {exc}",
-        ) from exc
+        result = await node_link.call(
+            node,
+            "POST",
+            "/models/pull",
+            json={"model": body.model},
+            answer_seconds=MODEL_PULL_TIMEOUT_SECONDS,
+        )
+    except NodeLinkError as exc:
+        raise _agent_failed(exc) from exc
     if result.get("status") != "succeeded":
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

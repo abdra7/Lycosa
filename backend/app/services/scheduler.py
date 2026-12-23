@@ -17,6 +17,7 @@ from app.models.task import TaskType
 from app.schemas.task import TaskCreate
 from app.services.classifier import preferred_roles
 from app.services.llm_recommendation import _load_catalog
+from app.services.node_link import unreachable_reason
 from app.services.provider_registry import PROVIDERS
 
 
@@ -75,6 +76,8 @@ async def rank_candidates(
             continue
         if not is_valid_agent_url(node.agent_url):
             continue  # rows stored before ADR-030 validation
+        if unreachable_reason(node) is not None:
+            continue  # online, but tasks can't reach it
         role = _effective_role(node)
         if role not in roles:
             continue

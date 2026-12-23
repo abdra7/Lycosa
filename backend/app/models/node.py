@@ -58,6 +58,11 @@ class Node(UUIDPkMixin, TimestampMixin, Base):
     agent_url: Mapped[str | None] = mapped_column(String(255))
     agent_token: Mapped[str | None] = mapped_column(String(128))
 
+    # can the controller reach the agent? {ok, code, message, checked_at},
+    # from the check of the way back (services/node_link.py); ok is null until
+    # the first check. "Online" only says the agent can reach the controller.
+    reachability: Mapped[dict[str, Any] | None] = mapped_column(JSONVariant)
+
     # normalized from hardware_profile at registration time
     cpu_cores: Mapped[int | None] = mapped_column(Integer)
     ram_gb: Mapped[float | None] = mapped_column(Float)

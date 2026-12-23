@@ -72,6 +72,10 @@ class Settings(BaseSettings):
     heartbeat_timeout_seconds: int = 15
     offline_sweep_interval_seconds: int = 5
 
+    # how long a call to an agent may take to connect; the answer has its own,
+    # longer limit
+    node_connect_timeout_seconds: float = Field(default=5, ge=0.1, le=60)
+
     # task dispatch (ADR-012)
     task_dispatch_timeout_seconds: int = 120
     task_max_attempts: int = 3

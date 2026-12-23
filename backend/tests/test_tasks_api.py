@@ -76,6 +76,7 @@ async def test_failover_to_second_node(
     # 'strong' ranks first (more VRAM) but its agent is dead
     strong = await make_node(db_session, "strong", role="ai_compute", gpu_vram_gb=48)
     backup = await make_node(db_session, "backup", role="ai_compute", gpu_vram_gb=8)
+
     respx_mock.post("http://strong:8010/execute").mock(
         side_effect=httpx.ConnectError("connection refused")
     )
@@ -94,7 +95,7 @@ async def test_failover_to_second_node(
     assert len(executions) == 2
     assert executions[0]["node_id"] == str(strong.id)
     assert executions[0]["status"] == "failed"
-    assert "connection refused" in executions[0]["error"]
+    assert "strong gave no answer" in executions[0]["error"]
     assert executions[1]["node_id"] == str(backup.id)
     assert executions[1]["status"] == "succeeded"
 
