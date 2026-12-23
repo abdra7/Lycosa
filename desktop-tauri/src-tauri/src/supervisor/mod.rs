@@ -34,6 +34,40 @@ const RESTART_LIMIT: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(600);
 const KEEP_BACKUPS: usize = 5;
 
+/// Ends of the agent that starting it again can't help (ADR-056; the codes
+/// are in `lycosa_agent/netcheck.py`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FinalEnd {
+    /// Someone deleted this computer in Lycosa. Starting the agent again
+    /// would bring it straight back.
+    Removed,
+    /// The controller refuses its node key.
+    KeyRefused,
+}
+
+impl FinalEnd {
+    fn of(name: ServiceName, code: Option<i32>) -> Option<Self> {
+        match (name, code) {
+            (ServiceName::Agent, Some(40)) => Some(Self::Removed),
+            (ServiceName::Agent, Some(20)) => Some(Self::KeyRefused),
+            _ => None,
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Removed => {
+                "This computer was removed from Lycosa, so its node stopped. \
+                 Turn the local node on again to add it back."
+            }
+            Self::KeyRefused => {
+                "This computer's node key was revoked, so its node stopped. \
+                 Turn the local node on again to add it back with a new key."
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceName {
@@ -854,7 +888,18 @@ impl Supervisor {
                 Ok(())
             }
             Err(e) => {
+                let code = {
+                    let mut live = self.inner.live.lock().await;
+                    live.procs
+                        .get_mut(&ServiceName::Agent)
+                        .and_then(|p| p.child.try_wait().ok().flatten())
+                        .and_then(|status| status.code())
+                };
                 self.stop_service(ServiceName::Agent).await;
+                if let Some(end) = FinalEnd::of(ServiceName::Agent, code) {
+                    self.retire_agent(end).await;
+                    return Ok(());
+                }
                 let message = format!("the local node did not start: {e}");
                 self.set_service(
                     ServiceName::Agent,
@@ -866,6 +911,43 @@ impl Supervisor {
                 Err(message)
             }
         }
+    }
+
+    /// The agent ended for good: switch the local node off, so that neither
+    /// the monitor nor the next start of the app brings it back, and keep the
+    /// reason in the status. The caller holds `ops`.
+    async fn retire_agent(&self, end: FinalEnd) {
+        let inner = &self.inner;
+        inner.logs.append("supervisor", end.reason());
+        let mut config = self.config();
+        config.local_node = false;
+        if let Err(e) = config.save(&inner.data.config_file()) {
+            inner
+                .logs
+                .append("supervisor", &format!("cannot save settings: {e}"));
+        }
+        self.sync_config_flags(&config);
+        if end == FinalEnd::KeyRefused {
+            // the next start must mint a new key instead of trying this one
+            let mut live = inner.live.lock().await;
+            if let Some(secrets) = live.secrets.as_mut() {
+                secrets.node_api_key = None;
+                if let Err(e) = secrets.save(&inner.data.secrets_file()) {
+                    inner.logs.append(
+                        "supervisor",
+                        &format!("cannot remove the old node key: {e}"),
+                    );
+                }
+            }
+        }
+        self.set_service(
+            ServiceName::Agent,
+            ServiceState::Stopped,
+            None,
+            None,
+            Some(end.reason().into()),
+        );
+        self.write_pids().await;
     }
 
     async fn stop_service(&self, name: ServiceName) {
@@ -1036,20 +1118,33 @@ impl Supervisor {
     }
 
     async fn check_processes(&self) {
-        let exited: Vec<(ServiceName, String)> = {
+        let exited: Vec<(ServiceName, Option<i32>, String)> = {
             let mut live = self.inner.live.lock().await;
             let mut out = Vec::new();
             for (name, proc) in live.procs.iter_mut() {
                 if let Ok(Some(status)) = proc.child.try_wait() {
-                    out.push((*name, format!("exited unexpectedly ({status})")));
+                    out.push((
+                        *name,
+                        status.code(),
+                        format!("exited unexpectedly ({status})"),
+                    ));
                 }
             }
-            for (name, _) in &out {
+            for (name, _, _) in &out {
                 live.procs.remove(name);
             }
             out
         };
-        for (name, why) in exited {
+        for (name, code, why) in exited {
+            if let Some(end) = FinalEnd::of(name, code) {
+                let _guard = self.inner.ops.lock().await;
+                // unless the user already started it again meanwhile
+                let started = self.inner.live.lock().await.procs.contains_key(&name);
+                if !started && self.status().phase == Phase::Running {
+                    self.retire_agent(end).await;
+                }
+                continue;
+            }
             self.inner
                 .logs
                 .append("supervisor", &format!("{} {why}", name.label()));
@@ -1362,6 +1457,148 @@ mod tests {
         assert!(left.contains(&"notes.txt".to_string()));
         assert!(!left.contains(&"lycosa-20260100-000000-x.dump".to_string()));
         assert!(!left.contains(&"lycosa-20260101-000000-x.dump".to_string()));
+    }
+
+    /// A supervisor whose controller runs and whose agent just ended with
+    /// `code`, with no runtime behind it: a restart can only fail.
+    async fn agent_that_ended(
+        rt: &tempfile::TempDir,
+        data: &tempfile::TempDir,
+        code: i32,
+    ) -> Supervisor {
+        let sup = Supervisor::new(rt.path().into(), data.path().into(), "0.7.0");
+        StandaloneConfig {
+            enabled: true,
+            local_node: true,
+            ..Default::default()
+        }
+        .save(&sup.inner.data.config_file())
+        .unwrap();
+        let mut secrets = Secrets::generate();
+        secrets.node_api_key = Some("lyc_test".into());
+        secrets.save(&sup.inner.data.secrets_file()).unwrap();
+
+        let (shell, flag) = if cfg!(windows) {
+            (std::env::var("COMSPEC").unwrap(), "/C")
+        } else {
+            ("/bin/sh".to_string(), "-c")
+        };
+        let exit = format!("exit {code}");
+        let mut proc = process::spawn_service(
+            process::command(
+                std::path::Path::new(&shell),
+                &[flag, &exit],
+                data.path(),
+                &process::base_env(),
+            ),
+            "agent",
+            &sup.inner.logs,
+        )
+        .unwrap();
+        proc.child.wait().await.unwrap();
+        {
+            let mut live = sup.inner.live.lock().await;
+            live.secrets = Some(secrets);
+            live.procs.insert(ServiceName::Agent, proc);
+        }
+        sup.update(|s| {
+            s.phase = Phase::Running;
+            s.message = None; // "not bundled": there is no runtime here
+        });
+        sup.sync_config_flags(&sup.config());
+        sup
+    }
+
+    impl Supervisor {
+        fn saved_node_key(&self) -> Option<String> {
+            Secrets::load(&self.inner.data.secrets_file()).and_then(|s| s.node_api_key)
+        }
+    }
+
+    fn agent_status(sup: &Supervisor) -> ServiceStatus {
+        sup.status()
+            .services
+            .into_iter()
+            .find(|s| s.name == ServiceName::Agent)
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_removed_computer_is_not_started_again() {
+        let (rt, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let sup = agent_that_ended(&rt, &data, 40).await;
+        sup.check_processes().await;
+
+        let agent = agent_status(&sup);
+        assert_eq!(agent.restarts, 0, "it was started again: {agent:?}");
+        assert_eq!(agent.state, ServiceState::Stopped);
+        assert!(agent.detail.unwrap().contains("removed from Lycosa"));
+        // the controller itself is fine
+        assert_eq!(sup.status().phase, Phase::Running);
+        assert!(sup.status().message.is_none());
+        // and the next start of the app must not bring it back either
+        assert!(!sup.status().local_node);
+        assert!(!sup.config().local_node);
+        // its key still works, so adding it back needs no new one
+        assert!(sup.saved_node_key().is_some());
+    }
+
+    #[tokio::test]
+    async fn a_revoked_key_is_dropped_and_not_tried_again() {
+        let (rt, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let sup = agent_that_ended(&rt, &data, 20).await;
+        sup.check_processes().await;
+
+        let agent = agent_status(&sup);
+        assert_eq!(agent.restarts, 0, "it was started again: {agent:?}");
+        assert_eq!(agent.state, ServiceState::Stopped);
+        assert!(agent.detail.unwrap().contains("revoked"));
+        assert_eq!(sup.status().phase, Phase::Running);
+        assert!(!sup.config().local_node);
+        // switching the node on again must mint a new key, not reuse this one
+        assert!(sup.saved_node_key().is_none());
+        assert!(sup
+            .inner
+            .live
+            .lock()
+            .await
+            .secrets
+            .as_ref()
+            .is_some_and(|s| s.node_api_key.is_none()));
+    }
+
+    #[tokio::test]
+    async fn any_other_end_of_the_agent_is_still_recovered() {
+        for code in [0, 1, 30, 50] {
+            let (rt, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+            let sup = agent_that_ended(&rt, &data, code).await;
+            sup.check_processes().await;
+            assert_eq!(agent_status(&sup).restarts, 1, "exit code {code}");
+            assert!(sup.config().local_node, "exit code {code}");
+        }
+    }
+
+    /// The same end while the agent is being started: its key was revoked,
+    /// or the computer was removed, while the app was closed.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_agent_refused_while_starting_is_not_an_error_of_the_controller() {
+        use std::os::unix::fs::PermissionsExt;
+        let (rt, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        // the first end is an ordinary crash, the restart is refused
+        let sup = agent_that_ended(&rt, &data, 1).await;
+        let python = sup.inner.runtime.python();
+        std::fs::create_dir_all(python.parent().unwrap()).unwrap();
+        std::fs::write(&python, "#!/bin/sh\nexit 20\n").unwrap();
+        std::fs::set_permissions(&python, std::fs::Permissions::from_mode(0o755)).unwrap();
+        sup.check_processes().await;
+
+        let agent = agent_status(&sup);
+        assert_eq!(agent.state, ServiceState::Stopped, "{agent:?}");
+        assert!(agent.detail.unwrap().contains("revoked"));
+        assert_eq!(sup.status().phase, Phase::Running);
+        assert!(!sup.config().local_node);
+        assert!(sup.saved_node_key().is_none());
     }
 
     #[tokio::test]

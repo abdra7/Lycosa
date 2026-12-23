@@ -212,6 +212,7 @@ function NetworkCard({ status }: { status: StandaloneStatus }) {
 function NodeCard({ status }: { status: StandaloneStatus }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const stopped = status.services.find((s) => s.name === "agent")?.detail;
   const toggle = async (enabled: boolean) => {
     setBusy(true);
     try {
@@ -229,6 +230,8 @@ function NodeCard({ status }: { status: StandaloneStatus }) {
           <input type="checkbox" checked={status.localNode} disabled={busy} onChange={(e) => void toggle(e.target.checked)} />
           Also run a Lycosa node on this computer
         </label>
+        {/* why the node switched itself off: removed from Lycosa, or its key was revoked */}
+        {!status.localNode && stopped && <Banner>{stopped}</Banner>}
         <p className="small muted">
           The node (the Lycosa agent) registers with this controller using a node key the app mints for it, reports this
           computer's hardware, and runs tasks with a local runtime such as Ollama if one is installed. It listens on this

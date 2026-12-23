@@ -64,7 +64,7 @@ function IdentityCard({ node }: { node: NodeInfo }) {
     const ok = await confirm({
       title: `Delete ${node.name}?`,
       message:
-        "This removes the node, its metrics, and its task history from the controller. The agent keeps running on the device, and its API key is unbound so it can register again later.",
+        "This removes the node, its metrics, and its task history from the controller. The agent on that computer stops and doesn't come back by itself. To add the computer back, run the agent there again, or turn the local node on again if it is the computer running Lycosa.",
       confirmLabel: "Delete",
       danger: true,
     });

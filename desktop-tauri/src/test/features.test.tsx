@@ -659,6 +659,17 @@ describe("this computer", () => {
     expect(await screen.findByRole("checkbox", { name: /Let the agent run terminal commands/ })).toBeDisabled();
   });
 
+  it("says why the local node switched itself off, next to its switch", async () => {
+    const reason = "This computer was removed from Lycosa, so its node stopped. Turn the local node on again to add it back.";
+    const services = [{ name: "agent", label: "Local node", state: "stopped", pid: null, port: null, restarts: 0, detail: reason }];
+    renderApp(signedIn().on("standalone_status", { ...STANDALONE_OFF, phase: "running", localNode: false, services }));
+    await go("This computer");
+    const toggle = await screen.findByRole("checkbox", { name: /Also run a Lycosa node/ });
+    expect(toggle).not.toBeChecked();
+    // in the services table, and where the user turns it on again
+    expect(screen.getAllByText(reason)).toHaveLength(2);
+  });
+
   it("adds and removes agent workspace folders through the OS picker", async () => {
     const fake = signedIn()
       .on("standalone_status", { ...STANDALONE_OFF, localNode: true, workspaceFolders: ["/home/me/old"] })
