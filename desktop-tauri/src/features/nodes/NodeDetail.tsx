@@ -13,6 +13,7 @@ import { useIsAdmin } from "../../state/session";
 import { useToast } from "../../state/toast";
 import { BestModelsCard } from "./BestModelsCard";
 import { HardwareCard } from "./HardwareCard";
+import { InstalledModelsCard } from "./InstalledModelsCard";
 import { StatusChip } from "./NodesScreen";
 
 export function NodeDetail({ nodeId }: { nodeId: string }) {
@@ -41,6 +42,7 @@ export function NodeDetail({ nodeId }: { nodeId: string }) {
             </div>
             <div className="stack-12">
               <RoleCard node={node.data} />
+              <InstalledModelsCard node={node.data} />
               <BestModelsCard node={node.data} />
             </div>
           </div>

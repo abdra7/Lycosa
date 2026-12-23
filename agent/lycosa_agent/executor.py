@@ -10,6 +10,7 @@ import json
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -19,7 +20,7 @@ from lycosa_agent.runtimes.base import LocalRuntimeAdapter
 from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.ollama import token_usage
-from lycosa_agent.runtimes.registry import provider_registry
+from lycosa_agent.runtimes.registry import provider_registry, with_model_details
 from lycosa_agent.workspace.tools import ToolRunner
 
 AGENT_TOKEN_HEADER = "X-Agent-Token"
@@ -125,9 +126,31 @@ def create_app(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    def not_answering() -> HTTPException:
+        return HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            {
+                "code": "runtime_not_answering",
+                "message": f"{adapter.name.capitalize()} isn't answering at {adapter.url}. "
+                "Start it on this computer, then try again.",
+            },
+        )
+
     @app.get("/models", dependencies=[Depends(check_token)])
     async def models() -> list[str]:
-        return await adapter.list_models()
+        """Model names only, for controllers older than 0.8."""
+        try:
+            return await adapter.list_models()
+        except httpx.HTTPError:
+            raise not_answering() from None
+
+    @app.get("/runtimes", dependencies=[Depends(check_token)])
+    async def runtimes() -> dict[str, list[dict]]:
+        """The programs that run models here, and what each model can do."""
+        try:
+            return {"runtimes": [await adapter.describe()]}
+        except httpx.HTTPError:
+            raise not_answering() from None
 
     @app.get("/hardware", dependencies=[Depends(check_token)])
     async def hardware_profile(refresh: bool = False) -> dict:
@@ -135,7 +158,7 @@ def create_app(
         `refresh=true` probes again (Sprint 17 Phase B)."""
         if hardware is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Hardware profile not available")
-        return await asyncio.to_thread(hardware, refresh)
+        return await with_model_details(await asyncio.to_thread(hardware, refresh), adapter)
 
     @app.get("/capabilities", dependencies=[Depends(check_token)])
     async def agent_capabilities() -> dict:

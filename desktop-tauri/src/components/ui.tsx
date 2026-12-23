@@ -165,7 +165,7 @@ export function SelectField<T extends string>({
   label: string;
   value: T | "";
   onChange: (v: T) => void;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; disabled?: boolean }[];
   disabled?: boolean;
   help?: ReactNode;
   placeholder?: string;
@@ -180,7 +180,7 @@ export function SelectField<T extends string>({
             </option>
           )}
           {options.map((o) => (
-            <option key={o.value} value={o.value}>
+            <option key={o.value} value={o.value} disabled={o.disabled}>
               {o.label}
             </option>
           ))}

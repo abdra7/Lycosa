@@ -117,6 +117,12 @@ async def patch_node(
         changes["role"] = patch.role.value
         node.role = patch.role.value
 
+    if "default_model" in patch.model_fields_set:
+        choice = patch.default_model.model_dump() if patch.default_model else None
+        if choice != node.default_model:
+            changes["default_model"] = f"{choice['runtime']}/{choice['name']}" if choice else ""
+            node.default_model = choice
+
     if changes:
         await audit(
             db,

@@ -21,10 +21,34 @@ class OsInfo(BaseModel):
     arch: str | None = Field(default=None, max_length=20)
 
 
+class ModelDetails(BaseModel):
+    """One model, as the program that runs it describes it; None = it didn't say."""
+
+    name: str = Field(min_length=1, max_length=255)
+    size_bytes: int | None = Field(default=None, ge=0)
+    family: str | None = Field(default=None, max_length=100)
+    parameters: str | None = Field(default=None, max_length=50)
+    quantization: str | None = Field(default=None, max_length=50)
+    context_length: int | None = Field(default=None, ge=0)
+    capabilities: list[str] | None = Field(default=None, max_length=50)
+    remote: bool = False  # answers on somebody else's servers
+
+
 class RuntimeInfo(BaseModel):
     name: str = Field(min_length=1, max_length=50)  # "ollama", "llama.cpp", ...
     version: str | None = Field(default=None, max_length=50)
     models: list[str] = []
+    # additive (Sprint 18); unreadable details are dropped rather than failing
+    # the registration
+    details: list[ModelDetails] = []
+
+    @field_validator("details", mode="wrap")
+    @classmethod
+    def _lenient_details(cls, value: Any, handler: Any) -> list[ModelDetails]:
+        try:
+            return handler(value)
+        except ValidationError:
+            return []
 
 
 class HardwareProfile(BaseModel):
@@ -101,9 +125,48 @@ class HeartbeatResponse(BaseModel):
     heartbeat_interval_seconds: int
 
 
+class ModelChoice(BaseModel):
+    """Two programs can hold a model of the same name, so both identify it."""
+
+    model_config = {"extra": "forbid"}
+
+    runtime: str = Field(min_length=1, max_length=50)
+    name: str = Field(min_length=1, max_length=255)
+
+
 class NodePatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     role: NodeRole | None = None
+    # sent as null: no default, so Lycosa picks the first model that can chat
+    default_model: ModelChoice | None = None
+
+
+class NodeModelOut(BaseModel):
+    """What the program that runs it said; None = unknown."""
+
+    name: str
+    can_chat: bool | None
+    tools: bool | None
+    vision: bool | None
+    thinking: bool | None
+    remote: bool
+    size_gb: float | None
+    context_length: int | None
+    parameters: str | None
+    quantization: str | None
+
+
+class NodeRuntimeOut(BaseModel):
+    name: str
+    version: str | None
+    models: list[NodeModelOut]
+
+
+class NodeModelsOut(BaseModel):
+    default_model: ModelChoice | None  # chosen by the user
+    default_installed: bool
+    used_when_blank: ModelChoice | None  # what runs when a task names no model
+    runtimes: list[NodeRuntimeOut]
 
 
 class ModelInstallRequest(BaseModel):
@@ -141,5 +204,6 @@ class NodeOut(BaseModel):
     agent_url: str | None  # agent_token is deliberately never exposed
     # {ok, code, message, checked_at}: whether tasks can reach this computer
     reachability: dict[str, Any] | None = None
+    default_model: ModelChoice | None = None
     created_at: datetime
     updated_at: datetime

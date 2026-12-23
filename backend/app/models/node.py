@@ -63,6 +63,10 @@ class Node(UUIDPkMixin, TimestampMixin, Base):
     # the first check. "Online" only says the agent can reach the controller.
     reachability: Mapped[dict[str, Any] | None] = mapped_column(JSONVariant)
 
+    # {runtime, name}: the model this computer uses when a task names none.
+    # Set by the user, so a new registration never touches it.
+    default_model: Mapped[dict[str, str] | None] = mapped_column(JSONVariant)
+
     # normalized from hardware_profile at registration time
     cpu_cores: Mapped[int | None] = mapped_column(Integer)
     ram_gb: Mapped[float | None] = mapped_column(Float)

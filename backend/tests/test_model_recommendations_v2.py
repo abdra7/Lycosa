@@ -210,6 +210,9 @@ async def test_rescan_marks_the_model_installed(
     respx_mock, client: AsyncClient, users: dict, db_session: AsyncSession
 ) -> None:
     node = await _seed(db_session, "scan2-box", "nvidia_igpu_windows")
+    respx_mock.get("http://scan2-box:8010/runtimes").mock(
+        return_value=Response(404)
+    )  # an older agent
     respx_mock.get("http://scan2-box:8010/models").mock(
         return_value=Response(200, json=["gemma4:12b"])
     )

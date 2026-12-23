@@ -2,7 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -20,13 +20,17 @@ from app.schemas.node import (
     ModelInstallRequest,
     ModelInstallResponse,
     ModelRescanResponse,
+    NodeModelOut,
+    NodeModelsOut,
     NodeOut,
     NodePatch,
     NodeRegisterRequest,
+    NodeRuntimeOut,
+    RuntimeInfo,
 )
 from app.services import hardware as hardware_service
 from app.services import node as node_service
-from app.services import node_link
+from app.services import node_link, node_models
 from app.services.audit import audit
 from app.services.llm_recommendation import (
     DEFAULT_CONTEXT,
@@ -41,8 +45,10 @@ from app.services.node_link import NodeLinkError
 
 # Ollama pulls download multi-GB weights; give them room before giving up.
 MODEL_PULL_TIMEOUT_SECONDS = 900.0
-MODEL_RESCAN_TIMEOUT_SECONDS = 10.0
+MODEL_RESCAN_TIMEOUT_SECONDS = 15.0
 MAX_RESCANNED_MODELS = 500
+MAX_RUNTIMES = 20
+_RUNTIMES = TypeAdapter(list[RuntimeInfo])
 # probing GPUs can run nvidia-smi / system_profiler on the node
 HARDWARE_REFRESH_TIMEOUT_SECONDS = 30.0
 MAX_HARDWARE_PROFILE_BYTES = 512 * 1024
@@ -128,9 +134,41 @@ async def get_node(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) -> No
     return NodeOut.model_validate(node)
 
 
-def _installed_models(node) -> set[str]:
-    profile = node.hardware_profile or {}
-    return {model for runtime in profile.get("runtimes", []) for model in runtime.get("models", [])}
+@router.get("/{node_id}/models", response_model=NodeModelsOut)
+async def list_models(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) -> NodeModelsOut:
+    """The models this computer can run, grouped by the program that runs
+    them, with what each can do, and which one is used when none is named."""
+    node = await _node_or_404(db, node_id)
+    groups: dict[str, NodeRuntimeOut] = {
+        r["name"]: NodeRuntimeOut(name=r["name"], version=r.get("version"), models=[])
+        for r in (node.hardware_profile or {}).get("runtimes", [])
+    }
+    for model in node_models.installed(node):
+        size = model.info.get("size_bytes")
+        groups[model.runtime].models.append(
+            NodeModelOut(
+                name=model.name,
+                can_chat=model.can_chat,
+                tools=model.can("tools"),
+                vision=model.can("vision"),
+                thinking=model.can("thinking"),
+                remote=model.remote,
+                size_gb=round(size / 1e9, 1) if size else None,
+                context_length=model.info.get("context_length"),
+                parameters=model.info.get("parameters"),
+                quantization=model.info.get("quantization"),
+            )
+        )
+    default = node.default_model
+    blank = node_models.model_for(node)
+    return NodeModelsOut(
+        default_model=default,
+        default_installed=bool(
+            default and node_models.find(node, default["name"], default["runtime"])
+        ),
+        used_when_blank=blank.choice if blank else None,
+        runtimes=list(groups.values()),
+    )
 
 
 @router.get("/{node_id}/llm-recommendations", response_model=list[ModelRecommendation])
@@ -157,7 +195,7 @@ async def llm_recommendations(
     return recommend_models(
         ram_gb=node.ram_gb,
         gpu_vram_gb=node.gpu_vram_gb,
-        installed_models=_installed_models(node),
+        installed_models={m.name for m in node_models.installed(node)},
     )
 
 
@@ -212,29 +250,53 @@ def _agent_failed(exc: NodeLinkError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
 
-def _store_inventory(node, models: list[str]) -> None:
-    """Replace the node's Ollama model inventory so recommendations and the
-    scheduler see it immediately (not just at the next registration)."""
+def _store_inventory(node, reported: list[RuntimeInfo]) -> None:
+    """Replace what these programs report, so recommendations and the scheduler
+    see it immediately (not just at the next registration)."""
     profile = dict(node.hardware_profile or {})
-    runtimes = [dict(r) for r in profile.get("runtimes", [])]
-    for runtime in runtimes:
-        if runtime.get("name", "").lower() == "ollama":
-            runtime["models"] = models
-            break
-    else:
-        runtimes.append({"name": "ollama", "models": models})
-    profile["runtimes"] = runtimes
+    new = {r.name: r.model_dump() for r in reported}
+    runtimes = [new.pop(r.get("name"), r) for r in profile.get("runtimes", [])]
+    profile["runtimes"] = runtimes + list(new.values())
+    ollama_now = next((r for r in reported if r.name == "ollama"), None)
     v2 = profile.get("v2")
-    if isinstance(v2, dict):  # the v2 view the recommendations read (Sprint 17 Phase C)
-        v2 = dict(v2)
+    if isinstance(v2, dict) and ollama_now is not None:
+        v2 = dict(v2)  # the v2 view the recommendations read (Sprint 17 Phase C)
         runtime = dict(v2.get("runtime") or {})
         ollama = dict(runtime.get("ollama") or {})
-        ollama.update(models=models, installed=True, running=True)
+        ollama.update(models=ollama_now.models, installed=True, running=True)
         runtime["ollama"] = ollama
         v2["runtime"] = runtime
         profile["v2"] = v2
     node.hardware_profile = profile
     flag_modified(node, "hardware_profile")
+
+
+async def _ask_models(node) -> list[RuntimeInfo]:
+    """What the agent's model programs have now. Older agents know only a list
+    of Ollama's model names."""
+    options = {"answer_seconds": MODEL_RESCAN_TIMEOUT_SECONDS}
+    try:
+        answer = await node_link.call(node, "GET", "/runtimes", **options)
+        raw = answer.get("runtimes") if isinstance(answer, dict) else None
+    except NodeLinkError as exc:
+        if exc.status != status.HTTP_404_NOT_FOUND:
+            raise
+        names = await node_link.call(node, "GET", "/models", **options)
+        raw = [{"name": "ollama", "models": names}]
+    try:
+        runtimes = _RUNTIMES.validate_python(raw)
+    except ValidationError:
+        runtimes = None
+    if (
+        runtimes is None
+        or len(runtimes) > MAX_RUNTIMES
+        or sum(len(r.models) for r in runtimes) > MAX_RESCANNED_MODELS
+        or not all(0 < len(m) <= 255 for r in runtimes for m in r.models)
+    ):
+        raise NodeLinkError("agent_error", f"Agent on {node.name!r} returned an invalid model list")
+    for runtime in runtimes:
+        runtime.models = list(dict.fromkeys(runtime.models))
+    return runtimes
 
 
 @router.post("/{node_id}/models/rescan", response_model=ModelRescanResponse)
@@ -248,22 +310,11 @@ async def rescan_models(
     from its official page). Read-only on the node; audited."""
     node = await _online_agent(db, node_id, "rescan its models")
     try:
-        reported = await node_link.call(
-            node, "GET", "/models", answer_seconds=MODEL_RESCAN_TIMEOUT_SECONDS
-        )
+        runtimes = await _ask_models(node)
     except NodeLinkError as exc:
         raise _agent_failed(exc) from exc
-    if (
-        not isinstance(reported, list)
-        or len(reported) > MAX_RESCANNED_MODELS
-        or not all(isinstance(m, str) and 0 < len(m) <= 200 for m in reported)
-    ):
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Agent on {node.name!r} returned an invalid model list",
-        )
-    models = list(dict.fromkeys(reported))
-    _store_inventory(node, models)
+    _store_inventory(node, runtimes)
+    models = list(dict.fromkeys(m for r in runtimes for m in r.models))
     await audit(
         db,
         action="node.models.rescan",
@@ -411,7 +462,7 @@ async def install_model(
             detail=f"Agent could not pull {body.model!r}: {result.get('error', 'unknown error')}",
         )
     models = list(result.get("models", []))
-    _store_inventory(node, models)
+    _store_inventory(node, [RuntimeInfo(name="ollama", models=models)])
     await audit(
         db,
         action="node.model.install",
@@ -433,10 +484,15 @@ async def patch_node(
     request: Request,
     db: DbDep,
 ) -> NodeOut:
-    """Update a node's assigned role or name (operator/admin). Audited."""
-    node = await node_service.get_node(db, node_id)
-    if node is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
+    """Update a node's name, assigned role or default model. Audited."""
+    node = await _node_or_404(db, node_id)
+    if patch.default_model is not None:
+        wanted = patch.default_model
+        model = node_models.find(node, wanted.name, wanted.runtime)
+        if model is None:
+            raise HTTPException(422, f"{node.name} doesn't have the model {wanted.name}.")
+        if model.can_chat is False:
+            raise HTTPException(422, f"{wanted.name} can't answer prompts. Choose another model.")
     node = await node_service.patch_node(
         db, node, patch, **principal.audit_actor(), ip_address=_client_ip(request)
     )

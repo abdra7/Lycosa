@@ -34,6 +34,7 @@ def quick_agent(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "_MIN_HEARTBEAT_SECONDS", 0.05)
     monkeypatch.setattr(main, "_RETRY_SECONDS", [0.05])
     monkeypatch.setattr(main.OllamaAdapter, "list_models", no_runtime)
+    monkeypatch.setattr(main.OllamaAdapter, "describe", no_runtime)
 
 
 @pytest.fixture

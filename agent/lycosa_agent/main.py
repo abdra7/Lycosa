@@ -33,6 +33,7 @@ from lycosa_agent.metrics import collect_metrics
 from lycosa_agent.netcheck import Problem
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.ollama import OllamaAdapter
+from lycosa_agent.runtimes.registry import with_model_details
 from lycosa_agent.workspace.tools import ToolRunner
 
 logger = logging.getLogger("lycosa.agent")
@@ -355,7 +356,9 @@ async def run(settings: AgentSettings, *, remember: dict[str, Any] | None = None
         url, warning = await asyncio.to_thread(_advertised, settings, port)
         if warning:
             logger.warning(warning)
-        profile = await asyncio.to_thread(collect_profile, settings.ollama_url)
+        profile = await with_model_details(
+            await asyncio.to_thread(collect_profile, settings.ollama_url), adapter
+        )
         node = await client.register(
             settings.node_name,
             _with_capabilities(profile, settings),

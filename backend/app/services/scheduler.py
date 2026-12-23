@@ -15,6 +15,7 @@ from app.core.config import get_settings
 from app.models import Node, NodeStatus
 from app.models.task import TaskType
 from app.schemas.task import TaskCreate
+from app.services import node_models
 from app.services.classifier import preferred_roles
 from app.services.llm_recommendation import _load_catalog
 from app.services.node_link import unreachable_reason
@@ -27,17 +28,12 @@ def _effective_role(node: Node) -> str | None:
     return node.role or node.recommended_role
 
 
-def _node_models(node: Node) -> list[str]:
-    profile = node.hardware_profile or {}
-    return [m for r in profile.get("runtimes", []) for m in r.get("models", [])]
-
-
 def _score(node: Node, role_rank: int, total_roles: int, model: str | None) -> float:
     # role preference dominates; resources break ties; load penalizes
     score = float((total_roles - role_rank) * 100)
     score += min(node.ram_gb or 0, 128) / 128 * 10
     score += min(node.gpu_vram_gb or 0, 48) / 48 * 10
-    if model is not None and model in _node_models(node):
+    if model is not None and node_models.find(node, model) is not None:
         score += 20
     metrics = node.metrics or {}
     score -= float(metrics.get("cpu_percent", 0)) / 10
@@ -111,8 +107,16 @@ class RoutingDecision:
 
 
 async def route_candidates(
-    db: AsyncSession, task_type: TaskType, body: TaskCreate, *, credentials_available: bool = False
+    db: AsyncSession,
+    task_type: TaskType,
+    body: TaskCreate,
+    *,
+    credentials_available: bool = False,
+    refused: dict[uuid.UUID, str] | None = None,
 ) -> list[RoutingDecision]:
+    """The computers that can run this task, best first. `refused` collects,
+    for each computer whose role fits, why it can't."""
+    refused = {} if refused is None else refused
     settings = get_settings()
     descriptor = PROVIDERS[body.provider]
     cloud = descriptor.execution_mode == "cloud"
@@ -134,13 +138,25 @@ async def route_candidates(
                 else node.last_heartbeat_at
             )
             if (datetime.now(UTC) - last).total_seconds() > settings.heartbeat_timeout_seconds:
+                refused[node.id] = f"{node.name} stopped reporting. Check its lycosa-agent."
                 continue
         elif body.required_vram_mb is not None or cloud:
             continue
-        models = _node_models(node)
-        model = body.model or next(iter(models), None)
-        if not model:
-            continue
+        if cloud:
+            model = body.model
+        else:
+            # one stopped program must not look like a missing model
+            if metrics.get("runtime_health", {}).get("ollama") is False:
+                refused[node.id] = (
+                    f"{node.name} is online, but its Ollama isn't answering. "
+                    "Start Ollama there, then try again."
+                )
+                continue
+            why = node_models.refusal(node, body.model, private=body.requires_privacy)
+            if why is not None:
+                refused[node.id] = why
+                continue
+            model = node_models.model_for(node, body.model).name
         reasons = ["online dispatchable node", "CPU, RAM and active task load evaluated"]
         roles = preferred_roles(task_type)
         score = (len(roles) - roles.index(_effective_role(node))) * 100
@@ -163,22 +179,25 @@ async def route_candidates(
                 "explicitly approved cloud node with HTTPS transport",
             ]
         else:
-            if metrics.get("runtime_health", {}).get("ollama") is False:
-                continue
-            if model not in models:
-                continue
             reasons.append("model installed on node")
             if body.requires_privacy:
                 reasons.append("privacy policy requires local execution")
             available_ram = metrics.get("ram_available_mb")
             entry = next((item for item in _load_catalog() if item["name"] == model), {})
-            required_vram = body.required_vram_mb
+            # The user's own limit refuses. The catalog's estimate only ranks:
+            # memory in use is often another model, which its program unloads.
+            limit = body.required_vram_mb
+            required_vram = limit
             if required_vram is None and metrics.get("gpus") and entry:
                 required_vram = int(entry["min_vram_gb"] * 1024)
                 reasons.append("VRAM estimate from configured quantized model catalog")
             if body.required_ram_mb is not None and (
                 available_ram is None or available_ram < body.required_ram_mb
             ):
+                refused[node.id] = (
+                    f"{node.name} doesn't have the {body.required_ram_mb} MB of free RAM "
+                    "this task asks for."
+                )
                 continue
             candidates = []
             for gpu in metrics.get("gpus", []):
@@ -207,14 +226,22 @@ async def route_candidates(
                     int(entry["min_ram_gb"] * 1024) if entry else None
                 )
                 if (
-                    not body.allow_cpu_fallback
-                    or required_ram is None
-                    or available_ram is None
-                    or available_ram < required_ram
+                    body.allow_cpu_fallback
+                    and required_ram is not None
+                    and available_ram is not None
+                    and available_ram >= required_ram
                 ):
+                    cpu_only = True
+                    reasons.append("explicit CPU fallback with sufficient available RAM")
+                elif limit is not None:
+                    refused[node.id] = (
+                        f"{node.name} doesn't have the {limit} MB of free video memory "
+                        "this task asks for."
+                    )
                     continue
-                cpu_only = True
-                reasons.append("explicit CPU fallback with sufficient available RAM")
+                else:
+                    score -= 50
+                    reasons.append("less free VRAM than the estimate; the node decides placement")
             else:
                 reasons.append("GPU measurements unavailable or CPU fallback allowed")
         decisions.append(

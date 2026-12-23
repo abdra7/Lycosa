@@ -135,27 +135,26 @@ def _conversation_prompt(context_text: str, session_prompt: str) -> str:
     return f"{_CONVERSATION_INSTRUCTION}Passages:\n{context_text}\n\n---\n\n{session_prompt}"
 
 
-def _select_model(node: Node, requested: str | None) -> str | None:
-    if requested:
-        return requested
-    profile = node.hardware_profile or {}
-    for runtime in profile.get("runtimes", []):
-        if runtime.get("models"):
-            return runtime["models"][0]
-    return None
-
-
-def _why_not(node_id: uuid.UUID | None, node: Node | None) -> str | None:
-    """Why a computer the user chose can't take a task now; None when the cause
-    is the task itself (its type, model or limits)."""
-    if node_id is None:
-        return None
+def _why_not(
+    node_id: uuid.UUID, node: Node | None, task_type: TaskType, refused: dict[uuid.UUID, str]
+) -> str:
+    """Why a computer the user chose can't take this task."""
     if node is None:
         return "that computer is no longer in Lycosa."
     if node.status != NodeStatus.ONLINE:
         return f"{node.name} is offline. Start lycosa-agent on it."
     reason = node_link.unreachable_reason(node)
-    return f"{node.name} is online, but can't receive tasks. {reason}" if reason else None
+    if reason is not None:
+        return f"{node.name} is online, but can't receive tasks. {reason}"
+    if node.id in refused:
+        return refused[node.id]
+    role = node.role or node.recommended_role
+    if role not in preferred_roles(task_type):
+        return (
+            f"{node.name}'s role is {role or 'not set'}, which doesn't take {task_type.value} "
+            f"tasks. Give it one of these roles in Nodes: {', '.join(preferred_roles(task_type))}."
+        )
+    return f"{node.name} can't take tasks now. Start lycosa-agent on it again."
 
 
 async def _dispatch(node: Node, model: str, prompt: str, options: dict[str, Any]) -> dict[str, Any]:
@@ -418,8 +417,9 @@ async def _execute(
     if chosen is not None and node_link.unreachable_reason(chosen) is not None:
         # the user chose it, perhaps after fixing it: ask again before refusing
         await node_link.check_node(db, chosen)
+    refused: dict[uuid.UUID, str] = {}
     decisions = await route_candidates(
-        db, task_type, body, credentials_available=credentials_available
+        db, task_type, body, credentials_available=credentials_available, refused=refused
     )
     if body.node_id is not None:
         decisions = [decision for decision in decisions if decision.node.id == body.node_id]
@@ -429,30 +429,19 @@ async def _execute(
     max_attempts = get_settings().task_max_attempts
 
     if not candidates:
-        roles = ", ".join(preferred_roles(task_type))
-        reason = _why_not(body.node_id, chosen)
-        if reason is not None:
-            return await _finish(
-                db,
-                task,
-                TaskStatus.FAILED,
-                error=f"Selected node can't run this: {reason} No other node was used.",
-            )
-        return await _finish(
-            db,
-            task,
-            TaskStatus.FAILED,
-            error=(
-                (
-                    f"Selected node {body.node_id} is unavailable or incompatible for "
-                    f"task type {task_type.value!r}; no other node was used. "
-                    if body.node_id is not None
-                    else f"No compatible online node for task type {task_type.value!r} "
-                )
-                + f"(needs an online node with role in [{roles}] and a reachable agent; "
+        if body.node_id is not None:
+            why = _why_not(body.node_id, chosen, task_type, refused)
+            error = f"Selected node can't run this: {why} No other node was used."
+        elif refused:
+            error = "No computer can run this. " + " ".join(list(refused.values())[:3])
+        else:
+            roles = ", ".join(preferred_roles(task_type))
+            error = (
+                f"No compatible online node for task type {task_type.value!r} "
+                f"(needs an online node with role in [{roles}] and a reachable agent; "
                 "check node status and role assignments)"
-            ),
-        )
+            )
+        return await _finish(db, task, TaskStatus.FAILED, error=error)
 
     last_error = "unknown"
     for attempt, node in enumerate(candidates[:max_attempts], start=1):
@@ -479,14 +468,7 @@ async def _execute(
             task.started_at = datetime.now(UTC)
         await db.commit()
 
-        model = _select_model(node, body.model)
-        if model is None:
-            await _finish_execution(
-                db, execution, ExecutionStatus.FAILED, error="node advertises no models"
-            )
-            last_error = f"node {node.name}: no models available"
-            continue
-
+        model = decisions[attempt - 1].model
         try:
             options = dict(body.options)
             if "max_tokens" in body.model_fields_set:
@@ -518,6 +500,7 @@ async def _execute(
                     "output": outcome.get("output"),
                     "model": model,
                     "node": str(node.id),
+                    "node_name": node.name,
                     "routing": routing,
                     **({"usage": usage} if (usage := node_usage(outcome)) else {}),
                 },

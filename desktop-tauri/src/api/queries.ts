@@ -17,6 +17,10 @@ export const useNodes = () => useQuery({ queryKey: ["nodes"], queryFn: api.listN
 export const useNode = (id: string) =>
   useQuery({ queryKey: ["nodes", id], queryFn: () => api.getNode(id), refetchInterval: NODE_DETAIL_POLL_MS });
 
+/** Under the node's key, so a rescan refreshes it too. */
+export const useNodeModels = (id: string | null) =>
+  useQuery({ queryKey: ["nodes", id, "models"], queryFn: () => api.getNodeModels(id!), enabled: !!id, retry: false });
+
 export const useRecommendations = (id: string) =>
   useQuery({ queryKey: ["nodes", id, "llm-recommendations"], queryFn: () => api.getLlmRecommendations(id) });
 

@@ -31,12 +31,45 @@ export interface NodeInfo {
   agent_url?: string | null;
 }
 
+/** Two programs can hold a model of the same name, so both identify it. */
+export interface ModelChoice {
+  runtime: string;
+  name: string;
+}
+
+/** An installed model, as the program that runs it describes it; null = unknown. */
+export interface NodeModel {
+  name: string;
+  can_chat: boolean | null;
+  tools: boolean | null;
+  vision: boolean | null;
+  thinking: boolean | null;
+  /** Answers on its maker's servers, not on this computer. */
+  remote: boolean;
+  size_gb: number | null;
+  context_length: number | null;
+  parameters: string | null;
+  quantization: string | null;
+}
+
+export interface NodeModels {
+  default_model: ModelChoice | null;
+  default_installed: boolean;
+  /** What runs when a task names no model. */
+  used_when_blank: ModelChoice | null;
+  runtimes: { name: string; version: string | null; models: NodeModel[] }[];
+}
+
 export const NODE_ROLES = ["ai_compute", "hybrid", "knowledge", "tool", "vision", "storage"] as const;
 
 function runtimes(node: NodeInfo): Record<string, unknown>[] {
   const list = node.hardware_profile?.["runtimes"];
   return Array.isArray(list) ? list.filter((r): r is Record<string, unknown> => !!r && typeof r === "object") : [];
 }
+
+/** The names alone, as every agent reports them. */
+export const nodeModelNames = (node: NodeInfo): string[] =>
+  runtimes(node).flatMap((r) => (Array.isArray(r["models"]) ? r["models"].filter((m): m is string => typeof m === "string") : []));
 
 /** A local model runtime (Ollama) answered when the agent registered. */
 export const nodeHasOllama = (node: NodeInfo) => runtimes(node).some((r) => r["name"] === "ollama");
