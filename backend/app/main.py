@@ -19,6 +19,7 @@ from app.core.ratelimit import RateLimitMiddleware
 from app.db.session import get_runtime_sessionmaker, get_sessionmaker
 from app.llm.provider_catalog import load_catalog as load_provider_catalog
 from app.llm.vault import get_cipher
+from app.services.agent_workflow import heartbeat_live_agent_runs, reap_stale_agent_runs
 from app.services.knowledge.ingestion import (
     heartbeat_live_ingestions,
     reap_stale_ingestions,
@@ -85,6 +86,7 @@ async def _lease_tick() -> None:
         await heartbeat_live_runs(db)
         await heartbeat_live_tasks(db)
         await agent_runtime.heartbeat_live_sessions(db)
+        await heartbeat_live_agent_runs(db)
     if not await get_leader_gate().try_lead("lease-reaper", ttl_seconds=max(15, interval * 3)):
         return
     async with get_runtime_sessionmaker()() as db:
@@ -99,6 +101,10 @@ async def _lease_tick() -> None:
         reaped = await agent_runtime.reap_stale_sessions(db)
         if reaped:
             logger.warning("marked %d orphaned agent turn(s) failed", reaped)
+    async with get_runtime_sessionmaker()() as db:
+        reaped = await reap_stale_agent_runs(db)
+        if reaped:
+            logger.warning("marked %d orphaned agent workflow run(s) failed", reaped)
 
 
 async def _lease_loop() -> None:

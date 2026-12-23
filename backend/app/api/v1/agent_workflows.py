@@ -1,0 +1,261 @@
+"""Runs of an agent workflow (ADR-058). Its agents and connections are the
+sessions of a workspace, served by cli.py."""
+
+import asyncio
+import uuid
+
+from fastapi import APIRouter, HTTPException, status
+from sqlalchemy import select, update
+
+from app.agent_runtime import runtime as agent_runtime
+from app.api.deps import DbDep, Principal
+from app.api.v1.cli import (
+    _AGENT_BUSY,
+    OperatorDep,
+    _agent_of,
+    _ensure_idle,
+    _locked_session,
+    _owned_workspaces,
+    _workflow,
+    dispatch_prompt,
+    list_sessions,
+    start_agent_prompt,
+)
+from app.db.session import get_runtime_sessionmaker
+from app.llm.accounts import Actor
+from app.llm.routing import LOCAL_ONLY, is_local_target
+from app.models import (
+    AgentWorkflowRun,
+    CliSession,
+    CliWorkspace,
+    LLMProviderAccount,
+    TaskStatus,
+)
+from app.models.agent_session import AgentSession
+from app.schemas.cli import (
+    AgentRunOut,
+    BoardOut,
+    CliSettings,
+    ModelForAll,
+    ModelForAllOut,
+    PositionsPut,
+    RunStart,
+)
+from app.services import agent_workflow
+from app.services.agent_workflow import StepFailed
+from app.services.audit import audit
+
+router = APIRouter(prefix="/cli", tags=["cli"])
+POLL_SECONDS = 0.5
+MAX_AGENTS = 50
+
+
+async def _place(db: DbDep, session: CliSession) -> agent_workflow.Place:
+    settings = CliSettings.model_validate(session.settings)
+    if settings.llm_account_id is not None:
+        account = await db.get(LLMProviderAccount, settings.llm_account_id)
+        return f"account:{account.id}" if account is not None and is_local_target(account) else None
+    if settings.route is not None:
+        return agent_workflow.ANY_COMPUTER if settings.route in LOCAL_ONLY else None
+    if settings.provider != "ollama":
+        return None
+    return str(session.node_id) if session.node_id else agent_workflow.ANY_COMPUTER
+
+
+async def _ask(principal: Principal, session_id: uuid.UUID, prompt: str) -> None:
+    """One agent's turn in a run: the same prompt its own input box sends."""
+    async with get_runtime_sessionmaker()() as db:
+        session = await db.get(CliSession, session_id)
+        if session is None:
+            raise StepFailed("This agent was deleted.")
+        chat = CliSettings.model_validate(session.settings).agent.mode == "chat"
+        try:
+            if not chat:
+                _, agent = await start_agent_prompt(db, principal, session_id, prompt)
+                agent_id = agent.id
+        except HTTPException as exc:
+            raise StepFailed(str(exc.detail)) from None
+    if chat:
+        try:
+            task = await dispatch_prompt(principal, session_id, prompt)
+        except HTTPException as exc:
+            raise StepFailed(str(exc.detail)) from None
+        if task.status != TaskStatus.SUCCEEDED:
+            raise StepFailed(task.error or "The task failed.")
+        return
+    while True:  # an approval can take the user as long as they like
+        await asyncio.sleep(POLL_SECONDS)
+        async with get_runtime_sessionmaker()() as db:
+            agent = await db.get(AgentSession, agent_id)
+        if agent is None:
+            raise StepFailed("This agent was deleted.")
+        if agent.status in _AGENT_BUSY:
+            continue
+        if agent.status != "idle":
+            raise StepFailed(agent.last_error or f"The agent was {agent.status}.")
+        return
+
+
+async def _runs(db: DbDep, workspace_id: uuid.UUID, limit: int) -> list[AgentRunOut]:
+    runs = await db.scalars(
+        select(AgentWorkflowRun)
+        .where(AgentWorkflowRun.workspace_id == workspace_id)
+        .order_by(AgentWorkflowRun.started_at.desc())
+        .limit(limit)
+    )
+    return [AgentRunOut.model_validate(r) for r in runs]
+
+
+@router.get("/workspaces/{workspace_id}/board", response_model=BoardOut)
+async def get_board(workspace_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> BoardOut:
+    await _workflow(db, workspace_id, principal)
+    latest = await _runs(db, workspace_id, 1)
+    agents = await list_sessions(workspace_id, db, principal)
+    return BoardOut(agents=agents, run=latest[0] if latest else None)
+
+
+@router.put("/workspaces/{workspace_id}/positions", status_code=status.HTTP_204_NO_CONTENT)
+async def put_positions(
+    workspace_id: uuid.UUID, body: PositionsPut, db: DbDep, principal: OperatorDep
+) -> None:
+    """Move many cards at once. A card deleted in the meantime is left out."""
+    await _workflow(db, workspace_id, principal)
+    for session in await db.scalars(
+        select(CliSession).where(
+            CliSession.workspace_id == workspace_id, CliSession.id.in_(body.positions)
+        )
+    ):
+        place = body.positions[session.id]
+        session.position = place and place.model_dump()
+    await db.commit()
+
+
+@router.post("/workspaces/{workspace_id}/model", response_model=ModelForAllOut)
+async def use_model_for_all(
+    workspace_id: uuid.UUID, body: ModelForAll, db: DbDep, principal: OperatorDep
+) -> ModelForAllOut:
+    """Give the other agents this agent's model and computer. Kept as they
+    are: agents at work, and agents with tools, whose consent to send files to
+    a cloud model was given for the model they have."""
+    await _workflow(db, workspace_id, principal)
+    source = await db.scalar(
+        select(CliSession).where(
+            CliSession.workspace_id == workspace_id, CliSession.id == body.agent_id
+        )
+    )
+    if source is None:
+        raise HTTPException(404, "Agent not found")
+    model = {k: source.settings.get(k) for k in ("provider", "route", "llm_account_id", "model")}
+    changed, kept = [], []
+    others = select(CliSession.id).where(
+        CliSession.workspace_id == workspace_id, CliSession.id != source.id
+    )
+    for session_id in list(await db.scalars(others)):
+        session = await _locked_session(db, session_id, principal)
+        try:
+            await _ensure_idle(db, session_id)
+        except HTTPException:
+            kept.append(session_id)
+            continue
+        if CliSettings.model_validate(session.settings).agent.mode != "chat":
+            kept.append(session_id)
+            continue
+        session.settings = {**session.settings, **model}
+        session.node_id = source.node_id
+        changed.append(session_id)
+    await audit(
+        db,
+        action="agent_workflow.model",
+        **principal.audit_actor(),
+        resource_type="cli_workspace",
+        resource_id=str(workspace_id),
+        detail={"agents": len(changed)},
+    )
+    await db.commit()
+    return ModelForAllOut(changed=changed, kept=kept)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/runs",
+    response_model=AgentRunOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def start_run(
+    workspace_id: uuid.UUID, body: RunStart, db: DbDep, principal: OperatorDep
+) -> AgentRunOut:
+    """Run the workflow: every agent gets the input, its own job and the
+    answers of the agents connected to it. Returns at once."""
+    workflow = await _workflow(db, workspace_id, principal)
+    # a write lock, so two clicks can't start two runs
+    await db.execute(
+        update(CliWorkspace).where(CliWorkspace.id == workspace_id).values(name=workflow.name)
+    )
+    running = await db.scalar(
+        select(AgentWorkflowRun.id).where(
+            AgentWorkflowRun.workspace_id == workspace_id, AgentWorkflowRun.status == "running"
+        )
+    )
+    if running is not None:
+        raise HTTPException(409, "This workflow is already running.")
+    agents = list(
+        await db.scalars(
+            select(CliSession)
+            .where(CliSession.workspace_id == workspace_id, CliSession.archived.is_(False))
+            .order_by(CliSession.created_at, CliSession.id)
+        )
+    )
+    if not agents:
+        raise HTTPException(409, "Add an agent first.")
+    if len(agents) > MAX_AGENTS:
+        raise HTTPException(409, f"A run takes at most {MAX_AGENTS} agents.")
+    if body.start_at is not None and body.start_at not in {a.id for a in agents}:
+        raise HTTPException(422, "That agent is not in this workflow.")
+    text = body.input.strip()
+    await audit(
+        db,
+        action="agent_workflow.run.start",
+        **principal.audit_actor(),
+        resource_type="cli_workspace",
+        resource_id=str(workspace_id),
+        detail={"name": workflow.name},
+    )
+    run = await agent_workflow.start(
+        db,
+        workspace_id,
+        workflow.name,
+        text,
+        agents,
+        agent_workflow.plan(agents, body.start_at),
+        {a.id: await _place(db, a) for a in agents},
+        lambda session_id: _ask(principal, session_id, text),
+    )
+    return AgentRunOut.model_validate(run)
+
+
+@router.get("/workspaces/{workspace_id}/runs", response_model=list[AgentRunOut])
+async def list_runs(
+    workspace_id: uuid.UUID, db: DbDep, principal: OperatorDep
+) -> list[AgentRunOut]:
+    """The latest 20 runs, newest first."""
+    await _workflow(db, workspace_id, principal)
+    return await _runs(db, workspace_id, 20)
+
+
+@router.post("/runs/{run_id}/stop", response_model=AgentRunOut)
+async def stop_run(run_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> AgentRunOut:
+    """Start no more agents, and stop the ones working with tools. A chat
+    answer that is on its way still arrives."""
+    run = await db.scalar(
+        select(AgentWorkflowRun).where(
+            AgentWorkflowRun.id == run_id,
+            AgentWorkflowRun.workspace_id.in_(_owned_workspaces(principal)),
+        )
+    )
+    if run is None:
+        raise HTTPException(404, "Run not found")
+    for session_id in await agent_workflow.stop(db, run):
+        agent = await _agent_of(db, session_id)
+        if agent is not None and agent.status in _AGENT_BUSY:
+            await agent_runtime.stop(db, agent, Actor.from_principal(principal))
+    await db.refresh(run)
+    return AgentRunOut.model_validate(run)

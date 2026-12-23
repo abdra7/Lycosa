@@ -297,9 +297,12 @@ async def start_turn(
     text: str,
     *,
     knowledge: Any = None,
+    answers: str | None = None,
 ) -> None:
     """`knowledge` (a RetrievalResult) adds the retrieved excerpts to what the
-    model reads; the timeline shows the prompt and which files they came from."""
+    model reads; the timeline shows the prompt and which files they came from.
+    `answers` are those of the agents this one builds on (ADR-058). They stay in
+    the conversation, so the same ones are sent once."""
     if session.status in ("running", "awaiting_approval"):
         raise RuntimeError_(409, "The agent is busy; wait for it or stop it first")
     chunks = list(knowledge.chunks) if knowledge is not None else []
@@ -307,6 +310,11 @@ async def start_turn(
     if chunks:
         excerpts = f"{KNOWLEDGE_PREAMBLE}\n\n{knowledge.context_text}"
         content = f"{text}\n\n<knowledge>\n{excerpts}\n</knowledge>"
+    if answers:
+        seen = hashlib.sha256(answers.encode()).hexdigest()
+        if session.state.get("answers_seen") != seen:
+            content = f"{content}\n\n<answers>\n{answers}\n</answers>"
+            _set_state(session, answers_seen=seen)
     _append(session, Message(role="user", content=content))
     session.status, session.last_error = "running", None
     session.heartbeat_at = datetime.now(UTC)  # the turn's lease starts now (ADR-052)
@@ -482,6 +490,8 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         iterations += 1
         _set_state(session, iterations=iterations)
         system = f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}"
+        if purpose := session.state.get("purpose"):
+            system += f"\nYou are {session.title}. Your job: {purpose}"
         if specs and tool_strategy(session, target.account) == PROMPT_JSON:
             await _announce(db, session, PROMPT_JSON)
             content, calls = await _prompt_json_step(db, ctx, session, target, system, specs)

@@ -2,7 +2,14 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 from app.models.task import TaskType
 from app.schemas.task import LLM_ROUTE_PATTERN, NonBlankText, TaskCreate, TaskOut
@@ -55,7 +62,17 @@ class CliSettings(BaseModel):
         return self
 
 
+# the CLI's workspaces, or the Workflows page's agent workflows (ADR-058)
+WorkspaceKind = Literal["cli", "workflow"]
+
+
 class WorkspaceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Name
+    kind: WorkspaceKind = "cli"
+
+
+class WorkspacePatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Name
 
@@ -67,9 +84,31 @@ class WorkspaceOut(BaseModel):
     created_at: datetime
 
 
+def _once(ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    return list(dict.fromkeys(ids))
+
+
+Purpose = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+Color = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$", to_lower=True)]
+DependsOn = Annotated[list[uuid.UUID], Field(max_length=10), AfterValidator(_once)]
+
+
+class Position(BaseModel):
+    """Where the card is on the board, in its own pixels."""
+
+    model_config = ConfigDict(extra="forbid")
+    x: int = Field(ge=-100_000, le=100_000)
+    y: int = Field(ge=-100_000, le=100_000)
+
+
 class SessionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Name
+    # an agent of a workflow (ADR-058)
+    purpose: Purpose | None = None
+    color: Color | None = None
+    depends_on: DependsOn = Field(default_factory=list)
+    position: Position | None = None
     node_id: uuid.UUID | None = None
     settings: CliSettings = Field(default_factory=CliSettings)
 
@@ -80,10 +119,14 @@ class SessionPatch(BaseModel):
     archived: bool | None = None
     node_id: uuid.UUID | None = None
     settings: CliSettings | None = None
+    purpose: Purpose | None = None
+    color: Color | None = None
+    depends_on: DependsOn | None = None
+    position: Position | None = None
 
     @model_validator(mode="after")
     def non_null_fields(self) -> "SessionPatch":
-        for field in ("name", "archived", "settings"):
+        for field in ("name", "archived", "settings", "depends_on"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -110,9 +153,64 @@ class SessionOut(BaseModel):
     settings: CliSettings
     tasks: list[TaskOut]
     agent: AgentStatusOut | None = None
+    purpose: str | None
+    color: str | None
+    depends_on: list[uuid.UUID]
+    position: Position | None
     created_at: datetime
 
 
 class SessionPrompt(BaseModel):
     model_config = ConfigDict(extra="forbid")
     prompt: NonBlankText = Field(max_length=10000)
+
+
+class RunStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    input: NonBlankText = Field(max_length=10000)
+    # only this agent and the ones after it
+    start_at: uuid.UUID | None = None
+
+
+class RunStep(BaseModel):
+    name: str
+    status: Literal["waiting", "running", "succeeded", "failed", "skipped", "stopped"]
+    error: str | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+
+
+class AgentRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    input: str
+    status: Literal["running", "succeeded", "failed", "stopped"]
+    steps: dict[uuid.UUID, RunStep]
+    error: str | None
+    started_at: datetime
+    finished_at: datetime | None
+
+
+class BoardOut(BaseModel):
+    """All the page shows, in one request: it asks every two seconds, and a
+    client has 120 requests a minute (ADR-008)."""
+
+    agents: list[SessionOut]
+    run: AgentRunOut | None  # the latest
+
+
+class PositionsPut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # null gives a card's place back to the page
+    positions: dict[uuid.UUID, Position | None] = Field(min_length=1, max_length=500)
+
+
+class ModelForAll(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_id: uuid.UUID
+
+
+class ModelForAllOut(BaseModel):
+    changed: list[uuid.UUID]
+    kept: list[uuid.UUID]
