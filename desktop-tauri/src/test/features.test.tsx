@@ -148,13 +148,19 @@ describe("nodes", () => {
 
 // CLI session, task history and Phantom flows are covered in cli.test.tsx.
 
-describe("workflows", () => {
+// The board of agents is covered in workflows.test.tsx.
+const openSteps = async () => {
+  await go("Workflows");
+  await go("Steps");
+};
+
+describe("step workflows", () => {
   const WF = { id: "w1", name: "Plan and do", description: null, definition: { steps: [{ id: "plan", kind: "task" }, { id: "gate", kind: "approval" }] } };
 
   it("refuses invalid JSON before calling the controller", async () => {
     const fake = signedIn().route("GET /api/v1/workflows", []);
     renderApp(fake);
-    await go("Workflows");
+    await openSteps();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "New workflow" }));
     const definition = screen.getByLabelText("Definition (JSON)");
@@ -172,7 +178,7 @@ describe("workflows", () => {
         throw apiError(409, "A run is waiting for approval; approve or reject it first");
       });
     renderApp(fake);
-    await go("Workflows");
+    await openSteps();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Delete workflow" }));
     await user.click(screen.getByRole("button", { name: "Delete" }));
@@ -181,7 +187,7 @@ describe("workflows", () => {
 
   it("views a definition", async () => {
     renderApp(signedIn().route("GET /api/v1/workflows", [WF]));
-    await go("Workflows");
+    await openSteps();
     await userEvent.setup().click(await screen.findByRole("button", { name: "View" }));
     const dialog = screen.getByRole("dialog", { name: "Plan and do" });
     expect(within(dialog).getByText("2. gate · approval")).toBeInTheDocument();
@@ -195,7 +201,7 @@ describe("workflows", () => {
       .route("GET /api/v1/workflows/:id/runs/:run", paused)
       .route("POST /api/v1/workflows/:id/runs/:run/approve", { ...paused, status: "succeeded" });
     renderApp(fake);
-    await go("Workflows");
+    await openSteps();
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Run" }));
     await user.type(screen.getByLabelText("Input"), "ship it");

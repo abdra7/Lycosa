@@ -1,0 +1,298 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it } from "vitest";
+
+import { agentState, type AgentRun, type WorkflowAgent } from "../api/agentWorkflows";
+import { DEFAULT_CLI_SETTINGS } from "../api/cli";
+import { inkOn } from "../features/workflows/board/color";
+import { boundsOf, CARD_H, CARD_W, depths, FIRST_W, fit, flowLayout, following, layout, lines, zoomAt, type Boxes, type Item } from "../features/workflows/board/layout";
+import { apiError, signedIn, type FakeTransport } from "./fakeTransport";
+import { renderApp } from "./render";
+
+const item = (id: string, depends_on: string[] = [], position: Item["position"] = null): Item => ({ id, depends_on, position });
+const TEAM = [item("lead"), ...["a", "b", "c", "d"].flatMap((k) => [item(k, ["lead"]), item(`${k}1`, [k]), item(`${k}2`, [k])])];
+const none = new Set<string>();
+const clash = (boxes: Boxes) => {
+  const all = [...boxes];
+  return all.flatMap(([a, x], i) => all.slice(i + 1).filter(([, y]) => x.x < y.x + y.w && y.x < x.x + x.w && x.y < y.y + y.h && y.y < x.y + x.h).map(([b]) => `${a}/${b}`));
+};
+
+describe("the board's layout", () => {
+  it("puts every agent below the ones before it, and none on another", () => {
+    for (const room of [{ w: 1300, h: 460 }, { w: 700, h: 900 }]) {
+      const boxes = layout(TEAM, none, room);
+      expect(boxes.size).toBe(13);
+      expect(clash(boxes)).toEqual([]);
+      for (const i of TEAM) for (const d of i.depends_on) expect(boxes.get(i.id)!.y).toBeGreaterThanOrEqual(boxes.get(d)!.y + boxes.get(d)!.h);
+    }
+  });
+
+  it("is wide in a wide window and tall in a narrow one", () => {
+    const [wide, tall] = [boundsOf(layout(TEAM, none, { w: 1300, h: 460 })), boundsOf(layout(TEAM, none, { w: 700, h: 900 }))];
+    expect(wide.w).toBeGreaterThan(tall.w);
+    expect(wide.h).toBeLessThan(tall.h);
+  });
+
+  it("gives the first agent a wider card in the middle", () => {
+    const boxes = layout([item("a"), item("b", ["a"]), item("c", ["a"])], none);
+    const [a, b, c] = ["a", "b", "c"].map((k) => boxes.get(k)!);
+    expect(a!.w).toBe(FIRST_W);
+    expect(a!.x + a!.w / 2).toBe((b!.x + c!.x + CARD_W) / 2);
+  });
+
+  it("keeps moved cards and finds free places for new ones", () => {
+    const boxes = layout([item("a", [], { x: 10, y: 20 }), item("b", ["a"], { x: 10, y: 20 + CARD_H + 52 }), item("n", ["a"]), item("free")], none);
+    expect(boxes.get("a")).toMatchObject({ x: 10, y: 20 });
+    expect(boxes.get("n")!.y).toBe(20 + CARD_H + 52);
+    expect(clash(boxes)).toEqual([]);
+  });
+
+  it("survives a circle, a missing agent and an empty workflow", () => {
+    const circle = [item("a", ["c"]), item("b", ["a"]), item("c", ["b", "gone"])];
+    expect(layout(circle, none).size).toBe(3);
+    expect(lines(circle, layout(circle, none))).toHaveLength(3);
+    expect(flowLayout(circle).boxes.size).toBe(3);
+    expect(layout([], none).size).toBe(0);
+    expect(fit(boundsOf(new Map()), { w: 900, h: 500 }).zoom).toBe(1);
+  });
+
+  it("knows who works after whom", () => {
+    expect([...following(TEAM, "a")]).toEqual(["a", "a1", "a2"]);
+    expect(depths([...TEAM, item("report", ["lead", "a1"])]).get("report")).toBe(3);
+  });
+
+  it("zooms around the pointer", () => {
+    const at = { x: 300, y: 200 };
+    const world = (v: { zoom: number; x: number; y: number }) => [(at.x - v.x) / v.zoom, (at.y - v.y) / v.zoom];
+    const view = { zoom: 0.8, x: 40, y: -10 };
+    const next = zoomAt(view, 1.2, at);
+    expect(next.zoom).toBe(1.2);
+    world(next).forEach((v, i) => expect(v).toBeCloseTo(world(view)[i]!));
+  });
+
+  it("draws on a color in the ink that is easier to see", () => {
+    expect([inkOn("#a8c7fa"), inkOn("#ffff00"), inkOn("#1b2a6b"), inkOn("#000000")]).toEqual(["#13294b", "#13294b", "#ffffff", "#ffffff"]);
+  });
+});
+
+const agent = (id: string, name: string, more: Partial<WorkflowAgent> = {}): WorkflowAgent => ({
+  id, workspace_id: "w1", name, archived: false, node_id: null, settings: DEFAULT_CLI_SETTINGS, tasks: [], agent: null,
+  created_at: "2026-12-23T08:00:00Z", purpose: null, color: null, depends_on: [], position: null, ...more,
+});
+const task = (id: string, prompt: string, output: string | null, status = "succeeded") => ({
+  id, type: "general", status, payload: { prompt }, result: output === null ? null : { output, model: "llama3.2:1b", node_name: "gpu-box", usage: { total_tokens: 34 } },
+  error: null, node_id: null, queued_at: "2026-12-23T08:01:00Z", finished_at: status === "succeeded" ? "2026-12-23T08:01:05Z" : null, executions: [],
+}) as unknown as WorkflowAgent["tasks"][number];
+const run = (status: AgentRun["status"], steps: Record<string, string>): AgentRun => ({
+  id: "r1", workspace_id: "w1", input: "Build a shop", status, error: null, started_at: "2026-12-23T09:00:00Z", finished_at: status === "running" ? null : "2026-12-23T09:01:00Z",
+  steps: Object.fromEntries(Object.entries(steps).map(([id, s]) => [id, { name: id, status: s as never, error: null, started_at: null, finished_at: null }])),
+});
+
+/** A controller with one workflow whose agents the test can change. */
+function controller(agents: WorkflowAgent[], latest: AgentRun | null = null) {
+  const state = { agents, run: latest };
+  const fake = signedIn()
+    .route("GET /api/v1/cli/workspaces", (call: { query?: [string, string][] }) => (call.query?.[0]?.[1] === "workflow" ? [{ id: "w1", name: "Online shop", created_at: "" }] : [{ id: "cli1", name: "agent-lab", created_at: "" }]))
+    .route("GET /api/v1/cli/workspaces/:id/board", () => ({ ...state }))
+    .route("GET /api/v1/cli/workspaces/:id/sessions", [])
+    .route("GET /api/v1/cli/workspaces/:id/runs", () => (state.run ? [state.run] : []))
+    .route("PATCH /api/v1/cli/sessions/:id", (call: { body?: unknown }, [id]: string[]) => {
+      state.agents = state.agents.map((a) => (a.id === id ? { ...a, ...(call.body as object) } : a));
+      return state.agents.find((a) => a.id === id);
+    });
+  return { fake, state };
+}
+const openBoard = async (fake: FakeTransport) => {
+  renderApp(fake);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Workflows" }));
+  return user;
+};
+const card = (name: string) => screen.findByRole("article", { name });
+const LEAD = agent("lead", "Lead", { purpose: "Split the work" });
+const BACK = agent("back", "Backend", { depends_on: ["lead"], color: "#3fa66b" });
+
+beforeEach(() => localStorage.clear());
+
+describe("the board of agents", () => {
+  it("starts with a new workflow and a first agent", async () => {
+    const { fake, state } = controller([]);
+    let flows: unknown[] = [];
+    fake.route("GET /api/v1/cli/workspaces", () => flows)
+      .route("POST /api/v1/cli/workspaces", (call: { body?: unknown }) => { flows = [{ id: "w1", name: (call.body as { name: string }).name, created_at: "" }]; return flows[0]; })
+      .route("POST /api/v1/cli/workspaces/:id/sessions", (call: { body?: unknown }) => { state.agents = [agent("n1", "", call.body as object)]; return state.agents[0]; });
+    const user = await openBoard(fake);
+    await user.click(await screen.findByRole("button", { name: "New workflow" }));
+    await user.type(screen.getByLabelText("Workflow name"), "Shop{Enter}");
+    await user.click((await screen.findAllByRole("button", { name: "Create agent" }))[1]!);
+    const dialog = screen.getByRole("dialog");
+    await user.type(within(dialog).getByLabelText("Name"), "Writer");
+    await user.type(within(dialog).getByLabelText("Job"), "Write the text");
+    await user.click(within(dialog).getByRole("button", { name: "Teal" }));
+    await user.click(within(dialog).getByRole("button", { name: "Create agent" }));
+    expect(await card("Writer")).toHaveTextContent("Write the text");
+    expect(fake.apiCall("POST", "/api/v1/cli/workspaces")[0]!.body).toEqual({ name: "Shop", kind: "workflow" });
+    expect(fake.apiCall("POST", "/api/v1/cli/workspaces/w1/sessions")[0]!.body).toMatchObject({ name: "Writer", purpose: "Write the text", color: "#2ba8a0", depends_on: [], position: null });
+  });
+
+  it("changes a card's color from its menu, and only that", async () => {
+    const { fake } = controller([LEAD, BACK]);
+    const user = await openBoard(fake);
+    expect((await card("Backend")).style.getPropertyValue("--agent")).toBe("#3fa66b");
+    await user.click(screen.getByRole("button", { name: "Actions for Backend" }));
+    await user.click(within(screen.getByRole("menu", { name: "Actions for Backend" })).getByRole("button", { name: "Violet" }));
+    expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/back")[0]!.body).toEqual({ color: "#8e7ce6" });
+    await waitFor(async () => expect((await card("Backend")).style.getPropertyValue("--agent")).toBe("#8e7ce6"));
+  });
+
+  it("prompts an agent from its card and shows the answer in its chat", async () => {
+    const { fake, state } = controller([LEAD, BACK]);
+    fake.route("POST /api/v1/cli/sessions/:id/tasks", () => {
+      const done = task("t1", "Use Postgres", "One table for users.");
+      state.agents = [LEAD, { ...BACK, tasks: [done] }];
+      return done;
+    });
+    const user = await openBoard(fake);
+    await user.type(await screen.findByLabelText("Prompt for Backend"), "Use Postgres{Enter}");
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/cli/sessions/back/tasks")[0]!.body).toEqual({ prompt: "Use Postgres" }));
+    expect(await within(await card("Backend")).findByText("Done")).toBeInTheDocument();
+    expect(await card("Backend")).toHaveTextContent("34 tok");
+    await user.click(within(await card("Backend")).getByText("Backend"));
+    const panel = await screen.findByRole("complementary", { name: "Agent: Backend" });
+    expect(within(panel).getByText("One table for users.")).toBeInTheDocument();
+    expect(within(panel).getByText("llama3.2:1b on gpu-box")).toBeInTheDocument();
+    expect(within(panel).getByText("Also gets the latest answers of Lead.")).toBeInTheDocument();
+  });
+
+  it("gives a refused prompt back to the card", async () => {
+    const { fake } = controller([LEAD]);
+    fake.route("POST /api/v1/cli/sessions/:id/tasks", () => { throw apiError(409, "This session is running."); });
+    const user = await openBoard(fake);
+    const input = await screen.findByLabelText("Prompt for Lead");
+    await user.type(input, "hi{Enter}");
+    expect(await screen.findByText(/Lead: .*running/)).toBeInTheDocument();
+    await waitFor(() => expect(input).toHaveValue("hi"));
+  });
+
+  it("connects two agents by a line, and refuses a circle before asking", async () => {
+    const { fake } = controller([LEAD, BACK, agent("ui", "UI")]);
+    await openBoard(fake);
+    const board = await screen.findByTestId("workflow-board");
+    const middle = (name: string, extra = 0) => {
+      const [, x, y, zoom] = /translate\((-?[\d.]+)px, (-?[\d.]+)px\) scale\(([\d.]+)\)/.exec(board.querySelector<HTMLElement>(".wf-world")!.style.transform)!.map(Number);
+      const s = screen.getByRole("article", { name }).style;
+      return { clientX: x! + (parseFloat(s.left) + parseFloat(s.width) / 2) * zoom!, clientY: y! + (parseFloat(s.top) + parseFloat(s.height) / 2 + extra) * zoom!, button: 0 };
+    };
+    const draw = (from: string, to: string) => {
+      const port = screen.getByRole("button", { name: `Add an agent after ${from}` });
+      fireEvent.pointerDown(port, middle(from, 86));
+      fireEvent.pointerMove(board, middle(to));
+      fireEvent.pointerUp(board, middle(to));
+    };
+    draw("Backend", "UI");
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/ui")[0]!.body).toEqual({ depends_on: ["back"] }));
+    expect(await screen.findByRole("button", { name: "Remove the connection from Backend to UI" })).toBeInTheDocument();
+    draw("UI", "Lead");
+    expect(await screen.findByText(/would make a circle/)).toBeInTheDocument();
+    expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/lead")).toHaveLength(0);
+  });
+
+  it("disconnects, and connects again from the side panel", async () => {
+    const { fake } = controller([LEAD, BACK]);
+    const user = await openBoard(fake);
+    await user.click(await screen.findByRole("button", { name: "Remove the connection from Lead to Backend" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/back")[0]!.body).toEqual({ depends_on: [] }));
+    await user.click(within(await card("Backend")).getByText("Backend"));
+    await user.selectOptions(await screen.findByLabelText("Add a dependency"), "Lead");
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/back")[1]!.body).toEqual({ depends_on: ["lead"] }));
+  });
+
+  it("runs the workflow and shows how far each agent is", async () => {
+    const { fake, state } = controller([LEAD, BACK]);
+    fake.route("POST /api/v1/cli/workspaces/:id/runs", () => (state.run = run("running", { lead: "running", back: "waiting" })))
+      .route("POST /api/v1/cli/runs/:id/stop", () => (state.run = run("stopped", { lead: "stopped", back: "skipped" })));
+    const user = await openBoard(fake);
+    await card("Lead");
+    await user.click(screen.getByRole("button", { name: "Run workflow" }));
+    await user.type(screen.getByLabelText("What should they do?"), "Build a shop");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Run" }));
+    expect(fake.apiCall("POST", "/api/v1/cli/workspaces/w1/runs")[0]!.body).toEqual({ input: "Build a shop" });
+    expect(await screen.findByText("Running · 0 of 2 finished")).toBeInTheDocument();
+    expect(within(await card("Lead")).getByText("Running")).toBeInTheDocument();
+    expect(within(await card("Backend")).getByText("Waiting")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Stop" }));
+    expect(await screen.findByText(/Last run: stopped/)).toBeInTheDocument();
+    expect(within(await card("Backend")).getByText("Skipped")).toBeInTheDocument();
+  });
+
+  it("runs only from one agent on", async () => {
+    const { fake, state } = controller([LEAD, BACK]);
+    fake.route("POST /api/v1/cli/workspaces/:id/runs", () => (state.run = run("running", { back: "running" })));
+    const user = await openBoard(fake);
+    await card("Backend");
+    await user.click(screen.getByRole("button", { name: "Actions for Backend" }));
+    await user.click(screen.getByRole("menuitem", { name: "Run from here" }));
+    expect(screen.getByText(/One agent gets this text/)).toBeInTheDocument();
+    await user.type(screen.getByLabelText("What should they do?"), "Again");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Run" }));
+    expect(fake.apiCall("POST", "/api/v1/cli/workspaces/w1/runs")[0]!.body).toEqual({ input: "Again", start_at: "back" });
+  });
+
+  it("asks for an approval in the agent's chat, and lists the files it changed", async () => {
+    const tools = { ...DEFAULT_CLI_SETTINGS, agent: { mode: "agent" as const, node_id: "n1", workspace: "C:\\lab", cloud_consent: true } };
+    const { fake } = controller([agent("w", "Worker", { settings: tools, agent: { session_id: "s1", mode: "agent", status: "awaiting_approval", last_error: null } })]);
+    const at = "2026-12-23T08:00:00Z";
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "user", payload: { text: "Tidy the folder" }, created_at: at },
+      { seq: 2, kind: "tool_result", payload: { tool: "write_file", status: "succeeded", checkpoint_id: "c1", affected_paths: [{ path: "src/a.py", change: "created" }] }, created_at: at },
+      { seq: 3, kind: "approval_requested", payload: { approval_id: "p1", tool: "delete_file", risk: "destructive", arguments: { path: "old.txt" } }, created_at: at },
+    ]).route("POST /api/v1/agent/sessions/:id/approvals/:approval", {});
+    const user = await openBoard(fake);
+    expect(within(await card("Worker")).getByText("Needs approval")).toBeInTheDocument();
+    expect(screen.getByText("1 needs approval")).toBeInTheDocument();
+    await user.click(within(await card("Worker")).getByText("Worker"));
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/s1/approvals/p1")[0]!.body).toEqual({ decision: "approve" }));
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    expect(await screen.findByText("src/a.py")).toBeInTheDocument();
+  });
+
+  it("never copies an agent's tools or its consent to the next one", async () => {
+    const lead = agent("lead", "Lead", { node_id: null, settings: { ...DEFAULT_CLI_SETTINGS, llm_account_id: "acc", model: "gpt-x", agent: { mode: "autonomous", node_id: "n1", workspace: "C:\\lab", cloud_consent: true } } });
+    const { fake, state } = controller([lead]);
+    fake.route("POST /api/v1/cli/workspaces/:id/sessions", (call: { body?: unknown }) => { const made = agent("n", "", call.body as object); state.agents = [lead, made]; return made; });
+    const user = await openBoard(fake);
+    await card("Lead");
+    screen.getByRole("button", { name: "Add an agent after Lead" }).focus();
+    await user.keyboard("{Enter}");
+    await user.type(within(screen.getByRole("dialog", { name: "New sub-agent" })).getByLabelText("Name"), "Next{Enter}");
+    await card("Next");
+    const body = fake.apiCall("POST", "/api/v1/cli/workspaces/w1/sessions")[0]!.body as WorkflowAgent;
+    expect(body).toMatchObject({ depends_on: ["lead"], settings: { llm_account_id: "acc", model: "gpt-x", agent: { mode: "chat", node_id: null, workspace: null, cloud_consent: false } } });
+  });
+
+  it("leaves the CLI page as it was", async () => {
+    const { fake } = controller([LEAD]);
+    const user = await openBoard(fake);
+    await card("Lead");
+    await user.click(screen.getByRole("button", { name: "CLI" }));
+    expect(await screen.findByRole("button", { name: "Workspace: agent-lab" })).toBeInTheDocument();
+    expect(fake.apiCall("GET", "/api/v1/cli/workspaces").at(-1)!.query).toBeUndefined();
+    expect(screen.queryByText("Lead")).not.toBeInTheDocument();
+  });
+});
+
+describe("an agent's state", () => {
+  const done = agent("a", "A", { tasks: [task("t", "x", "y")] });
+  it("follows the run, then the agent's own last work", () => {
+    expect(agentState(agent("a", "A"), null).key).toBe("ready");
+    expect(agentState(done, null).key).toBe("done");
+    expect(agentState(done, run("running", { a: "waiting" })).key).toBe("waiting");
+    expect(agentState(done, run("running", { a: "failed" })).key).toBe("failed");
+    expect(agentState(done, run("failed", { a: "skipped" })).key).toBe("skipped");
+    // asked something after the run
+    const later = { ...done, tasks: [{ ...done.tasks[0]!, queued_at: "2026-12-23T10:00:00Z" }] };
+    expect(agentState(later, run("failed", { a: "skipped" })).key).toBe("done");
+    expect(agentState(agent("a", "A", { tasks: [task("t", "x", null, "running")] }), null).key).toBe("running");
+  });
+});

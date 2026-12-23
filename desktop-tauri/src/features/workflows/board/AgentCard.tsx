@@ -1,0 +1,79 @@
+import { useState, type FormEvent } from "react";
+
+import { modelLabel, type AgentRun, type AgentState, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { sessionIsRunning, sessionTokens, usesTools } from "../../../api/cli";
+import { Icon } from "../../../components/icons";
+import { Spinner } from "../../../components/ui";
+import { colorStyle } from "./color";
+import { CARD_W, type Box } from "./layout";
+import { useAsk } from "./useBoard";
+
+/** Says what the agent is, not only by its color: a chat, a reader, a worker. */
+export const agentIcon = (agent: WorkflowAgent) => ({ chat: "chat", plan: "view", agent: "terminal", autonomous: "sparkle" })[agent.settings.agent?.mode ?? "chat"];
+
+export function StateChip({ state }: { state: AgentState }) {
+  return <span className={`wf-state ${state.key}`}><i aria-hidden="true" />{state.label}</span>;
+}
+
+export function AgentCard({ agent, box, state, run, next, computer, selected, folded, target, onSelect, onFold, onMenu, onAddNext, refresh }: {
+  agent: WorkflowAgent;
+  box: Box;
+  state: AgentState;
+  run: AgentRun | null;
+  /** The agents after this one. */
+  next: string[];
+  computer: string | null;
+  selected: boolean;
+  folded: boolean;
+  /** A line is being dragged over this card. */
+  target: boolean;
+  onSelect: () => void;
+  onFold: () => void;
+  onMenu: () => void;
+  onAddNext: () => void;
+  refresh: () => Promise<void>;
+}) {
+  const [draft, setDraft] = useState("");
+  const { ask, pending } = useAsk(agent, refresh);
+  const busy = pending || sessionIsRunning(agent);
+  const tokens = sessionTokens(agent);
+  const done = run ? next.filter((id) => run.steps[id]?.status === "succeeded").length : 0;
+  const counted = !!run && next.some((id) => run.steps[id]);
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const prompt = draft.trim();
+    if (!prompt || busy) return;
+    setDraft("");
+    ask(prompt).catch(() => setDraft((now) => now || prompt));
+  };
+  // a mouse click on the header is handled by the board, which also drags it
+  const byKeyboard = (act: () => void) => (e: React.MouseEvent) => { if (e.detail === 0) act(); };
+  return (
+    <article className={`wf-card ${selected ? "selected" : ""} ${target ? "target" : ""} is-${state.key}`} aria-label={agent.name} data-card={agent.id} style={{ ...colorStyle(agent.color), left: box.x, top: box.y, width: box.w, height: box.h }}>
+      <header data-drag={agent.id}>
+        <span className="wf-avatar"><Icon name={agentIcon(agent)} size={18} /></span>
+        <div className="wf-title">
+          <button type="button" className="wf-name" title={agent.name} aria-pressed={selected} onClick={byKeyboard(onSelect)}>{agent.name}</button>
+          <div className="wf-title-row"><StateChip state={pending && state.key !== "approval" ? { key: "running", label: "Running" } : state} />
+            <span className="spacer" />
+            <button type="button" className="wf-mini" data-still aria-expanded={!folded} aria-label={folded ? `Open the card of ${agent.name}` : `Fold the card of ${agent.name}`} title={folded ? "Open" : "Fold"} onClick={onFold}><span className={folded ? "" : "wf-up"}><Icon name="chevron" size={16} /></span></button>
+            <button type="button" className="wf-mini" data-still aria-haspopup="menu" aria-label={`Actions for ${agent.name}`} title="More" data-menu={agent.id} onClick={onMenu}><Icon name="more" size={16} /></button>
+          </div>
+        </div>
+      </header>
+      {!folded && <>
+        <p className={`wf-purpose ${agent.purpose ? "" : "muted"}`} title={agent.purpose ?? undefined}>{agent.purpose ?? "No job yet. Open the agent to give it one."}</p>
+        <p className="wf-meta">
+          {next.length > 0 && <span title={counted ? `${done} of ${next.length} sub-agents finished in the last run` : `${next.length} agents work after this one`}><Icon name="agents" size={14} />{counted ? `${done}/${next.length}` : next.length}</span>}
+          <span className="wf-model" title={`${modelLabel(agent.settings)}${computer ? ` on ${computer}` : ""}`}><Icon name={usesTools(agent) ? "folder" : "memory"} size={14} /><span className="ellipsis">{modelLabel(agent.settings)}{computer ? ` · ${computer}` : ""}</span></span>
+          {tokens !== null && <span title="Tokens used by this agent">{tokens.toLocaleString()} tok</span>}
+        </p>
+        <form className="wf-prompt" onSubmit={submit}>
+          <input aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Working…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} maxLength={10000} autoComplete="off" disabled={busy} onChange={(e) => setDraft(e.target.value)} />
+          <button type="submit" aria-label={`Send to ${agent.name}`} disabled={busy || !draft.trim()}>{busy ? <Spinner small /> : <Icon name="send" size={16} />}</button>
+        </form>
+      </>}
+      <button type="button" className="wf-port" data-port={agent.id} title="Drag to another card to connect it. Click to add the next agent." aria-label={`Add an agent after ${agent.name}`} onClick={byKeyboard(onAddNext)}><Icon name="add" size={20} /></button>
+    </article>
+  );
+}
