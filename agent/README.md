@@ -97,33 +97,72 @@ LYCOSA_WORKSPACE_ROOTS='["/home/me/lycosa-lab"]' lycosa-agent run
 
 ## Run
 
-Windows PowerShell (replace the example URL and key):
+1. In the Lycosa app, open **Nodes > Add node**: it creates this computer's key
+   and shows the controller's address. Turn **Network** on there first, or other
+   computers can't reach it.
+2. Test the connection. This changes nothing:
 
-```powershell
-$env:LYCOSA_CONTROLLER_URL = "http://192.168.1.10:8000"
-$env:LYCOSA_API_KEY = "lyc_xxxx_yyyy"
-lycosa-agent run
-```
+   ```
+   lycosa-agent check --controller-url http://192.168.1.10:8000 --api-key lyc_...
+   ```
+3. Start the agent with the same values:
 
-macOS / Linux:
+   ```
+   lycosa-agent run --controller-url http://192.168.1.10:8000 --api-key lyc_...
+   ```
 
-1. Ask a Lycosa admin to mint a node API key:
-   `POST /api/v1/admin/api-keys` with `{"name": "my-machine", "role": "node"}`.
-2. Start the agent:
+The agent opens its port, registers, and sends a heartbeat every 15 s. When the
+controller accepts it, the flags are saved in `~/.lycosa-agent/settings.json`,
+readable only by your user, so the next start is just `lycosa-agent run`. Add
+`--no-save` to skip that, and use `lycosa-agent settings` to see what is saved
+(the key is never shown). Values from environment variables are not saved.
 
-```bash
-LYCOSA_CONTROLLER_URL=http://<controller-host>:8000 \
-LYCOSA_API_KEY=lyc_xxxx_yyyy \
-lycosa-agent run
-```
+If the controller is off or restarts, the agent keeps trying. It stops by itself
+when the computer is removed in Lycosa or its key is revoked. Routers can give a
+computer a new address: if a working address stops answering, compare it with the
+one under **Nodes > Add node**.
 
-or `lycosa-agent run --controller-url http://... --api-key lyc_...`
+| Flag | Meaning |
+|---|---|
+| `--controller-url` | Address of the Lycosa app |
+| `--api-key` | This computer's node key |
+| `--name` | This computer's name in Lycosa |
+| `--host`, `--port` | Where the agent listens (`0.0.0.0`, `8010`) |
+| `--advertise-url` | Address the controller uses, when the one found is wrong |
+| `--workspace FOLDER` | Folder Lycosa agents may read and change; repeatable |
 
-On startup the agent registers (the controller replies with a recommended
-node role), then heartbeats every 15 s (interval is controller-tunable) and
-serves its execution API on port `8010`.
+### When it doesn't connect
+
+Every failure is one message with a code, a reason and the next step. The exit
+code tells them apart in scripts:
+
+| Exit code | Code | Meaning |
+|---|---|---|
+| 10 | `bad_address` | The controller's address isn't valid |
+| 11 | `unknown_name` | No computer has that name |
+| 12 | `refused` | Nothing listens there: Lycosa is closed, or the port is wrong |
+| 13 | `no_answer` | Timeout: firewall, **Network** off, or a changed address |
+| 14 | `no_route` | This computer isn't on that network |
+| 15 | `tls` | The certificate isn't trusted, or the server isn't https |
+| 16 | `not_lycosa` | Another program answers at that address |
+| 17 | `proxy` | The proxy refused the connection |
+| 18 | `dropped` | The connection was cut |
+| 20 | `bad_key` | The key is wrong or revoked |
+| 21 | `damaged_key` | The key lost characters while being copied |
+| 22 | `wrong_key_type` | The key isn't a node key |
+| 23 | `missing_key` | No key was given |
+| 30 | `controller_error` | The controller answered with an error |
+| 31 | `rejected` | The controller refused this computer's details |
+| 40 | `removed` | The computer was removed in Lycosa |
+| 50 | `port_taken` | Another program uses the agent's port |
+| 51 | `bad_settings` | A setting or the saved file isn't valid |
+
+`lycosa-agent run` ends only for reasons that trying again can't fix; for the
+others it keeps trying.
 
 ## Configuration (env vars, `LYCOSA_` prefix)
+
+Flags win over environment variables, which win over the saved settings.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -132,7 +171,8 @@ serves its execution API on port `8010`.
 | `LYCOSA_NODE_NAME` | hostname | Display name for this node |
 | `LYCOSA_HEARTBEAT_INTERVAL_SECONDS` | `15` | Initial heartbeat interval |
 | `LYCOSA_EXEC_HOST` / `LYCOSA_EXEC_PORT` | `0.0.0.0` / `8010` | Execution API bind |
-| `LYCOSA_ADVERTISE_URL` | autodetected LAN IP | URL the controller uses to reach this agent |
+| `LYCOSA_ADVERTISE_URL` | the address that routes to the controller | URL the controller uses to reach this agent; also announced over mDNS |
+| `LYCOSA_SETTINGS_FILE` | `~/.lycosa-agent/settings.json` | Where flags are saved; `none` turns saving off |
 | `LYCOSA_DISCOVERY_ENABLED` | `true` | Announce this agent over mDNS for the dashboard LAN scan |
 | `LYCOSA_OLLAMA_URL` | `http://localhost:11434` | Local Ollama instance |
 | `LYCOSA_CLAUDE_SUBSCRIPTION` | `false` | Run this machine's own Claude Code for its owner (see below) |

@@ -10,6 +10,7 @@ from httpx import ASGITransport, AsyncClient
 from lycosa_agent.config import AgentSettings
 from lycosa_agent.executor import AGENT_TOKEN_HEADER, OWNER_HEADER, create_app
 from lycosa_agent.main import _claude_runtime, _with_capabilities
+from lycosa_agent.netcheck import Problem
 from lycosa_agent.runtimes.chat import ChatMessage
 from lycosa_agent.runtimes.claude_code import (
     ClaudeCodeRuntime,
@@ -269,7 +270,7 @@ def test_runtime_off_by_default() -> None:
 
 
 def test_enabling_requires_an_owner() -> None:
-    with pytest.raises(SystemExit):
+    with pytest.raises(Problem, match="OWNER"):
         _claude_runtime(AgentSettings(_env_file=None, claude_subscription=True))
     settings = AgentSettings(
         _env_file=None, claude_subscription=True, claude_subscription_owner=OWNER

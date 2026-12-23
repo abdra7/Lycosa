@@ -195,6 +195,8 @@ pub fn agent_command(
                 ),
                 ("LYCOSA_DISCOVERY_ENABLED", "false".into()),
                 ("LYCOSA_AUTO_PULL_MODEL", "false".into()),
+                // never the settings a person saved for their own `lycosa-agent`
+                ("LYCOSA_SETTINGS_FILE", "none".into()),
                 ("PYTHONPATH", runtime.agent_dir().to_string_lossy().into()),
                 ("PYTHONNOUSERSITE", "1".into()),
                 ("PYTHONDONTWRITEBYTECODE", "1".into()),

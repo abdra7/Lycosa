@@ -1,16 +1,42 @@
 import platform
+from typing import Any
 
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import (
+    BaseSettings,
+    InitSettingsSource,
+    PydanticBaseSettingsSource,
+    SettingsConfigDict,
+)
+
+from lycosa_agent import settings_file
 
 
 class AgentSettings(BaseSettings):
     """Agent configuration. Env vars use the LYCOSA_ prefix
-    (e.g. LYCOSA_CONTROLLER_URL, LYCOSA_API_KEY)."""
+    (e.g. LYCOSA_CONTROLLER_URL, LYCOSA_API_KEY). Command line flags win over
+    them, and they win over the settings saved by an earlier run."""
 
     model_config = SettingsConfigDict(
         env_prefix="LYCOSA_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
     )
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        known: dict[str, Any] = {
+            key: value
+            for key, value in settings_file.load().items()
+            if key in settings_cls.model_fields
+        }
+        saved = InitSettingsSource(settings_cls, init_kwargs=known)
+        return init_settings, env_settings, dotenv_settings, saved
 
     controller_url: str = "http://localhost:8000"
     api_key: str = ""
@@ -19,8 +45,9 @@ class AgentSettings(BaseSettings):
 
     # local execution API
     exec_host: str = "0.0.0.0"
-    exec_port: int = 8010
-    # URL the controller should use to reach this agent; autodetected if unset
+    exec_port: int = Field(default=8010, ge=0, le=65535)
+    # URL the controller should use to reach this agent; by default the address
+    # that routes to the controller
     advertise_url: str | None = None
     # announce this agent over mDNS so the dashboard's LAN scan can find it
     discovery_enabled: bool = True

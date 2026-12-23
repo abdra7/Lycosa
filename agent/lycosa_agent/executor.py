@@ -139,7 +139,10 @@ def create_app(
 
     @app.get("/capabilities", dependencies=[Depends(check_token)])
     async def agent_capabilities() -> dict:
-        return capabilities()
+        return capabilities(
+            files=tools is not None and bool(tools.workspaces),
+            commands=tools is not None and tools.commands is not None,
+        )
 
     @app.post("/rag/answer", response_model=GroundedResponse, dependencies=[Depends(check_token)])
     async def grounded_answer(body: GroundedRequest) -> GroundedResponse:

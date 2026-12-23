@@ -114,7 +114,9 @@ async def answer(adapter, body: GroundedRequest) -> GroundedResponse:
     )
 
 
-def capabilities() -> dict:
+def capabilities(*, files: bool = False, commands: bool = False) -> dict:
+    """What this agent can do now. `files` and `commands` say whether this
+    computer's owner turned them on; they are off by default."""
     return {
         "local_chat": True,
         "grounded_answer": True,
@@ -122,8 +124,8 @@ def capabilities() -> dict:
         "rag_limits": {"chunks": 20, "context_chars": 32000, "output_tokens": 4096},
         "citation_validation": "source IDs only, not factual entailment",
         "mcp": "optional stdio companion: capabilities, local_models, answer_from_context",
-        "shell_execution": False,
-        "filesystem_access": False,
+        "shell_execution": commands,
+        "filesystem_access": files,
         "autonomous_tool_loop": False,
         "external_mcp_client": False,
     }
