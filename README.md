@@ -593,4 +593,5 @@ report vulnerabilities.
 
 ## License
 
-Lycosa is released under the [MIT License](LICENSE).
+Lycosa is released under the [MIT License](LICENSE). The desktop app's icons
+are by others: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

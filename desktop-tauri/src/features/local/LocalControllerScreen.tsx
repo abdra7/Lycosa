@@ -368,6 +368,7 @@ function DataCard({ status }: { status: StandaloneStatus }) {
             Back up now
           </Button>
         </div>
+        <p className="small muted">Icons: Solar Linear Icons by Solar Icons (480 Design), from svgrepo.com, CC BY 4.0. Only their color was changed.</p>
         <p className="small muted">Sign-in for the local admin: {status.adminEmail} (the app signs you in; the password stays in the data folder).</p>
       </div>
     </Card>
