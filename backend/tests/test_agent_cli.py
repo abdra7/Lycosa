@@ -17,7 +17,7 @@ from sqlalchemy import func, select
 from app.agent_runtime import runtime
 from app.llm.errors import UnsupportedCapabilityError
 from app.llm.routing import Target
-from app.models import AgentEvent, AgentSession, CliSession
+from app.models import AgentEvent, AgentSession, CliSession, LLMProviderAccount
 from tests.conftest import ADMIN_EMAIL, bearer, login
 from tests.llm_helpers import make_account
 from tests.test_agent_sessions import (
@@ -600,3 +600,22 @@ async def test_stop_during_a_tool_call_still_records_its_result(
     assert session["status"] == "stopped"
     assert kinds(events)[-3:] == ["tool_call", "tool_result", "stopped"]
     assert len(model.requests) == 1
+
+
+async def test_settings_naming_a_deleted_account_can_still_be_saved(client, setup, db_session):  # noqa: F811
+    """PostgreSQL refused the missing account (foreign key), so saving any
+    setting of such a session answered 500."""
+    with respx.mock(assert_all_called=False) as mock:
+        agent_id = await plan_session(client, setup, mock, db_session)
+        sid = setup.cli[agent_id]
+        cli = await db_session.get(CliSession, uuid.UUID(sid))
+        settings = {**cli.settings, "agent": {"mode": "chat"}}
+        account = await db_session.get(LLMProviderAccount, uuid.UUID(settings["llm_account_id"]))
+        await db_session.delete(account)
+        await db_session.commit()
+        saved = await client.patch(
+            f"/api/v1/cli/sessions/{sid}", headers=setup.headers, json={"settings": settings}
+        )
+    assert saved.status_code == 200, saved.text
+    agent = await db_session.get(AgentSession, uuid.UUID(agent_id), populate_existing=True)
+    assert agent.account_id is None

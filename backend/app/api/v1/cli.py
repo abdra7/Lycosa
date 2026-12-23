@@ -22,7 +22,7 @@ from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
 from app.llm.accounts import AccountError, Actor, require_account
 from app.llm.routing import LOCAL_ONLY, is_local_target
-from app.models import CliSession, CliWorkspace, Node, Task, TaskStatus
+from app.models import CliSession, CliWorkspace, LLMProviderAccount, Node, Task, TaskStatus
 from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
 from app.schemas.cli import (
@@ -174,7 +174,9 @@ async def _sync_agent(
     agent.state = state
     agent.title = session.name[:80]
     agent.mode = config.mode
-    agent.account_id = settings.llm_account_id
+    # settings can still name an account that was deleted since
+    known = settings.llm_account_id and await db.get(LLMProviderAccount, settings.llm_account_id)
+    agent.account_id = settings.llm_account_id if known else None
     agent.model = settings.model or ""
     if config.mode != "chat":
         agent.node_id, agent.workspace = config.node_id, config.workspace or ""
