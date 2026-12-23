@@ -190,6 +190,9 @@ export function SelectField<T extends string>({
   );
 }
 
+/** A click beside an open list closes the list, not the dialog around it. */
+const listIsOpen = () => !!globalThis.CSS?.supports?.("selector(select:open)") && !!document.querySelector("select:open");
+
 export function Dialog({
   title,
   onClose,
@@ -208,13 +211,14 @@ export function Dialog({
   const titleId = useId();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && dismissable) onClose();
+      // on an option: its list is open, and Escape closes only that
+      if (e.key === "Escape" && dismissable && !(e.target instanceof HTMLOptionElement)) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, dismissable]);
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && dismissable && onClose()}>
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && dismissable && !listIsOpen() && onClose()}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ maxWidth: width }}>
         <div className="dialog-head">
           <h2 id={titleId}>{title}</h2>

@@ -1,4 +1,4 @@
-import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -241,6 +241,21 @@ describe("knowledge", () => {
     await user.type(screen.getByLabelText("Name"), "new");
     await user.click(screen.getByRole("button", { name: "Create" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/knowledge/collections")[0]!.body).toEqual({ name: "new" }));
+  });
+});
+
+describe("dialogs", () => {
+  it("stay open when Escape closes a list inside them", async () => {
+    renderApp(signedIn().route("GET /api/v1/llm/providers", []));
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Test a route/ }));
+    const list = within(await screen.findByRole("dialog")).getByLabelText<HTMLSelectElement>("Route");
+    // while its list is open, the focus is on one of its options
+    fireEvent.keyDown(list.options[0]!, { key: "Escape" });
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.keyDown(list, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 
