@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm import gateway, routing
 from app.llm.accounts import AccountError, Actor, require_account
-from app.llm.errors import LLMError
+from app.llm.errors import LLMError, retry_hint
 from app.llm.types import FinishReason, LLMRequest, Message
 from app.models.task import TaskType
 from app.models.user import ROLE_OPERATOR
@@ -71,8 +71,9 @@ async def complete_task(
         entries = "entry" if tried == 1 else "entries"
         return {
             "error": f"{exc.public_message} ({tried} route {entries} tried)",
-            # which account's credential failed and how to fix it (Phase E)
-            "error_info": {"error_code": exc.code, **exc.credential_hint()},
+            # which account's credential failed and how to fix it (Phase E), and
+            # whether the same prompt can work after a wait
+            "error_info": {"error_code": exc.code, **exc.credential_hint(), **retry_hint(exc)},
         }
 
     response = result.response

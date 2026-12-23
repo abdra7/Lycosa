@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { agentState, modelLabel, type AgentFields, type AgentRun, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { agentProblem, agentState, modelLabel, type AgentFields, type AgentRun, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { agentIsBusy, sessionIsRunning, usesTools } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { credentialProblem, friendly } from "../../../api/errors";
@@ -28,7 +28,7 @@ const TABS: { value: PanelTab; label: string }[] = [
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** Everything about one agent, beside the board. */
-export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, onSelect, onAddNext, onConnect, onDisconnect, onUpdate, onModel, onSameModel, onDelete, refresh }: {
+export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onUpdate, onModel, onSameModel, onDelete, refresh }: {
   agent: WorkflowAgent;
   agents: WorkflowAgent[];
   run: AgentRun | null;
@@ -38,6 +38,7 @@ export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, 
   onClose: () => void;
   onSelect: (id: string) => void;
   onAddNext: () => void;
+  onAgain: () => void;
   onConnect: (from: string, to: string) => void;
   onDisconnect: (from: string, to: string) => void;
   onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>;
@@ -74,7 +75,7 @@ export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, 
         {TABS.map((t) => <button key={t.value} type="button" role="tab" id={`wf-tab-${t.value}`} aria-selected={tab === t.value} aria-controls="wf-tab-body" onClick={() => onTab(t.value)}>{t.label}</button>)}
       </div>
       <div className="wf-tab-body" role="tabpanel" id="wf-tab-body" aria-labelledby={`wf-tab-${tab}`}>
-        {tab === "chat" && <ChatTab {...{ agent, agents, run, computer, events, acting, act, onSelect, onAddNext, onConnect, onDisconnect, onModel, refresh }} />}
+        {tab === "chat" && <ChatTab {...{ agent, agents, run, computer, events, acting, act, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onModel, refresh }} />}
         {tab === "context" && <ContextTab key={agent.id} {...{ agent, agents, working, onUpdate, onSelect }} />}
         {tab === "files" && <FilesTab {...{ agent, events, acting, act, onModel }} />}
         {tab === "settings" && <SettingsTab key={agent.id} {...{ agent, computer, working, onUpdate, onModel, onSameModel, onDelete, alone: agents.length < 2 }} />}
@@ -86,9 +87,9 @@ export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, 
 type Events = ReturnType<typeof useAgentEvents>;
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
 
-function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, onAddNext, onConnect, onDisconnect, onModel, refresh }: {
+function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onModel, refresh }: {
   agent: WorkflowAgent; agents: WorkflowAgent[]; run: AgentRun | null; computer: string | null; events: Events; acting: boolean; act: Act;
-  onSelect: (id: string) => void; onAddNext: () => void; onConnect: (from: string, to: string) => void; onDisconnect: (from: string, to: string) => void; onModel: () => void; refresh: () => Promise<void>;
+  onSelect: (id: string) => void; onAddNext: () => void; onAgain: () => void; onConnect: (from: string, to: string) => void; onDisconnect: (from: string, to: string) => void; onModel: () => void; refresh: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState("");
   const { ask, pending, sent } = useAsk(agent, refresh);
@@ -116,6 +117,7 @@ function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, 
     setDraft("");
     ask(prompt).catch(() => setDraft((now) => now || prompt));
   };
+  const problem = pending ? null : agentProblem(agent, run);
   const next = agents.filter((a) => a.depends_on.includes(agent.id));
   const before = agent.depends_on.map((id) => agents.find((a) => a.id === id)).filter((a): a is WorkflowAgent => !!a);
   return (
@@ -129,6 +131,10 @@ function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, 
           {agentId && background.data && <BackgroundCommands commands={background.data} disabled={acting} onStop={(task) => void act(async () => { await api.stopAgentBackgroundCommand(agentId, task); await background.refetch(); })} />}
           {events.isError && <p className="error-text small">Could not load what the agent did: {friendly(events.error)}</p>}
         </div>
+        {problem && <div className="wf-problem" role="status">
+          <p>{problem.text}</p>
+          {problem.again && <Button variant="outlined" icon="refresh" onClick={onAgain}>Run again from here</Button>}
+        </div>}
         <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
           <textarea aria-label={`Message to ${agent.name}`} rows={2} maxLength={10000} value={draft} disabled={busy} placeholder={waiting ? "Waiting for your approval…" : busy ? "Working…" : "Ask the agent to continue, modify, or provide more details…"}
             onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />

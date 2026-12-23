@@ -1,5 +1,7 @@
 """Universal LLM layer: normalized types, model refs, capabilities, errors, registry."""
 
+from datetime import UTC, datetime
+
 import pytest
 from pydantic import ValidationError
 
@@ -270,7 +272,7 @@ def test_upstream_errors_never_map_to_caller_auth_statuses():
 
 
 @pytest.mark.parametrize(
-    "header,expected", [("2", 2.0), ("0", 0.0), ("9999", 60.0), ("soon", None), (None, None)]
+    "header,expected", [("2", 2.0), ("0", 0.0), ("999999", 86400.0), ("soon", None), (None, None)]
 )
 def test_retry_after_parsing(header, expected):
     assert errors.parse_retry_after(header) == expected
@@ -279,6 +281,41 @@ def test_retry_after_parsing(header, expected):
 def test_retry_after_header_reaches_the_error():
     error = errors.from_http(429, {}, provider="p", headers={"retry-after": "3"})
     assert isinstance(error, errors.RateLimitError) and error.retry_after == 3.0
+
+
+@pytest.mark.parametrize("where", ["headers", "body"])
+def test_the_reset_time_of_a_limit_is_a_wait(where):
+    """OpenRouter's own limits carry no Retry-After, but X-RateLimit-Reset in ms.
+    It is counted from the provider's clock: this computer's can be minutes off."""
+    date = "Wed, 23 Dec 2026 09:37:00 GMT"
+    reset = str(int(datetime(2026, 12, 23, 9, 37, 42, tzinfo=UTC).timestamp() * 1000))
+    headers, body = {"date": date}, {"error": {"code": 429, "message": "Rate limit exceeded"}}
+    if where == "headers":
+        headers["x-ratelimit-reset"] = reset
+    else:
+        body["error"]["metadata"] = {"headers": {"X-RateLimit-Reset": reset}}
+    assert errors.from_http(429, body, provider="p", headers=headers).retry_after == 42.0
+    # what the provider says about waiting comes first
+    headers["retry-after"] = "7"
+    assert errors.from_http(429, body, provider="p", headers=headers).retry_after == 7.0
+
+
+@pytest.mark.parametrize("value", ["1s", "6m0s", "59", "nan", "inf", "-1", ""])
+def test_a_reset_time_in_an_unknown_unit_is_not_guessed(value):
+    error = errors.from_http(429, None, provider="p", headers={"x-ratelimit-reset": value})
+    assert error.retry_after is None
+    body = {"error": {"metadata": {"headers": [value]}}}
+    assert errors.from_http(429, body, provider="p").retry_after is None
+
+
+def test_when_waiting_can_help():
+    hint = errors.retry_hint
+    assert hint(errors.AuthenticationError()) == {} == hint(errors.QuotaExceededError())
+    assert hint(errors.ProviderUnavailableError()) == {}
+    busy = hint(errors.ProviderUnavailableError(retry_after=30.0))["retry"]
+    assert busy["after"] == 30.0 and busy["reason"]
+    limited = hint(errors.RateLimitError())["retry"]
+    assert limited == {"reason": "Too many requests to this model", "after": None}
 
 
 # --- tool-call helpers -----------------------------------------------------------------

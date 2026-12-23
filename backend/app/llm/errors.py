@@ -10,7 +10,7 @@ import time
 from datetime import UTC
 from typing import Any
 
-MAX_RETRY_AFTER_SECONDS = 60.0
+MAX_RETRY_AFTER_SECONDS = 86400.0
 
 
 class LLMError(Exception):
@@ -42,6 +42,11 @@ class LLMError(Exception):
             return {}
         return {"account_id": self.account_id, "fix": self.fix}
 
+    @property
+    def wait_reason(self) -> str | None:
+        """Why the same request can work later; None when waiting doesn't help."""
+        return self.public_message if self.retry_after is not None else None
+
 
 class AuthenticationError(LLMError):
     code = "provider_auth_failed"
@@ -63,6 +68,7 @@ class RateLimitError(LLMError):
     message = "The provider rate-limited the request"
     retryable = True
     http_status = 429
+    wait_reason = "Too many requests to this model"
 
 
 class LLMTimeoutError(LLMError):
@@ -197,6 +203,46 @@ def parse_retry_after(value: str | None) -> float | None:
     return max(0.0, min(seconds, MAX_RETRY_AFTER_SECONDS))
 
 
+def _reset_in(body: Any, headers: dict[str, str]) -> float | None:
+    """Seconds until X-RateLimit-Reset, for a provider that sends no Retry-After.
+    OpenRouter puts that moment (Unix time in ms) in the headers and in the
+    error's metadata. Counted from the provider's own clock when it is given:
+    this computer's can be minutes off."""
+    value: Any = headers.get("x-ratelimit-reset")
+    if value is None:
+        try:
+            named = body["error"]["metadata"]["headers"]
+            value = next(v for k, v in named.items() if k.lower() == "x-ratelimit-reset")
+        except (KeyError, TypeError, AttributeError, StopIteration):
+            return None
+    try:
+        moment = float(value)
+    except (TypeError, ValueError):
+        return None
+    if moment >= 1e11:
+        moment /= 1000
+    if not 1e9 <= moment < 1e11:  # no Unix time: its unit isn't known
+        return None
+    try:
+        now = email.utils.parsedate_to_datetime(headers["date"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        now = time.time()
+    return max(0.0, min(moment - now, MAX_RETRY_AFTER_SECONDS))
+
+
+def retry_hint(error: LLMError) -> dict[str, Any]:
+    """{"retry": {"reason", "after"}} when a model of the route can answer later.
+    `after` is the seconds its provider asks for, None when it names no time."""
+    later: list[LLMError] = getattr(error, "later", None) or [error]
+    later = [e for e in later if e.wait_reason is not None]
+    if not later:
+        return {}
+    times = [e.retry_after for e in later]
+    known = [t for t in times if t is not None]
+    after = min(known) if len(known) == len(times) else None
+    return {"retry": {"reason": later[0].wait_reason, "after": after}}
+
+
 def _error_signals(body: Any) -> tuple[str, str]:
     """(code/type, message) lowered, from the common error envelopes, for
     classification only."""
@@ -236,6 +282,8 @@ def from_http(
     if status == 408:
         return LLMTimeoutError(**kw)
     if status == 429:
+        if retry_after is None:
+            retry_after = _reset_in(body, headers or {})
         return RateLimitError(retry_after=retry_after, **kw)
     if status in (400, 409, 413, 415, 422):
         return InvalidRequestError(**kw)

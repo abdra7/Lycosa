@@ -149,6 +149,8 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
       queries.setQueryData(keys.list(scope), flows.data?.filter((f) => f.id !== flow!.id));
     } catch (e) { toast.show(friendly(e), "error"); }
   };
+  /** The last run once more, from this agent on, with the same text. */
+  const runAgain = (id: string) => attempt(() => agentWorkflowApi.run(flow!.id, run!.input, id));
   const stopAll = () => attempt(async () => {
     if (running) await agentWorkflowApi.stopRun(run.id);
     await Promise.all(agents.filter(agentIsBusy).map((a) => api.stopAgentSession(a.agent!.session_id)));
@@ -203,7 +205,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
             </div>
             {run && <span className={`wf-state ${run.status === "succeeded" ? "done" : run.status}`} title={run.error ?? run.input}><i aria-hidden="true" />{running ? `Running · ${finished} of ${steps.length} finished` : `Last run: ${runLabel(run).toLowerCase()} ${heartbeatAge(run.finished_at ?? run.started_at)}`}</span>}
           </div>
-          <p className="wf-counts small muted"><span>{agents.length} agent{agents.length === 1 ? "" : "s"}</span><span>{count("running")} running</span>{count("approval") > 0 && <span className="warning-text">{count("approval")} need{count("approval") === 1 ? "s" : ""} approval</span>}{count("failed") > 0 && <span className="error-text">{count("failed")} failed</span>}<span>{count("done")} done</span></p>
+          <p className="wf-counts small muted"><span>{agents.length} agent{agents.length === 1 ? "" : "s"}</span><span>{count("running")} running</span>{count("approval") > 0 && <span className="warning-text">{count("approval")} need{count("approval") === 1 ? "s" : ""} approval</span>}{count("retry") > 0 && <span className="warning-text">{count("retry")} will try again</span>}{count("failed") > 0 && <span className="error-text">{count("failed")} failed</span>}<span>{count("done")} done</span></p>
         </div>
         <span className="spacer" />
         {tabs}
@@ -252,7 +254,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
               {({ box, target }) => agents.map((a) => (
                 <AgentCard key={a.id} agent={a} box={box(a.id)} state={agentState(a, run)} run={run} next={nextOf(a.id)} computer={computerOf(a)} selected={a.id === selectedId} folded={folded.has(a.id)} target={target === a.id} refresh={refresh}
                   onSelect={() => select(a.id)} onFold={() => setFolded((old) => { const next = new Set(old); if (!next.delete(a.id)) next.add(a.id); return next; })}
-                  onMenu={() => setMenuFor((id) => (id === a.id ? null : a.id))} onAddNext={() => open({ kind: "agent", after: a.id, at: null })} />
+                  onMenu={() => setMenuFor((id) => (id === a.id ? null : a.id))} onAddNext={() => open({ kind: "agent", after: a.id, at: null })} onAgain={() => void runAgain(a.id)} />
               ))}
             </Canvas>
           )}
@@ -266,7 +268,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
             </section>
           </div>}
         </div>
-        {selected && <AgentPanel agent={selected} agents={agents} run={run} computer={computerOf(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => void sameModel(selected)} onDelete={() => void remove(selected)} refresh={refresh} />}
+        {selected && <AgentPanel agent={selected} agents={agents} run={run} computer={computerOf(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => void sameModel(selected)} onDelete={() => void remove(selected)} refresh={refresh} />}
       </div>
       {dialogs}
     </div>

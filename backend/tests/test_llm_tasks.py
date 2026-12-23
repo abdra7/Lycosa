@@ -9,6 +9,7 @@ import respx
 from pydantic import ValidationError
 from sqlalchemy import select
 
+from app.core.config import get_settings
 from app.llm import discovery, gateway
 from app.models import LLMUsage
 from app.schemas.task import TaskCreate
@@ -118,6 +119,31 @@ async def test_task_on_a_route_with_fallback(client, operator, db_session):
     assert task["status"] == "succeeded" and task["result"]["output"] == "via fallback"
     assert task["result"]["routing"]["fallback_index"] == 1
     assert task["result"]["routing"]["skipped"][0]["error"] == "provider_rate_limited"
+
+
+@respx.mock
+async def test_a_failed_task_says_when_waiting_helps(client, operator, db_session, monkeypatch):
+    """The last model of the route failed for good, but the first one only had too
+    many requests: the same prompt can work later."""
+    monkeypatch.setattr(get_settings(), "llm_max_retries", 0)
+    primary = await make_account(db_session, "openai", label="org-openai")
+    backup = await make_account(db_session, "anthropic", label="org-claude")
+    await make_route(db_session, "default", [(primary, "gpt-x"), (backup, "claude-x")])
+    limited = respx.post(OPENAI)
+    limited.mock(return_value=httpx.Response(429, headers={"retry-after": "30"}))
+    respx.post(ANTHROPIC).mock(return_value=httpx.Response(401))
+
+    async def result():
+        body = {"prompt": "x", "route": "default"}
+        task = (await client.post("/api/v1/tasks", headers=operator, json=body)).json()
+        assert task["status"] == "failed"
+        return task["result"]
+
+    failed = await result()
+    assert failed["error_code"] == "provider_auth_failed"
+    assert failed["retry"] == {"reason": "Too many requests to this model", "after": 30.0}
+    limited.mock(return_value=httpx.Response(401))
+    assert "retry" not in await result()
 
 
 @respx.mock

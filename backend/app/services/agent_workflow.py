@@ -7,8 +7,10 @@ leader fail a run whose worker crashed.
 
 import asyncio
 import logging
+import time
 import uuid
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -24,6 +26,11 @@ from app.services.audit import audit
 logger = logging.getLogger("lycosa.agent_workflow")
 
 SIDE_BY_SIDE = 4  # agents of one run that work at the same time
+# A model with too many requests is asked again when its provider says so. If it
+# names no time, the waits double from FIRST_WAIT to LONGEST_WAIT seconds.
+FIRST_WAIT = 15.0
+LONGEST_WAIT = 300.0
+PATIENCE = 15 * 60.0  # all waits of one agent together; then it counts as failed
 STALE_ERROR = (
     "The run was interrupted (Lycosa was closed or restarted). Nothing more of it will run."
 )
@@ -33,8 +40,9 @@ STALE_ERROR = (
 Place = str | None
 ANY_COMPUTER = "any"  # Lycosa picks one, which could be any of them
 
-# Prompts one agent and returns when it has answered; raises StepFailed.
-Work = Callable[[uuid.UUID], Awaitable[None]]
+# Prompts one agent and returns when it has answered; raises StepFailed. The
+# flag is set when its model had too many requests the last time.
+Work = Callable[[uuid.UUID, bool], Awaitable[None]]
 _live: dict[uuid.UUID, asyncio.Task[None]] = {}
 
 
@@ -42,8 +50,54 @@ class StepFailed(Exception):
     pass
 
 
-def _now() -> str:
-    return datetime.now(UTC).isoformat()
+class TryLater(StepFailed):
+    """The model can answer later, after the seconds its provider asks for (None:
+    it named no time)."""
+
+    def __init__(self, reason: str, after: float | None) -> None:
+        super().__init__(reason)
+        self.after = after
+
+
+@dataclass
+class _Rest:
+    """How long one agent has waited for its model."""
+
+    times: int = 0
+    seconds: float = 0.0
+    until: float = 0.0  # time.monotonic()
+
+    def again_in(self, after: float | None) -> float | None:
+        """Seconds until the next try; None when the run doesn't wait that long."""
+        wait = min(FIRST_WAIT * 2**self.times, LONGEST_WAIT)
+        if after is not None:  # a time that was too short once is not trusted alone
+            wait = max(after, wait) if self.times else after
+        if self.seconds + wait > PATIENCE:
+            return None
+        self.times += 1
+        self.seconds += wait
+        self.until = time.monotonic() + wait
+        return wait
+
+    def gave_up(self, error: TryLater) -> str:
+        why = f"{error}."
+        if error.after is not None and error.after > PATIENCE:
+            why += f" Its provider says to wait {_about(error.after)}."
+        elif self.times:
+            why = f"{error}, also after waiting {_about(self.seconds)}."
+        return f"{why} Run again from here later, or give this agent another model."
+
+
+def _about(seconds: float) -> str:
+    for unit, size in (("hour", 3600), ("minute", 60), ("second", 1)):
+        if seconds >= 1.5 * size or size == 1:
+            count = max(1, round(seconds / size))
+            return f"{count} {unit}{'' if count == 1 else 's'}"
+    raise AssertionError
+
+
+def _now(later: float = 0.0) -> str:
+    return (datetime.now(UTC) + timedelta(seconds=later)).isoformat()
 
 
 def plan(agents: list[CliSession], start_at: uuid.UUID | None) -> dict[uuid.UUID, list[uuid.UUID]]:
@@ -112,6 +166,7 @@ async def _drive(
     work: Work,
 ) -> None:
     working: dict[asyncio.Task[None], uuid.UUID] = {}
+    rests: dict[uuid.UUID, _Rest] = {}
 
     def put(agent: uuid.UUID, **values: Any) -> None:
         steps[str(agent)] = {**steps[str(agent)], **values}
@@ -121,6 +176,7 @@ async def _drive(
 
     try:
         while True:
+            now = time.monotonic()
             for agent, before in needs.items():  # skipping one can skip the next
                 if state(agent) != "waiting":
                     continue
@@ -131,24 +187,37 @@ async def _drive(
                     len(working) < SIDE_BY_SIDE
                     and all(state(b) == "succeeded" for b in before)
                     and _free(places.get(agent), [places.get(w) for w in working.values()])
+                    and (agent not in rests or rests[agent].until <= now)
                 ):
-                    put(agent, status="running", started_at=_now())
-                    working[asyncio.create_task(work(agent))] = agent
+                    put(agent, status="running", started_at=_now(), error=None, retry_at=None)
+                    working[asyncio.create_task(work(agent, agent in rests))] = agent
+            left = [r.until - now for a, r in rests.items() if state(a) == "waiting"]
+            pause = min([1.0, *(seconds for seconds in left if seconds > 0)])
             if not working and any(state(a) == "waiting" for a in needs):
                 if not await _save(run_id, dict(steps)):
                     return
-                continue  # an agent before one that was skipped in this round
+                if left:
+                    await asyncio.sleep(pause)
+                continue  # after a rest, or an agent before one that was skipped in this round
             if not working:
                 break
             if not await _save(run_id, dict(steps)):
                 return
-            done, _ = await asyncio.wait(working, timeout=1.0, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(
+                working, timeout=pause, return_when=asyncio.FIRST_COMPLETED
+            )
             for task in done:
                 agent = working.pop(task)
                 error = task.exception()
                 if error is None:
                     put(agent, status="succeeded", finished_at=_now())
                     continue
+                if isinstance(error, TryLater):
+                    rest = rests.setdefault(agent, _Rest())
+                    if (seconds := rest.again_in(error.after)) is not None:
+                        put(agent, status="waiting", error=f"{error}.", retry_at=_now(seconds))
+                        continue
+                    error = StepFailed(rest.gave_up(error))
                 if not isinstance(error, StepFailed):
                     logger.error("an agent of run %s broke", run_id, exc_info=error)
                     error = StepFailed("Something went wrong in Lycosa. Look at its log.")
@@ -184,8 +253,9 @@ async def wait(run_id: uuid.UUID) -> None:
 def _closed(steps: dict[str, Any], running: str, error: str | None = None) -> dict[str, Any]:
     ended: dict[str, Any] = {}
     for agent, step in steps.items():
-        if step["status"] == "running":
+        if step["status"] == "running" or step.get("retry_at"):
             step = {**step, "status": running, "error": error, "finished_at": _now()}
+            step["retry_at"] = None
         elif step["status"] == "waiting":
             step = {**step, "status": "skipped"}
         ended[agent] = step

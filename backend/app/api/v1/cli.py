@@ -755,8 +755,10 @@ async def prompt_agent(
 
 
 async def start_agent_prompt(
-    db: AsyncSession, principal: Principal, session_id: uuid.UUID, prompt: str
+    db: AsyncSession, principal: Principal, session_id: uuid.UUID, prompt: str, again: bool = False
 ) -> tuple[CliSession, AgentSession]:
+    """`again`: the model had too many requests; go on with that turn if it is
+    still the last one."""
     if principal.type != "user":
         raise HTTPException(403, "Agent modes need a user session")
     session = await _locked_session(db, session_id, principal)
@@ -770,6 +772,10 @@ async def start_agent_prompt(
     await _validate_agent(db, principal, session.node_id, settings)
     agent = await _sync_agent(db, principal, session, settings)
     assert agent is not None
+    if again and agent.status == "failed" and agent.state.get("retry"):
+        await agent_runtime.continue_turn(db, agent, Actor.from_principal(principal))
+        await db.refresh(agent)
+        return session, agent
     prompt = prompt.strip()
     knowledge = await _agent_knowledge(db, principal, settings, prompt)
     try:

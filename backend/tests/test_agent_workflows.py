@@ -8,9 +8,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 
 import httpx
+import pytest
 import respx
 
 from app.agent_runtime import runtime
+from app.core.config import get_settings
 from app.models import AgentWorkflowRun
 from app.services import agent_workflow
 from tests.conftest import ADMIN_EMAIL, OPERATOR_EMAIL, bearer, login, make_node
@@ -529,15 +531,19 @@ async def test_one_computer_answers_one_agent_at_a_time(client, db_session, user
     for name, node in (("a", one), ("b", one), ("c", two)):
         await board.add(name, purpose="x", settings=local, node_id=str(node.id))
     await board.add("cloud", purpose="x")
-    now, most, together = [], {"one": 0, "two": 0}, []
+    now, most, all_three = [], {"one": 0, "two": 0}, asyncio.Event()
 
     async def answer(request):
         host = request.url.host
         now.append(host)
-        together.append(tuple(sorted(now)))
+        if len(set(now)) == 3:
+            all_three.set()
         if host in most:
             most[host] = max(most[host], now.count(host))
-        await asyncio.sleep(0.15)
+        # different places work side by side: nobody answers before all three are asked
+        async with asyncio.timeout(20):
+            await all_three.wait()
+        await asyncio.sleep(0.05)
         now.remove(host)
         if host not in most:
             return httpx.Response(200, json=openai_completion("ok"))
@@ -550,4 +556,199 @@ async def test_one_computer_answers_one_agent_at_a_time(client, db_session, user
         run = await run_flow(board)
     assert run["status"] == "succeeded", run
     assert most == {"one": 1, "two": 1}
-    assert any(len(t) == 3 for t in together), together  # different places work side by side
+
+
+# --- a model that says "too many requests" ------------------------------------
+
+
+class Busy(Model):
+    """Says "too many requests" to an agent as often as told to, then answers."""
+
+    def __init__(self, times, headers=None, body=None, **kw):
+        super().__init__(**kw)
+        self.times, self.headers = dict(times), headers or {}
+        self.body = body or {"error": {"code": 429, "message": "Provider returned error"}}
+
+    async def __call__(self, request):
+        text = json.loads(request.content)["messages"][-1]["content"]
+        name = text.split("You are ")[1].split(".")[0]
+        if self.times.get(name, 0) > 0:
+            self.times[name] -= 1
+            self.asked.append((name, text))
+            return httpx.Response(429, headers=self.headers, json=self.body)
+        return await super().__call__(request)
+
+    def count(self, name):
+        return [n for n, _ in self.asked].count(name)
+
+
+@pytest.fixture
+def quick_waits(monkeypatch):
+    """Short waits, and one request a try: the retries inside one try are the
+    gateway's own, and tested there."""
+    monkeypatch.setattr(agent_workflow, "FIRST_WAIT", 0.02)
+    monkeypatch.setattr(get_settings(), "llm_max_retries", 0)
+
+
+def step(run, name):
+    return next(s for s in run["steps"].values() if s["name"] == name)
+
+
+async def latest(board):
+    return (await board.client.get(f"{board.url}/runs", headers=board.headers)).json()[0]
+
+
+async def test_a_run_waits_as_long_as_the_provider_says(client, db_session, users, quick_waits):
+    board, _ = await flow(client, db_session, users, a=[], b=["a"], free=[])
+    model = Busy({"a": 1}, headers={"retry-after": "1"})
+    with respx.mock(assert_all_mocked=False) as mock:
+        mock.post(OPENAI_CHAT).mock(side_effect=model)
+        started = datetime.now(UTC)
+        run = await run_flow(board, finish=False)
+
+        async def rests():
+            return step(await latest(board), "a")["retry_at"]
+
+        await until(rests)
+        # the others go on, and the card can say why this one waits and until when
+        await until(lambda: model.count("free"))
+        waiting = step(await latest(board), "a")
+        assert waiting["status"] == "waiting" and "Too many requests" in waiting["error"]
+        wait = datetime.fromisoformat(waiting["retry_at"]) - started
+        assert timedelta(seconds=0.9) < wait < timedelta(seconds=4)
+        await agent_workflow.wait(uuid.UUID(run["id"]))
+        assert datetime.now(UTC) - started >= timedelta(seconds=1)
+    run = await latest(board)
+    assert run["status"] == "succeeded" and run["error"] is None, run
+    assert states(run) == dict.fromkeys(("a", "b", "free"), "succeeded")
+    assert step(run, "a")["error"] is None and step(run, "a")["retry_at"] is None
+    assert model.count("a") == 2 and model.count("b") == 1
+    # its chat holds the question once; the refused try stays in the history
+    chat = (await board.all())["a"]["tasks"]
+    assert [t["status"] for t in chat] == ["succeeded"]
+    history = (await client.get("/api/v1/tasks", headers=board.headers)).json()
+    assert sorted(t["status"] for t in history) == ["failed"] + ["succeeded"] * 3
+
+
+async def test_without_a_time_from_the_provider_the_waits_grow_and_end(
+    client, db_session, users, quick_waits, monkeypatch
+):
+    monkeypatch.setattr(agent_workflow, "PATIENCE", 0.1)  # 0.02 + 0.04, and 0.08 is too much
+    board, _ = await flow(client, db_session, users, a=[], b=["a"])
+    model = Busy({"a": 99})
+    with respx.mock(assert_all_mocked=False) as mock:
+        mock.post(OPENAI_CHAT).mock(side_effect=model)
+        run = await run_flow(board)
+    assert run["status"] == "failed" and states(run) == {"a": "failed", "b": "skipped"}
+    assert model.count("a") == 3 and model.count("b") == 0
+    failed = step(run, "a")
+    assert "Too many requests" in failed["error"] and "another model" in failed["error"]
+    assert failed["retry_at"] is None
+    assert len((await board.all())["a"]["tasks"]) == 1
+
+
+async def test_a_wait_of_hours_is_not_worth_it(client, db_session, users, monkeypatch):
+    """OpenRouter names the time of its daily limit in the error's body, in ms.
+    Asking again before it can only be refused, so nothing more is sent."""
+    board, _ = await flow(client, db_session, users, a=[], b=["a"])
+    reset = int((datetime.now(UTC) + timedelta(hours=5)).timestamp() * 1000)
+    limit = {"X-RateLimit-Limit": "50", "X-RateLimit-Reset": str(reset)}
+    body = {
+        "error": {
+            "code": 429,
+            "message": "Rate limit exceeded: free-models-per-day",
+            "metadata": {"headers": limit, "limit_source": "openrouter_free_tier_daily"},
+        }
+    }
+    model = Busy({"a": 99}, body=body)
+    with respx.mock(assert_all_mocked=False) as mock:
+        mock.post(OPENAI_CHAT).mock(side_effect=model)
+        run = await run_flow(board)
+    assert states(run) == {"a": "failed", "b": "skipped"} and model.count("a") == 1
+    assert "5 hours" in step(run, "a")["error"], run
+
+
+async def test_stop_ends_the_waiting(client, db_session, users, quick_waits):
+    board, _ = await flow(client, db_session, users, a=[], b=["a"])
+    model = Busy({"a": 99}, headers={"retry-after": "60"})
+    with respx.mock(assert_all_mocked=False) as mock:
+        mock.post(OPENAI_CHAT).mock(side_effect=model)
+        run = await run_flow(board, finish=False)
+
+        async def rests():
+            return step(await latest(board), "a")["retry_at"]
+
+        await until(rests)
+        stopped = await client.post(f"/api/v1/cli/runs/{run['id']}/stop", headers=board.headers)
+        assert states(stopped.json()) == {"a": "stopped", "b": "skipped"}
+        assert step(stopped.json(), "a")["retry_at"] is None
+        async with asyncio.timeout(5):
+            await agent_workflow.wait(uuid.UUID(run["id"]))
+    assert model.count("a") == 1 and (await latest(board))["status"] == "stopped"
+
+
+async def test_a_crash_while_an_agent_waits_closes_the_run(client, db_session, users):
+    board, made = await flow(client, db_session, users, a=[], b=["a"])
+    old = datetime.now(UTC) - timedelta(hours=1)
+    rest = {"started_at": old.isoformat(), "retry_at": old.isoformat(), "error": "x"}
+    steps = {
+        made["a"]["id"]: {"name": "a", "status": "waiting", **rest},
+        made["b"]["id"]: {"name": "b", "status": "waiting"},
+    }
+    row = AgentWorkflowRun(
+        workspace_id=uuid.UUID(board.url.rsplit("/", 1)[1]), input="x", status="running",
+        steps=steps, started_at=old, heartbeat_at=old,
+    )  # fmt: skip
+    db_session.add(row)
+    await db_session.commit()
+    assert await agent_workflow.reap_stale_agent_runs(db_session) == 1
+    run = await latest(board)
+    assert states(run) == {"a": "failed", "b": "skipped"}
+    assert "interrupted" in step(run, "a")["error"] and step(run, "a")["retry_at"] is None
+
+
+async def test_an_agent_with_tools_goes_on_where_it_was(
+    client, db_session, users, quick_waits, monkeypatch
+):
+    """Its first step is done when the model has too many requests: the turn
+    goes on from there, and the prompt is not sent a second time."""
+    from app.api.v1 import agent_workflows
+
+    monkeypatch.setattr(agent_workflows, "POLL_SECONDS", 0.01)
+    node = await make_node(db_session, "box")
+    board = await make_board(client, db_session, users)
+    agent = {"mode": "plan", "node_id": str(node.id), "workspace": WS, "cloud_consent": True}
+    read = {
+        "id": "read_file",
+        "risk": "read",
+        "description": "Read a file",
+        "parameters": {"type": "object", "properties": {"path": {"type": "string"}}},
+    }
+    call = {"id": "c1", "type": "function"}
+    call["function"] = {"name": "read_file", "arguments": '{"path": "a.txt"}'}
+    asks_for_a_file = openai_completion("", finish="tool_calls")
+    asks_for_a_file["choices"][0]["message"]["tool_calls"] = [call]
+    replies = [
+        httpx.Response(200, json=asks_for_a_file),
+        httpx.Response(429, headers={"retry-after": "0.1"}, json={"error": {"code": 429}}),
+        httpx.Response(200, json=openai_completion("The file says hi")),
+        httpx.Response(200, json=openai_completion("told")),
+    ]
+    with respx.mock(assert_all_mocked=False) as mock:
+        mock.get("http://box:8010/tools").mock(
+            return_value=httpx.Response(200, json={**TOOLS, "tools": [read]})
+        )
+        ran = mock.post("http://box:8010/tools/execute").mock(
+            return_value=httpx.Response(200, json={"status": "succeeded", "result": "hi"})
+        )
+        model = mock.post(OPENAI_CHAT).mock(side_effect=replies)
+        tools = {**board.settings, "agent": agent}
+        first = await board.add("first", purpose="look", settings=tools)
+        await board.add("second", purpose="tell", depends_on=[first["id"]])
+        run = await run_flow(board)
+    assert run["status"] == "succeeded", run
+    assert ran.call_count == 1 and model.call_count == 4
+    sent = [json.loads(c.request.content)["messages"] for c in model.calls]
+    assert sent[2] == sent[1]  # the same conversation, with the file's text in it
+    assert [m["role"] for m in sent[2]] == ["system", "user", "assistant", "tool"]
+    assert "The file says hi" in sent[3][-1]["content"]

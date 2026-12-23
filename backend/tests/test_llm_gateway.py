@@ -81,6 +81,29 @@ async def test_transient_errors_retry_with_backoff_then_succeed(_no_real_sleep, 
     assert 1.0 <= _no_real_sleep[1] <= 1.5  # exponential: 0.5 * 2^1 plus jitter
 
 
+async def test_no_retry_before_the_time_the_provider_names(_no_real_sleep):
+    """Two retries wait 20 seconds each at most. When the provider asks for more
+    than that, they could only be refused, and would count against its limit."""
+
+    async def tries(*asked):
+        made = []
+
+        async def limited():
+            made.append(1)
+            if len(made) > len(asked):
+                return "ok"
+            raise errors.RateLimitError(retry_after=asked[len(made) - 1])
+
+        try:
+            return (await gateway.with_retries(limited, deadline=5))[1]
+        except errors.RateLimitError as exc:
+            return f"refused after {exc.attempts}"
+
+    assert await tries(39.0, 19.0) == 3
+    assert await tries(41.0) == "refused after 1"
+    assert await tries(39.0, 21.0) == "refused after 2"
+
+
 async def test_permanent_errors_are_not_retried(_no_real_sleep):
     calls = []
 

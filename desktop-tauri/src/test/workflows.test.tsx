@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
-import { agentState, type AgentRun, type WorkflowAgent } from "../api/agentWorkflows";
+import { agentProblem, agentState, type AgentRun, type WorkflowAgent } from "../api/agentWorkflows";
 import { DEFAULT_CLI_SETTINGS } from "../api/cli";
 import { inkOn } from "../features/workflows/board/color";
 import { boundsOf, CARD_H, CARD_W, depths, FIRST_W, fit, flowLayout, following, layout, lines, zoomAt, type Boxes, type Item } from "../features/workflows/board/layout";
@@ -225,6 +225,42 @@ describe("the board of agents", () => {
     expect(within(await card("Backend")).getByText("Skipped")).toBeInTheDocument();
   });
 
+  it("says why an agent waits for its model, and until when", async () => {
+    const waits = run("running", { lead: "waiting", back: "waiting" });
+    Object.assign(waits.steps["lead"]!, { error: "Too many requests to this model.", retry_at: new Date(2026, 11, 23, 12, 41, 5).toISOString() });
+    const { fake } = controller([LEAD, BACK], waits);
+    const user = await openBoard(fake);
+    expect(await card("Lead")).toHaveTextContent("Will try again");
+    expect(await card("Lead")).toHaveTextContent("Too many requests to this model. Trying again at 12:41:05.");
+    expect(screen.getByText("1 will try again")).toBeInTheDocument();
+    expect(within(await card("Backend")).getByText("Waiting")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Run again from here" })).toBeNull();
+    // the side panel says it too: a card's text can be cut
+    await user.click(within(await card("Lead")).getByText("Lead"));
+    expect(within(screen.getByRole("complementary", { name: "Agent: Lead" })).getByRole("status")).toHaveTextContent("Trying again at 12:41:05.");
+  });
+
+  it("runs a failed agent again with the same text, from its card or its panel", async () => {
+    const failed = run("failed", { lead: "failed", back: "skipped" });
+    failed.steps["lead"]!.error = "Too many requests to this model. Run again from here later.";
+    failed.steps["back"]!.error = "Lead didn't finish";
+    const { fake, state } = controller([LEAD, BACK], failed);
+    fake.route("POST /api/v1/cli/workspaces/:id/runs", () => (state.run = run("running", { lead: "running", back: "waiting" })));
+    const user = await openBoard(fake);
+    expect(await card("Lead")).toHaveTextContent("Too many requests to this model.");
+    // the skipped one needs Lead's answer, so only Lead offers it
+    expect(await card("Backend")).toHaveTextContent("Lead didn't finish");
+    await user.click(screen.getByRole("button", { name: "Run again from here" }));
+    expect(fake.apiCall("POST", "/api/v1/cli/workspaces/w1/runs")[0]!.body).toEqual({ input: "Build a shop", start_at: "lead" });
+    expect(await screen.findByText("Running · 0 of 2 finished")).toBeInTheDocument();
+    expect(await card("Lead")).toHaveTextContent("Split the work");
+    state.run = failed;
+    await user.click(within(await card("Lead")).getByText("Lead"));
+    const panel = screen.getByRole("complementary", { name: "Agent: Lead" });
+    await user.click(await within(panel).findByRole("button", { name: "Run again from here" }, { timeout: 4000 }));
+    expect(fake.apiCall("POST", "/api/v1/cli/workspaces/w1/runs")).toHaveLength(2);
+  });
+
   it("runs only from one agent on", async () => {
     const { fake, state } = controller([LEAD, BACK]);
     fake.route("POST /api/v1/cli/workspaces/:id/runs", () => (state.run = run("running", { back: "running" })));
@@ -294,5 +330,17 @@ describe("an agent's state", () => {
     const later = { ...done, tasks: [{ ...done.tasks[0]!, queued_at: "2026-12-23T10:00:00Z" }] };
     expect(agentState(later, run("failed", { a: "skipped" })).key).toBe("done");
     expect(agentState(agent("a", "A", { tasks: [task("t", "x", null, "running")] }), null).key).toBe("running");
+  });
+
+  it("names the last problem, not an older one", () => {
+    expect(agentProblem(done, null)).toBeNull();
+    const ended = run("failed", { a: "failed" });
+    Object.assign(ended.steps["a"]!, { error: "Too many requests to this model.", finished_at: "2026-12-23T09:01:00Z" });
+    const tried = (at: string, error: string) => agent("a", "A", { tasks: [{ ...task("t", "x", null, "failed"), queued_at: at, error }] });
+    expect(agentProblem(tried("2026-12-23T09:00:30Z", "raw"), ended)).toEqual({ text: "Too many requests to this model.", again: true });
+    expect(agentProblem(tried("2026-12-23T10:00:00Z", "The key is wrong"), ended)).toEqual({ text: "The key is wrong", again: false });
+    expect(agentProblem(tried("2026-12-23T10:00:00Z", "The key is wrong"), null)).toEqual({ text: "The key is wrong", again: false });
+    // while the others of the run still work, it can't be run again
+    expect(agentProblem(tried("2026-12-23T09:00:30Z", "raw"), { ...ended, status: "running" })!.again).toBe(false);
   });
 });

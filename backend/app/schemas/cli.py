@@ -176,6 +176,8 @@ class RunStep(BaseModel):
     name: str
     status: Literal["waiting", "running", "succeeded", "failed", "skipped", "stopped"]
     error: str | None = None
+    # a waiting agent whose model had too many requests (`error`) is asked again then
+    retry_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
 

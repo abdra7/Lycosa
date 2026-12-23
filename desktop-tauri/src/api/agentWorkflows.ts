@@ -3,6 +3,7 @@
 // chat, tools and approvals, plus a job, a color, a place and connections.
 
 import { transport, type ApiCall } from "../ipc/transport";
+import { localTime } from "./format";
 import { sessionIsRunning, type CliSession, type CliSettings, type CliWorkspace } from "./cli";
 import type { TaskInfo } from "./types";
 
@@ -21,7 +22,8 @@ export interface WorkflowAgent extends CliSession {
 }
 
 export type StepStatus = "waiting" | "running" | "succeeded" | "failed" | "skipped" | "stopped";
-export interface RunStep { name: string; status: StepStatus; error: string | null; started_at: string | null; finished_at: string | null }
+/** `retry_at`: a waiting agent whose model had too many requests is asked again then. */
+export interface RunStep { name: string; status: StepStatus; error: string | null; retry_at?: string | null; started_at: string | null; finished_at: string | null }
 export interface AgentRun {
   id: string;
   workspace_id: string;
@@ -66,9 +68,9 @@ export const agentWorkflowApi = {
   stopRun: (id: string) => request<AgentRun>("POST", `/runs/${enc(id)}/stop`),
 };
 
-export interface AgentState { key: "ready" | "waiting" | "running" | "approval" | "done" | "failed" | "skipped" | "stopped"; label: string }
+export interface AgentState { key: "ready" | "waiting" | "retry" | "running" | "approval" | "done" | "failed" | "skipped" | "stopped"; label: string }
 const STATES: Record<AgentState["key"], string> = {
-  ready: "Ready", waiting: "Waiting", running: "Running", approval: "Needs approval",
+  ready: "Ready", waiting: "Waiting", retry: "Will try again", running: "Running", approval: "Needs approval",
   done: "Done", failed: "Failed", skipped: "Skipped", stopped: "Stopped",
 };
 
@@ -82,6 +84,7 @@ export function agentState(agent: WorkflowAgent, run: AgentRun | null | undefine
     if (step.status === "running") return is("running");
     const asked = sessionIsRunning(agent) && (!step.finished_at || !last || Date.parse(last.queued_at) > Date.parse(step.finished_at));
     if (asked) return is("running");
+    if (step.status === "waiting" && step.retry_at) return is("retry");
     return is(step.status === "succeeded" ? "done" : step.status);
   }
   if (sessionIsRunning(agent)) return is("running");
@@ -90,6 +93,21 @@ export function agentState(agent: WorkflowAgent, run: AgentRun | null | undefine
   if (agent.agent && agent.settings.agent.mode !== "chat" && agent.agent.status !== "idle") return is(agent.agent.status === "stopped" ? "stopped" : "failed");
   if (last) return is(last.status === "succeeded" ? "done" : "failed");
   return is(step?.status === "succeeded" ? "done" : step?.status === "failed" ? "failed" : "ready");
+}
+
+/** Why an agent waits, or didn't finish. `again`: its part of the last run can
+ * be run again, with the same text. */
+export function agentProblem(agent: WorkflowAgent, run: AgentRun | null | undefined): { text: string; again: boolean } | null {
+  const { key } = agentState(agent, run);
+  const step = run?.steps[agent.id];
+  if (key === "retry") return { text: `${step!.error ?? "The model can't answer now."} Trying again at ${localTime(step!.retry_at).slice(11)}.`, again: false };
+  if (key !== "failed" && key !== "skipped" && key !== "stopped") return null;
+  const last = agent.tasks[agent.tasks.length - 1];
+  const askedSince = !!last && !!step?.finished_at && Date.parse(last.queued_at) > Date.parse(step.finished_at);
+  const inRun = step?.status === key && !askedSince;
+  const own = key === "stopped" ? "Stopped before it finished." : last?.status === "failed" ? last.error : agent.agent?.last_error;
+  // a skipped agent needs the answer of the one before it, so that one runs again
+  return { text: (inRun && step.error) || own || "It didn't finish.", again: inRun && key !== "skipped" && run!.status !== "running" };
 }
 
 /** The model that will answer, in a few words. */

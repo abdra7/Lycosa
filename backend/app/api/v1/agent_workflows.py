@@ -3,6 +3,7 @@ sessions of a workspace, served by cli.py."""
 
 import asyncio
 import uuid
+from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select, update
@@ -29,6 +30,7 @@ from app.models import (
     CliSession,
     CliWorkspace,
     LLMProviderAccount,
+    Task,
     TaskStatus,
 )
 from app.models.agent_session import AgentSession
@@ -42,7 +44,7 @@ from app.schemas.cli import (
     RunStart,
 )
 from app.services import agent_workflow
-from app.services.agent_workflow import StepFailed
+from app.services.agent_workflow import StepFailed, TryLater
 from app.services.audit import audit
 
 router = APIRouter(prefix="/cli", tags=["cli"])
@@ -62,8 +64,30 @@ async def _place(db: DbDep, session: CliSession) -> agent_workflow.Place:
     return str(session.node_id) if session.node_id else agent_workflow.ANY_COMPUTER
 
 
-async def _ask(principal: Principal, session_id: uuid.UUID, prompt: str) -> None:
-    """One agent's turn in a run: the same prompt its own input box sends."""
+def _failure(error: str, retry: Any) -> StepFailed:
+    if isinstance(retry, dict):
+        return TryLater(str(retry.get("reason")), retry.get("after"))
+    return StepFailed(error)
+
+
+async def _hide_refused_try(db: DbDep, session_id: uuid.UUID, prompt: str) -> None:
+    """The agent's chat shows the prompt once, with its answer. The tries the
+    model refused stay in the history."""
+    last = await db.scalar(
+        select(Task)
+        .where(Task.cli_session_id == session_id)
+        .order_by(Task.queued_at.desc())
+        .limit(1)
+    )
+    if last is not None and last.status == TaskStatus.FAILED:
+        if (last.result or {}).get("retry") and last.payload.get("prompt") == prompt:
+            last.cli_session_id = None
+            await db.commit()
+
+
+async def _ask(principal: Principal, session_id: uuid.UUID, prompt: str, again: bool) -> None:
+    """One agent's turn in a run: the same prompt its own input box sends.
+    `again`: its model had too many requests the last time."""
     async with get_runtime_sessionmaker()() as db:
         session = await db.get(CliSession, session_id)
         if session is None:
@@ -71,8 +95,10 @@ async def _ask(principal: Principal, session_id: uuid.UUID, prompt: str) -> None
         chat = CliSettings.model_validate(session.settings).agent.mode == "chat"
         try:
             if not chat:
-                _, agent = await start_agent_prompt(db, principal, session_id, prompt)
+                _, agent = await start_agent_prompt(db, principal, session_id, prompt, again)
                 agent_id = agent.id
+            elif again:
+                await _hide_refused_try(db, session_id, prompt)
         except HTTPException as exc:
             raise StepFailed(str(exc.detail)) from None
     if chat:
@@ -81,7 +107,7 @@ async def _ask(principal: Principal, session_id: uuid.UUID, prompt: str) -> None
         except HTTPException as exc:
             raise StepFailed(str(exc.detail)) from None
         if task.status != TaskStatus.SUCCEEDED:
-            raise StepFailed(task.error or "The task failed.")
+            raise _failure(task.error or "The task failed.", (task.result or {}).get("retry"))
         return
     while True:  # an approval can take the user as long as they like
         await asyncio.sleep(POLL_SECONDS)
@@ -92,7 +118,8 @@ async def _ask(principal: Principal, session_id: uuid.UUID, prompt: str) -> None
         if agent.status in _AGENT_BUSY:
             continue
         if agent.status != "idle":
-            raise StepFailed(agent.last_error or f"The agent was {agent.status}.")
+            error = agent.last_error or f"The agent was {agent.status}."
+            raise _failure(error, agent.state.get("retry") if agent.status == "failed" else None)
         return
 
 
@@ -227,7 +254,7 @@ async def start_run(
         agents,
         agent_workflow.plan(agents, body.start_at),
         {a.id: await _place(db, a) for a in agents},
-        lambda session_id: _ask(principal, session_id, text),
+        lambda session_id, again: _ask(principal, session_id, text, again),
     )
     return AgentRunOut.model_validate(run)
 

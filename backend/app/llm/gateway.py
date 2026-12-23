@@ -83,6 +83,12 @@ def backoff_delay(attempt: int, retry_after: float | None) -> float:
     return min(delay, MAX_BACKOFF_SECONDS)
 
 
+def _too_early(error: LLMError, retries_left: int) -> bool:
+    """The provider asks for a longer wait than all retries left together, so
+    they would only be refused, and count against its limit."""
+    return (error.retry_after or 0.0) > retries_left * MAX_BACKOFF_SECONDS
+
+
 class _Budget:
     """Wall-clock budget for one gateway call across every retry and route
     entry, so a long chain cannot outlive the caller's own timeout."""
@@ -120,6 +126,8 @@ async def with_retries(
             error = MalformedResponseError()
         error.attempts = attempt  # type: ignore[attr-defined]
         if not error.retryable or attempt > max_retries:
+            raise error
+        if _too_early(error, max_retries - attempt + 1):
             raise error
         delay = backoff_delay(attempt - 1, error.retry_after)
         if budget is not None and delay >= budget.remaining():
@@ -226,6 +234,7 @@ async def generate(
     deadline = float(settings.llm_request_timeout_seconds)
     budget = _Budget(float(settings.llm_total_timeout_seconds))
     skipped: list[dict[str, str]] = []
+    later: list[LLMError] = []  # the entries that could answer after a wait
     last_error: LLMError = NoRouteError()
     for index, target in enumerate(targets):
         if budget.remaining() <= 0:
@@ -270,6 +279,8 @@ async def generate(
                 }
             )
             _note_fallback(ctx, target, index, len(targets), exc)
+            if exc.wait_reason is not None:
+                later.append(exc)
             last_error = exc
             continue
         response = _redact(response, credential)
@@ -301,6 +312,7 @@ async def generate(
             skipped=skipped,
         )
     last_error.skipped = skipped  # type: ignore[attr-defined]
+    last_error.later = later  # type: ignore[attr-defined]
     raise last_error
 
 
@@ -365,7 +377,12 @@ async def stream(
                         event = event.model_copy(update={"text": _redact_text(event.text, secret)})
                     yield event
             except LLMError as exc:
-                if not emitted and exc.retryable and attempts <= max_retries:
+                if (
+                    not emitted
+                    and exc.retryable
+                    and attempts <= max_retries
+                    and not _too_early(exc, max_retries - attempts + 1)
+                ):
                     await sleep(backoff_delay(attempts - 1, exc.retry_after))
                     continue
                 annotate_credential_error(exc, target.account)

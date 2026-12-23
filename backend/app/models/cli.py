@@ -54,7 +54,7 @@ class AgentWorkflowRun(UUIDPkMixin, TimestampMixin, Base):
     )
     input: Mapped[str] = mapped_column(Text())
     status: Mapped[str] = mapped_column(String(16))  # running | succeeded | failed | stopped
-    # {session id: {name, status, error?, started_at?, finished_at?}}; a step
+    # {session id: {name, status, error?, retry_at?, started_at?, finished_at?}}; a step
     # is waiting | running | succeeded | failed | skipped | stopped
     steps: Mapped[dict[str, Any]] = mapped_column(JSONVariant, default=dict)
     error: Mapped[str | None] = mapped_column(Text())

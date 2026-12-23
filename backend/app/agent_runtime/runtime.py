@@ -35,7 +35,7 @@ from app.db.session import get_runtime_sessionmaker
 from app.llm import gateway, routing
 from app.llm.accounts import Actor
 from app.llm.catalog import spec as provider_spec
-from app.llm.errors import LLMError, UnsupportedCapabilityError
+from app.llm.errors import LLMError, UnsupportedCapabilityError, retry_hint
 from app.llm.routing import Target, is_local_target
 from app.llm.types import MAX_TEXT_CHARS, LLMRequest, Message, Role, ToolCall, ToolSpec
 from app.models import CliSession, LLMProviderAccount, Node
@@ -316,8 +316,7 @@ async def start_turn(
             content = f"{content}\n\n<answers>\n{answers}\n</answers>"
             _set_state(session, answers_seen=seen)
     _append(session, Message(role="user", content=content))
-    session.status, session.last_error = "running", None
-    session.heartbeat_at = datetime.now(UTC)  # the turn's lease starts now (ADR-052)
+    _begin(session)
     await emit(db, session, "user", text=text)
     if knowledge is not None:
         sources = [
@@ -325,6 +324,20 @@ async def start_turn(
             for c in chunks
         ]
         await emit(db, session, "knowledge", sources=sources)
+    await db.commit()
+    spawn(session.id, actor)
+
+
+def _begin(session: AgentSession) -> None:
+    session.status, session.last_error = "running", None
+    session.heartbeat_at = datetime.now(UTC)  # the turn's lease starts now (ADR-052)
+    _set_state(session, retry=None)
+
+
+async def continue_turn(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
+    """Go on with a turn that ended because its model had too many requests. The
+    conversation holds everything up to that step: nothing is asked or run twice."""
+    _begin(session)
     await db.commit()
     spawn(session.id, actor)
 
@@ -425,19 +438,32 @@ async def _drive(session_id: uuid.UUID, actor: Actor) -> None:
         except RuntimeError_ as exc:
             await _fail(db, session_id, str(exc))
         except LLMError as exc:
-            await _fail(db, session_id, exc.public_message, **exc.credential_hint())
+            await _fail_on_model(db, session_id, exc)
         except Exception:  # noqa: BLE001 — never leave a session stuck in "running"
             logger.exception("agent session %s failed", session_id)
             await _fail(db, session_id, "The agent stopped unexpectedly")
 
 
-async def _fail(db: AsyncSession, session_id: uuid.UUID, message: str, **hint: str) -> None:
-    """`hint` names the account whose credential failed and its fix (Phase E)."""
+async def _fail_on_model(db: AsyncSession, session_id: uuid.UUID, exc: LLMError) -> None:
+    retry = retry_hint(exc).get("retry")
+    await _fail(db, session_id, exc.public_message, retry, **exc.credential_hint())
+
+
+async def _fail(
+    db: AsyncSession,
+    session_id: uuid.UUID,
+    message: str,
+    retry: dict[str, Any] | None = None,
+    **hint: str,
+) -> None:
+    """`hint` names the account whose credential failed and its fix (Phase E);
+    `retry` says that the turn can go on after a wait (`continue_turn`)."""
     await db.rollback()
     session = await db.get(AgentSession, session_id)
     if session is None:
         return
     session.status, session.last_error = "failed", message[:500]
+    _set_state(session, retry=retry)
     await emit(db, session, "error", message=message[:500], **hint)
     await db.commit()
 
@@ -1066,7 +1092,7 @@ async def _resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -
         except RuntimeError_ as exc:
             await _fail(db, session_id, str(exc))
         except LLMError as exc:
-            await _fail(db, session_id, exc.public_message, **exc.credential_hint())
+            await _fail_on_model(db, session_id, exc)
         except Exception:  # noqa: BLE001
             logger.exception("agent session %s failed after approval", session_id)
             await _fail(db, session_id, "The agent stopped unexpectedly")

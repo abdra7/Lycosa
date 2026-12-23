@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 
-import { modelLabel, type AgentRun, type AgentState, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { agentProblem, modelLabel, type AgentRun, type AgentState, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { sessionIsRunning, sessionTokens, usesTools } from "../../../api/cli";
 import { Icon } from "../../../components/icons";
 import { Spinner } from "../../../components/ui";
@@ -15,7 +15,7 @@ export function StateChip({ state }: { state: AgentState }) {
   return <span className={`wf-state ${state.key}`}><i aria-hidden="true" />{state.label}</span>;
 }
 
-export function AgentCard({ agent, box, state, run, next, computer, selected, folded, target, onSelect, onFold, onMenu, onAddNext, refresh }: {
+export function AgentCard({ agent, box, state, run, next, computer, selected, folded, target, onSelect, onFold, onMenu, onAddNext, onAgain, refresh }: {
   agent: WorkflowAgent;
   box: Box;
   state: AgentState;
@@ -31,12 +31,15 @@ export function AgentCard({ agent, box, state, run, next, computer, selected, fo
   onFold: () => void;
   onMenu: () => void;
   onAddNext: () => void;
+  /** Run this agent and the ones after it again, with the last run's text. */
+  onAgain: () => void;
   refresh: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState("");
   const { ask, pending } = useAsk(agent, refresh);
   const busy = pending || sessionIsRunning(agent);
   const tokens = sessionTokens(agent);
+  const problem = pending ? null : agentProblem(agent, run);
   const done = run ? next.filter((id) => run.steps[id]?.status === "succeeded").length : 0;
   const counted = !!run && next.some((id) => run.steps[id]);
   const submit = (e: FormEvent) => {
@@ -62,12 +65,12 @@ export function AgentCard({ agent, box, state, run, next, computer, selected, fo
         </div>
       </header>
       {!folded && <>
-        <p className={`wf-purpose ${agent.purpose ? "" : "muted"}`} title={agent.purpose ?? undefined}>{agent.purpose ?? "No job yet. Open the agent to give it one."}</p>
-        <p className="wf-meta">
+        {problem ? <p className={`wf-purpose ${state.key === "failed" ? "error-text" : ""}`} title={problem.text}>{problem.text}</p> : <p className={`wf-purpose ${agent.purpose ? "" : "muted"}`} title={agent.purpose ?? undefined}>{agent.purpose ?? "No job yet. Open the agent to give it one."}</p>}
+        {problem?.again ? <p className="wf-meta"><button type="button" className="link-button" title="This agent and the ones after it, with the same text" onClick={onAgain}><Icon name="refresh" size={14} />Run again from here</button></p> : <p className="wf-meta">
           {next.length > 0 && <span title={counted ? `${done} of ${next.length} sub-agents finished in the last run` : `${next.length} agents work after this one`}><Icon name="agents" size={14} />{counted ? `${done}/${next.length}` : next.length}</span>}
           <span className="wf-model" title={`${modelLabel(agent.settings)}${computer ? ` on ${computer}` : ""}`}><Icon name={usesTools(agent) ? "folder" : "memory"} size={14} /><span className="ellipsis">{modelLabel(agent.settings)}{computer ? ` · ${computer}` : ""}</span></span>
           {tokens !== null && <span title="Tokens used by this agent">{tokens.toLocaleString()} tok</span>}
-        </p>
+        </p>}
         <form className="wf-prompt" onSubmit={submit}>
           <input aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Working…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} maxLength={10000} autoComplete="off" disabled={busy} onChange={(e) => setDraft(e.target.value)} />
           <button type="submit" aria-label={`Send to ${agent.name}`} disabled={busy || !draft.trim()}>{busy ? <Spinner small /> : <Icon name="send" size={16} />}</button>
