@@ -319,6 +319,21 @@ describe("the board of agents", () => {
   });
 });
 
+it("shows what an agent does without asking, and takes it back", async () => {
+  const tools = { ...DEFAULT_CLI_SETTINGS, agent: { mode: "agent" as const, node_id: "n1", workspace: "C:\\lab", cloud_consent: true } };
+  const { fake } = controller([agent("w", "Worker", { settings: tools, agent: { session_id: "s1", mode: "agent", status: "idle", last_error: null } })]);
+  let rules = [{ id: "r1", kind: "allow", pattern: "npm run *", created_at: "" }, { id: "r2", kind: "allow", pattern: "mcp__docs__search", created_at: "" }];
+  fake.route("GET /api/v1/agent/sessions/:id/events", []).route("GET /api/v1/agent/sessions/:id/rules", () => rules)
+    .route("DELETE /api/v1/agent/sessions/:id/rules/:rule", (_: unknown, [, rule]: string[]) => { rules = rules.filter((r) => r.id !== rule); return null; });
+  const user = await openBoard(fake);
+  await user.click(within(await card("Worker")).getByText("Worker"));
+  await user.click(screen.getByRole("tab", { name: "Settings" }));
+  expect(await screen.findByText("npm run *")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Ask again before npm run *" }));
+  await waitFor(() => expect(screen.queryByText("npm run *")).toBeNull());
+  expect(screen.getByText("mcp__docs__search")).toBeInTheDocument();
+});
+
 describe("the files an agent changed", () => {
   const at = "2026-12-23T08:00:00Z";
   const ran = (id: string, tool: string, args: object, change = "modified") => [

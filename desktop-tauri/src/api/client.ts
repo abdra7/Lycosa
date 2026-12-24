@@ -8,6 +8,7 @@ import type {
   AgentBackgroundCommand,
   AgentEvent,
   AgentNodeWorkspaces,
+  AgentRule,
   AgentSession,
   ApiKeyInfo,
   AuditLogEntry,
@@ -226,6 +227,10 @@ export const api = {
   stopAgentSession: (id: string) => post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/stop`, {}),
   rollbackAgentChange: (id: string, checkpointId: string) =>
     post<{ restored: string[]; removed: string[]; conflicts: string[] }>(`/api/v1/agent/sessions/${enc(id)}/rollback`, { checkpoint_id: checkpointId }),
+  /** "Don't ask again" answers (allow) and blocks (deny) for this session's
+   * computer and folder: commands, and tools of MCP servers. */
+  listAgentRules: (id: string) => get<AgentRule[]>(`/api/v1/agent/sessions/${enc(id)}/rules`),
+  removeAgentRule: (id: string, ruleId: string) => del<null>(`/api/v1/agent/sessions/${enc(id)}/rules/${enc(ruleId)}`),
   /** Sign in with ChatGPT (OpenAI's official open-source flow, ADR-045): the
    * controller keeps the PKCE verifier, state and nonce, and the tokens. */
   startChatGptSignIn: (callbackUrl: string) =>

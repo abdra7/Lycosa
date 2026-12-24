@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { agentProblem, agentState, modelLabel, type AgentFields, type AgentRun, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { agentIsBusy, sessionIsRunning, usesTools } from "../../../api/cli";
@@ -308,6 +309,26 @@ function FilesTab({ agent, events, acting, act, onModel }: { agent: WorkflowAgen
   );
 }
 
+/** What was answered with "don't ask again", and how to take it back. */
+function Rules({ sessionId }: { sessionId: string }) {
+  const toast = useToast();
+  const rules = useQuery({ queryKey: ["agent", "rules", sessionId], queryFn: () => api.listAgentRules(sessionId) });
+  const remove = useMutation({ mutationFn: (id: string) => api.removeAgentRule(sessionId, id), onError: (e) => toast.show(friendly(e), "error"), onSettled: () => rules.refetch() });
+  return (
+    <section>
+      <h3>Doesn't ask before</h3>
+      {rules.isPending ? <Spinner small /> : rules.isError ? <p className="error-text small">{friendly(rules.error)}</p> : !rules.data.length ? <p className="small muted">Nothing yet. "Yes, and don't ask again" adds a command or a tool here, for this folder.</p> : <ul className="wf-list">
+        {rules.data.map((r) => (
+          <li key={r.id}>
+            <span className="wf-row"><Icon name={r.kind === "deny" ? "stop" : "shield"} size={16} /><code className="grow ellipsis" title={r.pattern}>{r.pattern}</code>{r.kind === "deny" && <span className="small error-text">never runs</span>}</span>
+            <IconButton icon="close" label={`Ask again before ${r.pattern}`} onClick={() => { if (!remove.isPending) remove.mutate(r.id); }} />
+          </li>
+        ))}
+      </ul>}
+    </section>
+  );
+}
+
 function SettingsTab({ agent, computer, working, alone, onUpdate, onModel, onSameModel, onDelete }: { agent: WorkflowAgent; computer: string | null; working: boolean; alone: boolean; onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>; onModel: () => void; onSameModel: () => void; onDelete: () => void }) {
   const [name, setName] = useState(agent.name);
   const mode = AGENT_MODES.find((m) => m.value === agent.settings.agent.mode);
@@ -328,6 +349,7 @@ function SettingsTab({ agent, computer, working, alone, onUpdate, onModel, onSam
         {!alone && <Button variant="outlined" icon="copy" className="wf-wide" onClick={onSameModel}>Use this model for all agents</Button>}
         {working && <p className="small muted">You can change these when the agent has finished.</p>}
       </section>
+      {agent.agent && usesTools(agent) && <Rules sessionId={agent.agent.session_id} />}
       <section><Button variant="outlined" icon="delete" className="wf-wide error-text" disabled={working} onClick={onDelete}>Delete this agent</Button></section>
     </>
   );

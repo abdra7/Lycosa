@@ -628,16 +628,16 @@ async def _command_decision(
     )
 
 
-async def _allowed_tools(db: AsyncSession, session: AgentSession) -> set[str]:
-    """The user's "don't ask again" answers for this computer and folder. An MCP
-    tool is allowed by its whole name only."""
+async def _tool_rules(db: AsyncSession, session: AgentSession, tool: str) -> set[str]:
+    """The kinds ("allow", "deny") of the user's rules for an MCP tool on this
+    computer and in this folder. Only its whole name counts."""
     return set(
         await db.scalars(
-            select(AgentCommandRule.pattern).where(
+            select(AgentCommandRule.kind).where(
                 AgentCommandRule.owner_user_id == session.owner_user_id,
                 AgentCommandRule.node_id == session.node_id,
                 AgentCommandRule.workspace == session.workspace,
-                AgentCommandRule.kind == "allow",
+                AgentCommandRule.pattern == tool,
             )
         )
     )
@@ -813,7 +813,15 @@ async def _process(
                 "shell": session.state.get("shell") or "bash",
             }
         elif risk == EXTERNAL:
-            needs_approval = call.name not in await _allowed_tools(db, session)
+            rules = await _tool_rules(db, session, call.name)
+            if "deny" in rules:
+                reason = f"The user doesn't allow {call.name}"
+                await _tool_message(db, session, call, {"status": "denied", "error": reason})
+                await emit(
+                    db, session, "tool_denied", call_id=call.id, tool=call.name, reason=reason
+                )
+                continue
+            needs_approval = "allow" not in rules
             extra = {"suggestions": [call.name]}
         if needs_approval and approval is None:
             record = AgentApproval(

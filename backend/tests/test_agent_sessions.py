@@ -632,6 +632,32 @@ async def test_an_mcp_tool_asks_until_the_user_says_not_to(client, setup, monkey
     assert LOOKUP in [t.name for t in model.requests[0].tools]
 
 
+async def test_a_taken_back_answer_asks_again_and_a_deny_rule_blocks(client, setup, monkeypatch):
+    ask = [reply("", [(f"m{i}", LOOKUP, {})]) for i in range(2)]
+    ScriptedModel(monkeypatch, ask[0], reply("OK."), ask[1], reply("OK."))
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock)).json()["id"]
+        offer_mcp(mock)
+        execute = mock.post(f"{AGENT}/tools/execute")
+        rules = f"/api/v1/agent/sessions/{sid}/rules"
+
+        async def rule(kind):
+            body = {"kind": kind, "pattern": LOOKUP}
+            return (await client.post(rules, headers=setup.headers, json=body)).json()
+
+        await rule("deny")
+        await say(client, setup, sid)
+        session, events = await state(client, setup, sid)
+        assert session["status"] == "idle" and execute.call_count == 0
+        assert [e["payload"]["tool"] for e in events if e["kind"] == "tool_denied"] == [LOOKUP]
+        for saved in (await client.get(rules, headers=setup.headers)).json():
+            r = await client.delete(f"{rules}/{saved['id']}", headers=setup.headers)
+            assert r.status_code == 204
+        await say(client, setup, sid)
+    session, _ = await state(client, setup, sid)
+    assert session["status"] == "awaiting_approval"
+
+
 async def test_plan_mode_has_no_mcp_tools(client, setup, monkeypatch):
     """Nobody can promise that one only reads, whatever its server says."""
     model = ScriptedModel(monkeypatch, reply("", [("m1", LOOKUP, {})]), reply("OK."))

@@ -465,6 +465,8 @@ export interface AgentBackgroundCommand {
   exit_code?: number | null;
 }
 
+export interface AgentRule { id: string; kind: "allow" | "deny"; pattern: string; created_at: string }
+
 export interface AgentSession {
   id: string;
   cli_session_id: string | null;
