@@ -227,3 +227,57 @@ def test_a_call_written_as_the_answer_is_a_call_only_when_it_is_nothing_else():
         "",
     ):
         assert pt.spoken_call(text, specs) is None, text
+
+
+FILE = {"path": "a.txt", "content": "Hello"}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        # DeepSeek-R1 14B on the owner's second computer, 2026-12-24
+        {"tool": "create_file", **FILE},
+        {"name": "create_file", **FILE},
+        {"tool": "create_file", **FILE, "answer": ""},
+        {"tool": "create_file", "arguments": FILE},
+        {"arguments": FILE},
+    ],
+)
+def test_a_second_copy_of_the_call_says_nothing_new(arguments):
+    sent = json.dumps({"tool": "create_file", "arguments": arguments, "answer": ""})
+    parsed = pt.parse(sent, SPECS, bound=True)
+    assert isinstance(parsed, pt.Call), parsed
+    assert parsed.call.name == "create_file" and parsed.call.arguments == FILE
+    spoken = json.dumps({"name": "create_file", "arguments": arguments})
+    call = pt.spoken_call(spoken, SPECS)
+    assert call is not None and call.arguments == FILE
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"tool": "edit_file", **FILE},  # which of the two was meant?
+        {"tool": "edit_file", "arguments": FILE},
+        {"tool": "none", **FILE},
+        {**FILE, "answer": "I made it"},
+        {**FILE, "force": True},
+        {"path": "a.txt", "arguments": FILE},
+    ],
+)
+def test_a_copy_that_says_something_else_is_refused(arguments):
+    parsed = pt.parse(json.dumps({"tool": "create_file", "arguments": arguments}), SPECS)
+    assert isinstance(parsed, pt.Invalid), parsed
+    assert "which takes: path, content, overwrite" in parsed.reason or "required" in parsed.reason
+
+
+def test_a_tools_own_parameters_are_never_taken_for_a_copy():
+    schema = {
+        "type": "object",
+        "properties": {"tool": {"type": "string"}, "arguments": {"type": "object"}},
+        "additionalProperties": False,
+    }
+    whole = {"tool": "run", "arguments": {"a": 1}}
+    assert pt.own_arguments("run", whole, schema) == whole
+    assert pt.own_arguments("run", {"arguments": {"a": 1}}, schema) == {"arguments": {"a": 1}}
+    # a tool that takes any key gets what the model sent
+    assert pt.own_arguments("run", {"tool": "run"}, {"type": "object"}) == {"tool": "run"}

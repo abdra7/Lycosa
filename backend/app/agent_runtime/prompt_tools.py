@@ -145,7 +145,7 @@ def parse(text: str, specs: dict[str, ToolSpec], *, bound: bool = False) -> Pars
     if spec is None:
         # like a native call to an unknown tool: the runtime denies it and says so
         return Call(call)
-    call.arguments = fit(arguments, spec.parameters)
+    call.arguments = fit(own_arguments(name, arguments, spec.parameters), spec.parameters)
     problem = schema_error(spec.parameters, call.arguments, "arguments")
     if problem:
         return Invalid(f"{name}: {problem}")
@@ -174,7 +174,7 @@ def spoken_call(text: str, specs: dict[str, ToolSpec]) -> ToolCall | None:
     spec = specs.get(name) if isinstance(name, str) else None
     if spec is None or rest or not isinstance(arguments, dict):
         return None
-    arguments = fit(arguments, spec.parameters)
+    arguments = fit(own_arguments(spec.name, arguments, spec.parameters), spec.parameters)
     if schema_error(spec.parameters, arguments, "arguments"):
         return None
     return ToolCall(id=f"sc-{uuid.uuid4().hex[:24]}", name=name, arguments=arguments)
@@ -194,7 +194,28 @@ def _bound_answer(text: str) -> str | dict[str, Any] | None:
     return {k: v for k, v in data.items() if k != "answer"}
 
 
-# --- values of the wrong type ----------------------------------------------------
+# --- calls whose meaning is plain, but that aren't quite right --------------------
+
+
+def own_arguments(name: str, arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
+    """The arguments without a second copy of the call around or among them:
+    `{"tool": "create_file", "arguments": {"tool": "create_file", "path": ...}}`.
+    Only where the tool would refuse the extra key anyway, and never when the
+    copy names another tool: then nobody knows which one was meant."""
+    if not isinstance(schema, dict) or schema.get("additionalProperties") is not False:
+        return arguments
+    declared = schema.get("properties") or {}
+
+    def says_nothing_new(key: str, value: Any) -> bool:
+        if key in declared:
+            return False
+        return (key in ("tool", "name") and value == name) or (key == "answer" and value == "")
+
+    left = {k: v for k, v in arguments.items() if not says_nothing_new(k, v)}
+    inner = left.get("arguments")
+    if set(left) == {"arguments"} and "arguments" not in declared and isinstance(inner, dict):
+        return inner
+    return left
 
 
 def _fitted(value: Any, kind: str) -> Any:
@@ -297,7 +318,8 @@ def schema_error(schema: Any, value: Any, where: str) -> str | None:
                 if problem := schema_error(properties[key], item, f"{where}.{key}"):
                     return problem
             elif schema.get("additionalProperties") is False:
-                return f"{where}.{key} is not a parameter of this tool"
+                takes = ", ".join(properties)[:200] or "nothing"
+                return f"{where}.{key} is not a parameter of this tool, which takes: {takes}"
     return None
 
 

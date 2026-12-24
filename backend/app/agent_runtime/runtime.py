@@ -831,7 +831,8 @@ async def _prompt_json_step(
     raise RuntimeError_(
         409,
         f"The model did not follow Lycosa's tool format after {prompt_tools.MAX_REPAIRS} "
-        "repairs; nothing was run. Try again, or use a model with native tool calling.",
+        f"repairs ({parsed.reason}); nothing was run. Try again, or use a model with native "
+        "tool calling.",
     )
 
 
