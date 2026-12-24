@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from lycosa_agent.netcheck import direct_mounts
+from lycosa_agent.netcheck import direct_mounts, fresh_connections
 from lycosa_agent.runtimes.chat import RuntimeRequest, RuntimeResponse
 from lycosa_agent.runtimes.ollama import token_usage
 
@@ -191,7 +191,9 @@ class OpenAICompatibleAdapter:
         self.label = label or "The model program"
         self.key = key
         self.remote = remote  # nothing it runs counts as local
-        self._client = httpx.AsyncClient(timeout=timeout, mounts=direct_mounts(self.url))
+        self._client = httpx.AsyncClient(
+            timeout=timeout, mounts=direct_mounts(self.url), limits=fresh_connections()
+        )
 
     async def _get(self, url: str) -> Any:
         """The JSON of an answer, or why there is none."""

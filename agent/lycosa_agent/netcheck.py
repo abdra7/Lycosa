@@ -166,6 +166,17 @@ def direct_mounts(url: str) -> dict[str, None]:
     return {f"all://[{host}]" if ":" in host else f"all://{host}": None}
 
 
+def fresh_connections() -> httpx.Limits:
+    """httpx limits that open a connection for every request.
+
+    A server closes a connection it hasn't used for some seconds (uvicorn: 5,
+    the same as httpx keeps it), and a request sent at that moment is lost
+    without an answer. The agent's requests are seconds apart, so keeping
+    connections gains nothing.
+    """
+    return httpx.Limits(max_connections=100, max_keepalive_connections=0)
+
+
 def proxy_for(url: str) -> str | None:
     """`host:port` of the proxy used for `url`, without its credentials."""
     if direct_mounts(url):
