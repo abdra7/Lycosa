@@ -539,6 +539,22 @@ describe("providers", () => {
     expect(fake.apiCall("POST", "/api/v1/llm/oauth/chatgpt/complete")).toHaveLength(0);
   });
 
+  it("says so and closes the port when the controller can't be reached", async () => {
+    const fake = chatGptSignIn().route("POST /api/v1/llm/oauth/chatgpt/start", () => {
+      throw { kind: "unreachable", base_url: "http://127.0.0.1:8000", message: "refused" };
+    });
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect ChatGPT plan" });
+    await user.click(within(dialog).getByRole("button", { name: "Continue with ChatGPT" }));
+    expect(await within(dialog).findByText("Could not reach controller at http://127.0.0.1:8000")).toBeInTheDocument();
+    expect(fake.called("open_sign_in_page")).toHaveLength(0);
+    await waitFor(() => expect(fake.called("oauth_loopback_cancel")[0]!.args).toEqual({ id: "L1" }));
+    expect(within(dialog).getByRole("button", { name: "Continue with ChatGPT" })).toBeEnabled();
+  });
+
   it("tells a plan that may not be used from a refused sign-in", async () => {
     const PLAN = { ...ACCOUNT, id: "c1", provider: "chatgpt", provider_name: "ChatGPT plan", label: "Plus", auth_method: "oauth_subscription", credential_fix: "sign_in_again" };
     const fake = signedIn()
