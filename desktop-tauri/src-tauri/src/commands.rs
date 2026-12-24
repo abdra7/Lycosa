@@ -17,6 +17,7 @@ use crate::controller::http::{self, ApiCall, SseEvent, Streams};
 use crate::controller::profiles::{normalize_base_url, ProfileKind, ProfileStore, ProfileView};
 use crate::discovery::{self, DiscoveredAgent};
 use crate::error::{AppError, AppResult};
+use crate::firewall;
 use crate::links;
 use crate::oauth::{self, Receivers};
 use crate::supervisor::logs::LogLine;
@@ -395,6 +396,25 @@ pub async fn lan_scan() -> AppResult<Vec<DiscoveredAgent>> {
 #[tauri::command]
 pub fn lan_ipv4() -> Option<String> {
     crate::netinfo::detect_lan_ipv4()
+}
+
+/// Whether Windows Firewall has Lycosa's rule for the controller's port; null
+/// where there is nothing to allow.
+#[tauri::command]
+pub async fn firewall_allowed(state: State<'_, AppState>) -> AppResult<Option<bool>> {
+    let config = state.supervisor.config();
+    if !config.expose_on_lan {
+        return Ok(None);
+    }
+    Ok(firewall::allowed(config.lan_port).await)
+}
+
+#[tauri::command]
+pub async fn firewall_allow(state: State<'_, AppState>) -> AppResult<()> {
+    let port = state.supervisor.config().lan_port;
+    firewall::allow(&state.supervisor.python(), port)
+        .await
+        .map_err(AppError::supervisor)
 }
 
 #[derive(Serialize)]

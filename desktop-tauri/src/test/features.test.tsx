@@ -134,15 +134,71 @@ describe("nodes", () => {
     await user.click(screen.getByRole("button", { name: "Create key" }));
     expect(await screen.findByText("Copy this key now — it will not be shown again.")).toBeInTheDocument();
     expect(fake.apiCall("POST", "/api/v1/admin/api-keys")[0]!.body).toEqual({ name: "garage", role: "node" });
-    expect(screen.getByText(/\$env:LYCOSA_CONTROLLER_URL = "http:\/\/192\.168\.1\.20:8000"/)).toBeInTheDocument();
-    expect(screen.getByText(/Using this controller's LAN IP \(192\.168\.1\.20\)/)).toBeInTheDocument();
+    expect(screen.getByText("lycosa-agent run --controller-url http://192.168.1.20:8000 --api-key lyc_abcd1234_SECRET")).toBeInTheDocument();
+    expect(screen.getByText(/Chat apps can remove the _ signs/)).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("New device operating system"), "unix");
     expect(screen.getByText(/install-agent\.sh/)).toBeInTheDocument();
-    expect(screen.getByText(/Open a new terminal, then register/)).toBeInTheDocument();
-    expect(screen.queryByText(/\$env:LYCOSA_CONTROLLER_URL/)).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("New device operating system"), "windows");
     expect(screen.getByText(/install-agent\.ps1/)).toBeInTheDocument();
     expect(fake.apiCall("POST", "/api/v1/admin/api-keys")).toHaveLength(1);
+  });
+
+  const HERE = [{ id: "p1", name: "This computer", baseUrl: "http://127.0.0.1:18000", kind: "local", signedIn: true }];
+  const RUNNING = { ...STANDALONE_OFF, phase: "running", enabled: true, apiUrl: "http://127.0.0.1:18000" };
+
+  it("makes no key until other computers can reach this one, and offers the switch", async () => {
+    const fake = signedIn()
+      .on("session_restore", session({ profiles: HERE }))
+      .on("standalone_status", RUNNING)
+      .on("lan_ipv4", "192.168.1.20")
+      .on("firewall_allowed", false)
+      .on("firewall_allow", null)
+      .on("standalone_set_network", () => null)
+      .route("POST /api/v1/admin/api-keys", { id: "k", name: "garage", api_key: "lyc_abcd1234_SECRET" });
+    renderApp(fake);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add node" }));
+    const dialog = within(await screen.findByRole("dialog"));
+    expect(dialog.getByText(/because Network is off/)).toBeInTheDocument();
+    expect(dialog.queryByRole("button", { name: "Create key" })).not.toBeInTheDocument();
+    expect(dialog.queryByText(/18000/)).not.toBeInTheDocument();
+
+    await user.click(dialog.getByRole("button", { name: "Turn on Network" }));
+    expect(fake.called("standalone_set_network")[0]!.args).toEqual({ exposeOnLan: true, lanPort: 8000 });
+    act(() => fake.emit("lycosa://standalone", { ...RUNNING, exposeOnLan: true, phase: "starting" }));
+    expect(await dialog.findByText(/restarts with Network on/)).toBeInTheDocument();
+    act(() => fake.emit("lycosa://standalone", { ...RUNNING, exposeOnLan: true }));
+
+    // the firewall can be allowed right here, too
+    await user.click(await dialog.findByRole("button", { name: "Allow in Windows Firewall" }));
+    expect(fake.called("firewall_allow")).toHaveLength(1);
+    await user.type(dialog.getByLabelText("Key name"), "garage");
+    await user.click(dialog.getByRole("button", { name: "Create key" }));
+    expect(await dialog.findByText("lycosa-agent run --controller-url http://192.168.1.20:8000 --api-key lyc_abcd1234_SECRET")).toBeInTheDocument();
+  });
+
+  it("prints no address when this computer isn't on a network", async () => {
+    const fake = signedIn().on("session_restore", session({ profiles: HERE })).on("standalone_status", { ...RUNNING, exposeOnLan: true }).on("lan_ipv4", null);
+    renderApp(fake);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Add node" }));
+    expect(await screen.findByText(/found no network address/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Create key" })).not.toBeInTheDocument();
+  });
+
+  it("says when an online computer can't receive tasks, and when its agent is old", async () => {
+    const cut = { ...NODE, unreachable: "gpu-box refused the connection at http://10.0.0.7:8010.", agent_version: "0.6.0", agent_outdated: true };
+    const fake = signedIn()
+      .route("GET /api/v1/nodes", [cut])
+      .route("GET /api/v1/nodes/:id", cut)
+      .route("GET /api/v1/nodes/:id/hardware", HARDWARE)
+      .route("GET /api/v1/nodes/:id/recommendations", recommendations());
+    renderApp(fake);
+    expect(await screen.findByText(/online, but it can't receive tasks\. gpu-box refused the connection/)).toBeInTheDocument();
+    const cell = await screen.findByRole("cell", { name: "gpu-box" });
+    expect(cell.closest("tr")).toHaveTextContent("online, no tasks");
+    await userEvent.setup().click(cell);
+    expect(await screen.findByText(/lycosa-agent 0\.6\.0/)).toBeInTheDocument();
+    expect(screen.getByText(/older than this controller\. Install it again on gpu-box/)).toBeInTheDocument();
   });
 });
 

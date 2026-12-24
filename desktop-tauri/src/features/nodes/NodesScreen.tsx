@@ -6,7 +6,7 @@ import { heartbeatAge, percent, statusColor } from "../../api/format";
 import { useNodes } from "../../api/queries";
 import type { NodeInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
-import { Button, Chip, IconButton, Segmented, Spinner, StatusDot } from "../../components/ui";
+import { Banner, Button, Chip, IconButton, Segmented, Spinner, StatusDot } from "../../components/ui";
 import { transport } from "../../ipc/transport";
 import { useNav } from "../../state/nav";
 import { useIsAdmin } from "../../state/session";
@@ -14,12 +14,24 @@ import { AddNodeDialog } from "./AddNodeDialog";
 import { NodesGraph } from "./NodesGraph";
 import { NoModelNotice } from "./NoModelNotice";
 
-export function StatusChip({ status }: { status: string }) {
+/** `warning`: what is wrong although the computer has this status. */
+export function StatusChip({ status, warning }: { status: string; warning?: string | null }) {
   return (
     <Chip small>
-      <StatusDot color={statusColor(status)} />
+      <StatusDot color={warning ? "var(--warning)" : statusColor(status)} />
       {status}
+      {warning && `, ${warning}`}
     </Chip>
+  );
+}
+
+/** The agent reaches the controller, but not the other way round: online, and
+ * still every task to it would fail. */
+export function UnreachableNotice({ node }: { node: NodeInfo }) {
+  return (
+    <Banner kind="warning">
+      {node.name} is online, but it can't receive tasks. {node.unreachable}
+    </Banner>
   );
 }
 
@@ -52,6 +64,9 @@ export function NodesScreen() {
           </Button>
         )}
       </div>
+      {list.filter((n) => n.unreachable).map((n) => (
+        <UnreachableNotice key={n.id} node={n} />
+      ))}
       {list.filter((n) => n.has_model === false).map((n) => (
         <NoModelNotice key={n.id} node={n} onOpen={() => nav.push({ kind: "node", nodeId: n.id })} />
       ))}
@@ -102,7 +117,7 @@ function NodesTable({ nodes }: { nodes: NodeInfo[] }) {
           >
             <td>{n.name}</td>
             <td>
-              <StatusChip status={n.status} />
+              <StatusChip status={n.status} warning={n.unreachable ? "no tasks" : null} />
             </td>
             <td>{n.role ?? "—"}</td>
             <td>{n.recommended_role ? `${n.recommended_role} (${Math.round((n.recommendation_confidence ?? 0) * 100)}%)` : "—"}</td>

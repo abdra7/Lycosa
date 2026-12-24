@@ -23,6 +23,8 @@
     "allow-events-stop",
     "allow-lan-scan",
     "allow-lan-ipv4",
+    "allow-firewall-allowed",
+    "allow-firewall-allow",
     "allow-oauth-loopback-start",
     "allow-oauth-loopback-wait",
     "allow-oauth-loopback-cancel",

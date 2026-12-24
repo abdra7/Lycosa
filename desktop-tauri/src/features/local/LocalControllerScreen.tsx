@@ -7,6 +7,7 @@ import { transport } from "../../ipc/transport";
 import { activeProfile, useSession } from "../../state/session";
 import { SERVICE_STATE_COLOR, useStandalone, type StandaloneStatus } from "../../state/standalone";
 import { useToast } from "../../state/toast";
+import { FirewallNote } from "../nodes/FirewallNote";
 
 const LOG_SOURCES = [
   ["supervisor", "Supervisor"],
@@ -187,8 +188,8 @@ function NetworkCard({ status }: { status: StandaloneStatus }) {
         </label>
         <p className="small muted">
           Off: the API answers only this computer, on a private port. On: it listens on every interface at the port below so
-          agents and other desktop apps can connect; every request still needs a sign-in or an API key. Allow the port in your
-          firewall, and only turn this on for networks you trust.
+          agents and other desktop apps can connect; every request still needs a sign-in or an API key. Only turn this on for
+          networks you trust.
         </p>
         <label className="field" style={{ maxWidth: 180 }}>
           <span className="small muted">Port</span>
@@ -199,6 +200,7 @@ function NetworkCard({ status }: { status: StandaloneStatus }) {
             Other devices use <span className="mono">http://{lanIp ?? "<this computer's IP>"}:{status.lanPort}</span>
           </p>
         )}
+        {status.exposeOnLan && <FirewallNote port={status.lanPort} />}
         <div>
           <Button variant="outlined" busy={busy} disabled={!dirty} onClick={() => void apply()}>
             Apply{status.phase === "running" ? " and restart" : ""}

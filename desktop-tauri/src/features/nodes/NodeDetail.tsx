@@ -15,7 +15,7 @@ import { BestModelsCard } from "./BestModelsCard";
 import { HardwareCard } from "./HardwareCard";
 import { InstalledModelsCard } from "./InstalledModelsCard";
 import { NoModelNotice } from "./NoModelNotice";
-import { StatusChip } from "./NodesScreen";
+import { StatusChip, UnreachableNotice } from "./NodesScreen";
 
 export function NodeDetail({ nodeId }: { nodeId: string }) {
   const nav = useNav();
@@ -35,6 +35,7 @@ export function NodeDetail({ nodeId }: { nodeId: string }) {
       ) : (
         <div className="stack-12" style={{ maxWidth: 1200 }}>
           <IdentityCard node={node.data} />
+          {node.data.unreachable && <UnreachableNotice node={node.data} />}
           <NoModelNotice node={node.data} />
           {/* two balanced columns on wide windows, one stack on narrow ones */}
           <div className="two-col">
@@ -95,10 +96,16 @@ function IdentityCard({ node }: { node: NodeInfo }) {
           <p className="small muted ellipsis">
             {node.id}
             {node.agent_url ? `  ·  ${node.agent_url}` : ""}
+            {node.agent_version ? `  ·  lycosa-agent ${node.agent_version}` : ""}
           </p>
+          {node.agent_outdated && (
+            <p className="small warning-text">
+              The agent there is older than this controller. Install it again on {node.name} to get what is new.
+            </p>
+          )}
         </div>
         <div className="col" style={{ alignItems: "flex-end", gap: 6 }}>
-          <StatusChip status={node.status} />
+          <StatusChip status={node.status} warning={node.unreachable ? "no tasks" : null} />
           <span className="small muted">Usage updated {heartbeatAge(node.last_heartbeat_at)}</span>
         </div>
         {isAdmin && <IconButton icon="delete" label="Delete node" danger busy={deleting} onClick={() => void remove()} />}

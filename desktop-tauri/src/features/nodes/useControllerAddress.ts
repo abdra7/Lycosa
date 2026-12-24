@@ -23,7 +23,8 @@ export function controllerUrlForOtherDevices(url: string, lanIp: string | null):
   return parsed.toString().replace(/\/+$/, "");
 }
 
-/** Where other devices reach this controller. */
+/** Where other devices reach this controller. `forOthers` is null while there is
+ * no such address: Network is off, or this computer isn't on a network. */
 export function useControllerAddress() {
   const session = useSession();
   const { status: local } = useStandalone();
@@ -44,5 +45,6 @@ export function useControllerAddress() {
   }, [loopback]);
   let baseUrl = controllerUrlForOtherDevices(configured, lanIp);
   if (localExposed && lanIp) baseUrl = `http://${lanIp}:${local!.lanPort}`;
-  return { baseUrl, configured, loopback, lanIp, isLocal, localExposed };
+  const reachable = isLocal ? localExposed && lanIp !== null : !isLoopbackHost(baseUrl);
+  return { baseUrl, forOthers: reachable ? baseUrl : null, configured, loopback, lanIp, isLocal, localExposed };
 }

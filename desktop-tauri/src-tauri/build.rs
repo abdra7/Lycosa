@@ -20,6 +20,8 @@ const COMMANDS: &[&str] = &[
     "events_stop",
     "lan_scan",
     "lan_ipv4",
+    "firewall_allowed",
+    "firewall_allow",
     "oauth_loopback_start",
     "oauth_loopback_wait",
     "oauth_loopback_cancel",

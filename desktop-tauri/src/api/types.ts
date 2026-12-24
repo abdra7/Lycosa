@@ -29,6 +29,12 @@ export interface NodeInfo {
   last_heartbeat_at?: string | null;
   metrics?: Record<string, unknown> | null;
   agent_url?: string | null;
+  /** Why this online computer can't receive tasks; null or missing: it can, or
+   * it isn't known. */
+  unreachable?: string | null;
+  agent_version?: string | null;
+  /** The controller is newer than the lycosa-agent there. */
+  agent_outdated?: boolean;
   /** Whether a local model can answer there now; null or missing: not known. */
   has_model?: boolean | null;
 }

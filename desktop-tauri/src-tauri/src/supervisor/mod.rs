@@ -264,6 +264,11 @@ impl Supervisor {
         StandaloneConfig::load(&self.inner.data.config_file())
     }
 
+    /// The Python that runs the controller, for its firewall rule.
+    pub fn python(&self) -> PathBuf {
+        self.inner.runtime.python()
+    }
+
     pub fn data_dir(&self) -> PathBuf {
         self.inner.data.root.clone()
     }
