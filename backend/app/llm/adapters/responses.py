@@ -30,6 +30,8 @@ from app.llm.errors import (
 )
 from app.llm.http import Connection, iter_sse, loads_event, request_json, stream_lines
 from app.llm.types import (
+    EFFORTS,
+    Effort,
     FinishReason,
     LLMRequest,
     LLMResponse,
@@ -39,6 +41,7 @@ from app.llm.types import (
     StreamEvent,
     StreamEventType,
     Usage,
+    known_efforts,
 )
 
 _NOT_ELIGIBLE = (
@@ -300,7 +303,10 @@ class OpenAIResponsesAdapter(LLMAdapter):
 
 class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
     """A ChatGPT Plus/Pro plan through Sign in with ChatGPT. Its model list is
-    the account's own: a `models` array, shown when `visibility == "list"`."""
+    the account's own: a `models` array, shown when `visibility == "list"`, each
+    with the reasoning levels it takes."""
+
+    effort_values = EFFORTS
 
     def build_payload(self, request: LLMRequest) -> dict[str, Any]:
         payload = super().build_payload(request)
@@ -328,6 +334,10 @@ class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
         except LLMError as exc:
             raise self._explained(exc) from None
 
+    @staticmethod
+    def _levels(raw: Any) -> list[Effort]:
+        return known_efforts([as_dict(level).get("effort") for level in raw or []])
+
     async def list_models(self, conn: Connection) -> list[ModelInfo]:
         self.require_credential(conn)
         try:
@@ -344,6 +354,7 @@ class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
                 display_name=item.get("display_name")
                 if isinstance(item.get("display_name"), str)
                 else None,
+                effort_levels=self._levels(item.get("supported_reasoning_levels")),
             )
             for item in items
             if isinstance(item, dict)

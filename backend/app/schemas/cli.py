@@ -11,7 +11,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.llm.types import TokenTotals
+from app.llm.types import Effort, TokenTotals
 from app.models.task import TaskType
 from app.schemas.blocks import Block, BlockOut, Side
 from app.schemas.task import LLM_ROUTE_PATTERN, NonBlankText, TaskCreate, TaskOut
@@ -52,6 +52,7 @@ class CliSettings(BaseModel):
     llm_account_id: uuid.UUID | None = None
     model: str | None = Field(default=None, max_length=255)
     model_runtime: str | None = Field(default=None, max_length=50)  # see TaskCreate
+    reasoning_effort: Effort | None = None  # with an account (ADR-069)
     type: TaskType | None = None
     knowledge_query: str | None = Field(default=None, max_length=10000)
     knowledge_collection: str | None = Field(default=None, max_length=100)

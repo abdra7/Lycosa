@@ -7,6 +7,7 @@ the unmodified Claude Code binary under the sign-in its owner made with
 `claude auth login`.
 """
 
+import re
 import time
 from collections.abc import AsyncIterator
 from typing import Any
@@ -25,6 +26,8 @@ from app.llm.errors import (
 from app.llm.http import Connection, loads_event, request_json, stream_lines
 from app.llm.node_runtime import AGENT_TOKEN_HEADER
 from app.llm.types import (
+    EFFORTS,
+    Effort,
     FinishReason,
     HealthStatus,
     LLMRequest,
@@ -34,15 +37,59 @@ from app.llm.types import (
     StreamEvent,
     StreamEventType,
     Usage,
+    known_efforts,
 )
 
-# Claude Code's model aliases; "default" lets the plan pick its default model
+# Claude Code's model aliases, for an agent that can't list its models; "default"
+# lets the plan pick its default model
 MODEL_ALIASES = {
     "default": "Plan default",
     "sonnet": "Claude Sonnet (latest)",
     "opus": "Claude Opus (latest)",
     "haiku": "Claude Haiku (latest)",
 }
+_FULL: list[Effort] = list(EFFORTS)
+# Claude Code names only the newest version of each family. It runs these too, by
+# their full name. Active versions and their levels, checked 2026-12-25:
+# platform.claude.com/docs/en/about-claude/model-deprecations,
+# code.claude.com/docs/en/model-config. Sonnet 4.6 is left out: it is no longer
+# in the plans' own list.
+VERSIONS: dict[str, list[Effort]] = {
+    "claude-fable-5-2": _FULL,
+    "claude-fable-5-1": _FULL,
+    "claude-fable-5": _FULL,
+    "claude-opus-5-6": _FULL,
+    "claude-opus-5-5": _FULL,
+    "claude-opus-5": _FULL,
+    "claude-opus-4-8": _FULL,
+    "claude-opus-4-7": _FULL,
+    "claude-opus-4-6": ["low", "medium", "high", "max"],
+    "claude-sonnet-5-6": _FULL,
+    "claude-sonnet-5-5": _FULL,
+    "claude-sonnet-5": _FULL,
+    "claude-haiku-5-5": _FULL,
+}
+_NAME = re.compile(r"claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?")
+
+
+def model_name(model: str) -> str:
+    """claude-opus-5-6 -> Claude Opus 5.6"""
+    match = _NAME.fullmatch(model)
+    if match is None:
+        return model
+    family, major, minor = match.groups()
+    return f"Claude {family.capitalize()} {major}{f'.{minor}' if minor else ''}"
+
+
+def _extra_cost(model: str, plan: Any, told: bool = False) -> str:
+    """Fable is part of Max and Ultra; on other plans it can be billed on top."""
+    if told or (plan == "pro" and "fable" in model):
+        return ", needs usage credits"
+    if "fable" in model and plan not in ("max", "ultra"):
+        return ", can need usage credits"
+    return ""
+
+
 NOT_ENABLED = (
     "Claude isn't turned on for this computer. In its Lycosa app: This computer, Local node, "
     "Claude plan. Without the app: LYCOSA_CLAUDE_SUBSCRIPTION=true for its agent"
@@ -105,6 +152,9 @@ def _from_agent_status(exc: LLMError, provider: str) -> LLMError:
 
 
 class ClaudeSubscriptionAdapter(LLMAdapter):
+    reasoning_effort_param = True
+    effort_values = EFFORTS
+
     def headers(self, conn: Connection) -> dict[str, str]:
         return {**conn.headers, AGENT_TOKEN_HEADER: conn.credential or ""}
 
@@ -125,7 +175,12 @@ class ClaudeSubscriptionAdapter(LLMAdapter):
         )
 
     async def stream(self, conn: Connection, request: LLMRequest) -> AsyncIterator[StreamEvent]:
-        body = {"model": request.model or "default", "messages": self.convert_messages(request)}
+        body: dict[str, Any] = {
+            "model": request.model or "default",
+            "messages": self.convert_messages(request),
+        }
+        if request.reasoning_effort is not None:
+            body["effort"] = request.reasoning_effort
         finished = False
         try:
             async for line in stream_lines(
@@ -167,10 +222,40 @@ class ClaudeSubscriptionAdapter(LLMAdapter):
             raise MalformedResponseError(provider=self.provider)
 
     async def list_models(self, conn: Connection) -> list[ModelInfo]:
-        return [
-            ModelInfo(provider=self.provider, id=alias, display_name=name)
-            for alias, name in MODEL_ALIASES.items()
-        ]
+        """What Claude Code on the computer offers, then the earlier versions."""
+        try:
+            answer = await request_json(conn, "GET", "/claude/models", headers=self.headers(conn))
+        except LLMError as exc:
+            if exc.status != 404:
+                raise _from_agent_status(exc, self.provider) from None
+            answer = None  # an agent from before ADR-069
+        answer = answer if isinstance(answer, dict) else {}
+        plan = answer.get("plan")
+        models: list[ModelInfo] = []
+        newest: set[str] = set()
+        for item in answer.get("models") or []:
+            if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                continue
+            resolved = item["resolved"] if isinstance(item.get("resolved"), str) else item["id"]
+            newest.add(resolved)
+            if item["id"] == "default":
+                name = f"Plan default ({model_name(resolved)})"
+            else:
+                name = f"{model_name(resolved)} (latest)"
+            name += _extra_cost(resolved, plan, item.get("credits") is True)
+            models.append(self._model(item["id"], name, known_efforts(item.get("efforts"))))
+        if not models:
+            return [self._model(alias, name, []) for alias, name in MODEL_ALIASES.items()]
+        for version, levels in VERSIONS.items():
+            if version not in newest:
+                name = model_name(version) + _extra_cost(version, plan)
+                models.append(self._model(version, name, levels))
+        return models
+
+    def _model(self, name: str, display_name: str, levels: list[Effort]) -> ModelInfo:
+        return ModelInfo(
+            provider=self.provider, id=name, display_name=display_name, effort_levels=levels
+        )
 
     async def node_status(self, conn: Connection) -> dict[str, Any]:
         """The agent's view: installed, version, signed in, plan, plan usage,

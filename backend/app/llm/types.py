@@ -7,7 +7,7 @@ True (documented/discovered support), False (documented absence) and None
 
 import enum
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -94,6 +94,19 @@ class ToolSpec(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
 
 
+# how much a model thinks (ADR-069), from the least to the most. A provider or a
+# model may take only some of them.
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+EFFORTS: tuple[Effort, ...] = get_args(Effort)
+# with these it can be silent for minutes before it answers
+THINKS_LONG: frozenset[Effort] = frozenset({"high", "xhigh", "max"})
+
+
+def known_efforts(values: Any) -> list[Effort]:
+    """The levels in a provider's own list that Lycosa can name, in order."""
+    return [e for e in EFFORTS if e in values] if isinstance(values, list) else []
+
+
 class ToolChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -139,7 +152,7 @@ class LLMRequest(BaseModel):
     tool_choice: ToolChoice | None = None
     parallel_tool_calls: bool | None = None
     response_format: ResponseFormat | None = None
-    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    reasoning_effort: Effort | None = None
     # Lycosa-side correlation only (task/agent ids); never sent to a provider
     metadata: dict[str, str] = Field(default_factory=dict, max_length=20)
 
@@ -289,6 +302,8 @@ class ModelInfo(BaseModel):
     context_window: int | None = None
     max_output_tokens: int | None = None
     capabilities: LLMCapabilities = Field(default_factory=LLMCapabilities)
+    # what the user can choose from; empty when the provider doesn't say
+    effort_levels: list[Effort] = Field(default_factory=list)
 
     @property
     def ref(self) -> str:

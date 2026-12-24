@@ -11,6 +11,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.llm.types import Effort
 from app.models.task import ExecutionStatus, TaskStatus, TaskType
 from app.services.provider_registry import validate_provider
 
@@ -65,12 +66,16 @@ class TaskCreate(BaseModel):
     # universal LLM layer (ADR-031): a provider account + model, or a purpose
     llm_account_id: uuid.UUID | None = None
     route: str | None = Field(default=None, pattern=LLM_ROUTE_PATTERN)
+    # how much the account's model thinks; None leaves it to the provider
+    reasoning_effort: Effort | None = None
     # Explicit node selection is a hard constraint, not a routing preference.
     node_id: uuid.UUID | None = None
 
     @model_validator(mode="after")
     def _llm_target(self) -> "TaskCreate":
         check_llm_target(self)
+        if self.reasoning_effort is not None and self.llm_account_id is None:
+            raise ValueError("reasoning_effort needs llm_account_id")
         if self.model_runtime is not None and (
             self.uses_llm_layer or self.provider != "ollama" or not self.model
         ):

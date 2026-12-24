@@ -30,6 +30,8 @@ from app.llm.errors import (
 )
 from app.llm.http import Connection, iter_sse, loads_event, request_json, stream_lines
 from app.llm.types import (
+    EFFORTS,
+    Effort,
     FinishReason,
     HealthStatus,
     ImagePart,
@@ -43,6 +45,7 @@ from app.llm.types import (
     StreamEventType,
     ToolCall,
     Usage,
+    known_efforts,
 )
 
 _FINISH = {
@@ -420,6 +423,30 @@ class OpenRouterAdapter(OpenAICompatibleAdapter):
         )
 
 
+class ZaiAdapter(OpenAICompatibleAdapter):
+    """Z.ai's GLM models, by key or by the GLM Coding Plan. Its list doesn't say
+    how much a model can think, its documentation does
+    (docs.z.ai/api-reference/llm/chat-completion, checked 2026-12-25)."""
+
+    reasoning_effort_param = True
+    effort_values = EFFORTS
+    _LEVELS: tuple[tuple[str, list[Effort]], ...] = (
+        ("glm-5.4", ["low", "high", "max"]),
+        ("glm-5.3", ["low", "high", "max"]),
+        ("glm-5.2", ["high", "max"]),  # it takes the others, and rounds them up to these
+    )
+
+    def model_info(self, item: dict[str, Any]) -> ModelInfo:
+        levels = next((e for name, e in self._LEVELS if item["id"].lower().startswith(name)), [])
+        return super().model_info(item).model_copy(update={"effort_levels": levels})
+
+    def build_payload(self, request: LLMRequest, *, stream: bool) -> dict[str, Any]:
+        payload = super().build_payload(request, stream=stream)
+        if request.reasoning_effort is not None:
+            payload["thinking"] = {"type": "enabled"}  # the effort counts only with it
+        return payload
+
+
 class LMStudioAdapter(OpenAICompatibleAdapter):
     pass
 
@@ -440,6 +467,8 @@ class OpenCodeZenAdapter(OpenAICompatibleAdapter):
     come as a rate limit, which waiting doesn't end."""
 
     send_stream_usage = True
+    reasoning_effort_param = True
+    effort_values = EFFORTS
     models_path = "https://opencode.ai/inference/v1/models"
     _NOT_CHAT = frozenset({"image", "video", "embedding", "embeddings"})
 
@@ -458,6 +487,12 @@ class OpenCodeZenAdapter(OpenAICompatibleAdapter):
             and item.get("type") not in self._NOT_CHAT
             and not self._free(item["id"], item)
         ]
+
+    def model_info(self, item: dict[str, Any]) -> ModelInfo:
+        # its list names each model's levels (docs/console/api/models, 2026-12-25)
+        info = super().model_info(item)
+        reasoning = as_dict(as_dict(item.get("capabilities")).get("reasoning"))
+        return info.model_copy(update={"effort_levels": known_efforts(reasoning.get("effort"))})
 
     @staticmethod
     def _free(model: str, item: dict[str, Any] | None = None) -> bool:

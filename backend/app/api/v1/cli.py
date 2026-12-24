@@ -297,6 +297,7 @@ async def _sync_agent(
         inference=inference,
         route=settings.route,
         cloud_consent=config.cloud_consent,
+        effort=settings.reasoning_effort,
         model_node=str(session.node_id) if own_model else None,
         model_runtime=settings.model_runtime if own_model else None,
     )

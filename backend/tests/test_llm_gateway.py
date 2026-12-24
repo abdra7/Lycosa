@@ -17,8 +17,10 @@ from app.llm.accounts import Actor
 from app.llm.types import (
     LLMCapabilities,
     LLMRequest,
+    LLMResponse,
     Message,
     ModelInfo,
+    StreamEvent,
     StreamEventType,
     ToolSpec,
 )
@@ -146,6 +148,47 @@ async def test_overall_budget_stops_retries_and_fallbacks(db_session, ctx, monke
             db_session, ctx, request(), [routing.Target(first, "a"), routing.Target(second, "b")]
         )
     assert calls == ["openai"]  # no retry, no second provider once time is up
+
+
+async def test_a_model_told_to_think_hard_gets_more_time(db_session, ctx, monkeypatch):
+    """Ended after the usual time and asked again, it would use up a plan
+    three times and never answer (ADR-069)."""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "llm_request_timeout_seconds", 1)
+    monkeypatch.setattr(settings, "llm_total_timeout_seconds", 1)
+    monkeypatch.setattr(settings, "llm_thinking_timeout_seconds", 5)
+    targets = [routing.Target(await make_account(db_session, "openai"), "m")]
+    waits = []
+
+    async def slow(self, conn, req):
+        waits.append(conn.timeout)
+        await asyncio.sleep(1.2)
+        return LLMResponse(
+            provider="openai", model="m", content="well thought", finish_reason="stop"
+        )
+
+    async def slow_stream(self, conn, req):
+        waits.append(conn.timeout)
+        yield StreamEvent(type=StreamEventType.FINISH)
+
+    from app.llm.adapters.openai_compat import OpenAICompatibleAdapter
+
+    monkeypatch.setattr(OpenAICompatibleAdapter, "generate", slow)
+    monkeypatch.setattr(OpenAICompatibleAdapter, "stream", slow_stream)
+    hard = request(reasoning_effort="high")
+    answer = await gateway.generate(db_session, ctx, hard, targets)
+    assert answer.response.content == "well thought" and waits == [5.0]
+    async for _ in gateway.stream(db_session, ctx, hard, targets):
+        pass
+    assert waits == [5.0, 5.0]
+    with pytest.raises(errors.LLMTimeoutError):  # any other call keeps its limit
+        await gateway.generate(db_session, ctx, request(reasoning_effort="low"), targets)
+    # and one that is still not done isn't started again
+    monkeypatch.setattr(settings, "llm_thinking_timeout_seconds", 1)
+    waits.clear()
+    with pytest.raises(errors.LLMTimeoutError):
+        await gateway.generate(db_session, ctx, hard, targets)
+    assert waits == [1.0]
 
 
 def test_backoff_is_capped():

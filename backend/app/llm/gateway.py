@@ -15,7 +15,7 @@ import random
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -35,6 +35,7 @@ from app.llm.http import Connection
 from app.llm.local_model import NodeModel
 from app.llm.routing import Target, is_local_target
 from app.llm.types import (
+    THINKS_LONG,
     LLMRequest,
     LLMResponse,
     ModelInfo,
@@ -128,6 +129,19 @@ class _Budget:
     def check(self) -> None:
         if self.remaining() <= 0:
             raise LLMTimeoutError("The LLM request ran out of its overall time budget")
+
+
+def _limits(request: LLMRequest) -> tuple[float, float]:
+    """The seconds for one try, and for all of them. A model that was told to
+    think hard gets more: ended early and asked again, it would use up a plan
+    and never answer. The second limit then also allows no second long try."""
+    settings = get_settings()
+    one = float(settings.llm_request_timeout_seconds)
+    everything = float(settings.llm_total_timeout_seconds)
+    if request.reasoning_effort in THINKS_LONG:
+        one = max(one, float(settings.llm_thinking_timeout_seconds))
+        everything = max(everything, one)
+    return one, everything
 
 
 async def with_retries(
@@ -277,9 +291,8 @@ async def generate(
 ) -> GatewayResult:
     if not targets:
         raise NoRouteError()
-    settings = get_settings()
-    deadline = float(settings.llm_request_timeout_seconds)
-    budget = _Budget(float(settings.llm_total_timeout_seconds))
+    deadline, total = _limits(request)
+    budget = _Budget(total)
     skipped: list[dict[str, str]] = []
     later: list[LLMError] = []  # the entries that could answer after a wait
     last_error: LLMError = NoRouteError()
@@ -294,6 +307,7 @@ async def generate(
         try:
             adapter.check_request(call_request, _known(target))
             conn = await _connect(db, target, ctx.requires_privacy)
+            conn = replace(conn, timeout=max(conn.timeout, deadline))
             credential = conn.credential
             if isinstance(target.account, NodeModel):
                 call = functools.partial(
@@ -377,6 +391,7 @@ async def stream(
     if not targets:
         raise NoRouteError()
     max_retries = get_settings().llm_max_retries
+    deadline, _ = _limits(request)
     last_error: LLMError = NoRouteError()
     for index, target in enumerate(targets):
         adapter = catalog.get(target.account.provider)
@@ -386,6 +401,7 @@ async def stream(
         try:
             adapter.check_request(call_request, _known(target))
             conn = await _connect(db, target, ctx.requires_privacy)
+            conn = replace(conn, timeout=max(conn.timeout, deadline))
         except LLMError as exc:
             await _note(db, target, exc)
             await _record(

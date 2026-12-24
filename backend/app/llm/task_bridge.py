@@ -56,6 +56,7 @@ async def complete_task(
         # only an explicitly chosen temperature is sent; several newer models
         # reject anything but their own default
         temperature=body.temperature if "temperature" in body.model_fields_set else None,
+        reasoning_effort=body.reasoning_effort,
     )
     ctx = gateway.CallContext(
         actor=actor,

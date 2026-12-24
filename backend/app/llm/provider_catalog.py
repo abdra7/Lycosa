@@ -45,6 +45,7 @@ ADAPTERS = frozenset(
         "DeepSeekAdapter",
         "QwenAdapter",
         "XAIAdapter",
+        "ZaiAdapter",
         "MistralAdapter",
         "OpenRouterAdapter",
         "LMStudioAdapter",

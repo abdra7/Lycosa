@@ -618,7 +618,11 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
             content, calls = await _prompt_json_step(db, ctx, session, target, system, specs)
         else:
             request = LLMRequest(
-                model=target.model, system=system, messages=_messages(session), tools=specs
+                model=target.model,
+                system=system,
+                messages=_messages(session),
+                tools=specs,
+                reasoning_effort=session.state.get("effort"),
             )
             try:
                 result = await _think(session.id, gateway.generate(db, ctx, request, [target]))
@@ -793,6 +797,7 @@ async def _prompt_json_step(
             system=prompt_tools.system_prompt(system, specs, bound=bound),
             messages=messages,
             response_format=prompt_tools.answer_format(specs) if bound else None,
+            reasoning_effort=session.state.get("effort"),
         )
         try:
             result = await _think(session.id, gateway.generate(db, ctx, request, [target]))

@@ -60,7 +60,14 @@ from app.services.workflow_blocks import BlockFailed
 router = APIRouter(prefix="/cli", tags=["cli"])
 POLL_SECONDS = 0.5
 MAX_AGENTS = 50
-_MODEL_KEYS = ("provider", "route", "llm_account_id", "model", "model_runtime")
+_MODEL_KEYS = (
+    "provider",
+    "route",
+    "llm_account_id",
+    "model",
+    "model_runtime",
+    "reasoning_effort",
+)
 
 
 async def _place(db: DbDep, session: CliSession) -> agent_workflow.Place:

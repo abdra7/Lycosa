@@ -515,6 +515,13 @@ async def test_one_model_for_all_agents(client, db_session, users, monkeypatch):
     assert after["b"]["settings"]["model"] == "tiny:1b"
     assert after["b"]["settings"]["llm_account_id"] is None
     assert after["tools"]["settings"]["model"] == "gpt-x"
+    # an account's effort goes along with its model
+    hard = {**board.settings, "reasoning_effort": "high"}
+    await board.patch(made["a"], settings=hard, node_id=None)
+    await client.post(
+        f"{board.url}/model", headers=board.headers, json={"agent_id": made["a"]["id"]}
+    )
+    assert (await board.all())["b"]["settings"]["reasoning_effort"] == "high"
     wrong = await client.post(
         f"{board.url}/model", headers=board.headers, json={"agent_id": str(uuid.uuid4())}
     )

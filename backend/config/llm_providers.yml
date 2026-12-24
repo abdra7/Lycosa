@@ -491,7 +491,7 @@ providers:
   display_name: Z.ai (GLM)
   kind: cloud
   group: cloud
-  adapter: OpenAICompatibleAdapter
+  adapter: ZaiAdapter
   default_base_url: https://api.z.ai/api/paas/v4
   base_url_mode: official_choice
   auth_methods:
@@ -518,7 +518,7 @@ providers:
   display_name: Z.ai GLM Coding Plan
   kind: cloud
   group: plans
-  adapter: OpenAICompatibleAdapter
+  adapter: ZaiAdapter
   default_base_url: https://api.z.ai/api/coding/paas/v4
   base_url_mode: fixed
   auth_methods:
