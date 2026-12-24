@@ -43,6 +43,10 @@ MODEL_ALIASES = {
     "opus": "Claude Opus (latest)",
     "haiku": "Claude Haiku (latest)",
 }
+NOT_ENABLED = (
+    "Claude isn't turned on for this computer. In its Lycosa app: This computer, Local node, "
+    "Claude plan. Without the app: LYCOSA_CLAUDE_SUBSCRIPTION=true for its agent"
+)
 SIGN_IN_HINT = "Claude Code on the node is not signed in; run `claude auth login` on that machine"
 
 
@@ -93,8 +97,7 @@ def _from_agent_status(exc: LLMError, provider: str) -> LLMError:
             )
         case 404:
             return LLMError(
-                "The Claude subscription runtime is not enabled on the node "
-                "(LYCOSA_CLAUDE_SUBSCRIPTION=true)",
+                NOT_ENABLED,
                 provider=provider,
                 status=404,
             )
@@ -190,7 +193,7 @@ class ClaudeSubscriptionAdapter(LLMAdapter):
         if not status.get("enabled"):
             return HealthStatus(
                 status="error",
-                detail="The Claude subscription runtime is not enabled on the node",
+                detail=NOT_ENABLED,
                 latency_ms=latency,
             )
         if not status.get("installed"):
