@@ -506,15 +506,13 @@ async def _execute(
                 },
             )
 
-        last_error = f"node {node.name}: {outcome.get('error', 'agent reported failure')}"
+        last_error = f"{node.name}: {outcome.get('error', 'agent reported failure')}"
         await _finish_execution(db, execution, ExecutionStatus.FAILED, error=outcome.get("error"))
 
-    return await _finish(
-        db,
-        task,
-        TaskStatus.FAILED,
-        error=f"all {min(len(candidates), max_attempts)} attempt(s) failed; last: {last_error}",
-    )
+    tries = min(len(candidates), max_attempts)
+    if tries > 1:
+        last_error = f"All {tries} attempts failed. The last one: {last_error}"
+    return await _finish(db, task, TaskStatus.FAILED, error=last_error)
 
 
 async def _finish_execution(

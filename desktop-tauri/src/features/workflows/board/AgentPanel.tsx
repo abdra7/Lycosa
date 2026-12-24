@@ -155,9 +155,9 @@ function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, 
       <section>
         <h3>Works with</h3>
         <div className="wf-place">
-          <p className="row"><Icon name="memory" size={16} /><span className="grow ellipsis">{modelLabel(agent.settings)}</span></p>
+          <p className="row"><Icon name="memory" size={16} /><span className="grow wf-path">{modelLabel(agent.settings)}</span></p>
           <p className="row"><Icon name="computer" size={16} /><span className="grow ellipsis">{computer ?? "Lycosa chooses the computer"}</span></p>
-          {usesTools(agent) && agent.settings.agent.workspace && <p className="row"><Icon name="folder" size={16} /><span className="grow ellipsis" title={displayPath(agent.settings.agent.workspace)}>{displayPath(agent.settings.agent.workspace)}</span></p>}
+          {usesTools(agent) && agent.settings.agent.workspace && <p className="row"><Icon name="folder" size={16} /><span className="grow wf-path">{displayPath(agent.settings.agent.workspace)}</span></p>}
           <Button variant="outlined" icon="settings" disabled={sessionIsRunning(agent)} onClick={onModel}>Change</Button>
         </div>
       </section>

@@ -132,7 +132,7 @@ def create_app(
             {
                 "code": "runtime_not_answering",
                 "message": f"{adapter.name.capitalize()} isn't answering at {adapter.url}. "
-                "Start it on this computer, then try again.",
+                "Start it on that computer, then try again.",
             },
         )
 

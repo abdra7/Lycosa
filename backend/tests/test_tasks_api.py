@@ -113,7 +113,7 @@ async def test_all_nodes_failing_fails_task_with_trace(
     task = await _submit(client, token, prompt="execute command ls", type="tool")
 
     assert task["status"] == "failed"
-    assert "attempt(s) failed" in task["error"]
+    assert task["error"].startswith("All 2 attempts failed. The last one: dead-")
     assert len(task["executions"]) == 2
     assert all(e["status"] == "failed" for e in task["executions"])
 

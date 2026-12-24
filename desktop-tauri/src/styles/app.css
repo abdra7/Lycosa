@@ -187,6 +187,8 @@ select option:disabled { color: var(--text-2); }
 .chip.small { padding: 0 8px; font-size: 12px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; flex: none; }
 .banner { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-2); border: 1px solid var(--border); }
+.banner > * { min-width: 0; overflow-wrap: anywhere; }
+.banner > :is(svg, button) { flex: none; }
 .banner.warning { border-color: var(--warning); }
 .banner.error { border-color: var(--error); background: var(--error-container); color: var(--on-error-container); }
 .link-button { background: none; border: 0; padding: 0; color: var(--link); text-decoration: underline; cursor: pointer; font: inherit; }

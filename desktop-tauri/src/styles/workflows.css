@@ -148,7 +148,9 @@
 .wf-tabs button:hover { color: var(--text); }
 .wf-tabs button[aria-selected="true"] { color: var(--link); border-bottom-color: var(--link); font-weight: 600; }
 .wf-tab-body { flex: 1; min-height: 0; overflow: auto; padding: 14px 16px 24px; display: flex; flex-direction: column; gap: 18px; }
-.wf-tab-body > section { flex: none; }
+.wf-tab-body > section { flex: none; min-width: 0; }
+/* long names, paths and branches wrap inside the panel */
+.wf-tab-body .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .wf-chat { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); overflow: hidden; }
 .wf-log { max-height: min(44vh, 420px); min-height: 96px; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; overflow-wrap: anywhere; user-select: text; }
 .wf-log .cli-prompt, .wf-log .cli-output { margin: 0; }
@@ -180,7 +182,7 @@ button.wf-row { cursor: pointer; }
 button.wf-row:hover { background: var(--bg-2); }
 .wf-path { display: block; overflow-wrap: anywhere; }
 .wf-wide { width: 100%; border-radius: 9px; }
-.wf-place { border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; display: grid; gap: 7px; font-size: 13px; }
+.wf-place { border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 7px; font-size: 13px; }
 .wf-place svg { color: var(--text-2); flex: none; }
 .wf-place .btn { justify-self: start; border-radius: 9px; }
 .wf-place .btn svg { color: inherit; }
