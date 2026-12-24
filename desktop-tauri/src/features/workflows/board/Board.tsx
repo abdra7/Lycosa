@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { agentState, agentWorkflowApi, modelLabel, type AgentFields, type Point, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { agentState, agentWorkflowApi, isTrigger, modelLabel, type AgentFields, type BlockType, type Point, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { agentIsBusy, DEFAULT_CLI_SETTINGS, sessionIsRunning, usesTools, type CliSettings } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
@@ -12,13 +12,14 @@ import { Icon } from "../../../components/icons";
 import { Button, IconButton, Spinner, useConfirm, useOutsideClick } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
 import { SessionSettings } from "../../tasks/SessionSettings";
-import { AgentCard } from "./AgentCard";
+import { AgentCard, BlockCard } from "./AgentCard";
 import { AgentPanel, type PanelTab } from "./AgentPanel";
+import { BlockPanel } from "./BlockPanel";
 import { Canvas } from "./Canvas";
 import { ColorPicker } from "./color";
 import { AgentDialog, RunDialog, runLabel, RunsDialog, WorkflowNameDialog, type NewAgent } from "./dialogs";
 import { FlowStrip } from "./FlowStrip";
-import { CARD_W, following, layout } from "./layout";
+import { CARD_W, following, layout, sideOf } from "./layout";
 import { SOFTWARE_TEAM } from "./template";
 import { keys, useBoard } from "./useBoard";
 
@@ -27,9 +28,12 @@ const remember = (key: string, value: string | null) => {
 };
 const remembered = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 
+/** What the schedule or webhook at the start asks for: a run by hand begins with it. */
+const triggerText = (cards: (WorkflowAgent | undefined)[]) => cards.flatMap((c) => (c?.block && "text" in c.block.config ? [c.block.config.text] : []))[0] ?? "";
+
 type Modal =
   | { kind: "workflow" } | { kind: "rename" } | { kind: "runs" }
-  | { kind: "agent"; after: string | null; at: Point | null }
+  | { kind: "agent"; after: string | null; at: Point | null; side?: Side; type?: BlockType }
   | { kind: "run"; from: string | null }
   | { kind: "model"; id: string }
   | null;
@@ -48,6 +52,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   // the panel follows an agent with tools every second
   const { board, run, update, place, refresh } = useBoard(scope, flow?.id, (all) => all.some((a) => a.id === selectedId && agentIsBusy(a)));
   const agents = useMemo(() => (board.data?.agents ?? []).filter((a) => !a.archived), [board.data]);
+  const bots = agents.filter((a) => !a.block);
   const byId = useMemo(() => new Map(agents.map((a) => [a.id, a])), [agents]);
   const [tab, setTab] = useState<PanelTab>("chat");
   const [folded, setFolded] = useState<ReadonlySet<string>>(new Set());
@@ -88,7 +93,10 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
 
   /** What a new agent thinks with: the same as the one before it. Its tools,
    * folder and consent are never copied; those are asked for each agent. */
-  const inferenceFor = async (after: WorkflowAgent | null): Promise<{ settings: CliSettings; node_id: string | null }> => {
+  const inferenceFor = async (before: WorkflowAgent | null): Promise<{ settings: CliSettings; node_id: string | null }> => {
+    // a block has no model: look at what comes before it
+    let after = before;
+    while (after?.block) after = byId.get(after.depends_on[0] ?? "") ?? null;
     if (after) return { settings: { ...DEFAULT_CLI_SETTINGS, provider: after.settings.provider, route: after.settings.route, llm_account_id: after.settings.llm_account_id, model: after.settings.model }, node_id: after.node_id };
     const current = routing.isSuccess ? routing.data : (await routing.refetch({ throwOnError: true })).data;
     const set = [routeFor(current, "default", "personal"), routeFor(current, "default", "deployment")].some((r) => r && r.chain.length > 0);
@@ -96,7 +104,11 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   };
   const addAgent = async (made: NewAgent, at: Point | null) => {
     const after = made.after ? byId.get(made.after) ?? null : null;
-    const created = await agentWorkflowApi.addAgent(flow!.id, { name: made.name, purpose: made.purpose, color: made.color, depends_on: after ? [after.id] : [], position: at && { x: Math.round(at.x - CARD_W / 2), y: Math.round(at.y) }, ...(await inferenceFor(after)) });
+    const created = await agentWorkflowApi.addAgent(flow!.id, {
+      name: made.name, purpose: made.purpose, color: made.color, depends_on: after ? [after.id] : [], position: at && { x: Math.round(at.x - CARD_W / 2), y: Math.round(at.y) },
+      ...(after && made.side ? { branches: { [after.id]: made.side } } : {}),
+      ...(made.block ? { block: made.block, settings: DEFAULT_CLI_SETTINGS } : await inferenceFor(after)),
+    });
     // one card with a place of its own: the others keep theirs
     if (at && agents.some((a) => !a.position)) await place(here());
     await refresh();
@@ -121,11 +133,12 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   const here = () => Object.fromEntries(agents.filter((a) => !a.position).map((a) => { const b = boxes.get(a.id)!; return [a.id, { x: Math.round(b.x), y: Math.round(b.y) }]; }));
   const move = (id: string, to: Point) => void place({ ...here(), [id]: to });
   const tidy = () => void place(Object.fromEntries(agents.filter((a) => a.position).map((a) => [a.id, null])));
-  const connect = (from: string, to: string) => {
-    const agent = byId.get(to)!;
-    if (agent.depends_on.includes(from)) return;
+  const connect = (from: string, to: string, side?: Side) => {
+    const [agent, source] = [byId.get(to)!, byId.get(from)!];
+    if (agent.depends_on.includes(from)) return void (side && side !== sideOf(source, agent) && update(to, { branches: { ...agent.branches, [from]: side } }));
+    if (isTrigger(agent)) return toast.show(`${agent.name} starts the workflow, so nothing comes before it.`, "error");
     if (following(agents, to).has(from)) return toast.show(`${byId.get(from)!.name} already works after ${agent.name}. This connection would make a circle.`, "error");
-    void update(to, { depends_on: [...agent.depends_on, from] }).then((ok) => { if (ok) toast.show(`${byId.get(from)!.name} → ${agent.name}: connected`); });
+    void update(to, { depends_on: [...agent.depends_on, from], ...(side ? { branches: { ...agent.branches, [from]: side } } : {}) }).then((ok) => { if (ok) toast.show(`${byId.get(from)!.name} → ${agent.name}: connected`); });
   };
   const disconnect = (from: string, to: string) => void update(to, { depends_on: byId.get(to)!.depends_on.filter((d) => d !== from) });
   const sameModel = async (agent: WorkflowAgent) => {
@@ -145,12 +158,12 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   });
   const keepsBranch = (some: WorkflowAgent[]) => some.some((a) => a.agent?.worktree) ? " Work in its own copy that you haven't merged stays on its Git branch." : "";
   const remove = async (agent: WorkflowAgent) => {
-    if (!(await confirm({ title: "Delete this agent?", message: `"${agent.name}" and its chat will be deleted. The agents after it are connected to the ones before it.${keepsBranch([agent])} This cannot be undone.`, confirmLabel: "Delete", danger: true }))) return;
+    if (!(await confirm(agent.block ? { title: "Delete this card?", message: `"${agent.name}" will be deleted.${isTrigger(agent) ? "" : " The cards after it are connected to the ones before it."} This cannot be undone.`, confirmLabel: "Delete", danger: true } : { title: "Delete this agent?", message: `"${agent.name}" and its chat will be deleted. The agents after it are connected to the ones before it.${keepsBranch([agent])} This cannot be undone.`, confirmLabel: "Delete", danger: true }))) return;
     await attempt(async () => { await agentWorkflowApi.removeAgent(agent.id); setSelectedId((id) => (id === agent.id ? null : id)); });
   };
   const removeFlow = async () => {
     setMenu(null);
-    if (!(await confirm({ title: "Delete this workflow?", message: `"${flow!.name}", its ${agents.length} agents and their chats will be deleted.${keepsBranch(agents)} This cannot be undone.`, confirmLabel: "Delete", danger: true }))) return;
+    if (!(await confirm({ title: "Delete this workflow?", message: `"${flow!.name}", its ${agents.length} cards and their chats will be deleted.${keepsBranch(agents)} This cannot be undone.`, confirmLabel: "Delete", danger: true }))) return;
     try {
       await agentWorkflowApi.remove(flow!.id);
       setSelectedId(null);
@@ -184,8 +197,8 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   const dialogs = <>
     {modal?.kind === "workflow" && <WorkflowNameDialog onClose={() => setModal(null)} onSave={async (name) => { const f = await agentWorkflowApi.create(name); await queries.invalidateQueries({ queryKey: keys.list(scope) }); choose(f.id); setModal(null); }} />}
     {modal?.kind === "rename" && flow && <WorkflowNameDialog name={flow.name} onClose={() => setModal(null)} onSave={async (name) => { await agentWorkflowApi.rename(flow.id, name); await queries.invalidateQueries({ queryKey: keys.list(scope) }); setModal(null); }} />}
-    {modal?.kind === "agent" && flow && <AgentDialog agents={agents} after={modal.after} onClose={() => setModal(null)} onSave={(made) => addAgent(made, modal.at)} />}
-    {modal?.kind === "run" && flow && <RunDialog count={modal.from ? following(agents, modal.from).size : agents.length} from={modal.from ? byId.get(modal.from)?.name ?? null : null} onClose={() => setModal(null)} onRun={async (input) => { await agentWorkflowApi.run(flow.id, input, modal.from); setModal(null); await refresh(); }} />}
+    {modal?.kind === "agent" && flow && <AgentDialog agents={agents} after={modal.after} side={modal.side ?? null} type={modal.type ?? null} onClose={() => setModal(null)} onSave={(made) => addAgent(made, modal.at)} />}
+    {modal?.kind === "run" && flow && <RunDialog count={(modal.from ? bots.filter((a) => following(agents, modal.from!).has(a.id)) : bots).length} from={modal.from ? byId.get(modal.from)?.name ?? null : null} text={triggerText(modal.from ? [byId.get(modal.from)] : agents)} onClose={() => setModal(null)} onRun={async (input) => { await agentWorkflowApi.run(flow.id, input, modal.from); setModal(null); await refresh(); }} />}
     {modal?.kind === "runs" && <RunsDialog queryKey={keys.runs(scope, flow!.id)} workflowId={flow!.id} onClose={() => setModal(null)} onOpen={(id) => { setModal(null); if (byId.has(id)) select(id); }} />}
     {modal?.kind === "model" && byId.get(modal.id) && <SessionSettings session={byId.get(modal.id)!} onClose={() => setModal(null)} onSave={async (changes) => { await agentWorkflowApi.updateAgent(modal.id, changes as Partial<AgentFields>); await refresh(); setModal(null); }} />}
     {element}
@@ -211,15 +224,16 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
                 <button role="menuitem" className="error-text" disabled={running} onClick={() => void removeFlow()}><Icon name="delete" size={16} />Delete this workflow</button>
               </div>}
             </div>
-            {run && <span className={`wf-state ${run.status === "succeeded" ? "done" : run.status}`} title={run.error ?? run.input}><i aria-hidden="true" />{running ? `Running · ${finished} of ${steps.length} finished` : `Last run: ${runLabel(run).toLowerCase()} ${heartbeatAge(run.finished_at ?? run.started_at)}`}</span>}
+            {run && <span className={`wf-state ${run.status === "succeeded" ? "done" : run.status}`} title={`${run.started_by ? `Started by ${run.started_by}. ` : ""}${run.error ?? run.input}`}><i aria-hidden="true" />{running ? `Running · ${finished} of ${steps.length} finished` : `Last run: ${runLabel(run).toLowerCase()} ${heartbeatAge(run.finished_at ?? run.started_at)}`}</span>}
           </div>
-          <p className="wf-counts small muted"><span>{agents.length} agent{agents.length === 1 ? "" : "s"}</span><span>{count("running")} running</span>{count("approval") > 0 && <span className="warning-text">{count("approval")} need{count("approval") === 1 ? "s" : ""} approval</span>}{count("retry") > 0 && <span className="warning-text">{count("retry")} will try again</span>}{count("failed") > 0 && <span className="error-text">{count("failed")} failed</span>}<span>{count("done")} done</span></p>
+          <p className="wf-counts small muted"><span>{bots.length} agent{bots.length === 1 ? "" : "s"}</span>{agents.length > bots.length && <span>{agents.length - bots.length} block{agents.length - bots.length === 1 ? "" : "s"}</span>}<span>{count("running")} running</span>{count("approval") > 0 && <span className="warning-text">{count("approval")} need{count("approval") === 1 ? "s" : ""} approval</span>}{count("retry") > 0 && <span className="warning-text">{count("retry")} will try again</span>}{count("failed") > 0 && <span className="error-text">{count("failed")} failed</span>}<span>{count("done")} done</span></p>
         </div>
         <span className="spacer" />
         {tabs}
         <span className="wf-gap" />
         {running ? <Button variant="outlined" icon="stop" onClick={() => void stopAll()}>Stop</Button> : <Button icon="play" disabled={!agents.length} onClick={() => open({ kind: "run", from: null })}>Run workflow</Button>}
         <Button variant="tonal" icon="add" onClick={() => open({ kind: "agent", after: null, at: null })}>Create agent</Button>
+        <Button variant="tonal" icon="branch" onClick={() => open({ kind: "agent", after: null, at: null, type: "if" })}>Add block</Button>
         <IconButton icon="list" label="Runs" onClick={() => open({ kind: "runs" })} />
         <div className="wf-menu-wrap">
           <button type="button" className="btn btn-outlined" aria-haspopup="menu" aria-expanded={menu === "view"} onClick={() => setMenu(menu === "view" ? null : "view")}>View <Icon name="chevron" size={16} /></button>
@@ -241,29 +255,32 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
             </div>
           ) : (
             <Canvas boardKey={flow.id} focus={selected?.id ?? null} items={agents} boxes={boxes} active={new Set(agents.filter((a) => agentState(a, run).key === "running").map((a) => a.id))} tidied={agents.every((a) => !a.position)}
-              onSelect={(id) => select(id)} onMove={move} onConnect={connect} onDisconnect={disconnect} onTidy={tidy} onAddAfter={(id, at) => open({ kind: "agent", after: id, at })}
+              onSelect={(id) => select(id)} onMove={move} onConnect={connect} onDisconnect={disconnect} onTidy={tidy} onAddAfter={(id, at, side) => open({ kind: "agent", after: id, at, side })}
               overlay={(toScreen, size) => {
                 const box = actions && boxes.get(actions.id);
                 if (!box) return null;
                 const at = toScreen({ x: box.x + box.w, y: box.y + 40 });
                 return (
                   <div className="menu wf-card-menu" role="menu" aria-label={`Actions for ${actions.name}`} data-over data-card-menu style={{ left: Math.max(8, Math.min(at.x - 236, size.w - 244)), top: Math.max(8, Math.min(at.y, size.h - 316)) }}>
-                    <button role="menuitem" onClick={() => select(actions.id)}><Icon name="chat" size={16} />Open chat</button>
+                    <button role="menuitem" onClick={() => select(actions.id)}><Icon name={actions.block ? "settings" : "chat"} size={16} />{actions.block ? "Open" : "Open chat"}</button>
                     <button role="menuitem" disabled={running} onClick={() => open({ kind: "run", from: actions.id })}><Icon name="play" size={16} />Run from here</button>
-                    <button role="menuitem" onClick={() => open({ kind: "agent", after: actions.id, at: null })}><Icon name="add" size={16} />Add sub-agent</button>
-                    <button role="menuitem" onClick={() => select(actions.id, "settings")}><Icon name="settings" size={16} />Settings</button>
+                    <button role="menuitem" onClick={() => open({ kind: "agent", after: actions.id, at: null })}><Icon name="add" size={16} />{actions.block ? "Add the next card" : "Add sub-agent"}</button>
+                    {!actions.block && <button role="menuitem" onClick={() => select(actions.id, "settings")}><Icon name="settings" size={16} />Settings</button>}
                     <hr />
                     <ColorPicker value={actions.color} onChange={(color) => void update(actions.id, { color })} />
                     <hr />
-                    <button role="menuitem" className="error-text" disabled={sessionIsRunning(actions)} onClick={() => { setMenuFor(null); void remove(actions); }}><Icon name="delete" size={16} />Delete agent</button>
+                    <button role="menuitem" className="error-text" disabled={sessionIsRunning(actions)} onClick={() => { setMenuFor(null); void remove(actions); }}><Icon name="delete" size={16} />{actions.block ? "Delete card" : "Delete agent"}</button>
                   </div>
                 );
               }}>
-              {({ box, target }) => agents.map((a) => (
-                <AgentCard key={a.id} agent={a} box={box(a.id)} state={agentState(a, run)} run={run} next={nextOf(a.id)} computer={computerOf(a)} selected={a.id === selectedId} folded={folded.has(a.id)} target={target === a.id} refresh={refresh}
-                  onSelect={() => select(a.id)} onFold={() => setFolded((old) => { const next = new Set(old); if (!next.delete(a.id)) next.add(a.id); return next; })}
-                  onMenu={() => setMenuFor((id) => (id === a.id ? null : a.id))} onAddNext={() => open({ kind: "agent", after: a.id, at: null })} onAgain={() => void runAgain(a.id)} />
-              ))}
+              {({ box, target }) => agents.map((a) => {
+                const common = {
+                  agent: a, box: box(a.id), state: agentState(a, run), run, selected: a.id === selectedId, folded: folded.has(a.id), target: target === a.id,
+                  onSelect: () => select(a.id), onFold: () => setFolded((old) => { const next = new Set(old); if (!next.delete(a.id)) next.add(a.id); return next; }),
+                  onMenu: () => setMenuFor((id) => (id === a.id ? null : a.id)), onAddNext: (side?: Side) => open({ kind: "agent", after: a.id, at: null, side }), onAgain: () => void runAgain(a.id),
+                };
+                return a.block ? <BlockCard key={a.id} {...common} /> : <AgentCard key={a.id} {...common} next={nextOf(a.id)} computer={computerOf(a)} refresh={refresh} />;
+              })}
             </Canvas>
           )}
           {strip && agents.length > 0 && <div className="wf-below">
@@ -276,7 +293,8 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
             </section>
           </div>}
         </div>
-        {selected && <AgentPanel agent={selected} agents={agents} run={run} computer={computerOf(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => void sameModel(selected)} onCopyForAll={() => void copyForAll()} onDelete={() => void remove(selected)} refresh={refresh} />}
+        {selected?.block && <BlockPanel key={selected.id} agent={selected} agents={agents} run={run} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onDelete={() => void remove(selected)} refresh={refresh} />}
+        {selected && !selected.block && <AgentPanel agent={selected} agents={agents} run={run} computer={computerOf(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => void sameModel(selected)} onCopyForAll={() => void copyForAll()} onDelete={() => void remove(selected)} refresh={refresh} />}
       </div>
       {dialogs}
     </div>

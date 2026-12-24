@@ -26,6 +26,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   overwrite each other. Each one can work in a Git worktree on its own branch, gets
   the work of the agents before it, and changes your folder only when you press
   *Merge*. Conflicts stay in the copy, for the agent to solve.
+- **Four blocks for workflows** (ADR-062), next to the agents on the board. *If* looks at
+  an answer and goes one of two ways. *HTTP request* calls a web address and gives its
+  answer to the next card. *Schedule* starts the workflow at the times you choose.
+  *Webhook* starts it when another app calls its address.
 - Guides: what an agent may do, which models work, and how to back up, update and go
   back.
 - **Answers are formatted** in CLI sessions, Chat and Workflows: bold text, headings,

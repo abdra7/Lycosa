@@ -9,7 +9,7 @@ import asyncio
 import logging
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -40,9 +40,14 @@ STALE_ERROR = (
 Place = str | None
 ANY_COMPUTER = "any"  # Lycosa picks one, which could be any of them
 
-# Prompts one agent and returns when it has answered; raises StepFailed. The
-# flag is set when its model had too many requests the last time.
-Work = Callable[[uuid.UUID, bool], Awaitable[None]]
+Link = tuple[uuid.UUID, uuid.UUID]  # a card, and one it is connected to before it
+# Prompts one agent, or lets a block do its part, and returns when it is done;
+# raises StepFailed. The flag is set when its model had too many requests the last
+# time. The set holds the connections this run doesn't use (ADR-062). An If
+# block returns the side it took, "yes" or "no".
+Work = Callable[[uuid.UUID, bool, set[Link]], Coroutine[Any, Any, str | None]]
+# For each card, the sides of the If blocks before it that lead to it.
+Sides = dict[uuid.UUID, dict[uuid.UUID, str]]
 # The model an agent has now, in any form that changes with it, and its place.
 Look = Callable[[uuid.UUID], Awaitable[tuple[Any, Place]]]
 _live: dict[uuid.UUID, asyncio.Task[None]] = {}
@@ -131,6 +136,7 @@ async def start(
     places: dict[uuid.UUID, Place],
     work: Work,
     look: Look,
+    started_by: str | None = None,
 ) -> AgentWorkflowRun:
     names = {a.id: a.name for a in agents}
     run = AgentWorkflowRun(
@@ -138,12 +144,14 @@ async def start(
         input=run_input,
         status="running",
         steps={str(a): {"name": names[a], "status": "waiting"} for a in needs},
+        started_by=started_by,
     )
+    sides = {a.id: {uuid.UUID(d): s for d, s in (a.branches or {}).items()} for a in agents}
     db.add(run)
     await db.commit()
     await db.refresh(run)
     get_event_bus().publish("workflow.started", {"run_id": str(run.id), "name": name})
-    task = asyncio.create_task(_drive(run.id, dict(run.steps), needs, places, work, look))
+    task = asyncio.create_task(_drive(run.id, dict(run.steps), needs, sides, places, work, look))
     _live[run.id] = task
     task.add_done_callback(lambda _: _live.pop(run.id, None))
     return run
@@ -166,11 +174,12 @@ async def _drive(
     run_id: uuid.UUID,
     steps: dict[str, Any],
     needs: dict[uuid.UUID, list[uuid.UUID]],
+    sides: Sides,
     places: dict[uuid.UUID, Place],
     work: Work,
     look: Look,
 ) -> None:
-    working: dict[asyncio.Task[None], uuid.UUID] = {}
+    working: dict[asyncio.Task[str | None], uuid.UUID] = {}
     rests: dict[uuid.UUID, _Rest] = {}
 
     def put(agent: uuid.UUID, **values: Any) -> None:
@@ -178,6 +187,15 @@ async def _drive(
 
     def state(agent: uuid.UUID) -> str:
         return steps[str(agent)]["status"]
+
+    def off(agent: uuid.UUID) -> bool:
+        """The run went past it: an If block took the other side."""
+        return state(agent) == "skipped" and bool(steps[str(agent)].get("off"))
+
+    def closed(before: uuid.UUID, agent: uuid.UUID) -> bool:
+        """The run doesn't come this way from the card before."""
+        side, took = sides.get(agent, {}).get(before), steps[str(before)].get("took")
+        return off(before) or (side is not None and took is not None and side != took)
 
     try:
         while True:
@@ -190,17 +208,22 @@ async def _drive(
             for agent, before in needs.items():  # skipping one can skip the next
                 if state(agent) != "waiting":
                     continue
-                lost = next((b for b in before if state(b) in ("failed", "skipped")), None)
+                lost = next(
+                    (b for b in before if state(b) in ("failed", "skipped") and not off(b)), None
+                )
                 if lost is not None:
                     put(agent, status="skipped", error=f"{steps[str(lost)]['name']} didn't finish")
+                elif before and all(closed(b, agent) for b in before):
+                    put(agent, status="skipped", off=True)
                 elif (
                     len(working) < SIDE_BY_SIDE
-                    and all(state(b) == "succeeded" for b in before)
+                    and all(state(b) == "succeeded" or off(b) for b in before)
                     and _free(places.get(agent), [places.get(w) for w in working.values()])
                     and (agent not in rests or rests[agent].until <= now)
                 ):
                     put(agent, status="running", started_at=_now(), error=None, retry_at=None)
-                    working[asyncio.create_task(work(agent, agent in rests))] = agent
+                    unused = {(a, b) for a, bs in needs.items() for b in bs if closed(b, a)}
+                    working[asyncio.create_task(work(agent, agent in rests, unused))] = agent
             left = [r.until - now for a, r in rests.items() if state(a) == "waiting"]
             pause = min([1.0, *(seconds for seconds in left if seconds > 0)])
             if not working and any(state(a) == "waiting" for a in needs):
@@ -220,7 +243,8 @@ async def _drive(
                 agent = working.pop(task)
                 error = task.exception()
                 if error is None:
-                    put(agent, status="succeeded", finished_at=_now())
+                    side = {"took": task.result()} if task.result() else {}
+                    put(agent, status="succeeded", finished_at=_now(), **side)
                     continue
                 if isinstance(error, TryLater):
                     rest = rests.setdefault(agent, _Rest())

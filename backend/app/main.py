@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request, Response
 from app.agent_runtime import runtime as agent_runtime
 from app.api.v1 import events
 from app.api.v1.router import api_v1_router
+from app.api.v1.triggers import run_due_schedules
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.leader import get_leader_gate
@@ -116,6 +117,18 @@ async def _lease_loop() -> None:
             logger.exception("lease tick failed; will retry next interval")
 
 
+async def _schedule_loop() -> None:
+    """Background loop: start the workflows whose schedule is due (ADR-062), by
+    the leader only."""
+    while True:
+        await asyncio.sleep(15)
+        try:
+            if await get_leader_gate().try_lead("workflow-schedules", ttl_seconds=60):
+                await run_due_schedules()
+        except Exception:
+            logger.exception("looking at the schedules failed; will retry")
+
+
 async def _ingest_lease_tick() -> None:
     """Every worker renews the lease on the ingestions it is running; only the
     leader reaps `running` embedding jobs whose lease lapsed (ADR-036). This
@@ -165,6 +178,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(_offline_sweeper()),
         asyncio.create_task(_reachability_loop()),
         asyncio.create_task(_lease_loop()),
+        asyncio.create_task(_schedule_loop()),
         asyncio.create_task(_ingest_lease_loop()),
         asyncio.create_task(_reindex_knowledge()),
     ]

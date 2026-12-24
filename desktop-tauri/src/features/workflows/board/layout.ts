@@ -1,23 +1,30 @@
 // Where the cards of a workflow go, and the lines between them. Pure
 // functions: the board only draws what they return.
 
-import type { Point } from "../../../api/agentWorkflows";
+import type { Point, Side } from "../../../api/agentWorkflows";
 
 export const CARD_W = 228;
 /** The first agent of a workflow, with others after it. */
 export const FIRST_W = 296;
 export const CARD_H = 172;
+/** A block has no prompt of its own. */
+export const BLOCK_H = 126;
 export const FOLDED_H = 58;
+/** Where the lines leave an If block, as parts of its width. */
+export const SIDE_AT: Record<Side, number> = { yes: 0.28, no: 0.72 };
 const GAP_X = 16;
 const GAP_Y = 52;
 const INDENT = 26;
 const STACK_GAP = 16;
 
-export interface Item { id: string; depends_on: string[]; position: Point | null }
+export interface Item { id: string; depends_on: string[]; position: Point | null; branches?: Record<string, Side>; block?: { type: string } | null }
 export interface Box extends Point { w: number; h: number }
 export type Boxes = Map<string, Box>;
 /** A line leaves from under the card, or to its side when it hangs there. */
 export interface Line { from: string; to: string; path: string; end: Point; side: boolean }
+
+/** The side of an If block that leads to a card; undefined from any other card. */
+export const sideOf = (from: Item | undefined, to: Item): Side | undefined => (from?.block?.type === "if" ? to.branches?.[from.id] ?? "yes" : undefined);
 
 const before = <T extends Item>(items: T[]) => {
   const ids = new Set(items.map((i) => i.id));
@@ -60,6 +67,9 @@ function childrenOf(items: Item[]) {
     if (parent === undefined) roots.push(id);
     else children.get(parent)!.push(id);
   }
+  // what follows "yes" stands left of what follows "no", like the lines
+  const byId = new Map(items.map((i) => [i.id, i]));
+  for (const i of items) if (i.block?.type === "if") children.get(i.id)!.sort((a, b) => SIDE_AT[sideOf(i, byId.get(a)!)!] - SIDE_AT[sideOf(i, byId.get(b)!)!]);
   return { roots, children };
 }
 
@@ -68,7 +78,8 @@ function autoLayout(items: Item[], height: (id: string) => number, cardW: (id: s
   const { roots, children } = childrenOf(items);
   const boxes: Boxes = new Map();
   const kids = (id: string) => children.get(id)!;
-  const hangs = (id: string) => stack && kids(id).length > 1 && kids(id).every((k) => !kids(k).length);
+  const ifs = new Set(items.filter((i) => i.block?.type === "if").map((i) => i.id));
+  const hangs = (id: string) => stack && !ifs.has(id) && kids(id).length > 1 && kids(id).every((k) => !kids(k).length);
   const width = (id: string): number => {
     if (!kids(id).length) return cardW(id);
     if (hangs(id)) return Math.max(cardW(id), CARD_W + INDENT);
@@ -114,9 +125,10 @@ const overlaps = (a: Box, b: Box) => a.x < b.x + b.w + 8 && b.x < a.x + a.w + 8 
 /** Automatic until the user moves a card. From then on every card stays where
  * it is, and a new one takes the first free place under the one before it. */
 export function layout(items: Item[], folded: ReadonlySet<string>, room = { w: 1200, h: 500 }): Boxes {
-  const height = (id: string) => (folded.has(id) ? FOLDED_H : CARD_H);
+  const blocks = new Set(items.filter((i) => i.block).map((i) => i.id));
+  const height = (id: string) => (folded.has(id) ? FOLDED_H : blocks.has(id) ? BLOCK_H : CARD_H);
   const leads = new Set(items.flatMap((i) => i.depends_on));
-  const first = new Set(items.filter((i) => !i.depends_on.length && leads.has(i.id)).map((i) => i.id));
+  const first = new Set(items.filter((i) => !i.depends_on.length && !i.block && leads.has(i.id)).map((i) => i.id));
   const cardW = (id: string) => (first.has(id) ? FIRST_W : CARD_W);
   if (items.every((i) => !i.position)) {
     // the one that shows larger cards in this window
@@ -159,9 +171,9 @@ export function rounded(points: Point[], radius = 8): string {
 }
 
 /** From under one box to the top of another; around when it isn't below. */
-export function route(a: Box, b: Point & { w: number; h: number }): { path: string; end: Point; side: boolean } {
-  const start = { x: a.x + a.w / 2, y: a.y + a.h };
-  if (b.x > a.x && b.x < a.x + a.w / 2 && b.y > start.y) {
+export function route(a: Box, b: Point & { w: number; h: number }, side?: Side): { path: string; end: Point; side: boolean } {
+  const start = { x: a.x + a.w * (side ? SIDE_AT[side] : 0.5), y: a.y + a.h };
+  if (!side && b.x > a.x && b.x < a.x + a.w / 2 && b.y > start.y) {
     // hangs under its parent: down the left side, then into the card's side
     const x = a.x + INDENT / 2;
     const end = { x: b.x, y: b.y + Math.min(b.h / 2, 28) };
@@ -177,9 +189,10 @@ export function route(a: Box, b: Point & { w: number; h: number }): { path: stri
 }
 
 export function lines(items: Item[], boxes: Boxes): Line[] {
+  const byId = new Map(items.map((i) => [i.id, i]));
   return items.flatMap((i) => i.depends_on.flatMap((from) => {
     const [a, b] = [boxes.get(from), boxes.get(i.id)];
-    return a && b ? [{ from, to: i.id, ...route(a, b) }] : [];
+    return a && b ? [{ from, to: i.id, ...route(a, b, sideOf(byId.get(from), i)) }] : [];
   }));
 }
 

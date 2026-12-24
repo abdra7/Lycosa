@@ -1,6 +1,7 @@
 // Agent workflows, the board on the Workflows page (ADR-058). An agent is a
 // session of its own workspace kind, which the CLI page never lists: the same
-// chat, tools and approvals, plus a job, a color, a place and connections.
+// chat, tools and approvals, plus a job, a color, a place and connections. A
+// card can also be a block, which does something else than ask a model (ADR-062).
 
 import { transport, type ApiCall } from "../ipc/transport";
 import { localTime } from "./format";
@@ -8,6 +9,27 @@ import { sessionIsRunning, type CliSession, type CliSettings, type CliWorkspace 
 import type { TaskInfo } from "./types";
 
 export interface Point { x: number; y: number }
+
+export type Side = "yes" | "no";
+export type IfTest = "contains" | "not_contains" | "equals" | "not_equals" | "empty" | "not_empty" | "greater" | "less";
+export interface IfBlock { type: "if"; field: string; test: IfTest; value: string }
+/** A header without a value keeps the one that is saved; it never comes back. */
+export interface HttpHeader { name: string; value?: string | null }
+export interface HttpBlock { type: "http"; method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; url: string; headers: HttpHeader[]; body: string }
+/** Either every so many minutes, or at a time of the days (0 is Monday). */
+export interface ScheduleBlock { type: "schedule"; text: string; every_minutes: number | null; at: string | null; days: number[]; enabled: boolean }
+export interface WebhookBlock { type: "webhook"; text: string; enabled: boolean }
+export type BlockConfig = IfBlock | HttpBlock | ScheduleBlock | WebhookBlock;
+export type BlockType = BlockConfig["type"];
+export interface BlockState {
+  type: BlockType;
+  config: BlockConfig;
+  /** What it did last. `output`: an answer, "yes" or "no", or what came in. */
+  result: { status: "succeeded" | "failed" | "skipped"; at: string; output: string | null; error: string | null } | null;
+  next_run_at: string | null;
+  /** The last part of a webhook's address, and its key. */
+  token: string | null;
+}
 
 export interface WorkflowAgent extends CliSession {
   /** The agent's job, told to its model with every prompt. */
@@ -17,13 +39,22 @@ export interface WorkflowAgent extends CliSession {
   /** The agents connected into this one: they work first, and their latest
    * answers go with each prompt. */
   depends_on: string[];
+  /** For each If block among them, the side that leads here. */
+  branches?: Record<string, Side>;
   /** Where the user put the card; null leaves the place to the board. */
   position: Point | null;
+  /** What the card does when it is not an agent. */
+  block?: BlockState | null;
 }
 
 export type StepStatus = "waiting" | "running" | "succeeded" | "failed" | "skipped" | "stopped";
 /** `retry_at`: a waiting agent whose model had too many requests is asked again then. */
-export interface RunStep { name: string; status: StepStatus; error: string | null; retry_at?: string | null; started_at: string | null; finished_at: string | null }
+export interface RunStep { name: string; status: StepStatus; error: string | null; retry_at?: string | null; started_at: string | null; finished_at: string | null;
+  /** The side an If block took. */
+  took?: Side | null;
+  /** Skipped, because the run took the other side. */
+  off?: boolean;
+}
 export interface AgentRun {
   id: string;
   workspace_id: string;
@@ -32,6 +63,8 @@ export interface AgentRun {
   /** By agent id. */
   steps: Record<string, RunStep>;
   error: string | null;
+  /** The schedule or webhook that started it; null: the user. */
+  started_by?: string | null;
   started_at: string;
   finished_at: string | null;
 }
@@ -51,7 +84,7 @@ export interface AgentCopy {
   uncommitted: number;
 }
 
-export type AgentFields = Pick<WorkflowAgent, "name" | "settings" | "node_id" | "purpose" | "color" | "depends_on" | "position">;
+export type AgentFields = Pick<WorkflowAgent, "name" | "settings" | "node_id" | "purpose" | "color" | "depends_on" | "position"> & { branches: Record<string, Side>; block: BlockConfig };
 
 const enc = encodeURIComponent;
 const request = <T>(method: ApiCall["method"], path: string, body?: unknown, extra: Partial<ApiCall> = {}) =>
@@ -71,6 +104,8 @@ export const agentWorkflowApi = {
   addAgent: (id: string, agent: Partial<AgentFields> & { name: string; settings: CliSettings }) =>
     request<WorkflowAgent>("POST", `/workspaces/${enc(id)}/sessions`, agent),
   updateAgent: (id: string, changes: Partial<AgentFields>) => request<WorkflowAgent>("PATCH", `/sessions/${enc(id)}`, changes),
+  /** The old address stops working at once. */
+  newWebhookAddress: (id: string) => request<BlockState>("POST", `/sessions/${enc(id)}/webhook`),
   removeAgent: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}`),
   /** A chat answer can take minutes; a tool-mode prompt returns at once. */
   ask: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, { timeoutMs: 7 * 60_000 }),
@@ -84,6 +119,25 @@ export const agentWorkflowApi = {
   stopRun: (id: string) => request<AgentRun>("POST", `/runs/${enc(id)}/stop`),
 };
 
+/** It starts the workflow, so nothing comes before it. */
+export const isTrigger = (card: WorkflowAgent) => card.block?.type === "schedule" || card.block?.type === "webhook";
+
+/** The cards whose answers this one gets: an If block lets through what it got,
+ * and a schedule has nothing to say. As the controller does it. */
+export function answersFrom(cards: WorkflowAgent[], card: WorkflowAgent): WorkflowAgent[] {
+  const found = new Set<WorkflowAgent>();
+  const seen = new Set<string>();
+  const visit = (c: WorkflowAgent) => c.depends_on.forEach((id) => {
+    const from = cards.find((a) => a.id === id);
+    if (!from || seen.has(id)) return;
+    seen.add(id);
+    if (from.block?.type === "if") visit(from);
+    else if (from.block?.type !== "schedule") found.add(from);
+  });
+  visit(card);
+  return [...found];
+}
+
 export interface AgentState { key: "ready" | "waiting" | "retry" | "running" | "approval" | "done" | "failed" | "skipped" | "stopped"; label: string }
 const STATES: Record<AgentState["key"], string> = {
   ready: "Ready", waiting: "Waiting", retry: "Will try again", running: "Running", approval: "Needs approval",
@@ -94,6 +148,7 @@ const STATES: Record<AgentState["key"], string> = {
 export function agentState(agent: WorkflowAgent, run: AgentRun | null | undefined): AgentState {
   const is = (key: AgentState["key"]): AgentState => ({ key, label: STATES[key] });
   if (agent.agent?.status === "awaiting_approval") return is("approval");
+  if (isTrigger(agent)) return { key: "ready", label: "enabled" in agent.block!.config && !agent.block!.config.enabled ? "Off" : "On" };
   const step = run?.steps[agent.id];
   const last = agent.tasks[agent.tasks.length - 1];
   if (run?.status === "running" && step) {
@@ -121,6 +176,7 @@ export function agentProblem(agent: WorkflowAgent, run: AgentRun | null | undefi
   const last = agent.tasks[agent.tasks.length - 1];
   const askedSince = !!last && !!step?.finished_at && Date.parse(last.queued_at) > Date.parse(step.finished_at);
   const inRun = step?.status === key && !askedSince;
+  if (inRun && step.off) return { text: "The last run took the other side.", again: false };
   const own = key === "stopped" ? "Stopped before it finished." : last?.status === "failed" ? last.error : agent.agent?.last_error;
   // a skipped agent needs the answer of the one before it, so that one runs again
   return { text: (inRun && step.error) || own || "It didn't finish.", again: inRun && key !== "skipped" && run!.status !== "running" };

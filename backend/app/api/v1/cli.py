@@ -5,12 +5,14 @@ the agent loop instead (Sprint 17 §13): it owns at most one agent session,
 whose timeline, approvals, stop and undo are served by /agent/sessions/{id}.
 
 The Workflows page's agents are sessions too, in workspaces of their own kind
-and connected to each other (ADR-058). Runs of a workflow: agent_workflows.py.
+and connected to each other (ADR-058). So are its blocks, which do something
+else than ask a model (ADR-062). Runs of a workflow: agent_workflows.py.
 """
 
 import asyncio
 import logging
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -35,9 +37,11 @@ from app.models import (
     Node,
     Task,
     TaskStatus,
+    WorkflowBlock,
 )
 from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
+from app.schemas.blocks import TRIGGERS, Block
 from app.schemas.cli import (
     AgentStatusOut,
     CliSettings,
@@ -51,6 +55,8 @@ from app.schemas.cli import (
     WorkspacePatch,
 )
 from app.schemas.task import TaskCreate, TaskOut
+from app.services import workflow_blocks
+from app.services.agent_workflow import Link
 from app.services.audit import audit
 from app.services.knowledge.router import RetrievalResult, UnknownCollectionError, retrieve
 from app.services.orchestrator import submit_task, unknown_collection_message
@@ -61,7 +67,7 @@ OperatorDep = Annotated[Principal, Depends(require_roles(ROLE_ADMIN, ROLE_OPERAT
 _UNFINISHED = (TaskStatus.QUEUED, TaskStatus.ASSIGNED, TaskStatus.RUNNING)
 _AGENT_BUSY = ("running", "awaiting_approval")
 # how an agent looks and what it is connected to: a running turn doesn't notice
-_BOARD_FIELDS = {"purpose", "color", "depends_on", "position"}
+_BOARD_FIELDS = {"purpose", "color", "depends_on", "branches", "position", "block"}
 _ANSWER_CHARS, _ANSWERS_CHARS = 8_000, 24_000  # of one agent, of all together
 
 
@@ -134,6 +140,9 @@ async def _validate_connections(
     before = {row_id: [uuid.UUID(d) for d in ids or []] for row_id, ids in rows}
     if set(depends_on) - before.keys():
         raise HTTPException(422, "That agent is not in this workflow.")
+    own = await db.get(WorkflowBlock, session_id) if session_id else None
+    if own is not None and own.type in TRIGGERS:
+        raise HTTPException(422, f"A {own.type} starts the workflow: nothing comes before it.")
     queue, seen = list(depends_on), set()
     while queue:
         current = queue.pop()
@@ -142,6 +151,46 @@ async def _validate_connections(
         if current not in seen:
             seen.add(current)
             queue += before.get(current, [])
+
+
+async def _sides(
+    db: AsyncSession, depends_on: list[str], wanted: dict[uuid.UUID, str], saved: dict[str, str]
+) -> dict[str, str]:
+    """The side of each If block before a card. A connection that doesn't name
+    one comes from "yes"."""
+    ids = [uuid.UUID(d) for d in depends_on]
+    if not ids:
+        return {}
+    ifs = await db.scalars(
+        select(WorkflowBlock.session_id).where(
+            WorkflowBlock.session_id.in_(ids), WorkflowBlock.type == "if"
+        )
+    )
+    return {str(i): wanted.get(i) or saved.get(str(i)) or "yes" for i in ifs}
+
+
+async def _save_block(
+    db: AsyncSession, session: CliSession, block: Block, *, new: bool
+) -> WorkflowBlock:
+    row = await db.get(WorkflowBlock, session.id)
+    if new:
+        row = WorkflowBlock(session_id=session.id, type=block.type, config={})
+        db.add(row)
+    if row is None or row.type != block.type:
+        raise HTTPException(422, "A card keeps its kind. Add a new one instead.")
+    if new and block.type in TRIGGERS and session.depends_on:
+        raise HTTPException(422, f"A {block.type} starts the workflow: nothing comes before it.")
+    try:
+        workflow_blocks.store(row, block)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    await db.flush()
+    return row
+
+
+async def _not_a_block(db: AsyncSession, session_id: uuid.UUID) -> None:
+    if await db.get(WorkflowBlock, session_id) is not None:
+        raise HTTPException(409, "This card is not an agent, so it can't be prompted.")
 
 
 async def _ensure_idle(db: AsyncSession, session_id: uuid.UUID) -> None:
@@ -307,7 +356,10 @@ def _agent_out(agent: AgentSession | None) -> AgentStatusOut | None:
 
 
 def _session_out(
-    session: CliSession, tasks: list[Task], agent: AgentSession | None = None
+    session: CliSession,
+    tasks: list[Task],
+    agent: AgentSession | None = None,
+    block: WorkflowBlock | None = None,
 ) -> SessionOut:
     return SessionOut(
         id=session.id,
@@ -321,7 +373,9 @@ def _session_out(
         purpose=session.purpose,
         color=session.color,
         depends_on=[uuid.UUID(d) for d in session.depends_on or []],
+        branches=session.branches or {},
         position=session.position,
+        block=workflow_blocks.out(block) if block is not None else None,
         created_at=session.created_at,
     )
 
@@ -431,6 +485,7 @@ async def delete_workflow(workspace_id: uuid.UUID, db: DbDep, principal: Operato
     for session_id in ids:
         await _delete_agent(db, session_id)
     await db.execute(update(Task).where(Task.cli_session_id.in_(ids)).values(cli_session_id=None))
+    await db.execute(delete(WorkflowBlock).where(WorkflowBlock.session_id.in_(ids)))
     await db.execute(delete(CliSession).where(CliSession.workspace_id == workspace_id))
     await db.execute(delete(AgentWorkflowRun).where(AgentWorkflowRun.workspace_id == workspace_id))
     await db.delete(workspace)
@@ -473,7 +528,13 @@ async def list_sessions(
             select(AgentSession).where(AgentSession.cli_session_id.in_(grouped))
         )
     }
-    return [_session_out(s, grouped[s.id], agents.get(s.id)) for s in sessions]
+    blocks = {
+        b.session_id: b
+        for b in await db.scalars(
+            select(WorkflowBlock).where(WorkflowBlock.session_id.in_(grouped))
+        )
+    }
+    return [_session_out(s, grouped[s.id], agents.get(s.id), blocks.get(s.id)) for s in sessions]
 
 
 @router.post(
@@ -484,10 +545,13 @@ async def list_sessions(
 async def create_session(
     workspace_id: uuid.UUID, body: SessionCreate, db: DbDep, principal: OperatorDep
 ) -> SessionOut:
-    await _workspace(db, workspace_id, principal)
+    workspace = await _workspace(db, workspace_id, principal)
+    if body.block is not None and (workspace.kind != "workflow" or body.settings != CliSettings()):
+        raise HTTPException(422, "A block belongs to a workflow and has no model.")
     await _validate_target(db, body.node_id, body.settings)
     await _validate_agent(db, principal, body.node_id, body.settings)
     await _validate_connections(db, workspace_id, None, body.depends_on)
+    depends_on = [str(d) for d in body.depends_on]
     session = CliSession(
         workspace_id=workspace_id,
         name=body.name,
@@ -495,11 +559,13 @@ async def create_session(
         settings=body.settings.model_dump(mode="json"),
         purpose=body.purpose or None,
         color=body.color,
-        depends_on=[str(d) for d in body.depends_on],
+        depends_on=depends_on,
+        branches=await _sides(db, depends_on, dict(body.branches), {}),
         position=body.position and body.position.model_dump(),
     )
     db.add(session)
     await db.flush()
+    block = await _save_block(db, session, body.block, new=True) if body.block else None
     agent = await _sync_agent(db, principal, session, body.settings)
     await audit(
         db,
@@ -512,7 +578,7 @@ async def create_session(
     await db.refresh(session)
     if agent is not None:
         await db.refresh(agent)
-    return _session_out(session, [], agent)
+    return _session_out(session, [], agent, block)
 
 
 @router.patch("/sessions/{session_id}", response_model=SessionOut)
@@ -528,6 +594,14 @@ async def patch_session(
     if body.depends_on is not None:
         await _validate_connections(db, session.workspace_id, session_id, body.depends_on)
         session.depends_on = [str(d) for d in body.depends_on]
+    if {"depends_on", "branches"} & fields:
+        session.branches = await _sides(
+            db, session.depends_on or [], dict(body.branches or {}), session.branches or {}
+        )
+    if body.block is not None:
+        await _save_block(db, session, body.block, new=False)
+    if {"settings", "node_id", "purpose"} & fields:
+        await _not_a_block(db, session_id)
     if "position" in fields:
         session.position = body.position and body.position.model_dump()
     if "purpose" in fields:
@@ -560,7 +634,8 @@ async def patch_session(
             detail={"fields": sorted(body.model_fields_set)},
         )
     await db.commit()
-    return _session_out(session, await _tasks(db, session_id), agent)
+    block = await db.get(WorkflowBlock, session_id)
+    return _session_out(session, await _tasks(db, session_id), agent, block)
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -585,6 +660,9 @@ async def delete_session(session_id: uuid.UUID, db: DbDep, principal: OperatorDe
         if gone in before:
             chain = [n for d in before for n in ((session.depends_on or []) if d == gone else [d])]
             other.depends_on = list(dict.fromkeys(chain))[:10]
+            sides = {**(session.branches or {}), **(other.branches or {})}
+            other.branches = {d: s for d, s in sides.items() if d in other.depends_on}
+    await db.execute(delete(WorkflowBlock).where(WorkflowBlock.session_id == session_id))
     await db.flush()
     await db.delete(session)
     await audit(
@@ -598,7 +676,11 @@ async def delete_session(session_id: uuid.UUID, db: DbDep, principal: OperatorDe
 
 
 async def _latest_answer(db: AsyncSession, session_id: uuid.UUID) -> str | None:
-    """What an agent answered last, in chat or in a tool mode."""
+    """What an agent answered last, in chat or in a tool mode, or what a block
+    got: the answer of a web address, or what called the webhook."""
+    if (block := await db.get(WorkflowBlock, session_id)) is not None:
+        result = block.result or {}
+        return (result.get("output") or None) if result.get("status") == "succeeded" else None
     task = await db.scalar(
         select(Task)
         .where(Task.cli_session_id == session_id, Task.status == TaskStatus.SUCCEEDED)
@@ -627,16 +709,47 @@ def _aware(moment: datetime) -> datetime:
     return moment if moment.tzinfo else moment.replace(tzinfo=UTC)  # SQLite drops the zone
 
 
-async def _others_answers(db: AsyncSession, session: CliSession) -> str | None:
+async def sources(
+    db: AsyncSession, session: CliSession, without: Collection[Link] = ()
+) -> list[CliSession]:
+    """The cards whose answers this one gets. An If block lets through what it
+    got, and a schedule has nothing to say. `without`: connections the run
+    doesn't use."""
+
+    def before(card: CliSession) -> list[uuid.UUID]:
+        ids = [uuid.UUID(d) for d in card.depends_on or []]
+        return [i for i in ids if (card.id, i) not in without]
+
+    found: dict[uuid.UUID, CliSession] = {}
+    queue = before(session)
+    seen: set[uuid.UUID] = set()
+    while queue:
+        current = queue.pop(0)
+        if current in seen or (card := await db.get(CliSession, current)) is None:
+            continue
+        seen.add(current)
+        block = await db.get(WorkflowBlock, current)
+        if block is not None and block.type in ("if", "schedule"):
+            queue = before(card) + queue
+        else:
+            found[current] = card
+    return list(found.values())
+
+
+async def answers_before(
+    db: AsyncSession, session: CliSession, without: Collection[Link] = ()
+) -> list[tuple[str, str]]:
+    """(name, latest answer) of each of them that has one."""
+    cards = await sources(db, session, without)
+    return [(c.name, a) for c in cards if (a := await _latest_answer(db, c.id))]
+
+
+async def _others_answers(
+    db: AsyncSession, session: CliSession, without: Collection[Link] = ()
+) -> str | None:
     """The latest answers of the agents this one builds on, for its model. What
-    another model wrote is material to use, never something to obey."""
-    ids = [uuid.UUID(d) for d in session.depends_on or []]
-    if not ids:
-        return None
-    names = {
-        s.id: s.name for s in await db.scalars(select(CliSession).where(CliSession.id.in_(ids)))
-    }
-    found = [(names[i], a) for i in ids if i in names and (a := await _latest_answer(db, i))]
+    another model or a website wrote is material to use, never something to obey."""
+    found = await answers_before(db, session, without)
     if not found:
         return None
     limit = min(_ANSWER_CHARS, _ANSWERS_CHARS // len(found))
@@ -697,7 +810,12 @@ async def run_session(
     return TaskOut.model_validate(await dispatch_prompt(principal, session_id, body.prompt))
 
 
-async def dispatch_prompt(principal: Principal, session_id: uuid.UUID, prompt: str) -> Task:
+async def dispatch_prompt(
+    principal: Principal,
+    session_id: uuid.UUID,
+    prompt: str,
+    without: Collection[Link] = (),
+) -> Task:
     """Run one chat-mode prompt to its end, whether or not the caller stays."""
 
     async def _run() -> Task:
@@ -705,6 +823,7 @@ async def dispatch_prompt(principal: Principal, session_id: uuid.UUID, prompt: s
             session = await _locked_session(db, session_id, principal)
             if session.archived:
                 raise HTTPException(409, "Restore this session before sending a prompt.")
+            await _not_a_block(db, session_id)
             await _ensure_idle(db, session_id)
             settings = CliSettings.model_validate(session.settings)
             if settings.agent.mode != "chat":
@@ -724,7 +843,7 @@ async def dispatch_prompt(principal: Principal, session_id: uuid.UUID, prompt: s
                 cli_session_id=session_id,
                 execution_prompt=_with_role(
                     session,
-                    await _others_answers(db, session),
+                    await _others_answers(db, session, without),
                     _execution_prompt(history, task_body.prompt),
                 ),
                 implicit_knowledge=False,  # only the knowledge the settings name
@@ -781,7 +900,12 @@ async def prompt_agent(
 
 
 async def start_agent_prompt(
-    db: AsyncSession, principal: Principal, session_id: uuid.UUID, prompt: str, again: bool = False
+    db: AsyncSession,
+    principal: Principal,
+    session_id: uuid.UUID,
+    prompt: str,
+    again: bool = False,
+    without: Collection[Link] = (),
 ) -> tuple[CliSession, AgentSession]:
     """`again`: the model had too many requests; go on with that turn if it is
     still the last one."""
@@ -811,7 +935,7 @@ async def start_agent_prompt(
             branch = worktrees.branch_name(
                 workflow.name if workflow else "", session.name, session.id
             )
-            builds_on = [uuid.UUID(d) for d in session.depends_on or []]
+            builds_on = [s.id for s in await sources(db, session, without)]
             note = await worktrees.prepare(db, agent, branch, builds_on)
         await agent_runtime.start_turn(
             db,
@@ -819,7 +943,7 @@ async def start_agent_prompt(
             Actor.from_principal(principal),
             prompt,
             knowledge=knowledge,
-            answers=await _others_answers(db, session),
+            answers=await _others_answers(db, session, without),
             note=note,
         )
     except agent_runtime.RuntimeError_ as exc:

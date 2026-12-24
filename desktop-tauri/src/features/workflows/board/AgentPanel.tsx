@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
-import { agentProblem, agentState, modelLabel, type AgentFields, type AgentRun, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { agentProblem, agentState, answersFrom, modelLabel, type AgentFields, type AgentRun, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { agentIsBusy, sessionIsRunning, usesTools } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { credentialProblem, friendly } from "../../../api/errors";
@@ -17,7 +17,7 @@ import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBack
 import { agentIcon, StateChip } from "./AgentCard";
 import { CopyFiles, CopySetting } from "./AgentCopy";
 import { ColorPicker, colorStyle } from "./color";
-import { following } from "./layout";
+import { After, Before } from "./Connections";
 import { useAsk } from "./useBoard";
 
 export type PanelTab = "chat" | "context" | "files" | "settings";
@@ -42,7 +42,7 @@ export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, 
   onSelect: (id: string) => void;
   onAddNext: () => void;
   onAgain: () => void;
-  onConnect: (from: string, to: string) => void;
+  onConnect: (from: string, to: string, side?: Side) => void;
   onDisconnect: (from: string, to: string) => void;
   onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>;
   onModel: () => void;
@@ -93,7 +93,7 @@ type Act = (fn: () => Promise<unknown>) => Promise<void>;
 
 function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onModel, refresh }: {
   agent: WorkflowAgent; agents: WorkflowAgent[]; run: AgentRun | null; computer: string | null; events: Events; acting: boolean; act: Act;
-  onSelect: (id: string) => void; onAddNext: () => void; onAgain: () => void; onConnect: (from: string, to: string) => void; onDisconnect: (from: string, to: string) => void; onModel: () => void; refresh: () => Promise<void>;
+  onSelect: (id: string) => void; onAddNext: () => void; onAgain: () => void; onConnect: (from: string, to: string, side?: Side) => void; onDisconnect: (from: string, to: string) => void; onModel: () => void; refresh: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState("");
   const { ask, pending, sent } = useAsk(agent, refresh);
@@ -122,8 +122,7 @@ function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, 
     ask(prompt).catch(() => setDraft((now) => now || prompt));
   };
   const problem = pending ? null : agentProblem(agent, run);
-  const next = agents.filter((a) => a.depends_on.includes(agent.id));
-  const before = agent.depends_on.map((id) => agents.find((a) => a.id === id)).filter((a): a is WorkflowAgent => !!a);
+  const before = answersFrom(agents, agent);
   return (
     <>
       <section className="wf-chat">
@@ -148,12 +147,8 @@ function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, 
           </div>
         </form>
       </section>
-      <Relations title="Sub-agents" note="They work after this agent and get its answer." empty="No sub-agents yet." agents={next} run={run} onSelect={onSelect} remove={(id) => onDisconnect(agent.id, id)}>
-        <Button variant="outlined" icon="add" className="wf-wide" onClick={onAddNext}>Create sub-agent</Button>
-      </Relations>
-      <Relations title="Dependencies" note="They work before this agent. It gets their answers." empty="None. This agent starts right away." agents={before} run={run} onSelect={onSelect} remove={(id) => onDisconnect(id, agent.id)}>
-        <Connect agent={agent} agents={agents} onConnect={(id) => onConnect(id, agent.id)} />
-      </Relations>
+      <After {...{ agent, agents, run, onSelect, onConnect, onDisconnect, onAddNext }} />
+      <Before {...{ agent, agents, run, onSelect, onConnect, onDisconnect }} />
       <section>
         <h3>Works with</h3>
         <div className="wf-place">
@@ -192,36 +187,11 @@ function Turn({ agent, task }: { agent: WorkflowAgent; task: TaskInfo }) {
   );
 }
 
-function Relations({ title, note, empty, agents, run, onSelect, remove, children }: { title: string; note: string; empty: string; agents: WorkflowAgent[]; run: AgentRun | null; onSelect: (id: string) => void; remove: (id: string) => void; children: ReactNode }) {
-  return (
-    <section>
-      <h3 title={note}>{title}</h3>
-      {agents.length ? <ul className="wf-list">
-        {agents.map((a) => (
-          <li key={a.id} style={colorStyle(a.color)}>
-            <button type="button" className="wf-row" onClick={() => onSelect(a.id)}><span className="wf-avatar small"><Icon name={agentIcon(a)} size={14} /></span><span className="grow ellipsis">{a.name}</span><StateChip state={agentState(a, run)} /></button>
-            <IconButton icon="close" label={`Disconnect ${a.name}`} onClick={() => remove(a.id)} />
-          </li>
-        ))}
-      </ul> : <p className="small muted">{empty}</p>}
-      {children}
-    </section>
-  );
-}
-
-/** The way to connect without drawing a line. */
-function Connect({ agent, agents, onConnect }: { agent: WorkflowAgent; agents: WorkflowAgent[]; onConnect: (id: string) => void }) {
-  const after = following(agents, agent.id); // these would make a circle
-  const possible = agents.filter((a) => !after.has(a.id) && !agent.depends_on.includes(a.id));
-  if (!possible.length) return null;
-  return <select className="select" aria-label="Add a dependency" value="" onChange={(e) => onConnect(e.target.value)}><option value="" disabled>Add a dependency…</option>{possible.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>;
-}
-
 function ContextTab({ agent, agents, working, onUpdate, onSelect }: { agent: WorkflowAgent; agents: WorkflowAgent[]; working: boolean; onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>; onSelect: (id: string) => void }) {
   const [purpose, setPurpose] = useState(agent.purpose ?? "");
   const collections = useCollections();
   const saved = agent.settings.knowledge_collection;
-  const before = agents.filter((a) => agent.depends_on.includes(a.id));
+  const before = answersFrom(agents, agent);
   return (
     <>
       <section className="stack-8">
@@ -235,9 +205,9 @@ function ContextTab({ agent, agents, working, onUpdate, onSelect }: { agent: Wor
       </section>
       <section>
         <h3>Answers it gets</h3>
-        {!before.length && <p className="small muted">None. Connect another agent into this one, and its latest answer goes with each prompt.</p>}
+        {!before.length && <p className="small muted">None. Connect another card into this one, and its latest answer goes with each prompt.</p>}
         {before.map((a) => {
-          const answer = [...a.tasks].reverse().map((t) => t.status === "succeeded" ? taskOutput(t) : null).find(Boolean);
+          const answer = a.block ? a.block.result?.output : [...a.tasks].reverse().map((t) => t.status === "succeeded" ? taskOutput(t) : null).find(Boolean);
           return <details key={a.id} className="wf-received"><summary>{a.name}</summary>{answer ? <Answer className="wf-text small" text={answer} /> : <p className="wf-text small">{usesTools(a) ? "Its answer is in its own chat." : "No answer yet."}</p>}<Button variant="text" onClick={() => onSelect(a.id)}>Open {a.name}</Button></details>;
         })}
       </section>

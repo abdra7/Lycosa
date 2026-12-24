@@ -81,7 +81,8 @@ history. Both cloud adapters and Phantom execution require explicit setup.
   them, pick a color for each card and run them with one button. Every agent
   gets the answers of the agents before it, and keeps its own chat, model,
   computer and approvals. In a Git project, each one can work in its own copy
-  (a worktree), and you merge what you like.
+  (a worktree), and you merge what you like. Blocks between the agents choose a way
+  (If), call a web address, or start the workflow by a schedule or a webhook.
 - **Workflows with approval gates** — multi-step runs that pause for a
   human decision before continuing.
 - **LAN discovery** — running agents announce themselves over mDNS; the

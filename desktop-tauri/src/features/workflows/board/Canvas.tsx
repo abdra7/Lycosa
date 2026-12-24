@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 
-import type { Point } from "../../../api/agentWorkflows";
+import type { Point, Side } from "../../../api/agentWorkflows";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/ui";
 import { colorStyle } from "./color";
-import { boundsOf, fit, lines, rounded, zoomAt, type Box, type Boxes, type Item, type View } from "./layout";
+import { boundsOf, fit, lines, rounded, SIDE_AT, zoomAt, type Box, type Boxes, type Item, type View } from "./layout";
 
 type Drag =
   | { kind: "pan"; from: Point; view: View }
   | { kind: "card"; id: string; from: Point; box: Box; moved: boolean }
-  | { kind: "link"; id: string; from: Point; moved: boolean };
+  | { kind: "link"; id: string; side?: Side; from: Point; moved: boolean };
 
 export interface CanvasItem extends Item { name: string; color: string | null }
 
@@ -33,8 +33,9 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
   overlay?: (toScreen: (p: Point) => Point, size: { w: number; h: number }) => ReactNode;
   onSelect: (id: string | null) => void;
   onMove: (id: string, to: Point) => void;
-  onConnect: (from: string, to: string) => void;
-  onAddAfter: (id: string, at: Point | null) => void;
+  /** `side`: of an If block. */
+  onConnect: (from: string, to: string, side?: Side) => void;
+  onAddAfter: (id: string, at: Point | null, side?: Side) => void;
   onDisconnect: (from: string, to: string) => void;
   onTidy: () => void;
   tidied: boolean;
@@ -44,7 +45,7 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
   const [view, setView] = useState<View>({ zoom: 1, x: 24, y: 24 });
   const drag = useRef<Drag | null>(null);
   const [moving, setMoving] = useState<{ id: string; at: Point } | null>(null);
-  const [linking, setLinking] = useState<{ from: string; at: Point } | null>(null);
+  const [linking, setLinking] = useState<{ from: string; side?: Side; at: Point } | null>(null);
   const [hovered, setHovered] = useState<string | null>(null);
   // the view follows the workflow until the user moves it
   const touched = useRef<string | null>(null);
@@ -120,7 +121,7 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
     const from = { x: e.clientX, y: e.clientY };
     const port = at.closest<HTMLElement>("[data-port]");
     const header = at.closest<HTMLElement>("[data-drag]");
-    if (port) drag.current = { kind: "link", id: port.dataset["port"]!, from, moved: false };
+    if (port) drag.current = { kind: "link", id: port.dataset["port"]!, side: port.dataset["side"] as Side | undefined, from, moved: false };
     else if (header && !at.closest("[data-still]")) drag.current = { kind: "card", id: header.dataset["drag"]!, from, box: shown.get(header.dataset["drag"]!)!, moved: false };
     else if (at.closest("[data-card]")) return;
     else drag.current = { kind: "pan", from, view };
@@ -138,7 +139,7 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
     if (!d.moved) frame.current?.setPointerCapture?.(e.pointerId);
     d.moved = true;
     if (d.kind === "card") setMoving({ id: d.id, at: { x: Math.round(d.box.x + (at.x - d.from.x) / view.zoom), y: Math.round(d.box.y + (at.y - d.from.y) / view.zoom) } });
-    else setLinking({ from: d.id, at: world(e) });
+    else setLinking({ from: d.id, side: d.side, at: world(e) });
   };
   const up = (e: PointerEvent) => {
     const d = drag.current;
@@ -151,17 +152,18 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
       return setMoving(null);
     }
     setLinking(null);
-    if (!d.moved) return onAddAfter(d.id, null);
+    if (!d.moved) return onAddAfter(d.id, null, d.side);
     const at = world(e);
     const to = cardAt(at, d.id);
-    if (to) onConnect(d.id, to);
-    else if (!inside(at, shown.get(d.id)!)) onAddAfter(d.id, at);
+    if (to) onConnect(d.id, to, d.side);
+    else if (!inside(at, shown.get(d.id)!)) onAddAfter(d.id, at, d.side);
   };
 
   const all = lines(items, shown);
   const byId = new Map(items.map((i) => [i.id, i]));
   const target = linking ? cardAt(linking.at, linking.from) : null;
   const source = linking && shown.get(linking.from);
+  const start = source && { x: source.x + source.w * (linking.side ? SIDE_AT[linking.side] : 0.5), y: source.y + source.h };
   const box = (id: string) => shown.get(id)!;
   return (
     <div ref={frame} className={`wf-canvas ${linking ? "linking" : ""} ${moving ? "moving" : ""}`} data-testid="workflow-board" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; setMoving(null); setLinking(null); }}
@@ -179,7 +181,7 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
               </g>
             );
           })}
-          {linking && source && <path className="wf-line draft" d={rounded([{ x: source.x + source.w / 2, y: source.y + source.h }, { x: source.x + source.w / 2, y: (source.y + source.h + linking.at.y) / 2 }, { x: linking.at.x, y: (source.y + source.h + linking.at.y) / 2 }, linking.at])} />}
+          {linking && start && <path className="wf-line draft" d={rounded([start, { x: start.x, y: (start.y + linking.at.y) / 2 }, { x: linking.at.x, y: (start.y + linking.at.y) / 2 }, linking.at])} />}
         </svg>
         {all.map((l) => {
           const id = `${l.from}>${l.to}`;

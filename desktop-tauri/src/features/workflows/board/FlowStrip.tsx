@@ -1,6 +1,6 @@
 import { agentState, type AgentRun, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { colorStyle } from "./color";
-import { flowLayout, sideways } from "./layout";
+import { flowLayout, sideOf, sideways } from "./layout";
 
 /** The whole workflow from left to right: who gives an answer to whom. */
 export function FlowStrip({ agents, run, selected, onSelect }: { agents: WorkflowAgent[]; run: AgentRun | null; selected: string | null; onSelect: (id: string) => void }) {
@@ -11,7 +11,8 @@ export function FlowStrip({ agents, run, selected, onSelect }: { agents: Workflo
         <svg width={w} height={h} aria-hidden="true">
           {agents.flatMap((a) => a.depends_on.map((d) => {
             const [from, to] = [boxes.get(d), boxes.get(a.id)];
-            const passed = run?.steps[d]?.status === "succeeded";
+            const step = run?.steps[d];
+            const passed = step?.status === "succeeded" && (!step.took || step.took === sideOf(agents.find((x) => x.id === d), a));
             return from && to ? <path key={`${d}>${a.id}`} className={`wf-line ${passed ? "" : "waiting"}`} style={colorStyle(a.color)} d={sideways(from, to)} /> : null;
           }))}
         </svg>

@@ -47,7 +47,7 @@ export function useBoard(scope: string, workflowId: string | undefined, slow: (a
     }
   };
   const update = (id: string, changes: Partial<AgentFields>) =>
-    change((a) => (a.id === id ? { ...a, ...changes } : a), () => agentWorkflowApi.updateAgent(id, changes));
+    change((a) => (a.id === id ? { ...a, ...changes, block: changes.block && a.block ? { ...a.block, config: changes.block } : a.block } : a), () => agentWorkflowApi.updateAgent(id, changes));
   const place = (positions: Record<string, Point | null>) =>
     change((a) => (a.id in positions ? { ...a, position: positions[a.id]! } : a), () => agentWorkflowApi.setPositions(workflowId!, positions));
   return { board, run: board.data?.run ?? null, update, place, refresh };

@@ -110,6 +110,30 @@ agent of a workflow can have **its own copy** (a Git worktree on its own branch)
 - The copies are in `.lycosa-agent/worktrees` in your user folder. Allow the project's
   main folder, not a folder inside it, and make at least one commit first.
 
+## Workflows that start by themselves
+
+A *Schedule* or a *Webhook* on the board starts a workflow while you are away. It does
+what a click on *Run workflow* does, with your rights and the same modes and approvals:
+an agent that has to ask waits for you.
+
+- **A schedule** goes by the clock of the computer that runs the controller (in a
+  container that is often UTC). A time that passed while Lycosa was off, or while the
+  workflow was still at work, is skipped, and the card says so. "Every hour" goes on as
+  soon as Lycosa is back.
+- **A webhook's address is its key.** Whoever has it can start the workflow, without
+  signing in. *New address* ends the old one. The address is saved encrypted and stays
+  out of the log. A call takes up to 256 KB; the next cards get at most 24,000
+  characters of it.
+- **The task is always the text on the card.** What a caller sends, or a web address
+  answers, reaches the agents as information and is marked as that. A model can still be
+  misled by it, so give agents after a webhook the mode *Agent*, which asks before a
+  change, and not *Autonomous*.
+- **HTTP request** calls only the server you wrote; an answer can fill the path or the
+  body, never the name of the server. Header values are saved encrypted and never shown
+  again. For an administrator it can reach your own network (`LLM_LOCAL_NETWORKS`), for
+  other users only public addresses. A server on the internet can't send it into your
+  network.
+
 ## Undo, stop, take back
 
 - **Undo** puts a file back as it was before the change, unless you changed it since.

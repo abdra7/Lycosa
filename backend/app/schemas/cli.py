@@ -12,6 +12,7 @@ from pydantic import (
 )
 
 from app.models.task import TaskType
+from app.schemas.blocks import Block, BlockOut, Side
 from app.schemas.task import LLM_ROUTE_PATTERN, NonBlankText, TaskCreate, TaskOut
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
@@ -110,7 +111,11 @@ class SessionCreate(BaseModel):
     purpose: Purpose | None = None
     color: Color | None = None
     depends_on: DependsOn = Field(default_factory=list)
+    # which side of an If block before it leads here; "yes" when it isn't named
+    branches: dict[uuid.UUID, Side] = Field(default_factory=dict, max_length=10)
     position: Position | None = None
+    # makes the card a block instead of an agent (ADR-062)
+    block: Block | None = None
     node_id: uuid.UUID | None = None
     settings: CliSettings = Field(default_factory=CliSettings)
 
@@ -124,11 +129,13 @@ class SessionPatch(BaseModel):
     purpose: Purpose | None = None
     color: Color | None = None
     depends_on: DependsOn | None = None
+    branches: Annotated[dict[uuid.UUID, Side], Field(max_length=10)] | None = None
     position: Position | None = None
+    block: Block | None = None
 
     @model_validator(mode="after")
     def non_null_fields(self) -> "SessionPatch":
-        for field in ("name", "archived", "settings", "depends_on"):
+        for field in ("name", "archived", "settings", "depends_on", "branches", "block"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
@@ -166,7 +173,9 @@ class SessionOut(BaseModel):
     purpose: str | None
     color: str | None
     depends_on: list[uuid.UUID]
+    branches: dict[uuid.UUID, Side] = Field(default_factory=dict)
     position: Position | None
+    block: BlockOut | None = None
     created_at: datetime
 
 
@@ -214,6 +223,8 @@ class RunStep(BaseModel):
     retry_at: datetime | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
+    took: Side | None = None  # the side an If block took
+    off: bool = False  # skipped, because the run took the other side
 
 
 class AgentRunOut(BaseModel):
@@ -224,6 +235,7 @@ class AgentRunOut(BaseModel):
     status: Literal["running", "succeeded", "failed", "stopped"]
     steps: dict[uuid.UUID, RunStep]
     error: str | None
+    started_by: str | None = None  # the schedule or webhook that started it
     started_at: datetime
     finished_at: datetime | None
 

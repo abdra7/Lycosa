@@ -1,5 +1,6 @@
-"""Runs of an agent workflow (ADR-058). Its agents and connections are the
-sessions of a workspace, served by cli.py."""
+"""Runs of an agent workflow (ADR-058). Its agents, blocks and connections are
+the sessions of a workspace, served by cli.py. A schedule or a webhook starts a
+run too: triggers.py."""
 
 import asyncio
 import uuid
@@ -19,8 +20,10 @@ from app.api.v1.cli import (
     _locked_session,
     _owned_workspaces,
     _workflow,
+    answers_before,
     dispatch_prompt,
     list_sessions,
+    sources,
     start_agent_prompt,
 )
 from app.db.session import get_runtime_sessionmaker
@@ -33,8 +36,11 @@ from app.models import (
     LLMProviderAccount,
     Task,
     TaskStatus,
+    WorkflowBlock,
 )
 from app.models.agent_session import AgentSession
+from app.models.user import ROLE_ADMIN
+from app.schemas.blocks import TRIGGERS, BlockOut, HttpBlock, IfBlock
 from app.schemas.cli import (
     AgentRunOut,
     BoardOut,
@@ -46,9 +52,10 @@ from app.schemas.cli import (
     PositionsPut,
     RunStart,
 )
-from app.services import agent_workflow
-from app.services.agent_workflow import StepFailed, TryLater
+from app.services import agent_workflow, workflow_blocks
+from app.services.agent_workflow import Link, StepFailed, TryLater
 from app.services.audit import audit
+from app.services.workflow_blocks import BlockFailed
 
 router = APIRouter(prefix="/cli", tags=["cli"])
 POLL_SECONDS = 0.5
@@ -57,6 +64,8 @@ _MODEL_KEYS = ("provider", "route", "llm_account_id", "model")
 
 
 async def _place(db: DbDep, session: CliSession) -> agent_workflow.Place:
+    if await db.get(WorkflowBlock, session.id) is not None:
+        return None
     settings = CliSettings.model_validate(session.settings)
     if settings.llm_account_id is not None:
         account = await db.get(LLMProviderAccount, settings.llm_account_id)
@@ -98,17 +107,74 @@ async def _hide_refused_try(db: DbDep, session_id: uuid.UUID, prompt: str) -> No
             await db.commit()
 
 
-async def _ask(principal: Principal, session_id: uuid.UUID, prompt: str, again: bool) -> None:
-    """One agent's turn in a run: the same prompt its own input box sends.
-    `again`: its model had too many requests the last time."""
+async def _do_block(
+    principal: Principal, session_id: uuid.UUID, run_input: str, without: set[Link]
+) -> str | None:
+    """A block's part of a run. Returns the side an If block took."""
+    async with get_runtime_sessionmaker()() as db:
+        session, row = await db.get(CliSession, session_id), await db.get(WorkflowBlock, session_id)
+        if session is None or row is None:
+            raise StepFailed("This card was deleted.")
+        block = workflow_blocks.parse(row)
+        if not isinstance(block, IfBlock | HttpBlock):
+            return None  # it only starts a run
+        answers = "\n\n".join(a for _, a in await answers_before(db, session, without))
+        if isinstance(block, IfBlock):
+            text = answers if await sources(db, session, without) else run_input
+            side = "yes" if workflow_blocks.judge(block, text) else "no"
+            workflow_blocks.did(row, "succeeded", side)
+            await db.commit()
+            return side
+        try:
+            headers = workflow_blocks.headers_of(row)
+        except BlockFailed as exc:
+            raise StepFailed(str(exc)) from None
+    output, failed = None, None
+    try:
+        output = await workflow_blocks.call_http(
+            block,
+            headers,
+            {"answer": answers, "input": run_input},
+            workflow_blocks.policy_for(principal.role == ROLE_ADMIN),
+        )
+    except BlockFailed as exc:
+        failed = exc
+    async with get_runtime_sessionmaker()() as db:
+        if (row := await db.get(WorkflowBlock, session_id)) is not None:
+            status = "failed" if failed else "succeeded"
+            workflow_blocks.did(row, status, output, str(failed) if failed else None)
+            await db.commit()
+    if failed is not None and failed.after is not None:
+        raise TryLater(str(failed).removesuffix("."), failed.after or None)
+    if failed is not None:
+        raise StepFailed(str(failed))
+    return None
+
+
+async def _ask(
+    principal: Principal,
+    session_id: uuid.UUID,
+    prompt: str,
+    again: bool,
+    without: set[Link],
+) -> str | None:
+    """One card's part of a run; an agent gets the same prompt its own input box
+    sends. `again`: its model had too many requests the last time. `without`: the
+    connections the run doesn't use."""
     async with get_runtime_sessionmaker()() as db:
         session = await db.get(CliSession, session_id)
         if session is None:
             raise StepFailed("This agent was deleted.")
+        block = await db.get(WorkflowBlock, session_id) is not None
+    if block:
+        return await _do_block(principal, session_id, prompt, without)
+    async with get_runtime_sessionmaker()() as db:
         chat = CliSettings.model_validate(session.settings).agent.mode == "chat"
         try:
             if not chat:
-                _, agent = await start_agent_prompt(db, principal, session_id, prompt, again)
+                _, agent = await start_agent_prompt(
+                    db, principal, session_id, prompt, again, without
+                )
                 agent_id = agent.id
             elif again:
                 await _hide_refused_try(db, session_id, prompt)
@@ -116,12 +182,12 @@ async def _ask(principal: Principal, session_id: uuid.UUID, prompt: str, again: 
             raise StepFailed(str(exc.detail)) from None
     if chat:
         try:
-            task = await dispatch_prompt(principal, session_id, prompt)
+            task = await dispatch_prompt(principal, session_id, prompt, without)
         except HTTPException as exc:
             raise StepFailed(str(exc.detail)) from None
         if task.status != TaskStatus.SUCCEEDED:
             raise _failure(task.error or "The task failed.", (task.result or {}).get("retry"))
-        return
+        return None
     while True:  # an approval can take the user as long as they like
         await asyncio.sleep(POLL_SECONDS)
         async with get_runtime_sessionmaker()() as db:
@@ -133,7 +199,7 @@ async def _ask(principal: Principal, session_id: uuid.UUID, prompt: str, again: 
         if agent.status != "idle":
             error = agent.last_error or f"The agent was {agent.status}."
             raise _failure(error, agent.state.get("retry") if agent.status == "failed" else None)
-        return
+        return None
 
 
 async def _runs(db: DbDep, workspace_id: uuid.UUID, limit: int) -> list[AgentRunOut]:
@@ -188,7 +254,9 @@ async def use_model_for_all(
     model = {k: source.settings.get(k) for k in _MODEL_KEYS}
     changed, kept = [], []
     others = select(CliSession.id).where(
-        CliSession.workspace_id == workspace_id, CliSession.id != source.id
+        CliSession.workspace_id == workspace_id,
+        CliSession.id != source.id,
+        CliSession.id.not_in(select(WorkflowBlock.session_id)),
     )
     for session_id in list(await db.scalars(others)):
         session = await _locked_session(db, session_id, principal)
@@ -226,6 +294,20 @@ async def start_run(
     """Run the workflow: every agent gets the input, its own job and the
     answers of the agents connected to it. Returns at once."""
     workflow = await _workflow(db, workspace_id, principal)
+    run = await launch(db, principal, workflow, body.input, body.start_at)
+    return AgentRunOut.model_validate(run)
+
+
+async def launch(
+    db: DbDep,
+    principal: Principal,
+    workflow: CliWorkspace,
+    text: str,
+    start_at: uuid.UUID | None,
+    started_by: str | None = None,
+) -> AgentWorkflowRun:
+    """`started_by`: the schedule or webhook that starts it, not the user."""
+    workspace_id = workflow.id
     # a write lock, so two clicks can't start two runs
     await db.execute(
         update(CliWorkspace).where(CliWorkspace.id == workspace_id).values(name=workflow.name)
@@ -248,29 +330,59 @@ async def start_run(
         raise HTTPException(409, "Add an agent first.")
     if len(agents) > MAX_AGENTS:
         raise HTTPException(409, f"A run takes at most {MAX_AGENTS} agents.")
-    if body.start_at is not None and body.start_at not in {a.id for a in agents}:
+    if start_at is not None and start_at not in {a.id for a in agents}:
         raise HTTPException(422, "That agent is not in this workflow.")
-    text = body.input.strip()
+    text = text.strip()
+    unused: set[Link] = set()
+    if started_by is not None:  # what another trigger got earlier has no part in this run
+        triggers = await db.scalars(
+            select(WorkflowBlock.session_id).where(
+                WorkflowBlock.session_id.in_([a.id for a in agents]),
+                WorkflowBlock.type.in_(TRIGGERS),
+                WorkflowBlock.session_id != start_at,
+            )
+        )
+        unused = {(a.id, t) for t in triggers for a in agents}
     await audit(
         db,
         action="agent_workflow.run.start",
         **principal.audit_actor(),
         resource_type="cli_workspace",
         resource_id=str(workspace_id),
-        detail={"name": workflow.name},
+        detail={"name": workflow.name} | ({"started_by": started_by} if started_by else {}),
     )
-    run = await agent_workflow.start(
+    return await agent_workflow.start(
         db,
         workspace_id,
         workflow.name,
         text,
         agents,
-        agent_workflow.plan(agents, body.start_at),
+        agent_workflow.plan(agents, start_at),
         {a.id: await _place(db, a) for a in agents},
-        lambda session_id, again: _ask(principal, session_id, text, again),
+        lambda card, again, without: _ask(principal, card, text, again, without | unused),
         _look,
+        started_by,
     )
-    return AgentRunOut.model_validate(run)
+
+
+@router.post("/sessions/{session_id}/webhook", response_model=BlockOut)
+async def new_webhook_address(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> BlockOut:
+    """Give a webhook a new address. The old one stops working at once."""
+    await _locked_session(db, session_id, principal)
+    row = await db.get(WorkflowBlock, session_id)
+    if row is None or row.type != "webhook":
+        raise HTTPException(404, "This card is not a webhook.")
+    workflow_blocks.new_address(row)
+    await audit(
+        db,
+        action="agent_workflow.webhook.new_address",
+        **principal.audit_actor(),
+        resource_type="cli_session",
+        resource_id=str(session_id),
+    )
+    await db.commit()
+    await db.refresh(row)
+    return workflow_blocks.out(row)
 
 
 @router.get("/workspaces/{workspace_id}/runs", response_model=list[AgentRunOut])

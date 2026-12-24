@@ -1,32 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
 import type { MintedApiKey } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { Banner, Button, CodeBlock, Dialog, SelectField, TextField } from "../../components/ui";
-import { transport } from "../../ipc/transport";
-import { activeProfile, useSession } from "../../state/session";
 import { useStandalone } from "../../state/standalone";
-
-/** True when the URL's host is loopback: reachable only from this machine. */
-export function isLoopbackHost(url: string): boolean {
-  try {
-    const host = new URL(url).hostname;
-    return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
-  } catch {
-    return false;
-  }
-}
-
-/** A loopback controller URL rewritten to this machine's LAN IP, so agents
- * on other devices can reach it; unchanged otherwise. */
-export function controllerUrlForOtherDevices(url: string, lanIp: string | null): string {
-  if (!lanIp || !isLoopbackHost(url)) return url;
-  const parsed = new URL(url);
-  parsed.hostname = lanIp;
-  return parsed.toString().replace(/\/+$/, "");
-}
+import { useControllerAddress } from "./useControllerAddress";
 
 const INSTALL_POWERSHELL = "irm https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.ps1 | iex";
 const INSTALL_BASH = "curl -fsSL https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.sh | bash";
@@ -44,33 +24,14 @@ export function agentCommands(baseUrl: string, apiKey: string, windows: boolean)
 /** Admin flow: mint a node API key and show the exact commands to run on
  * the new machine. The key is shown exactly once. */
 export function AddNodeDialog({ onClose }: { onClose: () => void }) {
-  const session = useSession();
-  const { info, status: local } = useStandalone();
-  const profile = activeProfile(session.status);
-  const configured = profile?.baseUrl ?? "http://<controller>:8000";
+  const { info } = useStandalone();
+  const { baseUrl, loopback, lanIp, isLocal, localExposed } = useControllerAddress();
   const [targetOs, setTargetOs] = useState<"windows" | "unix" | null>(null);
   const windows = (targetOs ?? (info?.os === "windows" ? "windows" : "unix")) === "windows";
   const [name, setName] = useState("");
   const [minted, setMinted] = useState<MintedApiKey | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [lanIp, setLanIp] = useState<string | null>(null);
-  const loopback = isLoopbackHost(configured);
-  // the controller on this computer, reachable from other devices only in
-  // network-controller mode, on its LAN port
-  const isLocal = profile?.kind === "local";
-  const localExposed = isLocal && local?.exposeOnLan;
-
-  useEffect(() => {
-    if (!loopback) return;
-    void transport()
-      .invoke<string | null>("lan_ipv4")
-      .then(setLanIp)
-      .catch(() => setLanIp(null));
-  }, [loopback]);
-
-  let baseUrl = controllerUrlForOtherDevices(configured, lanIp);
-  if (localExposed && lanIp) baseUrl = `http://${lanIp}:${local!.lanPort}`;
 
   const mint = async () => {
     if (!name.trim()) return;

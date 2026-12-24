@@ -3,7 +3,7 @@
 
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.audit import AuditLog
-from app.models.cli import AgentWorkflowRun, CliSession, CliWorkspace
+from app.models.cli import AgentWorkflowRun, CliSession, CliWorkspace, WorkflowBlock
 from app.models.knowledge import (
     Document,
     DocumentStatus,
@@ -61,6 +61,7 @@ __all__ = [
     "TaskType",
     "User",
     "Workflow",
+    "WorkflowBlock",
     "WorkflowRun",
     "WorkflowStepRun",
 ]

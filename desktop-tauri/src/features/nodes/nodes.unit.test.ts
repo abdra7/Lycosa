@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { agentCommands, controllerUrlForOtherDevices, isLoopbackHost } from "./AddNodeDialog";
+import { agentCommands } from "./AddNodeDialog";
+import { controllerUrlForOtherDevices, isLoopbackHost } from "./useControllerAddress";
 import { HUB_ID, NODE_RADIUS, clampZoom, hitTest, seed, step } from "./graphSim";
 
 describe("add-node helpers", () => {

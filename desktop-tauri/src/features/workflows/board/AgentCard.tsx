@@ -1,28 +1,27 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
-import { agentProblem, modelLabel, type AgentRun, type AgentState, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { agentProblem, modelLabel, type AgentRun, type AgentState, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { sessionIsRunning, sessionTokens, usesTools } from "../../../api/cli";
 import { Icon } from "../../../components/icons";
 import { Spinner } from "../../../components/ui";
+import { blockNews, BLOCKS, blockSummary } from "./blocks";
 import { colorStyle } from "./color";
 import { CARD_W, type Box } from "./layout";
 import { useAsk } from "./useBoard";
 
-/** Says what the agent is, not only by its color: a chat, a reader, a worker. */
-export const agentIcon = (agent: WorkflowAgent) => ({ chat: "chat", plan: "view", agent: "terminal", autonomous: "sparkle" })[agent.settings.agent?.mode ?? "chat"];
+/** Says what the card is, not only by its color: a chat, a reader, a worker, a block. */
+export const agentIcon = (agent: WorkflowAgent) => agent.block ? BLOCKS[agent.block.type].icon : ({ chat: "chat", plan: "view", agent: "terminal", autonomous: "sparkle" })[agent.settings.agent?.mode ?? "chat"];
 
 export function StateChip({ state }: { state: AgentState }) {
   return <span className={`wf-state ${state.key}`}><i aria-hidden="true" />{state.label}</span>;
 }
 
-export function AgentCard({ agent, box, state, run, next, computer, selected, folded, target, onSelect, onFold, onMenu, onAddNext, onAgain, refresh }: {
+/** What every card has: its color, name, state and buttons. */
+export interface CardProps {
   agent: WorkflowAgent;
   box: Box;
   state: AgentState;
   run: AgentRun | null;
-  /** The agents after this one. */
-  next: string[];
-  computer: string | null;
   selected: boolean;
   folded: boolean;
   /** A line is being dragged over this card. */
@@ -30,11 +29,59 @@ export function AgentCard({ agent, box, state, run, next, computer, selected, fo
   onSelect: () => void;
   onFold: () => void;
   onMenu: () => void;
-  onAddNext: () => void;
-  /** Run this agent and the ones after it again, with the last run's text. */
+  /** `side`: of an If block. */
+  onAddNext: (side?: Side) => void;
+  /** Run this card and the ones after it again, with the last run's text. */
   onAgain: () => void;
+}
+
+function CardShell({ agent, box, state, selected, folded, target, onSelect, onFold, onMenu, onAddNext, children }: CardProps & { children: ReactNode }) {
+  // a mouse click on the header is handled by the board, which also drags it
+  const byKeyboard = (act: () => void) => (e: React.MouseEvent) => { if (e.detail === 0) act(); };
+  return (
+    <article className={`wf-card ${agent.block ? "wf-block" : ""} ${selected ? "selected" : ""} ${target ? "target" : ""} is-${state.key}`} aria-label={agent.name} data-card={agent.id} style={{ ...colorStyle(agent.color), left: box.x, top: box.y, width: box.w, height: box.h }}>
+      <header data-drag={agent.id}>
+        <span className="wf-avatar"><Icon name={agentIcon(agent)} size={18} /></span>
+        <div className="wf-title">
+          <button type="button" className="wf-name" title={agent.name} aria-pressed={selected} onClick={byKeyboard(onSelect)}>{agent.name}</button>
+          <div className="wf-title-row"><StateChip state={state} />
+            <span className="spacer" />
+            <button type="button" className="wf-mini" data-still aria-expanded={!folded} aria-label={folded ? `Open the card of ${agent.name}` : `Fold the card of ${agent.name}`} title={folded ? "Open" : "Fold"} onClick={onFold}><span className={folded ? "" : "wf-up"}><Icon name="chevron" size={16} /></span></button>
+            <button type="button" className="wf-mini" data-still aria-haspopup="menu" aria-label={`Actions for ${agent.name}`} title="More" data-menu={agent.id} onClick={onMenu}><Icon name="more" size={16} /></button>
+          </div>
+        </div>
+      </header>
+      {!folded && children}
+      {agent.block?.type === "if"
+        ? (["yes", "no"] as const).map((side) => <button key={side} type="button" className={`wf-port wf-port-${side}`} data-port={agent.id} data-side={side} title="Drag to another card to connect it. Click to add the next card." aria-label={`Add a card after ${agent.name}, when ${side === "yes" ? "Yes" : "No"}`} onClick={byKeyboard(() => onAddNext(side))}>{side === "yes" ? "Yes" : "No"}</button>)
+        : <button type="button" className="wf-port" data-port={agent.id} title="Drag to another card to connect it. Click to add the next card." aria-label={`Add an agent after ${agent.name}`} onClick={byKeyboard(() => onAddNext())}><Icon name="add" size={20} /></button>}
+    </article>
+  );
+}
+
+const RunAgain = ({ onAgain }: { onAgain: () => void }) => <p className="wf-meta"><button type="button" className="link-button" title="This card and the ones after it, with the same text" onClick={onAgain}><Icon name="refresh" size={14} />Run again from here</button></p>;
+
+/** A card that does something else than ask a model (ADR-062). */
+export function BlockCard(props: CardProps) {
+  const { agent, state, run, onAgain } = props;
+  const block = agent.block!;
+  const problem = agentProblem(agent, run);
+  const said = problem?.text ?? blockSummary(block.config);
+  return (
+    <CardShell {...props}>
+      <p className={`wf-purpose ${state.key === "failed" ? "error-text" : ""}`} title={said}>{said}</p>
+      {problem?.again ? <RunAgain onAgain={onAgain} /> : <p className="wf-meta"><span className="wf-model"><Icon name={block.type === "schedule" ? "clock" : "pulse"} size={14} /><span className="ellipsis">{blockNews(block)}</span></span></p>}
+    </CardShell>
+  );
+}
+
+export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
+  /** The cards after this one. */
+  next: string[];
+  computer: string | null;
   refresh: () => Promise<void>;
 }) {
+  const { agent, box, state, run, onAgain } = props;
   const [draft, setDraft] = useState("");
   const { ask, pending } = useAsk(agent, refresh);
   const busy = pending || sessionIsRunning(agent);
@@ -49,34 +96,18 @@ export function AgentCard({ agent, box, state, run, next, computer, selected, fo
     setDraft("");
     ask(prompt).catch(() => setDraft((now) => now || prompt));
   };
-  // a mouse click on the header is handled by the board, which also drags it
-  const byKeyboard = (act: () => void) => (e: React.MouseEvent) => { if (e.detail === 0) act(); };
   return (
-    <article className={`wf-card ${selected ? "selected" : ""} ${target ? "target" : ""} is-${state.key}`} aria-label={agent.name} data-card={agent.id} style={{ ...colorStyle(agent.color), left: box.x, top: box.y, width: box.w, height: box.h }}>
-      <header data-drag={agent.id}>
-        <span className="wf-avatar"><Icon name={agentIcon(agent)} size={18} /></span>
-        <div className="wf-title">
-          <button type="button" className="wf-name" title={agent.name} aria-pressed={selected} onClick={byKeyboard(onSelect)}>{agent.name}</button>
-          <div className="wf-title-row"><StateChip state={pending && state.key !== "approval" ? { key: "running", label: "Running" } : state} />
-            <span className="spacer" />
-            <button type="button" className="wf-mini" data-still aria-expanded={!folded} aria-label={folded ? `Open the card of ${agent.name}` : `Fold the card of ${agent.name}`} title={folded ? "Open" : "Fold"} onClick={onFold}><span className={folded ? "" : "wf-up"}><Icon name="chevron" size={16} /></span></button>
-            <button type="button" className="wf-mini" data-still aria-haspopup="menu" aria-label={`Actions for ${agent.name}`} title="More" data-menu={agent.id} onClick={onMenu}><Icon name="more" size={16} /></button>
-          </div>
-        </div>
-      </header>
-      {!folded && <>
-        {problem ? <p className={`wf-purpose ${state.key === "failed" ? "error-text" : ""}`} title={problem.text}>{problem.text}</p> : <p className={`wf-purpose ${agent.purpose ? "" : "muted"}`} title={agent.purpose ?? undefined}>{agent.purpose ?? "No job yet. Open the agent to give it one."}</p>}
-        {problem?.again ? <p className="wf-meta"><button type="button" className="link-button" title="This agent and the ones after it, with the same text" onClick={onAgain}><Icon name="refresh" size={14} />Run again from here</button></p> : <p className="wf-meta">
-          {next.length > 0 && <span title={counted ? `${done} of ${next.length} sub-agents finished in the last run` : `${next.length} agents work after this one`}><Icon name="agents" size={14} />{counted ? `${done}/${next.length}` : next.length}</span>}
-          <span className="wf-model" title={`${modelLabel(agent.settings)}${computer ? ` on ${computer}` : ""}`}><Icon name={usesTools(agent) ? "folder" : "memory"} size={14} /><span className="ellipsis">{modelLabel(agent.settings)}{computer ? ` · ${computer}` : ""}</span></span>
-          {tokens !== null && <span title="Tokens used by this agent">{tokens.toLocaleString()} tok</span>}
-        </p>}
-        <form className="wf-prompt" onSubmit={submit}>
-          <input aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Working…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} maxLength={10000} autoComplete="off" disabled={busy} onChange={(e) => setDraft(e.target.value)} />
-          <button type="submit" aria-label={`Send to ${agent.name}`} disabled={busy || !draft.trim()}>{busy ? <Spinner small /> : <Icon name="send" size={16} />}</button>
-        </form>
-      </>}
-      <button type="button" className="wf-port" data-port={agent.id} title="Drag to another card to connect it. Click to add the next agent." aria-label={`Add an agent after ${agent.name}`} onClick={byKeyboard(onAddNext)}><Icon name="add" size={20} /></button>
-    </article>
+    <CardShell {...props} state={pending && state.key !== "approval" ? { key: "running", label: "Running" } : state}>
+      {problem ? <p className={`wf-purpose ${state.key === "failed" ? "error-text" : ""}`} title={problem.text}>{problem.text}</p> : <p className={`wf-purpose ${agent.purpose ? "" : "muted"}`} title={agent.purpose ?? undefined}>{agent.purpose ?? "No job yet. Open the agent to give it one."}</p>}
+      {problem?.again ? <RunAgain onAgain={onAgain} /> : <p className="wf-meta">
+        {next.length > 0 && <span title={counted ? `${done} of ${next.length} sub-agents finished in the last run` : `${next.length} agents work after this one`}><Icon name="agents" size={14} />{counted ? `${done}/${next.length}` : next.length}</span>}
+        <span className="wf-model" title={`${modelLabel(agent.settings)}${computer ? ` on ${computer}` : ""}`}><Icon name={usesTools(agent) ? "folder" : "memory"} size={14} /><span className="ellipsis">{modelLabel(agent.settings)}{computer ? ` · ${computer}` : ""}</span></span>
+        {tokens !== null && <span title="Tokens used by this agent">{tokens.toLocaleString()} tok</span>}
+      </p>}
+      <form className="wf-prompt" onSubmit={submit}>
+        <input aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Working…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} maxLength={10000} autoComplete="off" disabled={busy} onChange={(e) => setDraft(e.target.value)} />
+        <button type="submit" aria-label={`Send to ${agent.name}`} disabled={busy || !draft.trim()}>{busy ? <Spinner small /> : <Icon name="send" size={16} />}</button>
+      </form>
+    </CardShell>
   );
 }
