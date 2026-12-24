@@ -88,6 +88,11 @@ them, also for the agents of a workflow. It says exactly why something doesn't c
 - A computer sometimes needed several tries to join, because the agent sent its request
   on a connection that the controller was just closing.
 - The agent reported 0 tokens for a chat whose program gave no count.
+- **Some local models never saw the tools they were given.** The chat template of a model
+  can leave them out, and its server says nothing. Lycosa now sees it in the size of the
+  prompt and gives the tools as text instead.
+- A small model that writes `"True"` for a yes/no value, leaves an optional value empty,
+  or writes a tool call as its answer is understood. You approve what will really run.
 - **A local model could do only one approved action.** Ollama gives its tool calls no
   names, and Lycosa refused the second one with "this approval was already used". The
   same could happen with other servers in a second session.

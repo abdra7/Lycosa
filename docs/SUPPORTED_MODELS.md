@@ -23,7 +23,9 @@ The rules about what asks you first are the same for all three: see
 [What a Lycosa agent may do](AGENT_PERMISSIONS.md).
 
 "Tried first" means that the provider's own page doesn't promise tool calls for every
-model, so Lycosa tries them and changes to the other way when the model refuses.
+model, so Lycosa tries them and changes to the other way when the model refuses. It
+also changes when a local model never saw the tools: the chat template of some models
+leaves them out without a word, and the size of the prompt shows it.
 
 **What was tried for real:** OpenRouter's free models in Chat, in workflows and as an
 agent, on Windows; DeepSeek R1 14B (distilled) and Llama 3.2 1B in Ollama for chat, on a second

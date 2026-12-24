@@ -2,12 +2,14 @@
 on one computer, the tools on another. The computers' agents are mocked."""
 
 import json
+import uuid
 
 import httpx
 import pytest
 import respx
 from sqlalchemy import select
 
+from app.agent_runtime import runtime
 from app.llm import local_model
 from app.models import AgentSession, LLMUsage
 from tests.conftest import make_node
@@ -27,7 +29,9 @@ MODELS = "http://gpu:8010"  # the computer that runs the model; AGENT runs the t
 MODEL = "llama3.2:1b"
 
 
-def ollama_says(text: str = "", calls: list[dict] | None = None) -> httpx.Response:
+def ollama_says(
+    text: str = "", calls: list[dict] | None = None, *, prompt: int = 100
+) -> httpx.Response:
     message = {"role": "assistant", "content": text}
     if calls:
         message["tool_calls"] = [{"function": c} for c in calls]
@@ -38,7 +42,7 @@ def ollama_says(text: str = "", calls: list[dict] | None = None) -> httpx.Respon
             "message": message,
             "done": True,
             "done_reason": "stop",
-            "prompt_eval_count": 100,
+            "prompt_eval_count": prompt,
             "eval_count": 10,
         },
     )
@@ -147,6 +151,114 @@ async def test_the_model_runs_there_and_the_tools_run_here(client, setup, db_ses
     saved = await db_session.scalar(select(AgentSession))
     await db_session.refresh(saved)
     assert saved.state["usage"]["total"] == 220
+
+
+@pytest.mark.parametrize("spoken", [False, True])
+async def test_a_small_model_that_is_careless_with_a_call_still_gets_it_done(
+    client,
+    setup,  # noqa: F811
+    db_session,
+    monkeypatch,
+    spoken,
+):
+    """llama3.2:1b sends "false" for false, or writes the call as its answer. The
+    user is asked about exactly what will run."""
+    schema = {
+        "type": "object",
+        "properties": {
+            "path": {"type": "string"},
+            "content": {"type": "string"},
+            "overwrite": {"type": "boolean"},
+        },
+        "required": ["path", "content"],
+    }
+    tools = [{**t, "parameters": schema} if t["id"] == "create_file" else t for t in TOOLS["tools"]]
+    monkeypatch.setitem(TOOLS, "tools", tools)
+    node = await computer(db_session, ollama("completion", "tools"))
+    sent = {"path": "hello.txt", "content": "Hello from PC 2", "overwrite": "false"}
+    first = (
+        ollama_says(json.dumps({"name": "create_file", "parameters": sent}))
+        if spoken
+        else ollama_says(calls=[{"name": "create_file", "arguments": sent}])
+    )
+    with respx.mock(assert_all_called=False) as mock:
+        sid = await agent_on(client, setup, mock, node, mode="agent")
+        mock.post(f"{MODELS}/local/ollama/api/chat").mock(side_effect=[first, ollama_says("Done.")])
+        execute = tools_run(mock)
+        await say(client, setup, sid, "make hello.txt")
+        _, events = await state(client, setup, sid)
+        (asked,) = [e["payload"] for e in events if e["kind"] == "approval_requested"]
+        meant = {**sent, "overwrite": False}
+        # "false" is true in Python: it was taken for an overwrite
+        assert asked["risk"] == "write" and asked["arguments"] == meant
+        await client.post(
+            f"/api/v1/agent/sessions/{sid}/approvals/{asked['approval_id']}",
+            headers=setup.headers,
+            json={"decision": "approve"},
+        )
+        await runtime.wait(uuid.UUID(sid))
+    assert json.loads(execute.calls.last.request.content)["arguments"] == meant
+    session, _ = await state(client, setup, sid)
+    assert session["status"] == "idle", session
+
+
+async def test_a_model_whose_template_hides_the_tools_gets_them_as_text(
+    client,
+    setup,  # noqa: F811
+    db_session,
+    monkeypatch,
+):
+    """Found with DeepSeek-R1 on the owner's PC 2 (2026-12-24): Ollama took the
+    tools, the model's chat template left them out (392 tokens instead of about
+    1,700), and the model asked which tool to use."""
+    long = [
+        {**t, "description": "Works inside the workspace folder. " * 20} for t in TOOLS["tools"]
+    ]
+    monkeypatch.setitem(TOOLS, "tools", long)
+    node = await computer(db_session, ollama("completion", "tools"))
+    call = json.dumps({"tool": "create_file", "arguments": {"path": "x.txt"}, "answer": ""})
+    done = json.dumps({"tool": "none", "arguments": {}, "answer": "Created x.txt."})
+    with respx.mock(assert_all_called=False) as mock:
+        sid = await agent_on(client, setup, mock, node)
+        chat = mock.post(f"{MODELS}/local/ollama/api/chat").mock(
+            side_effect=[
+                ollama_says("Which tool should I use?", prompt=280),
+                ollama_says(call, prompt=1300),
+                ollama_says(done, prompt=1400),
+            ]
+        )
+        execute = tools_run(mock)
+        await say(client, setup, sid, "make x.txt")
+    session, events = await state(client, setup, sid)
+    assert session["status"] == "idle" and execute.called, session
+    sent = [json.loads(c.request.content) for c in chat.calls]
+    assert "tools" in sent[0] and "tools" not in sent[1]
+    assert "Available tools" in sent[1]["messages"][0]["content"] and sent[1]["format"]
+    # what it said without knowing its tools is no answer
+    assert [e["payload"]["text"] for e in events if e["kind"] == "assistant"] == ["Created x.txt."]
+    assert "tool_mode" in kinds(events)
+
+
+async def test_a_model_that_saw_its_tools_and_only_answers_is_left_alone(
+    client,
+    setup,  # noqa: F811
+    db_session,
+    monkeypatch,
+):
+    long = [
+        {**t, "description": "Works inside the workspace folder. " * 20} for t in TOOLS["tools"]
+    ]
+    monkeypatch.setitem(TOOLS, "tools", long)
+    node = await computer(db_session, ollama("completion", "tools"))
+    with respx.mock(assert_all_called=False) as mock:
+        sid = await agent_on(client, setup, mock, node)
+        chat = mock.post(f"{MODELS}/local/ollama/api/chat").mock(
+            return_value=ollama_says("Hello!", prompt=900)
+        )
+        await say(client, setup, sid, "hi")
+    session, events = await state(client, setup, sid)
+    assert session["status"] == "idle" and chat.call_count == 1
+    assert "tool_mode" not in kinds(events)
 
 
 async def test_any_program_works_not_only_ollama(client, setup, db_session):  # noqa: F811

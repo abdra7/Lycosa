@@ -33,7 +33,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.agent_runtime import commands, prompt_tools
 from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
-from app.llm import gateway, local_model, routing
+from app.llm import gateway, local_model, routing, token_estimate
 from app.llm.accounts import Actor
 from app.llm.catalog import spec as provider_spec
 from app.llm.errors import (
@@ -632,7 +632,22 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 continue
             _count_usage(session, result)
             content = result.response.content or ""
-            calls = _with_own_ids(session, list(result.response.tool_calls))
+            calls = list(result.response.tool_calls)
+            named = {s.name: s for s in specs}
+            if not calls and (said := prompt_tools.spoken_call(content, named)) is not None:
+                content, calls = "", [said]
+            if not calls and _tools_unseen(target, request, result.response.usage):
+                iterations -= 1
+                _set_state(session, tool_strategy=PROMPT_JSON, iterations=iterations)
+                await db.commit()
+                continue
+            calls = [
+                c.model_copy(update={"arguments": prompt_tools.fit(c.arguments, spec.parameters)})
+                if (spec := named.get(c.name)) is not None
+                else c
+                for c in calls
+            ]
+            calls = _with_own_ids(session, calls)
         _append(session, Message(role="assistant", content=content, tool_calls=calls))
         if content:
             await emit(db, session, "assistant", text=content)
@@ -649,6 +664,20 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         if not await _process(db, session, actor, by_id, pending):
             return  # waiting for the user's approval
         await db.commit()
+
+
+def _tools_unseen(target: Target, request: LLMRequest, usage: Usage) -> bool:
+    """Whether a local model never saw the tools it was given. A model's chat
+    template can leave them out, always or after a tool's result, and the server
+    says nothing: the model then only talks about the files. Its own count of the
+    prompt shows it, as long as the conversation is short enough to tell."""
+    if not is_local_target(target.account) or usage.estimated or not usage.prompt_tokens:
+        return False
+    tools = token_estimate.of_tools(request)
+    whole = token_estimate.of_request(request)
+    if whole is None or tools < 300 or tools * 2 < whole - tools:
+        return False
+    return usage.prompt_tokens < 0.8 * (whole - tools) + 0.5 * tools
 
 
 def _with_own_ids(session: AgentSession, calls: list[ToolCall]) -> list[ToolCall]:

@@ -145,10 +145,39 @@ def parse(text: str, specs: dict[str, ToolSpec], *, bound: bool = False) -> Pars
     if spec is None:
         # like a native call to an unknown tool: the runtime denies it and says so
         return Call(call)
-    problem = schema_error(spec.parameters, arguments, "arguments")
+    call.arguments = fit(arguments, spec.parameters)
+    problem = schema_error(spec.parameters, call.arguments, "arguments")
     if problem:
         return Invalid(f"{name}: {problem}")
     return Call(call)
+
+
+def spoken_call(text: str, specs: dict[str, ToolSpec]) -> ToolCall | None:
+    """A call that a model with native tools wrote as its answer instead, which
+    small local models do. Only when the whole answer is that one JSON object, it
+    names a tool of this session and its arguments fit; the user is asked as for
+    any other call."""
+    stripped = text.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return None
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("type") == "function" and isinstance(data.get("function"), dict):
+        data = data["function"]
+    name = data.get("name") or data.get("tool")
+    arguments = data.get("parameters", data.get("arguments"))
+    rest = set(data) - {"type", "id", "name", "tool", "parameters", "arguments"}
+    spec = specs.get(name) if isinstance(name, str) else None
+    if spec is None or rest or not isinstance(arguments, dict):
+        return None
+    arguments = fit(arguments, spec.parameters)
+    if schema_error(spec.parameters, arguments, "arguments"):
+        return None
+    return ToolCall(id=f"sc-{uuid.uuid4().hex[:24]}", name=name, arguments=arguments)
 
 
 def _bound_answer(text: str) -> str | dict[str, Any] | None:
@@ -163,6 +192,53 @@ def _bound_answer(text: str) -> str | dict[str, Any] | None:
     if data.get("tool") == NO_TOOL:
         return str(data.get("answer", ""))
     return {k: v for k, v in data.items() if k != "answer"}
+
+
+# --- values of the wrong type ----------------------------------------------------
+
+
+def _fitted(value: Any, kind: str) -> Any:
+    """The value as that type when it can only mean one thing, else unchanged. A
+    number for a text isn't one of them: 1.10 has already lost its zero."""
+    if isinstance(value, float) and kind == "integer" and value.is_integer():
+        return int(value)
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if kind == "boolean":
+        return {"true": True, "false": False}.get(text.lower(), value)
+    if kind == "integer":
+        return int(text) if re.fullmatch(r"-?\d{1,15}", text, re.A) else value
+    if kind == "number":
+        return float(text) if re.fullmatch(r"-?\d{1,15}(\.\d{1,15})?", text, re.A) else value
+    if kind in ("object", "array"):
+        try:
+            read = json.loads(text)
+        except ValueError:
+            return value
+        return read if _is_type(read, kind) else value
+    return value
+
+
+def fit(arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
+    """Small models write `"false"` for false, or name an optional argument and
+    leave it empty. Such a call was refused although its meaning is plain. This
+    runs before the user is asked, so they approve exactly what will run."""
+    properties = (schema or {}).get("properties") if isinstance(schema, dict) else None
+    if not isinstance(properties, dict):
+        return arguments
+    required = set(schema.get("required") or [])
+    out: dict[str, Any] = {}
+    for name, value in arguments.items():
+        kind = (properties.get(name) or {}).get("type")
+        if not isinstance(kind, str):
+            out[name] = value
+            continue
+        empty = value is None or (kind != "string" and value == "")
+        if empty and name not in required and kind != "null":
+            continue
+        out[name] = _fitted(value, kind)
+    return out
 
 
 # --- a strict subset of JSON Schema: what the Local Agent's tool schemas use -----

@@ -96,11 +96,13 @@ def of_request(request: LLMRequest) -> int | None:
         if m.role != Role.SYSTEM
     ]
     total = sum(estimate_tokens(t.strip()) + _PER_MESSAGE for t in texts)
-    if request.tools:
-        total += estimate_tokens(
-            json.dumps([t.model_dump() for t in request.tools], ensure_ascii=False)
-        )
-    return total
+    return total + of_tools(request)
+
+
+def of_tools(request: LLMRequest) -> int:
+    if not request.tools:
+        return 0
+    return estimate_tokens(json.dumps([t.model_dump() for t in request.tools], ensure_ascii=False))
 
 
 def of_answer(*texts: str | None, calls: Iterable[ToolCall] = ()) -> int:

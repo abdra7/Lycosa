@@ -150,3 +150,80 @@ def test_a_bound_reply_is_a_call_or_an_answer():
     # without the schema the same text is no call: "answer" is not part of it
     text = json.dumps({"tool": "edit_file", "arguments": {"path": "a"}, "answer": ""})
     assert isinstance(pt.parse(text, SPECS), pt.Invalid)
+
+
+# --- what small local models do (Sprint 18, test 8) ---------------------------------
+
+WRITE = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "content": {"type": "string"},
+        "overwrite": {"type": "boolean"},
+        "mode": {"type": "integer"},
+        "ratio": {"type": "number"},
+        "tags": {"type": "array"},
+    },
+    "required": ["path", "content"],
+    "additionalProperties": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("sent", "meant"),
+    [
+        ({"overwrite": "false"}, {"overwrite": False}),
+        ({"overwrite": " True "}, {"overwrite": True}),
+        ({"overwrite": ""}, {}),
+        ({"overwrite": None}, {}),
+        ({"mode": "644"}, {"mode": 644}),
+        ({"mode": 644.0}, {"mode": 644}),
+        ({"ratio": "0.5"}, {"ratio": 0.5}),
+        ({"tags": '["a"]'}, {"tags": ["a"]}),
+        ({"content": ""}, {"content": ""}),  # an empty file is a real wish
+    ],
+)
+def test_a_value_that_can_only_mean_one_thing_is_understood(sent, meant):
+    assert pt.fit(sent, WRITE) == meant
+
+
+@pytest.mark.parametrize(
+    "unclear",
+    [
+        {"overwrite": "maybe"},
+        {"overwrite": 1},
+        {"mode": "6x"},
+        {"tags": "a"},
+        {"path": None},
+        {"content": 1.1},
+    ],
+)
+def test_a_value_that_could_mean_anything_stays_and_is_refused(unclear):
+    assert pt.fit(unclear, WRITE) == unclear
+    whole = {"path": "a", "content": "b", **unclear}
+    assert pt.schema_error(WRITE, pt.fit(whole, WRITE), "arguments")
+
+
+def test_a_call_written_as_the_answer_is_a_call_only_when_it_is_nothing_else():
+    specs = {"create_file": ToolSpec(name="create_file", parameters=WRITE)}
+    good = (
+        '{"name": "create_file", "parameters": {"path": "a", "content": "b", "overwrite": "false"}}'
+    )
+    call = pt.spoken_call(good, specs)
+    assert call is not None and call.name == "create_file"
+    assert call.arguments == {"path": "a", "content": "b", "overwrite": False}
+    inner = '{"name": "create_file", "arguments": {"path": "a", "content": "b"}}'
+    wrapped = f'{{"type": "function", "function": {inner}}}'
+    assert pt.spoken_call(wrapped, specs) is not None
+    for text in (
+        f"Here is what I would do: {good}",
+        f"```json\n{good}\n```",
+        good.replace("create_file", "format_disk"),
+        good.replace('"path": "a", ', ""),
+        '{"name": "create_file"}',
+        '{"name": "create_file", "parameters": {"path": "a", "content": "b"}, "note": "example"}',
+        '{"path": "a", "content": "b"}',
+        "[1, 2]",
+        "",
+    ):
+        assert pt.spoken_call(text, specs) is None, text
