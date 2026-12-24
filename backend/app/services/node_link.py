@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import logging
+import re
 import socket
 import ssl
 from collections.abc import Iterator
@@ -30,6 +31,7 @@ from app.core.config import get_settings
 from app.core.events import get_event_bus
 from app.models.node import Node, NodeStatus
 from app.services.audit import audit
+from app.version import APP_VERSION
 
 logger = logging.getLogger("lycosa.node_link")
 
@@ -255,6 +257,23 @@ def unreachable_reason(node: Node) -> str | None:
     if datetime.now(UTC) - checked > timedelta(seconds=CHECK_VALID_SECONDS):
         return None
     return str(result.get("message") or f"{node.name} can't be reached from the controller.")
+
+
+def agent_version(node: Node) -> str | None:
+    """The version its lycosa-agent said it has; None from one that says none."""
+    version = ((node.hardware_profile or {}).get("extra") or {}).get("agent_version")
+    return version[:20] if isinstance(version, str) and version else None
+
+
+def _release(version: str) -> tuple[int, ...] | None:
+    numbers = re.match(r"(\d+)\.(\d+)\.(\d+)", version)
+    return tuple(map(int, numbers.groups())) if numbers else None
+
+
+def agent_outdated(version: str | None) -> bool:
+    """Whether that agent is older than this controller. Unknown isn't old."""
+    theirs, ours = _release(version or ""), _release(APP_VERSION)
+    return theirs is not None and ours is not None and theirs < ours
 
 
 async def probe(target: AgentTarget) -> NodeLinkError | None:

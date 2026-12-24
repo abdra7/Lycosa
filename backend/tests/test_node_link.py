@@ -17,6 +17,7 @@ from sqlalchemy import select
 
 from app.core.config import get_settings
 from app.models import AuditLog, Node
+from app.models.node import NodeStatus
 from app.models.task import TaskType
 from app.services import node_link
 from app.services.node_link import AgentTarget, NodeLinkError
@@ -349,3 +350,41 @@ async def test_tokens_of_a_cloud_call_through_a_node_are_kept(db_session, monkey
         outcome = await orchestrator._dispatch_cloud(node, body, "x")
     assert orchestrator.node_usage(outcome).total_tokens == 12
     assert "secret-key" not in str(outcome)
+
+
+async def test_the_node_says_why_it_gets_no_tasks_and_which_agent_it_runs(
+    client, db_session, users, monkeypatch
+):
+    monkeypatch.setattr(node_link, "APP_VERSION", "0.8.0")
+    node = await seed(db_session, "pc-2", f"http://127.0.0.1:{closed_port()}")
+    node.hardware_profile = {**(node.hardware_profile or {}), "extra": {"agent_version": "0.7.0"}}
+    await db_session.commit()
+    headers = bearer(await login(client, ADMIN_EMAIL))
+
+    async def shown():
+        return (await client.get(f"/api/v1/nodes/{node.id}", headers=headers)).json()
+
+    before = await shown()
+    assert (before["unreachable"], before["agent_version"]) == (None, "0.7.0")
+    assert before["agent_outdated"] is True
+    await submit(client, node)  # the call fails, and that is remembered
+    await node_link.check_node(db_session, node)
+    assert "refused the connection" in (await shown())["unreachable"]
+    # an offline computer says so already
+    await db_session.refresh(node)
+    node.status = NodeStatus.OFFLINE
+    await db_session.commit()
+    assert (await shown())["unreachable"] is None
+
+
+def test_an_agent_is_outdated_only_when_it_is_surely_older(monkeypatch):
+    monkeypatch.setattr(node_link, "APP_VERSION", "0.10.0")
+    versions = ("0.9.3", "0.10.0", "0.11.0", None, "", "dev")
+    assert [node_link.agent_outdated(v) for v in versions] == [
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+    ]

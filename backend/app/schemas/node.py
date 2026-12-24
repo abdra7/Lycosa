@@ -238,6 +238,11 @@ class NodeOut(BaseModel):
     agent_url: str | None  # agent_token is deliberately never exposed
     # {ok, code, message, checked_at}: whether tasks can reach this computer
     reachability: dict[str, Any] | None = None
+    # why an online computer can't receive tasks; null: it can, or it isn't known
+    unreachable: str | None = None
+    # the version of its lycosa-agent, and whether the controller is newer
+    agent_version: str | None = None
+    agent_outdated: bool = False
     default_model: ModelChoice | None = None
     # whether it has a local model that can answer now; None = it can't have one
     # (it runs no agent) or isn't online

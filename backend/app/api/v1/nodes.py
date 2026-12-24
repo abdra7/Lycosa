@@ -69,6 +69,10 @@ def _client_ip(request: Request) -> str | None:
 def _node_out(node) -> NodeOut:
     out = NodeOut.model_validate(node)
     out.has_model = node_models.has_model(node)
+    if node.status == NodeStatus.ONLINE:
+        out.unreachable = node_link.unreachable_reason(node)
+    out.agent_version = node_link.agent_version(node)
+    out.agent_outdated = node_link.agent_outdated(out.agent_version)
     return out
 
 
