@@ -16,6 +16,10 @@ computer, no Docker or terminal needed.
 [![Release](https://img.shields.io/github/v/release/abdra7/Lycosa?color=A8C7FA)](https://github.com/abdra7/Lycosa/releases/latest)
 [![CI](https://github.com/abdra7/Lycosa/actions/workflows/ci.yml/badge.svg)](https://github.com/abdra7/Lycosa/actions/workflows/ci.yml)
 
+<img src="docs/assets/lycosa-tour.gif" width="960" alt="Lycosa in 40 seconds: three computers connect, the app shows which models each one can run, four agents work together on a board, and an agent asks before it writes a file." />
+
+<sub>The real app, with example data.</sub>
+
 </div>
 
 ---
