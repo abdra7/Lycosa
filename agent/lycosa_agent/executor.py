@@ -165,6 +165,7 @@ def create_app(
         return capabilities(
             files=tools is not None and bool(tools.workspaces),
             commands=tools is not None and tools.commands is not None,
+            mcp=tools is not None and bool(tools.mcp_info()),
         )
 
     @app.post("/rag/answer", response_model=GroundedResponse, dependencies=[Depends(check_token)])
@@ -227,15 +228,18 @@ def create_app(
     @app.get("/tools", dependencies=[Depends(check_token)])
     async def list_tools() -> dict[str, Any]:
         runner = require_tools()
+        # an MCP server may take a moment to start
+        tool_defs = await asyncio.to_thread(runner.tool_defs)
         return {
             "workspaces": sorted(runner.workspaces),
-            "tools": runner.tool_defs(),
+            "tools": tool_defs,
             "commands": runner.commands_info(),
+            "mcp": runner.mcp_info(),
         }
 
     @app.post("/tools/cancel", dependencies=[Depends(check_token)])
     async def cancel_tool(body: CancelRequest) -> dict[str, bool]:
-        """Stop a running command (the controller's Stop)."""
+        """Stop a running command or MCP call (the controller's Stop)."""
         runner = require_tools()
         return {"cancelled": await asyncio.to_thread(runner.cancel, body.call_id)}
 

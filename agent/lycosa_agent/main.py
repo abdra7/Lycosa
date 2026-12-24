@@ -34,6 +34,7 @@ from lycosa_agent.netcheck import Problem
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.ollama import OllamaAdapter
 from lycosa_agent.runtimes.registry import with_model_details
+from lycosa_agent.workspace.mcp_client import McpServers, report
 from lycosa_agent.workspace.tools import ToolRunner
 
 logger = logging.getLogger("lycosa.agent")
@@ -53,7 +54,11 @@ def _with_capabilities(profile: dict, settings: AgentSettings) -> dict:
     extra["agent_version"] = __version__
     files = bool(settings.workspace_roots)
     extra["agent_capabilities"] = {
-        **capabilities(files=files, commands=files and settings.agent_commands),
+        **capabilities(
+            files=files,
+            commands=files and settings.agent_commands,
+            mcp=files and _mcp_servers(settings).file.is_file(),
+        ),
         "claude_subscription": settings.claude_subscription,
         # whether this computer's owner allowed workspace folders (ADR-042)
         "workspace_tools": files,
@@ -77,6 +82,11 @@ def _claude_runtime(settings: AgentSettings) -> ClaudeCodeRuntime | None:
     )
 
 
+def _mcp_servers(settings: AgentSettings) -> McpServers:
+    file = Path(settings.mcp_file) if settings.mcp_file else None
+    return McpServers(file or Path.home() / ".lycosa-agent" / "mcp.json")
+
+
 def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None:
     """Workspace tools, only for folders this computer's owner allowed."""
     if not settings.workspace_roots:
@@ -92,6 +102,7 @@ def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None
             agent_token,
             checkpoints,
             commands=settings.agent_commands,
+            mcp=_mcp_servers(settings),
         )
     except (OSError, ValueError) as exc:
         raise Problem(
@@ -499,6 +510,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("check", parents=[connection], help="test the connection without joining Lycosa")
     sub.add_parser("settings", help="show the saved settings (never the key)")
+    sub.add_parser("mcp", help="start your MCP servers once and list their tools")
     return parser
 
 
@@ -548,6 +560,13 @@ def cli() -> None:
         if args.command == "settings":
             print(settings_file.describe())
             return
+        if args.command == "mcp":
+            servers = _mcp_servers(AgentSettings())
+            try:
+                ready = report(servers, print)
+            finally:
+                servers.shutdown()
+            raise SystemExit(0 if ready else 1)
         settings, given = _settings(args)
         if args.command == "check":
             asyncio.run(check(settings))

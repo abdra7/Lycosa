@@ -68,6 +68,10 @@ class AgentSettings(BaseSettings):
     # them (LYCOSA_AGENT_COMMANDS=true). Not a sandbox: an approved command runs
     # with this account's permissions.
     agent_commands: bool = False
+    # The owner's MCP servers, whose tools Lycosa agents may call (ADR-059):
+    # {"mcpServers": {"name": {"command": ...} or {"url": ...}}}. Empty =
+    # ~/.lycosa-agent/mcp.json; without that file there are none.
+    mcp_file: str = ""
     # where checkpoints (copies taken before a change, for rollback) are kept;
     # empty = ~/.lycosa-agent/checkpoints
     checkpoint_dir: str = ""

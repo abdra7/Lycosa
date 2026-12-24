@@ -4,8 +4,9 @@ Each tool has a stable id, a JSON schema, a risk class and a timeout, and
 returns a structured result. Destructive tools (delete, overwrite, recursive
 removal) run only with an approval the controller signed for exactly that
 call; they take a checkpoint first so the change can be rolled back.
-Commands are not available yet: they need an enforceable OS sandbox
-(playbook Phase H) and stay disabled until then.
+Terminal commands (shell.py) and the tools of the owner's MCP servers
+(mcp_client.py) need that signature for every call; nothing they do can be
+rolled back, and neither runs in a sandbox.
 """
 
 import fnmatch
@@ -31,6 +32,8 @@ from lycosa_agent.workspace.fs import (
     parts_of,
     sha256_bytes,
 )
+from lycosa_agent.workspace.mcp_client import PREFIX as MCP_PREFIX
+from lycosa_agent.workspace.mcp_client import McpError, McpServers
 from lycosa_agent.workspace.shell import CommandRunner
 
 MAX_READ_BYTES = 1024 * 1024
@@ -47,6 +50,9 @@ READ, WRITE, DESTRUCTIVE = "read", "write", "destructive"
 # terminal commands (ADR-049): every command carries the controller's
 # signature; "control" reads or stops the agent's own background commands
 COMMAND, CONTROL = "command", "control"
+# tools of the owner's MCP servers (ADR-059): what one does isn't known, so
+# every call carries the controller's signature
+EXTERNAL = "external"
 
 
 @dataclass(frozen=True)
@@ -580,7 +586,13 @@ def _git(ws: Workspace, args: list[str]) -> str:
 
 class ToolRunner:
     def __init__(
-        self, roots: list[str], token: str, checkpoint_dir: Path, *, commands: bool = False
+        self,
+        roots: list[str],
+        token: str,
+        checkpoint_dir: Path,
+        *,
+        commands: bool = False,
+        mcp: McpServers | None = None,
     ) -> None:
         self.workspaces = {str(Workspace(r).root): Workspace(r) for r in roots}
         self.approvals = ApprovalLedger(token)
@@ -589,12 +601,22 @@ class ToolRunner:
         self.commands = (
             CommandRunner([w.root for w in self.workspaces.values()]) if commands else None
         )
+        self.mcp = mcp
 
     def tool_defs(self) -> list[dict[str, Any]]:
         defs = [t.public() for t in TOOLS.values()]
         if self.commands is not None and self.commands.shell is not None:
             defs += [t.public() for t in COMMAND_TOOLS.values()]
+        for tool in self.mcp.tools() if self.mcp is not None else []:
+            defs.append(
+                ToolDef(
+                    tool["id"], tool["description"], tool["schema"], EXTERNAL, timeout_s=120
+                ).public()
+            )
         return defs
+
+    def mcp_info(self) -> list[dict[str, Any]]:
+        return self.mcp.describe() if self.mcp is not None else []
 
     def commands_info(self) -> dict[str, Any]:
         if self.commands is None:
@@ -605,6 +627,8 @@ class ToolRunner:
         return self.commands.info()
 
     def cancel(self, call_id: str) -> bool:
+        if self.mcp is not None and self.mcp.cancel(call_id):
+            return True
         return self.commands.cancel(call_id) if self.commands is not None else False
 
     def background_tasks(self, workspace: str) -> list[dict[str, Any]]:
@@ -615,6 +639,8 @@ class ToolRunner:
     def shutdown(self) -> None:
         if self.commands is not None:
             self.commands.shutdown()
+        if self.mcp is not None:
+            self.mcp.shutdown()
 
     def workspace(self, root: str) -> Workspace:
         ws = self.workspaces.get(root)
@@ -636,6 +662,21 @@ class ToolRunner:
         try:
             if tool in COMMAND_TOOLS:
                 return self._run_command_tool(result, started, tool, arguments, workspace, approval)
+            if tool.startswith(MCP_PREFIX) and self.mcp is not None:
+                self.workspace(workspace)  # an approval belongs to a folder of this computer
+                if not isinstance(arguments, dict):
+                    raise ToolInputError("arguments must be an object")
+                self.approvals.check(
+                    approval, call_id=call_id, tool=tool, arguments=arguments, workspace=workspace
+                )
+                value, failed = self.mcp.call(call_id, tool, arguments)
+                value["content"], result.truncated = _bounded(value["content"])
+                if failed:
+                    result.error_code, result.error = "tool_failed", value["content"][:2000]
+                else:
+                    result.status, result.result = "succeeded", value
+                result.duration_ms = int((time.monotonic() - started) * 1000)
+                return result
             definition = TOOLS.get(tool)
             if definition is None:
                 raise ToolInputError(f"unknown tool: {tool}")
@@ -651,7 +692,7 @@ class ToolRunner:
             result.truncated = truncated
         except ApprovalError as exc:
             result.status, result.error_code, result.error = "denied", exc.code, str(exc)
-        except (ToolInputError, PathRefused, FsError) as exc:
+        except (ToolInputError, PathRefused, FsError, McpError) as exc:
             result.error_code = getattr(exc, "code", "failed")
             result.error = str(exc)
         except OSError as exc:
