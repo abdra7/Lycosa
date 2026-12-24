@@ -65,6 +65,10 @@ them, also for the agents of a workflow. It says exactly why something doesn't c
   agent package with its checksum.
 - **A computer that is online but gets no tasks says why**, in the list and on its page,
   which also shows the version of its agent.
+- **Your Claude plan on this computer, with one button** (ADR-068): *Connect your Claude
+  plan* → *Use this computer*. Lycosa's node then runs the Claude Code that you installed
+  and signed in to, for your Lycosa user only. *This computer* turns it off again. The
+  window also helps when Claude Code isn't installed or not signed in.
 - A short tour of the app at the top of the README.
 - Guides: what an agent may do, which models work, and how to back up, update and go
   back.
@@ -85,6 +89,17 @@ them, also for the agents of a workflow. It says exactly why something doesn't c
 
 ### Fixed
 
+- **Sign in with ChatGPT never reached OpenAI's sign-in page** (ADR-068). OpenAI refused
+  the form of the ID that Lycosa sent for the computer, and the browser showed a short
+  error text instead.
+- **The Claude plan could not be turned on in the app:** its own node started without the
+  two settings for it, so *Connect your Claude plan* never found a computer. Claude Code is
+  now also found when its folder isn't in the app's `PATH`.
+- **A ChatGPT plan** isn't sent a token limit or a temperature, which OpenAI refuses for a
+  plan. Lycosa asks the plan for its models before it says "connected". A plan that
+  isn't allowed, a used-up limit and a refused sign-in now have their own messages. A
+  short failure while the sign-in is renewed no longer switches the account off.
+- *Cancel* did nothing while a browser sign-in was waiting. It now ends it at once.
 - A computer sometimes needed several tries to join, because the agent sent its request
   on a connection that the controller was just closing.
 - The agent reported 0 tokens for a chat whose program gave no count.

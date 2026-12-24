@@ -61,3 +61,5 @@ added, with what is in them. Use it only when there is no copy.
   again.
 - **Single documents** can't be removed from a collection, only the whole collection.
 - **Sign-ins to subscriptions** can't be renewed in place: disconnect and connect.
+- **A ChatGPT plan** may need a new sign-in after about an hour. Lycosa renews it by
+  itself, but that isn't tested with a real account yet.

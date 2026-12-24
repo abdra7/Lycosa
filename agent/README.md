@@ -277,7 +277,7 @@ Flags win over environment variables, which win over the saved settings.
 | `LYCOSA_MCP_FILE` | `~/.lycosa-agent/mcp.json` | Your MCP servers |
 | `LYCOSA_CLAUDE_SUBSCRIPTION` | `false` | Run this machine's own Claude Code for its owner (see below) |
 | `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER` | — | The Lycosa user email this machine's Claude plan serves (required when enabled) |
-| `LYCOSA_CLAUDE_BINARY` | `claude` | Claude Code executable |
+| `LYCOSA_CLAUDE_BINARY` | `claude` | Claude Code executable. Without a path, the official installers' folders are searched too |
 | `LYCOSA_CLAUDE_TIMEOUT_SECONDS` | `300` | Per-call limit; keep the controller's `LLM_REQUEST_TIMEOUT_SECONDS` at least this high |
 | `LYCOSA_CLAUDE_MAX_CONCURRENCY` | `1` | Calls run at once (plans assume individual use) |
 
@@ -290,7 +290,8 @@ only reads `claude auth status` and never handles a Claude credential. Each
 call runs `claude -p` in safe mode with no tools, no MCP servers and no
 saved session, in an empty temporary directory, with `ANTHROPIC_API_KEY`
 removed so the plan is used. The agent refuses requests for any other
-Lycosa user.
+Lycosa user. For the node that the desktop app runs itself, use the app's
+switch instead: **This computer → Local node → Claude plan**.
 
 ## Run as a service (systemd)
 

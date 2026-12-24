@@ -236,11 +236,14 @@ Claude Code:
 
 1. On that machine, install Claude Code and sign in with `claude auth login`
    (Anthropic's own sign-in; Lycosa is not involved).
-2. Start its agent with `LYCOSA_CLAUDE_SUBSCRIPTION=true` and
-   `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER=<your Lycosa email>`.
-3. In the desktop app, open **Providers → Claude subscription → Connect**,
-   pick the node and connect. Then use it from **Chat**, CLI sessions, workflows or
-   a personal route.
+2. In the desktop app, open **Providers → Claude subscription → Connect**.
+   On the computer that runs Lycosa, press **Use this computer**. It is off
+   until you do, and **This computer → Local node** turns it off again.
+   On another computer, start its agent with
+   `LYCOSA_CLAUDE_SUBSCRIPTION=true` and
+   `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER=<your Lycosa email>` instead.
+3. Pick the computer and connect. Then use it from **Chat**, CLI sessions,
+   workflows or a personal route.
 
 Lycosa never sees your Claude credentials; the node runs the unmodified
 Claude Code and serves only the user named on it. The connection is personal
