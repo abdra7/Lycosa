@@ -8,6 +8,8 @@ export interface CliAgentSettings {
   node_id: string | null;
   workspace: string | null;
   cloud_consent: boolean;
+  /** An agent of a workflow works in its own copy of the project (ADR-061). */
+  worktree?: boolean;
 }
 
 export interface CliAgentStatus {
@@ -17,6 +19,8 @@ export interface CliAgentStatus {
   last_error: string | null;
   /** Tokens the agent's model calls reported in this session. */
   tokens?: { prompt: number; completion: number; total: number } | null;
+  /** Its own copy of the project, once it has worked in one. */
+  worktree?: { path: string; branch: string } | null;
 }
 
 export interface CliSettings {

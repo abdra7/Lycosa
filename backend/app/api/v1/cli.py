@@ -20,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime import runtime as agent_runtime
+from app.agent_runtime import worktrees
 from app.api.deps import DbDep, Principal, require_roles
 from app.api.v1.tasks import _log_orphaned_dispatch
 from app.core.config import get_settings
@@ -245,10 +246,33 @@ async def _sync_agent(
     return agent
 
 
+async def _leave_copy(db: AsyncSession, session_id: uuid.UUID, settings: CliSettings) -> None:
+    """Remove the agent's own copy of a project when its new settings don't use
+    it any more. Work that isn't merged stays on its Git branch."""
+    agent = await _agent_of(db, session_id)
+    if agent is None or not (agent.state or {}).get("worktree"):
+        return
+    config = settings.agent
+    same_place = config.mode == "chat" or (
+        config.node_id == agent.node_id and config.workspace == agent.workspace
+    )
+    if config.worktree and same_place:
+        return
+    try:
+        await worktrees.remove(db, agent)
+    except agent_runtime.RuntimeError_ as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+
+
 async def _delete_agent(db: AsyncSession, session_id: uuid.UUID) -> None:
     agent = await _agent_of(db, session_id)
     if agent is None:
         return
+    if (agent.state or {}).get("worktree"):
+        try:
+            await worktrees.remove(db, agent)
+        except agent_runtime.RuntimeError_ as exc:  # its computer is off: the copy stays there
+            logger.warning("the copy of agent %s was not removed: %s", session_id, exc)
     # explicit, so SQLite without enforced foreign keys leaves no orphans
     await db.execute(delete(AgentEvent).where(AgentEvent.session_id == agent.id))
     await db.execute(delete(AgentApproval).where(AgentApproval.session_id == agent.id))
@@ -278,6 +302,7 @@ def _agent_out(agent: AgentSession | None) -> AgentStatusOut | None:
         status=agent.status,
         last_error=agent.last_error,
         tokens=(agent.state or {}).get("usage"),
+        worktree=(agent.state or {}).get("worktree"),
     )
 
 
@@ -514,6 +539,7 @@ async def patch_session(
     if {"node_id", "settings"} & body.model_fields_set:
         await _validate_target(db, node_id, settings)
         await _validate_agent(db, principal, node_id, settings)
+        await _leave_copy(db, session_id, settings)
     session.node_id = node_id
     session.settings = settings.model_dump(mode="json")
     if body.name is not None:
@@ -779,6 +805,14 @@ async def start_agent_prompt(
     prompt = prompt.strip()
     knowledge = await _agent_knowledge(db, principal, settings, prompt)
     try:
+        note = None
+        if settings.agent.worktree:
+            workflow = await db.get(CliWorkspace, session.workspace_id)
+            branch = worktrees.branch_name(
+                workflow.name if workflow else "", session.name, session.id
+            )
+            builds_on = [uuid.UUID(d) for d in session.depends_on or []]
+            note = await worktrees.prepare(db, agent, branch, builds_on)
         await agent_runtime.start_turn(
             db,
             agent,
@@ -786,6 +820,7 @@ async def start_agent_prompt(
             prompt,
             knowledge=knowledge,
             answers=await _others_answers(db, session),
+            note=note,
         )
     except agent_runtime.RuntimeError_ as exc:
         raise HTTPException(exc.status, str(exc)) from None

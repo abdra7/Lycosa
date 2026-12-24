@@ -38,6 +38,19 @@ export interface AgentRun {
 
 export interface BoardState { agents: WorkflowAgent[]; run: AgentRun | null }
 
+export interface CopyFile { path: string; change: string; added: number; removed: number; diff: string }
+/** What an agent changed in its own copy of the project and isn't merged yet. */
+export interface AgentCopy {
+  path: string;
+  branch: string;
+  /** The branch that is open in the user's folder; null when there is none. */
+  into: string | null;
+  files: CopyFile[];
+  file_count: number;
+  conflicts: string[];
+  uncommitted: number;
+}
+
 export type AgentFields = Pick<WorkflowAgent, "name" | "settings" | "node_id" | "purpose" | "color" | "depends_on" | "position">;
 
 const enc = encodeURIComponent;
@@ -62,6 +75,9 @@ export const agentWorkflowApi = {
   /** A chat answer can take minutes; a tool-mode prompt returns at once. */
   ask: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, { timeoutMs: 7 * 60_000 }),
   askWithTools: (id: string, prompt: string) => request<WorkflowAgent>("POST", `/sessions/${enc(id)}/agent/messages`, { prompt }),
+  copy: (id: string) => request<AgentCopy>("GET", `/sessions/${enc(id)}/copy`, undefined, { timeoutMs: 3 * 60_000 }),
+  mergeCopy: (id: string) => request<{ merged: boolean; into: string; files: number }>("POST", `/sessions/${enc(id)}/copy/merge`, undefined, { timeoutMs: 3 * 60_000 }),
+  discardCopy: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}/copy`, undefined, { timeoutMs: 3 * 60_000 }),
   runs: (id: string) => request<AgentRun[]>("GET", `/workspaces/${enc(id)}/runs`),
   run: (id: string, input: string, startAt: string | null) =>
     request<AgentRun>("POST", `/workspaces/${enc(id)}/runs`, startAt ? { input, start_at: startAt } : { input }),

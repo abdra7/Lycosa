@@ -85,6 +85,31 @@ You choose a mode for each session or workflow agent.
 - Not supported: signing in with OAuth, the old SSE connection, and servers that ask
   you for input while they work.
 
+## An agent's own copy of the project
+
+Agents that work in the same folder can overwrite each other. In a Git project, an
+agent of a workflow can have **its own copy** (a Git worktree on its own branch):
+*Workflows* → the agent → *Settings* → *Its own copy of the project*.
+
+- **Your folder doesn't change** until you press *Merge into …* under *Files*. That
+  makes a commit on the branch that is open there. Nothing is ever pushed.
+- The copy starts from your last commit. Before each prompt it takes over your new
+  commits and the work of the agents before this one, so merging the last agent of a
+  chain brings the work of all of them.
+- **Not in the copy:** changes without a commit, and files that Git ignores, such as
+  `.env` or installed packages. Files kept with Git LFS are only pointers there.
+- When both sides changed the same lines, Git's marks (`<<<<<<<`) stay in the copy
+  and the agent is told to solve them. Your folder never gets them. If you have
+  changes without a commit in a file the agent changed too, merging is refused.
+- Lycosa commits the agent's work after each turn, with your name from Git. Hooks,
+  filters, merge programs and signing of the repository are not run.
+- *Throw away* deletes work that isn't merged. Switching the copy off, or deleting the
+  agent, keeps such work on its branch (`lycosa/…`).
+- The four modes, the approvals and the limits above are the same. A command can still
+  reach outside the copy.
+- The copies are in `.lycosa-agent/worktrees` in your user folder. Allow the project's
+  main folder, not a folder inside it, and make at least one commit first.
+
 ## Undo, stop, take back
 
 - **Undo** puts a file back as it was before the change, unless you changed it since.

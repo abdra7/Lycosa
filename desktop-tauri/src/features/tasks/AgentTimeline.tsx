@@ -193,6 +193,22 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     }
     case "stopped":
       return <p className="small muted">Stopped.</p>;
+    case "worktree": { // only agents of a workflow have a copy (ADR-061)
+      const conflicts = Array.isArray(p["conflicts"]) ? p["conflicts"].map(String) : [];
+      const took = Array.isArray(p["took"]) ? p["took"].map(String) : [];
+      const branch = p["kept_branch"] ? ` The work that wasn't merged is on the Git branch ${String(p["kept_branch"])}.` : "";
+      const text = {
+        opened: `Works in its own copy of the project, on the Git branch ${String(p["branch"])}.`,
+        updated: `Its copy got what is new from ${took.join(", ") || "the others"}.`,
+        merged: `Merged into ${String(p["into"])}: ${String(p["files"])} file${p["files"] === 1 ? "" : "s"}.`,
+        removed: `Its own copy was removed.${branch}`,
+        discarded: "The work in its own copy was thrown away.",
+        not_saved: `Its work isn't saved to its branch yet: ${String(p["error"])}`,
+      }[String(p["action"])];
+      if (!text) return null;
+      const warn = conflicts.length > 0 || p["action"] === "not_saved";
+      return <p className="cli-agent-note small" style={{ color: warn ? "var(--warning-text)" : "var(--text-2)" }}><Icon name={warn ? "warning" : "route"} size={12} /> {text}{conflicts.length > 0 && ` Changed on both sides, for the agent to solve: ${conflicts.join(", ")}.`}</p>;
+    }
     case "knowledge": {
       const sources = Array.isArray(p["sources"]) ? (p["sources"] as { collection?: string; file?: string }[]) : [];
       const files = [...new Set(sources.map((x) => `${x.collection}/${x.file}`))];

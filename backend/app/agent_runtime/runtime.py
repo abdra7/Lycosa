@@ -115,6 +115,11 @@ MODE_NOTES = {
     "need the user's approval.",
 }
 
+COPY_NOTE = (
+    "You work in your own copy of the project, on the Git branch {branch}. Lycosa brings in "
+    "the work of others and commits yours. Don't switch branches, merge or push."
+)
+
 _tasks: dict[uuid.UUID, asyncio.Task] = {}
 # Stop cooperates with the running turn (found live, 2026-12-15). Only the
 # model call itself is cancelled; a tool call on the node and the saving of
@@ -338,11 +343,13 @@ async def start_turn(
     *,
     knowledge: Any = None,
     answers: str | None = None,
+    note: str | None = None,
 ) -> None:
     """`knowledge` (a RetrievalResult) adds the retrieved excerpts to what the
     model reads; the timeline shows the prompt and which files they came from.
     `answers` are those of the agents this one builds on (ADR-058). They stay in
-    the conversation, so the same ones are sent once."""
+    the conversation, so the same ones are sent once. `note` is what Lycosa has
+    to say about the agent's copy of the project (ADR-061)."""
     if session.status in ("running", "awaiting_approval"):
         raise RuntimeError_(409, "The agent is busy; wait for it or stop it first")
     chunks = list(knowledge.chunks) if knowledge is not None else []
@@ -355,9 +362,11 @@ async def start_turn(
         if session.state.get("answers_seen") != seen:
             content = f"{content}\n\n<answers>\n{answers}\n</answers>"
             _set_state(session, answers_seen=seen)
+    if note:
+        content = f"{content}\n\n<lycosa>\n{note}\n</lycosa>"
     _append(session, Message(role="user", content=content))
     # a turn that ended early must not eat the budget of this one
-    _set_state(session, iterations=0, turn_tokens=0, turn_cost=0.0)
+    _set_state(session, iterations=0, turn_tokens=0, turn_cost=0.0, turn_text=text[:200])
     _begin(session)
     await emit(db, session, "user", text=text)
     if knowledge is not None:
@@ -559,6 +568,8 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         system = f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}"
         if purpose := session.state.get("purpose"):
             system += f"\nYou are {session.title}. Your job: {purpose}"
+        if copy := session.state.get("worktree"):
+            system += "\n" + COPY_NOTE.format(branch=copy["branch"])
         if specs and tool_strategy(session, target.account) == PROMPT_JSON:
             await _announce(db, session, PROMPT_JSON)
             content, calls = await _prompt_json_step(db, ctx, session, target, system, specs)
@@ -583,6 +594,9 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         if content:
             await emit(db, session, "assistant", text=content)
         if not calls:
+            from app.agent_runtime import worktrees  # it builds on this module
+
+            await worktrees.save(db, session)
             session.status = "idle"
             _set_state(session, iterations=0)
             await emit(db, session, "finish")
@@ -902,12 +916,19 @@ def _leading_reads(by_id: dict[str, dict[str, Any]], calls: list[dict[str, Any]]
     return reads
 
 
+def folder_of(session: AgentSession) -> str:
+    """Where the session's tools work: its own copy of the project if it has
+    one, else the folder the user chose."""
+    copy = session.state.get("worktree")
+    return str(copy["path"]) if copy else session.workspace
+
+
 def _tool_body(session: AgentSession, call: ToolCall, arguments: dict[str, Any]) -> dict[str, Any]:
     return {
         "call_id": _run_id(session, call),
         "tool": call.name,
         "arguments": arguments,
-        "workspace": session.workspace,
+        "workspace": folder_of(session),
     }
 
 
@@ -984,7 +1005,7 @@ async def _execute(
                 call_id=body["call_id"],
                 tool=call.name,
                 arguments=arguments,
-                workspace=session.workspace,
+                workspace=folder_of(session),
                 expires_at=expires,
             ),
             "expires_at": expires,
@@ -1207,7 +1228,7 @@ async def background_commands(db: AsyncSession, session: AgentSession) -> list[d
     if not known:
         return []
     answer = await _node_post(
-        db, session.node_id, "/tools/background", {"workspace": session.workspace}
+        db, session.node_id, "/tools/background", {"workspace": folder_of(session)}
     )
     live = {t["task_id"]: t for t in answer.get("tasks", [])}
     return [
@@ -1229,7 +1250,7 @@ async def stop_background(
             "call_id": f"user-stop-{uuid.uuid4().hex[:12]}",
             "tool": "stop_command",
             "arguments": {"task_id": task_id},
-            "workspace": session.workspace,
+            "workspace": folder_of(session),
         },
     )
     value = result.get("result") or {}
@@ -1333,7 +1354,7 @@ async def rollback(db: AsyncSession, session: AgentSession, actor: Actor, checkp
         db,
         session.node_id,
         "/tools/rollback",
-        {"workspace": session.workspace, "checkpoint_id": checkpoint_id},
+        {"workspace": folder_of(session), "checkpoint_id": checkpoint_id},
     )
     await emit(db, session, "rollback", checkpoint_id=checkpoint_id, outcome=outcome)
     await audit(

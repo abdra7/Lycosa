@@ -34,7 +34,8 @@ from lycosa_agent.workspace.fs import (
 )
 from lycosa_agent.workspace.mcp_client import PREFIX as MCP_PREFIX
 from lycosa_agent.workspace.mcp_client import McpError, McpServers
-from lycosa_agent.workspace.shell import CommandRunner
+from lycosa_agent.workspace.shell import CommandRunner, _strip_verbatim
+from lycosa_agent.workspace.worktrees import Worktrees
 
 MAX_READ_BYTES = 1024 * 1024
 MAX_WRITE_BYTES = 5 * 1024 * 1024
@@ -564,7 +565,7 @@ def _git(ws: Workspace, args: list[str]) -> str:
     base = [
         "git",
         "-C",
-        str(ws.root),
+        _strip_verbatim(str(ws.root)),
         "-c",
         "core.fsmonitor=false",
         "-c",
@@ -596,8 +597,13 @@ class ToolRunner:
         *,
         commands: bool = False,
         mcp: McpServers | None = None,
+        worktree_dir: Path | None = None,
     ) -> None:
         self.workspaces = {str(Workspace(r).root): Workspace(r) for r in roots}
+        # agents' own copies of a Git project (ADR-061)
+        self.worktrees = Worktrees(
+            worktree_dir or checkpoint_dir.parent / "worktrees", self._allowed_folder
+        )
         self.approvals = ApprovalLedger(token)
         self.checkpoints = Checkpoints(checkpoint_dir)
         # terminal commands are off unless this computer's owner enables them
@@ -645,11 +651,58 @@ class ToolRunner:
         if self.mcp is not None:
             self.mcp.shutdown()
 
-    def workspace(self, root: str) -> Workspace:
+    def _allowed_folder(self, root: str) -> Workspace:
         ws = self.workspaces.get(root)
         if ws is None:
             raise PathRefused("this folder is not an allowed workspace on this computer")
         return ws
+
+    def workspace(self, root: str) -> Workspace:
+        """A folder this computer's owner allowed, or an agent's copy of one."""
+        return self.worktrees.folder(root) or self._allowed_folder(root)
+
+    def worktree(
+        self,
+        action: str,
+        *,
+        call_id: str,
+        workspace: str,
+        agent: str,
+        arguments: dict[str, Any],
+        approval: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """What the controller does with an agent's own copy of a project. The
+        two that change the user's folder or throw work away are signed, like a
+        destructive tool."""
+        discard = action == "remove" and bool(arguments.get("discard"))
+        if action == "merge" or discard:
+            self.approvals.check(
+                approval,
+                call_id=call_id,
+                tool=f"worktree_{action}",
+                arguments={"agent": agent, **arguments},
+                workspace=workspace,
+            )
+        if action == "open":
+            return self.worktrees.open(
+                workspace, agent, arguments["branch"], arguments.get("builds_on") or []
+            )
+        if action == "save":
+            return self.worktrees.save(workspace, agent, arguments["message"])
+        if action == "status":
+            return self.worktrees.status(workspace, agent)
+        if action == "merge":
+            return self.worktrees.merge(workspace, agent, arguments["message"])
+        self._end_commands_in_copy(workspace, agent)
+        return self.worktrees.remove(workspace, agent, discard)
+
+    def _end_commands_in_copy(self, workspace: str, agent: str) -> None:
+        path = self.worktrees.path_of(workspace, agent)
+        if self.commands is None or path is None:
+            return
+        for task in self.commands.list(str(path)):
+            if task["status"] == "running":
+                self.commands.stop(path, task["task_id"])
 
     def run(
         self,

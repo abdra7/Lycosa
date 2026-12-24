@@ -22,6 +22,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   offers *Run again from here*. Give the waiting agent another model and it goes on at
   once. The side panel shows what changed in each file and takes back a "don't ask
   again" answer.
+- **An agent's own copy of a Git project** (ADR-061): agents of a workflow no longer
+  overwrite each other. Each one can work in a Git worktree on its own branch, gets
+  the work of the agents before it, and changes your folder only when you press
+  *Merge*. Conflicts stay in the copy, for the agent to solve.
 - Guides: what an agent may do, which models work, and how to back up, update and go
   back.
 - **Answers are formatted** in CLI sessions, Chat and Workflows: bold text, headings,

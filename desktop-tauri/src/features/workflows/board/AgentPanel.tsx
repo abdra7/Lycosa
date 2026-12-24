@@ -15,6 +15,7 @@ import { useToast } from "../../../state/toast";
 import { CredentialAction } from "../../llm/UpdateKey";
 import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "../../tasks/AgentTimeline";
 import { agentIcon, StateChip } from "./AgentCard";
+import { CopyFiles, CopySetting } from "./AgentCopy";
 import { ColorPicker, colorStyle } from "./color";
 import { following } from "./layout";
 import { useAsk } from "./useBoard";
@@ -30,7 +31,7 @@ const TABS: { value: PanelTab; label: string }[] = [
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** Everything about one agent, beside the board. */
-export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onUpdate, onModel, onSameModel, onDelete, refresh }: {
+export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, refresh }: {
   agent: WorkflowAgent;
   agents: WorkflowAgent[];
   run: AgentRun | null;
@@ -46,6 +47,7 @@ export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, 
   onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>;
   onModel: () => void;
   onSameModel: () => void;
+  onCopyForAll: () => void;
   onDelete: () => void;
   refresh: () => Promise<void>;
 }) {
@@ -79,8 +81,8 @@ export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, 
       <div className="wf-tab-body" role="tabpanel" id="wf-tab-body" aria-labelledby={`wf-tab-${tab}`}>
         {tab === "chat" && <ChatTab {...{ agent, agents, run, computer, events, acting, act, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onModel, refresh }} />}
         {tab === "context" && <ContextTab key={agent.id} {...{ agent, agents, working, onUpdate, onSelect }} />}
-        {tab === "files" && <FilesTab {...{ agent, events, acting, act, onModel }} />}
-        {tab === "settings" && <SettingsTab key={agent.id} {...{ agent, computer, working, onUpdate, onModel, onSameModel, onDelete, alone: agents.length < 2 }} />}
+        {tab === "files" && (agent.agent?.worktree ? <CopyFiles key={agent.id} {...{ agent, agents, refresh }} /> : <FilesTab {...{ agent, events, acting, act, onModel }} />)}
+        {tab === "settings" && <SettingsTab key={agent.id} {...{ agent, computer, working, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, alone: agents.length < 2 }} others={agents.filter((a) => a.id !== agent.id && usesTools(a) && !a.settings.agent.worktree).length} />}
       </div>
     </aside>
   );
@@ -157,7 +159,7 @@ function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, 
         <div className="wf-place">
           <p className="row"><Icon name="memory" size={16} /><span className="grow wf-path">{modelLabel(agent.settings)}</span></p>
           <p className="row"><Icon name="computer" size={16} /><span className="grow ellipsis">{computer ?? "Lycosa chooses the computer"}</span></p>
-          {usesTools(agent) && agent.settings.agent.workspace && <p className="row"><Icon name="folder" size={16} /><span className="grow wf-path">{displayPath(agent.settings.agent.workspace)}</span></p>}
+          {usesTools(agent) && agent.settings.agent.workspace && <p className="row"><Icon name="folder" size={16} /><span className="grow wf-path">{agent.settings.agent.worktree ? "Its own copy of " : ""}{displayPath(agent.settings.agent.workspace)}</span></p>}
           <Button variant="outlined" icon="settings" disabled={sessionIsRunning(agent)} onClick={onModel}>Change</Button>
         </div>
       </section>
@@ -330,7 +332,7 @@ function Rules({ sessionId }: { sessionId: string }) {
   );
 }
 
-function SettingsTab({ agent, computer, working, alone, onUpdate, onModel, onSameModel, onDelete }: { agent: WorkflowAgent; computer: string | null; working: boolean; alone: boolean; onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>; onModel: () => void; onSameModel: () => void; onDelete: () => void }) {
+function SettingsTab({ agent, computer, working, alone, others, onUpdate, onModel, onSameModel, onCopyForAll, onDelete }: { agent: WorkflowAgent; computer: string | null; working: boolean; alone: boolean; others: number; onCopyForAll: () => void; onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>; onModel: () => void; onSameModel: () => void; onDelete: () => void }) {
   const [name, setName] = useState(agent.name);
   const mode = AGENT_MODES.find((m) => m.value === agent.settings.agent.mode);
   return (
@@ -350,6 +352,7 @@ function SettingsTab({ agent, computer, working, alone, onUpdate, onModel, onSam
         {!alone && <Button variant="outlined" icon="copy" className="wf-wide" onClick={onSameModel}>Use this model for all agents</Button>}
         {working && <p className="small muted">You can change these when the agent has finished.</p>}
       </section>
+      <CopySetting {...{ agent, others, working, onUpdate }} onForAll={onCopyForAll} />
       {agent.agent && usesTools(agent) && <Rules sessionId={agent.agent.session_id} />}
       <section><Button variant="outlined" icon="delete" className="wf-wide error-text" disabled={working} onClick={onDelete}>Delete this agent</Button></section>
     </>

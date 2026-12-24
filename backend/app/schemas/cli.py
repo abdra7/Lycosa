@@ -32,6 +32,8 @@ class CliAgentSettings(BaseModel):
     workspace: str | None = Field(default=None, min_length=1, max_length=1024)
     # sending workspace content to a cloud model needs the user's explicit yes
     cloud_consent: bool = False
+    # work in a copy of its own, a Git worktree, instead of the folder (ADR-061)
+    worktree: bool = False
 
     @model_validator(mode="after")
     def target_for_tools(self) -> "CliAgentSettings":
@@ -132,6 +134,13 @@ class SessionPatch(BaseModel):
         return self
 
 
+class AgentCopy(BaseModel):
+    """Where an agent with its own copy of the project works (ADR-061)."""
+
+    path: str
+    branch: str
+
+
 class AgentStatusOut(BaseModel):
     """The session's agent, when it has one; its timeline is read from
     /agent/sessions/{session_id}/events."""
@@ -142,6 +151,7 @@ class AgentStatusOut(BaseModel):
     last_error: str | None
     # tokens the agent's model calls reported in this session
     tokens: dict[str, int] | None = None
+    worktree: AgentCopy | None = None
 
 
 class SessionOut(BaseModel):
@@ -163,6 +173,30 @@ class SessionOut(BaseModel):
 class SessionPrompt(BaseModel):
     model_config = ConfigDict(extra="forbid")
     prompt: NonBlankText = Field(max_length=10000)
+
+
+class CopyFile(BaseModel):
+    path: str
+    change: str  # created | modified | deleted | renamed
+    added: int = 0
+    removed: int = 0
+    diff: str = ""  # empty for a file that isn't text
+
+
+class CopyOut(AgentCopy):
+    """What an agent changed in its own copy, and hasn't merged yet."""
+
+    into: str | None  # the branch that is open in the user's folder
+    files: list[CopyFile]
+    file_count: int
+    conflicts: list[str]  # files with conflict marks still in them
+    uncommitted: int  # changes in the user's folder that the copy doesn't have
+
+
+class CopyMerged(BaseModel):
+    merged: bool  # False: there was nothing new
+    into: str
+    files: int
 
 
 class RunStart(BaseModel):

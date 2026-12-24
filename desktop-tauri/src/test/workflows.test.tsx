@@ -334,6 +334,89 @@ it("shows what an agent does without asking, and takes it back", async () => {
   expect(screen.getByText("mcp__docs__search")).toBeInTheDocument();
 });
 
+describe("an agent's own copy of the project", () => {
+  const tools = { mode: "agent" as const, node_id: "n1", workspace: "C:\\lab\\shop", cloud_consent: true };
+  const status = (more = {}) => ({ session_id: "as1", mode: "agent" as const, status: "idle" as const, last_error: null, ...more });
+  const withCopy = (id: string, name: string, more: Partial<WorkflowAgent> = {}) =>
+    agent(id, name, { settings: { ...DEFAULT_CLI_SETTINGS, agent: { ...tools, worktree: true } }, agent: status({ worktree: { path: "C:\\x", branch: `lycosa/shop/${id}` } }), ...more });
+  const work = { path: "C:\\x", branch: "lycosa/shop/be", into: "main", file_count: 2, conflicts: [], uncommitted: 0, files: [
+    { path: "src/api.py", change: "modified", added: 1, removed: 1, diff: "@@ -1 +1 @@\n-old\n+new" }, { path: "logo.png", change: "created", added: 0, removed: 0, diff: "" }] };
+  const openFiles = async (fake: FakeTransport, name = "Backend") => {
+    fake.route("GET /api/v1/agent/sessions/:id/events", []);
+    const user = await openBoard(fake);
+    await user.click(within(await card(name)).getByText(name));
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    return user;
+  };
+
+  it("is a setting of agents with tools, and can be given to all of them", async () => {
+    const plain = (id: string, name: string) => agent(id, name, { settings: { ...DEFAULT_CLI_SETTINGS, agent: tools }, agent: status() });
+    const { fake, state } = controller([agent("chat", "Planner"), plain("be", "Backend"), plain("ui", "UI")]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", []).route("GET /api/v1/agent/sessions/:id/rules", []);
+    const user = await openBoard(fake);
+    await user.click(within(await card("Planner")).getByText("Planner"));
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.queryByText("Where it works")).not.toBeInTheDocument();
+    await user.click(within(await card("Backend")).getByText("Backend"));
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    await user.click(screen.getByRole("checkbox", { name: /Its own copy/ }));
+    await user.click(await screen.findByRole("button", { name: "Also for the other agent with tools" }));
+    await waitFor(() => expect(state.agents.map((a) => a.settings.agent.worktree ?? false)).toEqual([false, true, true]));
+    expect(state.agents[2]!.settings.agent).toEqual({ ...tools, worktree: true }); // its consent and folder are its own
+  });
+
+  it("shows what changed and merges it after a question", async () => {
+    const { fake } = controller([withCopy("db", "Database"), agent("chat", "Planner", { depends_on: ["db"] }), withCopy("be", "Backend", { depends_on: ["chat"] })]);
+    let merged = 0;
+    fake.route("GET /api/v1/cli/sessions/:id/copy", () => (merged ? { ...work, files: [], file_count: 0 } : work))
+      .route("POST /api/v1/cli/sessions/:id/copy/merge", () => { merged++; return { merged: true, into: "main", files: 2 }; });
+    const user = await openFiles(fake);
+    expect(await screen.findByText("lycosa/shop/be")).toBeInTheDocument();
+    await user.click(screen.getByText(/What changed/));
+    expect(screen.getByText("+new")).toHaveClass("wf-added");
+    expect(screen.getByText("logo.png")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Merge into main" }));
+    const question = await screen.findByRole("dialog", { name: "Merge into main?" });
+    // the agent between them only chats, and has nothing to bring
+    expect(question).toHaveTextContent("This also brings the work of Database.");
+    expect(merged).toBe(0);
+    await user.click(within(question).getByRole("button", { name: "Merge" }));
+    expect(await screen.findByText("Nothing that isn't in your folder already.")).toBeInTheDocument();
+    expect(merged).toBe(1);
+    expect(screen.getByRole("button", { name: "Merge into main" })).toBeDisabled();
+  });
+
+  it("says why it can't be merged, and throws work away only after a question", async () => {
+    const { fake } = controller([withCopy("be", "Backend")]);
+    let conflicts = ["src/api.py"], gone = 0;
+    fake.route("GET /api/v1/cli/sessions/:id/copy", () => ({ ...work, conflicts, uncommitted: 3 }))
+      .route("POST /api/v1/cli/sessions/:id/copy/merge", () => { conflicts = ["src/api.py"]; throw apiError(409, "Both your folder and this agent changed the same lines in src/api.py."); })
+      .route("DELETE /api/v1/cli/sessions/:id/copy", () => { gone++; return null; });
+    const user = await openFiles(fake);
+    expect(await screen.findByText(/Both sides changed the same lines in src\/api\.py/)).toBeInTheDocument();
+    expect(screen.getByText(/3 changes without a commit/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Merge into main" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Throw away" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(gone).toBe(0);
+    await user.click(screen.getByRole("button", { name: "Throw away" }));
+    await user.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Throw away" }));
+    await waitFor(() => expect(gone).toBe(1));
+  });
+
+  it("says what happened to it in the agent's chat", async () => {
+    const { fake } = controller([withCopy("be", "Backend")]);
+    const said = [{ action: "opened", branch: "lycosa/shop/be", took: [], conflicts: [] }, { action: "updated", branch: "b", took: ["the folder"], conflicts: ["a.py"] }, { action: "merged", into: "main", files: 1 }, { action: "not_saved", error: "Add node_modules" }];
+    fake.route("GET /api/v1/agent/sessions/:id/events", said.map((payload, i) => ({ seq: i + 1, kind: "worktree", payload, created_at: "2026-12-24T08:00:00Z" })));
+    const user = await openBoard(fake);
+    await user.click(within(await card("Backend")).getByText("Backend"));
+    expect(await screen.findByText(/on the Git branch lycosa\/shop\/be/)).toBeInTheDocument();
+    expect(screen.getByText(/what is new from the folder.*for the agent to solve: a\.py/)).toBeInTheDocument();
+    expect(screen.getByText(/Merged into main: 1 file\./)).toBeInTheDocument();
+    expect(screen.getByText(/isn't saved to its branch yet: Add node_modules/)).toBeInTheDocument();
+  });
+});
+
 describe("the files an agent changed", () => {
   const at = "2026-12-23T08:00:00Z";
   const ran = (id: string, tool: string, args: object, change = "modified") => [

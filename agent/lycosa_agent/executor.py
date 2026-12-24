@@ -7,6 +7,7 @@ Every request must carry the agent token this agent registered with
 import asyncio
 import hmac
 import json
+import shutil
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
 
@@ -21,7 +22,8 @@ from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.ollama import token_usage
 from lycosa_agent.runtimes.registry import provider_registry, with_model_details
-from lycosa_agent.workspace.tools import ToolRunner
+from lycosa_agent.workspace.fs import FsError, PathRefused
+from lycosa_agent.workspace.tools import ApprovalError, ToolRunner
 
 AGENT_TOKEN_HEADER = "X-Agent-Token"
 # the Lycosa user a Claude subscription call is made for (ADR-032)
@@ -87,6 +89,22 @@ class CancelRequest(BaseModel):
 
 class WorkspaceRequest(BaseModel):
     workspace: str = Field(min_length=1, max_length=1024)
+
+
+class WorktreeRequest(BaseModel):
+    """An agent's own copy of a Git project (ADR-061)."""
+
+    call_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
+    action: Literal["open", "save", "status", "merge", "remove"]
+    workspace: str = Field(min_length=1, max_length=1024)
+    agent: str = Field(pattern=r"^[0-9a-f-]{36}$")
+    branch: str = Field(default="", max_length=200)
+    builds_on: list[Annotated[str, Field(pattern=r"^[0-9a-f-]{36}$")]] = Field(
+        default_factory=list, max_length=50
+    )
+    message: str = Field(default="Work of an agent", max_length=500)
+    discard: bool = False
+    approval: ToolApproval | None = None
 
 
 class PullRequest(BaseModel):
@@ -235,7 +253,35 @@ def create_app(
             "tools": tool_defs,
             "commands": runner.commands_info(),
             "mcp": runner.mcp_info(),
+            "worktrees": shutil.which("git") is not None,
         }
+
+    @app.post("/tools/worktree", dependencies=[Depends(check_token)])
+    async def worktree(body: WorktreeRequest) -> dict[str, Any]:
+        runner = require_tools()
+        arguments = {
+            "open": {"branch": body.branch, "builds_on": body.builds_on},
+            "save": {"message": body.message},
+            "status": {},
+            "merge": {"message": body.message},
+            "remove": {"discard": body.discard},
+        }[body.action]
+        try:
+            return await asyncio.to_thread(
+                runner.worktree,
+                body.action,
+                call_id=body.call_id,
+                workspace=body.workspace,
+                agent=body.agent,
+                arguments=arguments,
+                approval=body.approval.model_dump() if body.approval else None,
+            )
+        except (ApprovalError, FsError, PathRefused) as exc:
+            detail = {"code": exc.code, "message": str(exc)}
+            raise HTTPException(status.HTTP_409_CONFLICT, detail) from None
+        except OSError as exc:
+            detail = {"code": "os_error", "message": exc.strerror or "file system error"}
+            raise HTTPException(status.HTTP_409_CONFLICT, detail) from None
 
     @app.post("/tools/cancel", dependencies=[Depends(check_token)])
     async def cancel_tool(body: CancelRequest) -> dict[str, bool]:

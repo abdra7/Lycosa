@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException, status
 from sqlalchemy import select, update
 
 from app.agent_runtime import runtime as agent_runtime
+from app.agent_runtime import worktrees
 from app.api.deps import DbDep, Principal
 from app.api.v1.cli import (
     _AGENT_BUSY,
@@ -38,6 +39,8 @@ from app.schemas.cli import (
     AgentRunOut,
     BoardOut,
     CliSettings,
+    CopyMerged,
+    CopyOut,
     ModelForAll,
     ModelForAllOut,
     PositionsPut,
@@ -297,3 +300,69 @@ async def stop_run(run_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> Agen
             await agent_runtime.stop(db, agent, Actor.from_principal(principal))
     await db.refresh(run)
     return AgentRunOut.model_validate(run)
+
+
+# --- an agent's own copy of the project (ADR-061) ----------------------------------
+
+
+async def _agent_with_copy(
+    db: DbDep, session_id: uuid.UUID, principal: Principal, *, idle: bool
+) -> AgentSession:
+    await _locked_session(db, session_id, principal)  # 404 unless it is the user's own
+    if idle:
+        await _ensure_idle(db, session_id)
+    agent = await _agent_of(db, session_id)
+    if agent is None or not agent.state.get("worktree"):
+        raise HTTPException(404, "This agent has no copy of the project yet.")
+    return agent
+
+
+@router.get("/sessions/{session_id}/copy", response_model=CopyOut)
+async def get_copy(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> CopyOut:
+    """What the agent changed in its copy since it was last merged."""
+    agent = await _agent_with_copy(db, session_id, principal, idle=False)
+    await db.rollback()  # only read: don't hold the lock while Git works
+    await db.refresh(agent)
+    try:
+        return CopyOut.model_validate(await worktrees.status(db, agent))
+    except agent_runtime.RuntimeError_ as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+
+
+@router.post("/sessions/{session_id}/copy/merge", response_model=CopyMerged)
+async def merge_copy(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> CopyMerged:
+    """Bring the agent's work into the user's folder, as a commit on the branch
+    that is open there. On a conflict the folder stays as it is."""
+    agent = await _agent_with_copy(db, session_id, principal, idle=True)
+    try:
+        done = await worktrees.merge(db, agent)
+    except agent_runtime.RuntimeError_ as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    await _audit_copy(db, principal, agent, "merge", into=done.get("into"), files=done.get("files"))
+    return CopyMerged.model_validate(done)
+
+
+@router.delete("/sessions/{session_id}/copy", status_code=status.HTTP_204_NO_CONTENT)
+async def discard_copy(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> None:
+    """Throw away what the agent did since the last merge. Its next prompt
+    starts from the folder again."""
+    agent = await _agent_with_copy(db, session_id, principal, idle=True)
+    try:
+        await worktrees.remove(db, agent, discard=True)
+    except agent_runtime.RuntimeError_ as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    await _audit_copy(db, principal, agent, "discard")
+
+
+async def _audit_copy(
+    db: DbDep, principal: Principal, agent: AgentSession, what: str, **detail: Any
+) -> None:
+    await audit(
+        db,
+        action=f"agent.copy.{what}",
+        **principal.audit_actor(),
+        resource_type="agent_session",
+        resource_id=str(agent.id),
+        detail={"workspace": agent.workspace, **detail},
+    )
+    await db.commit()

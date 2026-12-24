@@ -409,6 +409,7 @@ async def test_switching_modes_keeps_one_agent_and_its_transcript(
         "status": "idle",
         "last_error": None,
         "tokens": None,
+        "worktree": None,
     }
     assert (await db_session.scalar(select(func.count()).select_from(AgentSession))) == 1
     _, events = await state(client, setup, sid)

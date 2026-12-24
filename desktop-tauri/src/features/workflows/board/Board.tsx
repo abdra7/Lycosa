@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { agentState, agentWorkflowApi, modelLabel, type AgentFields, type Point, type WorkflowAgent } from "../../../api/agentWorkflows";
-import { agentIsBusy, DEFAULT_CLI_SETTINGS, sessionIsRunning, type CliSettings } from "../../../api/cli";
+import { agentIsBusy, DEFAULT_CLI_SETTINGS, sessionIsRunning, usesTools, type CliSettings } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
 import { heartbeatAge } from "../../../api/format";
@@ -136,13 +136,21 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
       toast.show(`${changed.length} agent${changed.length === 1 ? "" : "s"} changed${kept.length ? `, ${kept.length} kept their own` : ""}.`);
     });
   };
+  /** The other agents with tools get their own copy of the project too. */
+  const copyForAll = () => attempt(async () => {
+    const others = agents.filter((a) => usesTools(a) && !a.settings.agent.worktree);
+    const free = others.filter((a) => !sessionIsRunning(a));
+    for (const a of free) await agentWorkflowApi.updateAgent(a.id, { settings: { ...a.settings, agent: { ...a.settings.agent, worktree: true } } });
+    toast.show(`${free.length} agent${free.length === 1 ? "" : "s"} changed${others.length > free.length ? `, ${others.length - free.length} at work and not changed` : ""}.`);
+  });
+  const keepsBranch = (some: WorkflowAgent[]) => some.some((a) => a.agent?.worktree) ? " Work in its own copy that you haven't merged stays on its Git branch." : "";
   const remove = async (agent: WorkflowAgent) => {
-    if (!(await confirm({ title: "Delete this agent?", message: `"${agent.name}" and its chat will be deleted. The agents after it are connected to the ones before it. This cannot be undone.`, confirmLabel: "Delete", danger: true }))) return;
+    if (!(await confirm({ title: "Delete this agent?", message: `"${agent.name}" and its chat will be deleted. The agents after it are connected to the ones before it.${keepsBranch([agent])} This cannot be undone.`, confirmLabel: "Delete", danger: true }))) return;
     await attempt(async () => { await agentWorkflowApi.removeAgent(agent.id); setSelectedId((id) => (id === agent.id ? null : id)); });
   };
   const removeFlow = async () => {
     setMenu(null);
-    if (!(await confirm({ title: "Delete this workflow?", message: `"${flow!.name}", its ${agents.length} agents and their chats will be deleted. This cannot be undone.`, confirmLabel: "Delete", danger: true }))) return;
+    if (!(await confirm({ title: "Delete this workflow?", message: `"${flow!.name}", its ${agents.length} agents and their chats will be deleted.${keepsBranch(agents)} This cannot be undone.`, confirmLabel: "Delete", danger: true }))) return;
     try {
       await agentWorkflowApi.remove(flow!.id);
       setSelectedId(null);
@@ -268,7 +276,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
             </section>
           </div>}
         </div>
-        {selected && <AgentPanel agent={selected} agents={agents} run={run} computer={computerOf(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => void sameModel(selected)} onDelete={() => void remove(selected)} refresh={refresh} />}
+        {selected && <AgentPanel agent={selected} agents={agents} run={run} computer={computerOf(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => void sameModel(selected)} onCopyForAll={() => void copyForAll()} onDelete={() => void remove(selected)} refresh={refresh} />}
       </div>
       {dialogs}
     </div>
