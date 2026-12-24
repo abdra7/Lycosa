@@ -63,8 +63,19 @@ def _with_capabilities(profile: dict, settings: AgentSettings) -> dict:
         "claude_subscription": settings.claude_subscription,
         # whether this computer's owner allowed workspace folders (ADR-042)
         "workspace_tools": files,
+        # whether its owner lets Lycosa use only some of its models
+        "models_limited": bool(settings.allowed_programs or settings.allowed_models),
     }
     return profile
+
+
+def _local_models(settings: AgentSettings) -> local_models.LocalModels:
+    return local_models.build(
+        settings.ollama_url,
+        settings.local_servers,
+        search=settings.find_local_servers,
+        limit=local_models.Limit.of(settings.allowed_programs, settings.allowed_models),
+    )
 
 
 def _claude_runtime(settings: AgentSettings) -> ClaudeCodeRuntime | None:
@@ -353,9 +364,7 @@ async def run(settings: AgentSettings, *, remember: dict[str, Any] | None = None
         raise
     port = sock.getsockname()[1]
 
-    adapter = local_models.build(
-        settings.ollama_url, settings.local_servers, search=settings.find_local_servers
-    )
+    adapter = _local_models(settings)
     exec_app = create_app(
         adapter,
         token=agent_token,
@@ -500,9 +509,7 @@ async def check(settings: AgentSettings) -> None:
 
 async def models(settings: AgentSettings) -> bool:
     """Print this computer's model programs and their models; changes nothing."""
-    local = local_models.build(
-        settings.ollama_url, settings.local_servers, search=settings.find_local_servers
-    )
+    local = _local_models(settings)
     try:
         await local.refresh()
         text, ready = local_models.report(local, shutil.which)
@@ -525,6 +532,20 @@ def _parser() -> argparse.ArgumentParser:
         help="address of a program that runs models on this computer and speaks the OpenAI API, "
         "with its key if it asks for one; repeat it for several. Programs Lycosa knows are "
         "found by themselves",
+    )
+    programs.add_argument(
+        "--only-program",
+        action="append",
+        metavar="NAME",
+        help="Lycosa may use only this program, named as in the brackets of `lycosa-agent "
+        "models`; repeat it for several, or give `all` to lift the limit",
+    )
+    programs.add_argument(
+        "--only-model",
+        action="append",
+        metavar="NAME",
+        help="Lycosa may use only this model; repeat it for several, or give `all` to lift "
+        "the limit",
     )
     connection = argparse.ArgumentParser(add_help=False, parents=[programs])
     connection.add_argument("--controller-url", metavar="URL", help="address of the Lycosa app")
@@ -568,6 +589,20 @@ def _local_servers(given: list[list[str]] | None) -> list[dict[str, str]] | None
     return [{"url": one[0], "key": one[1] if len(one) > 1 else ""} for one in given]
 
 
+def _only(given: list[str] | None) -> list[str] | None:
+    """The names of a limit; `all` lifts it."""
+    if given is None:
+        return None
+    names = [name.strip() for name in given]
+    if "" in names:
+        raise Problem(
+            "bad_settings",
+            "--only-program and --only-model need a name.",
+            "`lycosa-agent models` shows the names. Give `all` to lift the limit.",
+        )
+    return [] if "all" in names else list(dict.fromkeys(names))
+
+
 def _settings(args: argparse.Namespace) -> tuple[AgentSettings, dict[str, Any]]:
     """The settings to use, and the ones given as flags."""
     flags = {
@@ -581,6 +616,8 @@ def _settings(args: argparse.Namespace) -> tuple[AgentSettings, dict[str, Any]]:
     }
     flags = {setting: getattr(args, flag, None) for setting, flag in flags.items()}
     flags["local_servers"] = _local_servers(args.local_server)
+    flags["allowed_programs"] = _only(args.only_program)
+    flags["allowed_models"] = _only(args.only_model)
     given = {key: value for key, value in flags.items() if value is not None}
     try:
         settings = AgentSettings(**given)

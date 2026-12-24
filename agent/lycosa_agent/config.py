@@ -67,6 +67,10 @@ class AgentSettings(BaseSettings):
     # LYCOSA_LOCAL_SERVERS='[{"url": "http://localhost:9000/v1", "key": ""}]'
     local_servers: list[LocalServerSetting] = []
     find_local_servers: bool = True
+    # What Lycosa may use of all that, by the names `lycosa-agent models` shows.
+    # Empty = everything. The agent refuses the rest and doesn't report it.
+    allowed_programs: list[str] = []
+    allowed_models: list[str] = []
     cloud_execution_enabled: bool = False
     # opt-in model setup: on first run with an empty Ollama, pull the best-fit
     # model for this hardware (LYCOSA_AUTO_PULL_MODEL=true). Off by default:
