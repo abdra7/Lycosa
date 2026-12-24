@@ -27,6 +27,7 @@ from app.api.deps import DbDep, Principal, require_roles
 from app.api.v1.tasks import _log_orphaned_dispatch
 from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
+from app.llm import local_model
 from app.llm.accounts import AccountError, Actor, require_account
 from app.llm.routing import LOCAL_ONLY, is_local_target
 from app.models import (
@@ -213,19 +214,29 @@ async def _agent_of(db: AsyncSession, session_id: uuid.UUID) -> AgentSession | N
 async def _validate_agent(
     db: AsyncSession, principal: Principal, node_id: uuid.UUID | None, settings: CliSettings
 ) -> None:
-    """A tool mode needs a user, an account or a route, consent for a cloud
-    model, and a folder the chosen computer's owner allowed."""
+    """A tool mode needs a user, a model (an account's, a route's or a
+    computer's own), consent for a cloud model, and a folder the chosen
+    computer's owner allowed."""
     agent = settings.agent
     if agent.mode == "chat":
         return
     if principal.type != "user":
         raise HTTPException(403, "Agent modes need a user session")
-    if node_id is not None or (settings.llm_account_id is None and settings.route is None):
-        raise HTTPException(
-            422,
-            "Agent modes need an account or a route. The provider/node option is chat only.",
-        )
-    if settings.llm_account_id is not None:
+    if settings.llm_account_id is None and settings.route is None:
+        if settings.provider != "ollama" or node_id is None:
+            raise HTTPException(
+                422,
+                "Agent modes need an account, a route, or a computer that runs the model itself. "
+                "Choose one of them.",
+            )
+        try:
+            found = await local_model.find(db, node_id, settings.model, settings.model_runtime)
+        except local_model.NodeModelError as exc:
+            raise HTTPException(409, str(exc)) from None
+        if not found.is_local and not agent.cloud_consent:
+            raise HTTPException(422, agent_runtime.leaves_computer(found))
+        local = True
+    elif settings.llm_account_id is not None:
         try:
             account = await require_account(
                 db, Actor.from_principal(principal), settings.llm_account_id, "use"
@@ -272,12 +283,21 @@ async def _sync_agent(
         )
         db.add(agent)
     inference = [str(settings.llm_account_id), settings.route, settings.model]
+    own_model = settings.llm_account_id is None and settings.route is None and session.node_id
+    if own_model:  # the computer's own model, in one of its programs
+        inference += [str(session.node_id), settings.model_runtime]
     state = dict(agent.state or {})
     if state.get("inference") != inference:
         # another model: learn its tool mode afresh
         for key in ("tool_strategy", "announced_strategy", "protocol_failures", "bound_answers"):
             state.pop(key, None)
-    state.update(inference=inference, route=settings.route, cloud_consent=config.cloud_consent)
+    state.update(
+        inference=inference,
+        route=settings.route,
+        cloud_consent=config.cloud_consent,
+        model_node=str(session.node_id) if own_model else None,
+        model_runtime=settings.model_runtime if own_model else None,
+    )
     if session.purpose:
         state["purpose"] = session.purpose
     else:

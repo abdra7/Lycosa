@@ -69,7 +69,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
     # --- request translation -----------------------------------------------------
 
     def headers(self, conn: Connection) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
+        headers = {**conn.headers, "Content-Type": "application/json"}
         if conn.credential:
             headers["Authorization"] = f"Bearer {conn.credential}"
         return headers

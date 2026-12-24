@@ -33,7 +33,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.agent_runtime import commands, prompt_tools
 from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
-from app.llm import gateway, routing
+from app.llm import gateway, local_model, routing
 from app.llm.accounts import Actor
 from app.llm.catalog import spec as provider_spec
 from app.llm.errors import (
@@ -42,6 +42,7 @@ from app.llm.errors import (
     UnsupportedCapabilityError,
     retry_hint,
 )
+from app.llm.local_model import NodeModel, NodeModelError
 from app.llm.routing import Target, is_local_target
 from app.llm.types import MAX_TEXT_CHARS, LLMRequest, Message, Role, ToolCall, ToolSpec
 from app.models import CliSession, LLMProviderAccount, Node
@@ -174,16 +175,18 @@ def sign_approval(
     return hmac.new(token.encode(), message, hashlib.sha256).hexdigest()
 
 
-def step_budget(account: LLMProviderAccount) -> int:
+def step_budget(account: LLMProviderAccount | NodeModel) -> int:
     if account.provider in PLAN_PROVIDERS:
         return min(MAX_ITERATIONS, SUBSCRIPTION_MAX_ITERATIONS)
     return MAX_ITERATIONS
 
 
-def tool_strategy(session: AgentSession, account: LLMProviderAccount) -> str:
+def tool_strategy(session: AgentSession, account: LLMProviderAccount | NodeModel) -> str:
     """Native tool calling where the provider supports it; prompt-JSON where it
     does not, or where native calls were refused for this session's model."""
     if session.state.get("tool_strategy") == PROMPT_JSON:
+        return PROMPT_JSON
+    if isinstance(account, NodeModel) and account.model.capabilities.tool_calling is False:
         return PROMPT_JSON
     if provider_spec(account.provider).capabilities.tool_calling is False:
         return PROMPT_JSON
@@ -528,15 +531,33 @@ async def _target(db: AsyncSession, session: AgentSession, actor: Actor) -> Targ
     elif route := session.state.get("route"):
         purpose = "coding" if route == "auto" else str(route)
         target = (await routing.resolve(db, actor, purpose))[0]
+    elif node_id := session.state.get("model_node"):
+        # the computer that runs the model; session.node_id runs the tools
+        try:
+            runtime = session.state.get("model_runtime")
+            found = await local_model.find(db, uuid.UUID(node_id), session.model, runtime)
+        except NodeModelError as exc:
+            raise RuntimeError_(409, str(exc)) from None
+        target = Target(found, found.model.id)
     else:
         raise RuntimeError_(409, "The session's model account was removed")
     if not is_local_target(target.account) and not session.state.get("cloud_consent"):
+        if isinstance(target.account, NodeModel):
+            raise RuntimeError_(409, leaves_computer(target.account))
         raise RuntimeError_(
             409,
             "This model runs in the cloud: allow sending workspace content to the provider "
             "in the session's settings",
         )
     return target
+
+
+def leaves_computer(target: NodeModel) -> str:
+    return (
+        f"{target.model.id} on {target.node_name} can answer on somebody else's servers: allow "
+        "sending workspace content to them in the session's settings, or choose a model that "
+        "runs on the computer itself"
+    )
 
 
 async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:

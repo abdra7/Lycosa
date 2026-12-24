@@ -31,6 +31,8 @@ class LLMError(Exception):
         self.provider = provider
         self.status = status
         self.retry_after = retry_after
+        # why a Lycosa agent refused to pass the call on to a local model
+        self.refused_code: str | None = None
         # set when an account's credential failed: which account, and the one
         # action that fixes it ("update_key" or "sign_in_again"; Phase E)
         self.account_id: str | None = None

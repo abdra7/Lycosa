@@ -50,6 +50,7 @@ class RuntimeInfo(BaseModel):
     # (ready, no_models, not_answering, needs_key, wrong_key, not_allowed, ...)
     # and what to do about it, in the agent's words
     kind: Annotated[str | None, _clipped(50)] = None
+    api: Annotated[str | None, _clipped(20)] = None  # how it is called: ollama or openai
     label: Annotated[str | None, _clipped(100)] = None
     state: Annotated[str | None, _clipped(30)] = None
     message: Annotated[str | None, _clipped(1000)] = None

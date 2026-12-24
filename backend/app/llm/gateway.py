@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.logging import request_id_var
 from app.core.metrics import LLM_FALLBACKS
-from app.llm import catalog, discovery, usage
+from app.llm import catalog, discovery, local_model, usage
 from app.llm.accounts import (
     Actor,
     annotate_credential_error,
@@ -31,10 +31,13 @@ from app.llm.accounts import (
     note_credential_outcome,
 )
 from app.llm.errors import LLMError, LLMTimeoutError, MalformedResponseError, NoRouteError
+from app.llm.http import Connection
+from app.llm.local_model import NodeModel
 from app.llm.routing import Target
 from app.llm.types import (
     LLMRequest,
     LLMResponse,
+    ModelInfo,
     StreamEvent,
     StreamEventType,
     Usage,
@@ -87,6 +90,28 @@ def _too_early(error: LLMError, retries_left: int) -> bool:
     """The provider asks for a longer wait than all retries left together, so
     they would only be refused, and count against its limit."""
     return (error.retry_after or 0.0) > retries_left * MAX_BACKOFF_SECONDS
+
+
+async def _connect(db: AsyncSession, target: Target, private_only: bool) -> Connection:
+    if isinstance(target.account, NodeModel):
+        return local_model.connection(target.account, private_only=private_only)
+    return await connection_for(db, target.account, private_only=private_only)
+
+
+def _known(target: Target) -> ModelInfo | None:
+    """What is known about the target's model."""
+    if isinstance(target.account, NodeModel):
+        return target.account.model
+    return discovery.cached_model(target.account.id, target.model)
+
+
+async def _note(db: AsyncSession, target: Target, error: LLMError | None) -> None:
+    """A computer's own model has no account, and so no credential to judge."""
+    if isinstance(target.account, NodeModel):
+        return
+    if error is not None:
+        annotate_credential_error(error, target.account)
+    await note_credential_outcome(db, target.account.id, error)
 
 
 class _Budget:
@@ -245,20 +270,25 @@ async def generate(
         attempts = 0
         credential: str | None = None
         try:
-            adapter.check_request(
-                call_request, discovery.cached_model(target.account.id, target.model)
-            )
-            conn = await connection_for(db, target.account, private_only=ctx.requires_privacy)
+            adapter.check_request(call_request, _known(target))
+            conn = await _connect(db, target, ctx.requires_privacy)
             credential = conn.credential
-            response, attempts = await with_retries(
-                functools.partial(adapter.generate, conn, call_request),
-                deadline=deadline,
-                budget=budget,
-            )
+            if isinstance(target.account, NodeModel):
+                call = functools.partial(
+                    local_model.generate, adapter, conn, call_request, target.account
+                )
+                # its own, longer limit: the connection ends the call before this
+                limit = conn.timeout + 10
+                response, attempts = await with_retries(call, deadline=limit)
+            else:
+                response, attempts = await with_retries(
+                    functools.partial(adapter.generate, conn, call_request),
+                    deadline=deadline,
+                    budget=budget,
+                )
         except LLMError as exc:
             attempts = getattr(exc, "attempts", attempts)
-            annotate_credential_error(exc, target.account)
-            await note_credential_outcome(db, target.account.id, exc)
+            await _note(db, target, exc)
             await _record(
                 db,
                 ctx,
@@ -285,7 +315,7 @@ async def generate(
             continue
         response = _redact(response, credential)
         credential = None
-        await note_credential_outcome(db, target.account.id, None)
+        await _note(db, target, None)
         cost, source, latency_ms = await _record(
             db,
             ctx,
@@ -330,13 +360,10 @@ async def stream(
         started = time.monotonic()
         attempts = 0
         try:
-            adapter.check_request(
-                call_request, discovery.cached_model(target.account.id, target.model)
-            )
-            conn = await connection_for(db, target.account, private_only=ctx.requires_privacy)
+            adapter.check_request(call_request, _known(target))
+            conn = await _connect(db, target, ctx.requires_privacy)
         except LLMError as exc:
-            annotate_credential_error(exc, target.account)
-            await note_credential_outcome(db, target.account.id, exc)
+            await _note(db, target, exc)
             await _record(
                 db,
                 ctx,
@@ -385,8 +412,7 @@ async def stream(
                 ):
                     await sleep(backoff_delay(attempts - 1, exc.retry_after))
                     continue
-                annotate_credential_error(exc, target.account)
-                await note_credential_outcome(db, target.account.id, exc)
+                await _note(db, target, exc)
                 await _record(
                     db,
                     ctx,
@@ -404,7 +430,7 @@ async def stream(
                 _note_fallback(ctx, target, index, len(targets), exc)
                 last_error = exc
                 break
-            await note_credential_outcome(db, target.account.id, None)
+            await _note(db, target, None)
             await _record(
                 db,
                 ctx,

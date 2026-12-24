@@ -334,10 +334,12 @@ async def test_a_cloud_target_without_consent_never_gets_workspace_content(
 # --- CLI settings and busy rules --------------------------------------------------
 
 
-async def test_the_legacy_provider_node_option_stays_chat_only(client, setup):  # noqa: F811
+async def test_a_tool_mode_without_a_model_says_what_to_choose(client, setup):  # noqa: F811
     with respx.mock(assert_all_called=False) as mock:
-        created = await new_session(client, setup, mock, llm_account_id=None, provider="ollama")
-    assert created.status_code == 422 and "chat only" in created.text
+        for provider in ("ollama", "anthropic"):  # no computer is chosen to run it
+            created = await new_session(client, setup, mock, llm_account_id=None, provider=provider)
+            assert created.status_code == 422
+            assert "a computer that runs the model itself" in created.text
 
 
 async def test_a_tool_mode_needs_a_computer_and_folder(client, setup):  # noqa: F811

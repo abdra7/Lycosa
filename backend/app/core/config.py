@@ -78,6 +78,9 @@ class Settings(BaseSettings):
 
     # task dispatch (ADR-012)
     task_dispatch_timeout_seconds: int = 120
+    # one step of an agent on a computer's own model: a small computer can need
+    # minutes to read a long conversation
+    node_model_timeout_seconds: int = Field(default=900, ge=10, le=3600)
     task_max_attempts: int = 3
 
     # request-scoped leases (ADR-034 workflow runs, ADR-035 tasks): every
