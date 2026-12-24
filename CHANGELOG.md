@@ -30,6 +30,14 @@ adheres to [Semantic Versioning](https://semver.org/).
   an answer and goes one of two ways. *HTTP request* calls a web address and gives its
   answer to the next card. *Schedule* starts the workflow at the times you choose.
   *Webhook* starts it when another app calls its address.
+- **Every local model program, not only Ollama** (ADR-063): LM Studio, llama.cpp, vLLM,
+  SGLang, LocalAI and Jan are found by themselves on each computer, and any other
+  program that speaks the OpenAI API by its address (`--local-server`, with its key if
+  it asks for one). Several run side by side; one that is closed doesn't hide the
+  models of another. LiteLLM and ClawRouter can send prompts to other companies, so
+  they wait for your yes and never count as local.
+- A new model, or a program started later, shows up without a restart or *Rescan*.
+- `lycosa-agent models` lists what Lycosa can use on a computer.
 - Guides: what an agent may do, which models work, and how to back up, update and go
   back.
 - **Answers are formatted** in CLI sessions, Chat and Workflows: bold text, headings,
@@ -42,6 +50,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - **A local model could do only one approved action.** Ollama gives its tool calls no
   names, and Lycosa refused the second one with "this approval was already used". The
   same could happen with other servers in a second session.
+- **OpenCode's free models** said only "rate-limited". OpenCode gives them only to its
+  own app; Lycosa now says so and doesn't list them. Its paid models work.
 - Long folder paths and model names ran out of the Workflows panel.
 - A task that failed on its only computer said "all 1 attempt(s) failed; last: node …".
   It now says only what went wrong.

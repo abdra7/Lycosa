@@ -472,3 +472,57 @@ def build(
             servers.append(server)
     places = list(dict.fromkeys(origin_of(s["url"]) for s in known_servers())) if search else []
     return LocalModels(servers, search=places)
+
+
+# --- for the owner of this computer ---------------------------------------------
+
+# a model file does nothing by itself: which program serves it, and how
+# (each program's own documentation, 2026-12-24)
+_SERVE_A_FILE = {
+    "llama-server": ("llama.cpp", 'llama-server -m "model.gguf"'),
+    "ollama": (
+        "Ollama",
+        "put the line  FROM ./model.gguf  in a file named Modelfile, then: ollama create my-model",
+    ),
+    "lms": ("LM Studio", 'lms import "model.gguf", then: lms server start'),
+}
+
+
+def _described(server: LocalServer, name: str) -> str:
+    info = next((d for d in server.said.get("details") or [] if d.get("name") == name), {})
+    size = info.get("size_bytes")
+    said = info.get("capabilities")
+    words = {"completion": "chat", "thinking": "reasoning"}
+    facts = [None if not size else f"{size / 1e9:.1f} GB" if size >= 5e7 else "under 0.1 GB"]
+    facts += [words.get(c, c) for c in said] if said else ["abilities unknown"]
+    facts.append("can leave this computer" if info.get("remote") else None)
+    return f"  {name}  ({', '.join(f for f in facts if f)})"
+
+
+def report(models: LocalModels, which: Callable[[str], str | None]) -> tuple[str, bool]:
+    """What `lycosa-agent models` prints, and whether a model can be used."""
+    lines: list[str] = []
+    for server in models.servers:
+        if not (server.seen or server.answering):
+            continue
+        version = server.said.get("version")
+        lines.append(f"{server.label}{f' {version}' if version else ''}  [{server.id}]")
+        lines += [f"  {server.message}"] if server.message else []
+        lines += [_described(server, name) for name in server.models]
+        lines.append("")
+    ready = any(s.state == "ready" for s in models.servers)
+    if ready:
+        return "\n".join(lines).rstrip(), True
+    there = [program for program in _SERVE_A_FILE if which(program)]
+    if not lines:
+        lines = ["No program that runs models answers on this computer.", ""]
+        if there:
+            names = " or ".join(_SERVE_A_FILE[p][0] for p in there)
+            lines += [f"{names} is installed. Start it, then try again.", ""]
+        else:
+            lines += ["Install one, for example Ollama, LM Studio or llama.cpp.", ""]
+    lines.append("If you have a model as a file (.gguf), a program must run it:")
+    for program in there or _SERVE_A_FILE:
+        name, how = _SERVE_A_FILE[program]
+        lines.append(f"  {name}: {how}")
+    return "\n".join(lines), False

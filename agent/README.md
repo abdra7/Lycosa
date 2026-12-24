@@ -34,13 +34,45 @@ directly (replace `python3.11` with your Python 3.11+ executable):
 pipx install --python python3.11 "https://github.com/abdra7/Lycosa/archive/refs/heads/main.zip#subdirectory=agent"
 ```
 
-For local inference, install and start Ollama separately. The agent installer
-does not install Ollama; an agent without a working runtime may register but
-cannot execute Ollama tasks. The agent never downloads models on its own: the
-desktop app recommends models that fit this machine and opens each one's
-official download page; after you install one, use **Rescan models** on the
-node. (`LYCOSA_AUTO_PULL_MODEL=true` restores the old opt-in behavior of pulling
+For local models, install and start a program that runs them (see *Local models*).
+The agent installer does not install one; without it this computer can join but
+can't answer. The agent never downloads models on its own: the desktop app
+recommends models that fit this machine and opens each one's official download
+page. A new model, or a program you start later, shows up by itself within a
+minute; **Rescan models** on the node does it at once. (`LYCOSA_AUTO_PULL_MODEL=true` restores the old opt-in behavior of pulling
 a hardware-fit model into an empty Ollama on first start.)
+
+### Local models
+
+Any program on this computer that runs models works, and several at once.
+`lycosa-agent models` lists what the agent finds.
+
+| Program | Found by itself at | Notes |
+|---|---|---|
+| Ollama | `localhost:11434`, or `OLLAMA_HOST` | |
+| LM Studio | `localhost:1234` | Start its server under *Developer* |
+| llama.cpp | `localhost:8080` | `llama-server -m model.gguf` |
+| vLLM | `localhost:8000` | |
+| SGLang | `localhost:30000` | |
+| LocalAI | `localhost:8080` | |
+| Jan | `localhost:1337` | *Settings > Local API Server*. It asks for a key |
+| LiteLLM, ClawRouter | `localhost:4000`, `localhost:8402` | They can send prompts to other companies, so the agent uses them only after you add their address |
+
+A program is recognised by its reply, not by its port, and only this computer's
+own addresses are tried. For another port, a key, or any other program that
+speaks the OpenAI API, give its address, and its key after a space:
+
+```bash
+lycosa-agent run --local-server http://localhost:9000/v1 --local-server http://localhost:1337 MY-KEY
+```
+
+- The key stays on this computer: it is saved in the settings file, which only you
+  can read, and is never sent to the controller or written to a log.
+- Models on another computer's address, and those of LiteLLM and ClawRouter, count as
+  *leaves this computer*: they are never picked by themselves, nor for a private task.
+- With LM Link, LM Studio can answer from another device of yours and doesn't say so.
+- A model file (`.gguf`) can't answer by itself; a program must run it.
+  `lycosa-agent models` shows how, for the programs you have.
 
 ### Workspace tools (file agent)
 
@@ -150,6 +182,7 @@ one under **Nodes > Add node**.
 | `--name` | This computer's name in Lycosa |
 | `--host`, `--port` | Where the agent listens (`0.0.0.0`, `8010`) |
 | `--advertise-url` | Address the controller uses, when the one found is wrong |
+| `--local-server URL [KEY]` | A program that runs models, when it isn't found by itself; repeatable |
 | `--workspace FOLDER` | Folder Lycosa agents may read and change; repeatable |
 
 ### When it doesn't connect
@@ -195,7 +228,9 @@ Flags win over environment variables, which win over the saved settings.
 | `LYCOSA_ADVERTISE_URL` | the address that routes to the controller | URL the controller uses to reach this agent; also announced over mDNS |
 | `LYCOSA_SETTINGS_FILE` | `~/.lycosa-agent/settings.json` | Where flags are saved; `none` turns saving off |
 | `LYCOSA_DISCOVERY_ENABLED` | `true` | Announce this agent over mDNS for the dashboard LAN scan |
-| `LYCOSA_OLLAMA_URL` | `http://localhost:11434` | Local Ollama instance |
+| `LYCOSA_OLLAMA_URL` | `OLLAMA_HOST`, else `http://localhost:11434` | Local Ollama instance |
+| `LYCOSA_LOCAL_SERVERS` | `[]` | Other model programs: `[{"url": "http://localhost:9000/v1", "key": ""}]` |
+| `LYCOSA_FIND_LOCAL_SERVERS` | `true` | Look for the model programs Lycosa knows |
 | `LYCOSA_WORKSPACE_ROOTS` | `[]` | Folders Lycosa agents may read and change (JSON list) |
 | `LYCOSA_AGENT_COMMANDS` | `false` | Let agents run terminal commands in those folders |
 | `LYCOSA_MCP_FILE` | `~/.lycosa-agent/mcp.json` | Your MCP servers |

@@ -461,6 +461,32 @@ async def test_a_program_on_another_computer_isnt_local():
     await here.aclose()
 
 
+# --- lycosa-agent models --------------------------------------------------------
+
+
+def test_the_owner_can_list_the_models(run_cli, capsys):
+    with FakeModelServer("lmstudio", key=KEY) as server:
+        assert run_cli("models", "--local-server", server.origin, KEY) == 0
+    said = capsys.readouterr().out
+    assert f"LM Studio (localhost:{server.port})  [custom-localhost-{server.port}]" in said
+    assert "google/gemma-4  (18.0 GB, chat, tools, vision, reasoning)" in said
+    assert "embed  (0.1 GB, embedding)" in said
+    assert KEY not in said
+
+
+async def test_without_a_program_it_says_how_to_run_a_model_file():
+    models = searching()
+    await models.refresh()
+    text, ready = local.report(models, lambda program: None)
+    assert not ready
+    assert "Install one, for example Ollama, LM Studio or llama.cpp." in text
+    assert 'llama-server -m "model.gguf"' in text and "ollama create" in text
+    text, _ = local.report(models, lambda p: "/bin/x" if p == "llama-server" else None)
+    assert "llama.cpp is installed. Start it, then try again." in text
+    assert "ollama create" not in text  # only what this computer has
+    await models.aclose()
+
+
 # --- settings -----------------------------------------------------------------
 
 

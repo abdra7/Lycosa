@@ -12,6 +12,7 @@ import ipaddress
 import logging
 import os
 import secrets
+import shutil
 import socket
 import sys
 from pathlib import Path
@@ -497,20 +498,26 @@ async def check(settings: AgentSettings) -> None:
     )
 
 
+async def models(settings: AgentSettings) -> bool:
+    """Print this computer's model programs and their models; changes nothing."""
+    local = local_models.build(
+        settings.ollama_url, settings.local_servers, search=settings.find_local_servers
+    )
+    try:
+        await local.refresh()
+        text, ready = local_models.report(local, shutil.which)
+    finally:
+        await local.aclose()
+    print(text)
+    return ready
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="lycosa-agent", description="Lycosa Local Agent")
     parser.add_argument("--version", action="version", version=f"lycosa-agent {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
-    connection = argparse.ArgumentParser(add_help=False)
-    connection.add_argument("--controller-url", metavar="URL", help="address of the Lycosa app")
-    connection.add_argument("--api-key", metavar="KEY", help="this computer's node key")
-    connection.add_argument("--name", help="this computer's name in Lycosa")
-    connection.add_argument("--host", help="address to listen on (default 0.0.0.0, all)")
-    connection.add_argument("--port", type=int, help="port to listen on (default 8010)")
-    connection.add_argument(
-        "--advertise-url", metavar="URL", help="address the controller uses to reach this computer"
-    )
-    connection.add_argument(
+    programs = argparse.ArgumentParser(add_help=False)
+    programs.add_argument(
         "--local-server",
         action="append",
         nargs="+",
@@ -518,6 +525,15 @@ def _parser() -> argparse.ArgumentParser:
         help="address of a program that runs models on this computer and speaks the OpenAI API, "
         "with its key if it asks for one; repeat it for several. Programs Lycosa knows are "
         "found by themselves",
+    )
+    connection = argparse.ArgumentParser(add_help=False, parents=[programs])
+    connection.add_argument("--controller-url", metavar="URL", help="address of the Lycosa app")
+    connection.add_argument("--api-key", metavar="KEY", help="this computer's node key")
+    connection.add_argument("--name", help="this computer's name in Lycosa")
+    connection.add_argument("--host", help="address to listen on (default 0.0.0.0, all)")
+    connection.add_argument("--port", type=int, help="port to listen on (default 8010)")
+    connection.add_argument(
+        "--advertise-url", metavar="URL", help="address the controller uses to reach this computer"
     )
     connection.add_argument(
         "--workspace",
@@ -532,6 +548,9 @@ def _parser() -> argparse.ArgumentParser:
         "--no-save", action="store_true", help="don't remember these settings for the next run"
     )
     sub.add_parser("check", parents=[connection], help="test the connection without joining Lycosa")
+    sub.add_parser(
+        "models", parents=[programs], help="list the models Lycosa can use on this computer"
+    )
     sub.add_parser("settings", help="show the saved settings (never the key)")
     sub.add_parser("mcp", help="start your MCP servers once and list their tools")
     return parser
@@ -552,15 +571,16 @@ def _local_servers(given: list[list[str]] | None) -> list[dict[str, str]] | None
 def _settings(args: argparse.Namespace) -> tuple[AgentSettings, dict[str, Any]]:
     """The settings to use, and the ones given as flags."""
     flags = {
-        "controller_url": args.controller_url,
-        "api_key": args.api_key,
-        "node_name": args.name,
-        "exec_host": args.host,
-        "exec_port": args.port,
-        "advertise_url": args.advertise_url,
-        "workspace_roots": args.workspace,
-        "local_servers": _local_servers(args.local_server),
+        "controller_url": "controller_url",
+        "api_key": "api_key",
+        "node_name": "name",
+        "exec_host": "host",
+        "exec_port": "port",
+        "advertise_url": "advertise_url",
+        "workspace_roots": "workspace",
     }
+    flags = {setting: getattr(args, flag, None) for setting, flag in flags.items()}
+    flags["local_servers"] = _local_servers(args.local_server)
     given = {key: value for key, value in flags.items() if value is not None}
     try:
         settings = AgentSettings(**given)
@@ -604,6 +624,9 @@ def cli() -> None:
                 servers.shutdown()
             raise SystemExit(0 if ready else 1)
         settings, given = _settings(args)
+        if args.command == "models":
+            logging.getLogger("lycosa.agent.models").setLevel(logging.WARNING)  # it's all printed
+            raise SystemExit(0 if asyncio.run(models(settings)) else 1)
         if args.command == "check":
             asyncio.run(check(settings))
         else:

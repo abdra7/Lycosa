@@ -75,7 +75,7 @@ Configure a trusted MCP host to launch the virtual environment's `lycosa-agent-m
 Tools:
 
 - `agent_capabilities`: explicit supported/unsupported operations.
-- `local_models`: list installed Ollama models, no download.
+- `local_models`: list the models of this computer's programs, no download.
 - `answer_from_context`: accepts a `request` object matching the grounded-answer contract above.
 
 The host launches a **separate companion process** using the same local-runtime code; this is not a remote connection to a running registered agent, and it does not contribute to that service's Usage counter. Stdio trust comes from the launching user's process boundary; no HTTP port or new network authentication scheme is added. The host must approve tool use under its own policy. No client configuration is changed automatically.
