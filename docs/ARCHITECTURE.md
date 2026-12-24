@@ -124,9 +124,16 @@ sequenceDiagram
   without asking, compound commands are split on shell operators, saved allow
   and deny rules apply per folder.
 - **Native tool calls** where the provider supports them; a strict
-  **prompt-JSON** protocol otherwise (ADR-048), with the same policy.
-- **Budgets and Stop.** 24 steps per prompt (12 on the Claude plan). Stop
-  cancels the model call and any running command on the node.
+  **prompt-JSON** protocol otherwise (ADR-048), with the same policy. Where the
+  provider can bind answers to a JSON schema, the protocol uses it.
+- **MCP servers** (ADR-059). The owner of a computer lists them in a file on it; the
+  Local Agent is the client. Their tools join the same list as `mcp__server__tool`
+  with the risk `external`: they ask in Agent and Autonomous mode and don't exist in
+  Plan mode, whatever a server says about them.
+- **Budgets and Stop** (ADR-060). 24 steps per prompt (12 on the Claude plan) and
+  1,000,000 reported tokens; a cost limit can be added. Calls that only read run side
+  by side, up to 4. Stop cancels the model call and any command or MCP call that is
+  running on the node.
 - **Leases** (ADR-052). A turn runs as a background task in one controller
   worker. That worker renews `agent_sessions.heartbeat_at` every 15 s; the
   leader fails `running` sessions whose lease lapsed (default 120 s), the
@@ -150,11 +157,15 @@ to the official page and rescans after the user installs (ADR-044, ADR-050).
 | Controller ↔ providers | Fixed or documented endpoints, connect-time address checks, no redirects, keys never logged or returned |
 | Controller ↔ node | Agent token; destructive tool calls carry a short-lived HMAC approval bound to the exact call |
 | Tools on the node | Allowed folders only, relative paths, no links, atomic writes with checkpoints, git hooks and filters disabled |
+| MCP servers | Only the ones the computer's owner lists; no Lycosa keys in their environment; every call signed for exactly that call. **Not a sandbox** |
 | Terminal commands | Off by default per computer; working directory confined to the folder; environment without Lycosa secrets; approvals bound to the command text and cwd. **Not a sandbox**: an approved command runs with the user's rights |
 | Cloud consent | A session on a cloud model needs the user's explicit yes, checked on every turn |
 
 ## Further reading
 
+- [What a Lycosa agent may do](AGENT_PERMISSIONS.md)
+- [Which models work with Lycosa](SUPPORTED_MODELS.md)
+- [Back up, update, go back](OPERATIONS.md), with the known limits
 - [Provider Adapters](PROVIDER_ADAPTERS.md) (the older LiteLLM-based route)
 - [Phantom Agents](PHANTOM_AGENTS.md)
 - [Agent capabilities and MCP](../agent/CAPABILITIES.md)

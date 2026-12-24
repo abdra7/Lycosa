@@ -1,0 +1,95 @@
+# What a Lycosa agent may do
+
+An agent with tools works in a folder on one computer. This page says what it can
+do there, what it asks you first, and how to take a permission back.
+
+**Everything is off until the computer's owner turns it on.** Without an allowed
+folder there are no tools at all.
+
+## Turn it on
+
+| Permission | In the desktop app | On another computer |
+|---|---|---|
+| Files in a folder | *This computer → Local node → Agent workspace folders* | `lycosa-agent run --workspace FOLDER`, or `LYCOSA_WORKSPACE_ROOTS` |
+| Terminal commands in those folders | *Let the agent run terminal commands in these folders* | `LYCOSA_AGENT_COMMANDS=true` |
+| Tools of your MCP servers | the file `.lycosa-agent/mcp.json` in your user folder | the same file, or `LYCOSA_MCP_FILE` |
+
+A Lycosa user or administrator can't turn these on from the controller.
+
+## The four modes
+
+You choose a mode for each session or workflow agent.
+
+| | Chat | Plan | Agent | Autonomous |
+|---|---|---|---|---|
+| Read, list and search files, git status and diff | – | runs | runs | runs |
+| Create, edit, move, copy | – | – | **asks** | runs |
+| Delete, overwrite | – | – | **asks** | **asks** |
+| Read-only commands (`ls`, `cat`, `git log` …) | – | runs | runs | runs |
+| Other commands | – | – | **asks** | **asks** |
+| MCP tools | – | – | **asks** | **asks** |
+
+- "Asks" shows you the exact action. Your *yes* is signed for that action only: the
+  same tool with other arguments, another folder or a second run needs a new one.
+  A question stays open for 10 minutes; after that, a yes no longer counts.
+- **Yes, and don't ask again** saves a rule for you, that computer and that folder:
+  a command by its first words (`npm run *`), an MCP tool by its whole name. To take
+  one back: *Workflows* → the agent → *Settings* → *Doesn't ask before*.
+- **No** can carry a note, which the agent reads.
+- What a file, a web page, a command, another agent or an MCP server says is never a
+  permission. If such a text tells the model to delete something and the model
+  tries, you are still asked.
+
+## Limits that always hold
+
+- **Files:** only inside the allowed folder. Links and Windows junctions are never
+  followed. `git` runs without the repository's hooks and filters.
+- **Commands:** a real shell that starts in the folder. No Lycosa keys and nothing
+  that looks like a secret is in its environment. 2 minutes by default, 10 at most;
+  in the background 30 minutes by default, 2 hours at most.
+- **One turn:** 24 model calls (12 on a Claude plan) and 1,000,000 tokens. Change the
+  second with `AGENT_TURN_TOKEN_BUDGET` on the controller; `AGENT_TURN_COST_BUDGET`
+  adds a limit on the estimated cost. The next prompt starts at zero.
+- **Cloud models** get text from the folder only after you allow it for that session.
+
+## What is *not* protected
+
+- **There is no sandbox.** An approved command or MCP tool has the rights of your user
+  account and can reach outside the folder. Read what you approve.
+- Commands and MCP tools **can't be undone**. File changes can.
+- On Windows, a program that swaps a folder for a link at exactly the wrong moment
+  could still win against the check. Linux and macOS are safe from this.
+- Between two computers, Lycosa talks over plain HTTP. Allow folders or commands only
+  on the computer that runs the Lycosa app, until that connection is encrypted.
+
+## MCP servers
+
+`mcp.json` has the format other MCP clients use:
+
+```json
+{
+  "mcpServers": {
+    "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\lab"] },
+    "docs": { "type": "http", "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer …" } }
+  }
+}
+```
+
+- `lycosa-agent mcp` starts each server once and lists its tools, or says what is wrong.
+- Changes to the file count from the next prompt on. `"disabled": true` keeps an entry
+  without using it.
+- A server runs on your computer with your rights, before you approve any of its
+  tools. **Add only servers you trust.** It gets no Lycosa keys; what it needs goes
+  under `env`.
+- The file can hold keys, so keep it readable by you only.
+- Not supported: signing in with OAuth, the old SSE connection, and servers that ask
+  you for input while they work.
+
+## Undo, stop, take back
+
+- **Undo** puts a file back as it was before the change, unless you changed it since.
+- **Stop** ends the turn and the command or MCP call that is running.
+- Remove a folder, or turn commands off, where you turned them on. It counts from the
+  next start of the local node.
+- Every action is in *Admin → Audit*: who, which tool, which files or command, and how
+  it ended.

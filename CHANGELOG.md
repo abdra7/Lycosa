@@ -6,6 +6,35 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Tools of your own MCP servers** for agents (ADR-059): list the servers in
+  `~/.lycosa-agent/mcp.json`; every call asks first and is signed for exactly that
+  call. `lycosa-agent mcp` checks them. Both the 2026-07-28 protocol and the older
+  ones, as a program or at an address.
+- **A limit for each agent turn** (ADR-060): 1,000,000 tokens by default
+  (`AGENT_TURN_TOKEN_BUDGET`), and an estimated cost if you want one
+  (`AGENT_TURN_COST_BUDGET`).
+- **Local models without tool calls work better as agents:** where the provider can
+  hold an answer to a form (Ollama, vLLM), the model can't miss it any more.
+- Agents read several files side by side.
+- **Workflows:** a run waits when a model has too many requests, says until when, and
+  offers *Run again from here*. The side panel shows what changed in each file and
+  takes back a "don't ask again" answer.
+- Guides: what an agent may do, which models work, and how to back up, update and go
+  back.
+
+### Fixed
+
+- After an agent had used up its steps, every later prompt in that session failed at
+  once.
+- Chat could start with a paid model of an account. It now starts with your default
+  route, or with a free model.
+- On Linux and macOS, a folder swapped for a link while it was being listed could show
+  file names from outside the allowed folder.
+- `search_files` refused the argument `glob`, which models like to use.
+- Arabic text in Chat and in the Workflows panel starts at the right.
+
 ## [0.7.0] - 2026-12-22
 
 **48 providers, keys you can fix where they fail, and a knowledge base that

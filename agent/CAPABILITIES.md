@@ -17,7 +17,8 @@ and the same command with `--unsupported` test supported and absent facts respec
 | Model download | Existing `/models/pull` | Explicit controller request; not exposed by the new MCP companion |
 | Describe implemented capabilities | New `/capabilities` | Requires `X-Agent-Token`; capability metadata also included at registration |
 | Answer a question from supplied evidence | New `/rag/answer` | Local runtime only; authenticated, bounded and citation-aware |
-| Expose local tools to MCP hosts | Optional `lycosa-agent-mcp` process | Stdio only; no public listener or external MCP-server connections |
+| Expose local tools to MCP hosts | Optional `lycosa-agent-mcp` process | Stdio only; no public listener |
+| Use the tools of the owner's MCP servers | `~/.lycosa-agent/mcp.json`, `lycosa-agent mcp` | Only with an allowed folder; every call signed by the controller after the user's yes |
 
 ## Grounded-answer contract
 

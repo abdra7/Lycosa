@@ -10,6 +10,7 @@
 
 import copy
 import dataclasses
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -333,3 +334,14 @@ async def test_each_hosted_provider_maps_a_bad_key_to_an_auth_error(provider):
     )
     with pytest.raises(AuthenticationError):
         await catalog.get(provider).list_models(_conn(provider))
+
+
+def test_the_public_list_of_providers_is_the_catalog():
+    """docs/SUPPORTED_MODELS.md: run scripts/provider_matrix.py after a change."""
+    path = Path(__file__).parents[1] / "scripts" / "provider_matrix.py"
+    spec = importlib.util.spec_from_file_location("provider_matrix", path)
+    matrix = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(matrix)
+    text = matrix.PAGE.read_text(encoding="utf-8")
+    assert matrix.page(text) == text
+    assert text.count("\n| ") - 3 == len(catalog.specs())

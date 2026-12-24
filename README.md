@@ -191,6 +191,14 @@ that folder) or **No** with a note to the model. Commands can run in the
 background and be stopped. The environment carries no Lycosa tokens or API
 keys. Not a sandbox: an approved command runs with your account's rights.
 
+**Tools of your own MCP servers** (ADR-059): list them in
+`~/.lycosa-agent/mcp.json` on the computer where the agent works. Each call asks
+first, like a command.
+
+More: [what an agent may do](docs/AGENT_PERMISSIONS.md),
+[which models work](docs/SUPPORTED_MODELS.md),
+[back up, update, go back](docs/OPERATIONS.md).
+
 **Models without native tool calling** (the Claude plan, some local models)
 use a strict prompt-JSON protocol with the same approvals (ADR-048). **Stop**
 ends a turn mid-step; a controller restart never leaves a session stuck in

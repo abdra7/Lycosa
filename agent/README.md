@@ -70,8 +70,29 @@ LYCOSA_WORKSPACE_ROOTS='["/home/me/lycosa-lab"]' lycosa-agent run
   later edits.
 - **Git:** read-only git disables repository-supplied programs (fsmonitor,
   external diff, filters, pager).
-- **Commands:** running commands is not available yet. It needs an enforceable
-  sandbox first.
+- **Commands:** off unless you set `LYCOSA_AGENT_COMMANDS=true`. They are not
+  sandboxed: an approved command runs with your account's rights.
+
+What asks first in which mode, and how to take a permission back:
+[What a Lycosa agent may do](../docs/AGENT_PERMISSIONS.md).
+
+### Your MCP servers
+
+Agents that work on this computer can use the tools of your own
+[MCP](https://modelcontextprotocol.io) servers. List them in
+`~/.lycosa-agent/mcp.json`, in the format other MCP clients use:
+
+```json
+{"mcpServers": {"files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "/home/me/lab"]}}}
+```
+
+```bash
+lycosa-agent mcp      # starts each server once and lists its tools
+```
+
+Every call asks the user first. A server runs with your account's rights, so add only
+servers you trust. Supported: programs (stdio) and addresses (Streamable HTTP), with
+the 2026-07-28 protocol and the older ones; not OAuth or the old SSE connection.
 
 ### Installation troubleshooting
 
@@ -175,6 +196,9 @@ Flags win over environment variables, which win over the saved settings.
 | `LYCOSA_SETTINGS_FILE` | `~/.lycosa-agent/settings.json` | Where flags are saved; `none` turns saving off |
 | `LYCOSA_DISCOVERY_ENABLED` | `true` | Announce this agent over mDNS for the dashboard LAN scan |
 | `LYCOSA_OLLAMA_URL` | `http://localhost:11434` | Local Ollama instance |
+| `LYCOSA_WORKSPACE_ROOTS` | `[]` | Folders Lycosa agents may read and change (JSON list) |
+| `LYCOSA_AGENT_COMMANDS` | `false` | Let agents run terminal commands in those folders |
+| `LYCOSA_MCP_FILE` | `~/.lycosa-agent/mcp.json` | Your MCP servers |
 | `LYCOSA_CLAUDE_SUBSCRIPTION` | `false` | Run this machine's own Claude Code for its owner (see below) |
 | `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER` | — | The Lycosa user email this machine's Claude plan serves (required when enabled) |
 | `LYCOSA_CLAUDE_BINARY` | `claude` | Claude Code executable |
