@@ -69,8 +69,8 @@ export function BestModelsCard({ node }: { node: NodeInfo }) {
     <Card title="Best models for this computer" icon="sparkle">
       <div className="stack-8">
         <p className="small muted">
-          Models that fit this computer, picked by fit and quality. Get one from its official page, then rescan. Lycosa never
-          downloads models.
+          Models that fit this computer, picked by fit and quality. Get one from its official page. Lycosa never downloads
+          models.
         </p>
         <div className="row" style={{ flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
           <Segmented<Filter>

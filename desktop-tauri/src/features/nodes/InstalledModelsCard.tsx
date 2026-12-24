@@ -88,7 +88,9 @@ function Body({ node, data }: { node: NodeInfo; data: NodeModels }) {
       <div className="stack-8">
         {programs}
         {limited}
-        <p className="muted">No local model found here yet. Install one on this computer, then press Rescan models.</p>
+        <p className="muted">
+          No local model found here yet. Install one on this computer{node.agent_outdated ? ", then press Rescan models" : ": it appears here within a minute"}.
+        </p>
       </div>
     );
   return (
