@@ -1,6 +1,6 @@
 import uuid
 from datetime import datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, BeforeValidator, Field, ValidationError, field_validator
 
@@ -156,8 +156,17 @@ class NodePatch(BaseModel):
     default_model: ModelChoice | None = None
 
 
+ModelAbility = Literal["completion", "tools", "vision", "thinking"]
+
+
+class ModelAbilitiesPut(ModelChoice):
+    """What the user says a model can do; null forgets it."""
+
+    abilities: list[ModelAbility] | None = Field(max_length=4)
+
+
 class NodeModelOut(BaseModel):
-    """What the program that runs it said; None = unknown."""
+    """What the program that runs it said, or else the user; None = unknown."""
 
     name: str
     can_chat: bool | None
@@ -169,6 +178,9 @@ class NodeModelOut(BaseModel):
     context_length: int | None
     parameters: str | None
     quantization: str | None
+    set_by_you: bool = False  # the program doesn't say what it can do, the user did
+    # whether it fits this computer's memory: gpu, partial, cpu or no; None = unknown
+    fit: str | None = None
 
 
 class NodeRuntimeOut(BaseModel):
@@ -185,6 +197,8 @@ class NodeModelsOut(BaseModel):
     default_installed: bool
     used_when_blank: ModelChoice | None  # what runs when a task names no model
     runtimes: list[NodeRuntimeOut]
+    # its owner lets Lycosa use only some of its models
+    limited: bool = False
 
 
 class ModelInstallRequest(BaseModel):
@@ -224,5 +238,8 @@ class NodeOut(BaseModel):
     # {ok, code, message, checked_at}: whether tasks can reach this computer
     reachability: dict[str, Any] | None = None
     default_model: ModelChoice | None = None
+    # whether it has a local model that can answer now; None = it can't have one
+    # (it runs no agent) or isn't online
+    has_model: bool | None = None
     created_at: datetime
     updated_at: datetime

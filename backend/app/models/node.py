@@ -67,6 +67,10 @@ class Node(UUIDPkMixin, TimestampMixin, Base):
     # Set by the user, so a new registration never touches it.
     default_model: Mapped[dict[str, str] | None] = mapped_column(JSONVariant)
 
+    # [{runtime, name, abilities}]: what the user says a model can do, for
+    # programs that don't tell. What the program tells always wins.
+    model_abilities: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONVariant)
+
     # normalized from hardware_profile at registration time
     cpu_cores: Mapped[int | None] = mapped_column(Integer)
     ram_gb: Mapped[float | None] = mapped_column(Float)

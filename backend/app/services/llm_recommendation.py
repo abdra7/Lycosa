@@ -8,7 +8,7 @@ model per use case is the best pick.
 
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel
@@ -191,6 +191,15 @@ class MachineSummary(BaseModel):
     uses_your_settings: bool
 
 
+class ProgramAdvice(BaseModel):
+    """A program this computer has, and what it takes a model from: Ollama's
+    library, a GGUF file, or nothing in Lycosa's list."""
+
+    id: str
+    label: str
+    takes: Literal["ollama", "gguf", "none"]
+
+
 class RecommendationsV2(BaseModel):
     node_id: str
     context: int
@@ -202,6 +211,8 @@ class RecommendationsV2(BaseModel):
     runtime_downloads: dict[str, str]
     notes: list[str]
     catalog_checked: str
+    # the programs it has, running or not; empty = none that Lycosa knows
+    programs: list[ProgramAdvice] = []
 
 
 def _installed(tag: str, installed: set[str]) -> bool:
@@ -210,11 +221,28 @@ def _installed(tag: str, installed: set[str]) -> bool:
     return tag in installed or base in installed
 
 
+# programs that load a GGUF file (each program's own documentation, 2026-12-24)
+_LOAD_GGUF = frozenset({"lmstudio", "llamacpp", "localai", "jan"})
+
+
+def program_advice(programs: list[dict[str, Any]]) -> list[ProgramAdvice]:
+    """From what the computer's agent reports (`node_models.programs`)."""
+    advice: dict[str, ProgramAdvice] = {}
+    for program in programs:
+        kind = program.get("kind") or program["name"]
+        takes: Literal["ollama", "gguf", "none"] = (
+            "ollama" if kind == "ollama" else "gguf" if kind in _LOAD_GGUF else "none"
+        )
+        advice.setdefault(kind, ProgramAdvice(id=kind, label=program["label"], takes=takes))
+    return list(advice.values())
+
+
 def recommend_v2(
     hw: NodeHardwareOut,
     *,
     context: int = DEFAULT_CONTEXT,
     use_case: str | None = None,
+    programs: list[ProgramAdvice] | None = None,
 ) -> RecommendationsV2:
     catalog = load_catalog_v2()
     machine = machine_from(hw)
@@ -336,6 +364,7 @@ def recommend_v2(
         models=results,
         ollama_installed=ollama.installed,
         runtime_downloads={} if ollama.installed else dict(RUNTIME_DOWNLOADS),
+        programs=programs or [],
         notes=machine.notes,
         catalog_checked=catalog.checked,
     )

@@ -17,6 +17,7 @@ from app.schemas.node import (
     HardwareProfile,
     HeartbeatRequest,
     HeartbeatResponse,
+    ModelAbilitiesPut,
     ModelInstallRequest,
     ModelInstallResponse,
     ModelRescanResponse,
@@ -38,9 +39,11 @@ from app.services.llm_recommendation import (
     V2_USE_CASES,
     ModelRecommendation,
     RecommendationsV2,
+    program_advice,
     recommend_models,
     recommend_v2,
 )
+from app.services.model_fit import fit_of_file, machine_from
 from app.services.node_link import NodeLinkError
 
 # Ollama pulls download multi-GB weights; give them room before giving up.
@@ -61,6 +64,12 @@ AdminDep = Annotated[Principal, Depends(require_roles(ROLE_ADMIN))]
 
 def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
+
+
+def _node_out(node) -> NodeOut:
+    out = NodeOut.model_validate(node)
+    out.has_model = node_models.has_model(node)
+    return out
 
 
 @router.post("/register", response_model=NodeOut, status_code=status.HTTP_201_CREATED)
@@ -86,7 +95,7 @@ async def register(
     )
     if not created:
         response.status_code = status.HTTP_200_OK
-    return NodeOut.model_validate(node)
+    return _node_out(node)
 
 
 @router.post("/heartbeat", response_model=HeartbeatResponse)
@@ -123,7 +132,7 @@ async def list_nodes(
 ) -> list[NodeOut]:
     """Node inventory, optionally filtered by status."""
     nodes = await node_service.list_nodes(db, status=status_filter)
-    return [NodeOut.model_validate(n) for n in nodes]
+    return [_node_out(n) for n in nodes]
 
 
 @router.get("/{node_id}", response_model=NodeOut)
@@ -131,7 +140,7 @@ async def get_node(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) -> No
     node = await node_service.get_node(db, node_id)
     if node is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Node not found")
-    return NodeOut.model_validate(node)
+    return _node_out(node)
 
 
 @router.get("/{node_id}/models", response_model=NodeModelsOut)
@@ -139,6 +148,8 @@ async def list_models(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) ->
     """The models this computer can run, grouped by the program that runs
     them, with what each can do, and which one is used when none is named."""
     node = await _node_or_404(db, node_id)
+    overrides = await hardware_service.list_overrides(db, node.id)
+    machine = machine_from(hardware_service.effective_hardware(node, overrides))
     groups: dict[str, NodeRuntimeOut] = {
         r["name"]: NodeRuntimeOut(
             name=r["name"],
@@ -164,6 +175,8 @@ async def list_models(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) ->
                 context_length=model.info.get("context_length"),
                 parameters=model.info.get("parameters"),
                 quantization=model.info.get("quantization"),
+                set_by_you=model.set_by_user,
+                fit=fit_of_file(size, machine) if size and not model.remote else None,
             )
         )
     default = node.default_model
@@ -175,7 +188,39 @@ async def list_models(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) ->
         ),
         used_when_blank=blank.choice if blank else None,
         runtimes=list(groups.values()),
+        limited=node_models.limited(node),
     )
+
+
+@router.put("/{node_id}/models/abilities", response_model=NodeModelsOut)
+async def put_model_abilities(
+    node_id: uuid.UUID,
+    body: ModelAbilitiesPut,
+    principal: OperatorDep,
+    request: Request,
+    db: DbDep,
+) -> NodeModelsOut:
+    """Say what a model can do when the program that runs it doesn't. Lycosa
+    never guesses it from the name. Audited."""
+    node = await _node_or_404(db, node_id)
+    model = node_models.find(node, body.name, body.runtime)
+    if model is None:
+        raise HTTPException(422, f"{node.name} doesn't have the model {body.name}.")
+    if model.capabilities is not None and not model.set_by_user:
+        raise HTTPException(422, f"{model.label} already says what {body.name} can do.")
+    node_models.set_abilities(node, body.runtime, body.name, body.abilities)
+    await audit(
+        db,
+        action="node.model.abilities",
+        **principal.audit_actor(),
+        resource_type="node",
+        resource_id=str(node.id),
+        detail={"model": f"{body.runtime}/{body.name}", "abilities": body.abilities},
+        ip_address=_client_ip(request),
+    )
+    await db.commit()
+    await db.refresh(node)
+    return await list_models(node_id, db, principal)
 
 
 @router.get("/{node_id}/llm-recommendations", response_model=list[ModelRecommendation])
@@ -224,7 +269,12 @@ async def recommendations_v2(
     node = await _node_or_404(db, node_id)
     overrides = await hardware_service.list_overrides(db, node.id)
     hardware = hardware_service.effective_hardware(node, overrides)
-    return recommend_v2(hardware, context=context, use_case=use_case)
+    return recommend_v2(
+        hardware,
+        context=context,
+        use_case=use_case,
+        programs=program_advice(node_models.programs(node)),
+    )
 
 
 async def _online_agent(db, node_id: uuid.UUID, action: str):
@@ -519,7 +569,7 @@ async def patch_node(
     node = await node_service.patch_node(
         db, node, patch, **principal.audit_actor(), ip_address=_client_ip(request)
     )
-    return NodeOut.model_validate(node)
+    return _node_out(node)
 
 
 @router.delete("/{node_id}", status_code=status.HTTP_204_NO_CONTENT)

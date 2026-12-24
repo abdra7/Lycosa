@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.models import Node
+from app.models.node import NodeStatus
 
 # programs an agent from before phase 3a reports by their id alone
 _LABELS = {"ollama": "Ollama"}
@@ -39,6 +40,10 @@ class InstalledModel:
         return bool(self.info.get("remote"))
 
     @property
+    def set_by_user(self) -> bool:
+        return bool(self.info.get("set_by_user"))
+
+    @property
     def choice(self) -> dict[str, str]:
         return {"runtime": self.runtime, "name": self.name}
 
@@ -62,10 +67,21 @@ def programs(node: Node) -> list[dict[str, Any]]:
     return found
 
 
+def _abilities_set(node: Node) -> dict[tuple[str, str], list[str]]:
+    return {(a["runtime"], a["name"]): a["abilities"] for a in node.model_abilities or []}
+
+
 def installed(node: Node) -> list[InstalledModel]:
     models = []
+    said_by_user = _abilities_set(node)
     for runtime in programs(node):
         details = {d["name"]: d for d in runtime.get("details") or []}
+        for name in runtime.get("models", []):
+            known = said_by_user.get((runtime["name"], name))
+            info = details.get(name, {})
+            if known is not None and not info.get("capabilities"):
+                # an empty list would read as "not known"
+                details[name] = {**info, "capabilities": known or ["none"], "set_by_user": True}
         models += [
             InstalledModel(
                 runtime["name"],
@@ -99,6 +115,29 @@ def model_for(
             return chosen
     local = [m for m in installed(node) if not m.remote and m.can_chat is not False]
     return min(local, key=lambda m: (m.answering is False, not m.can_chat), default=None)
+
+
+def has_model(node: Node) -> bool | None:
+    """Whether a local model can answer there now; None when nobody can tell."""
+    if node.status != NodeStatus.ONLINE or not node.agent_url:
+        return None
+    chosen = model_for(node)
+    return chosen is not None and chosen.answering is not False
+
+
+def set_abilities(node: Node, runtime: str, name: str, abilities: list[str] | None) -> None:
+    """Remember what the user says that model can do; None forgets it."""
+    kept = [a for a in node.model_abilities or [] if (a["runtime"], a["name"]) != (runtime, name)]
+    if abilities is not None:
+        kept.append({"runtime": runtime, "name": name, "abilities": sorted(set(abilities))})
+    node.model_abilities = kept or None
+
+
+def limited(node: Node) -> bool:
+    """Whether its owner lets Lycosa use only some of its models."""
+    extra = (node.hardware_profile or {}).get("extra") or {}
+    capabilities = extra.get("agent_capabilities")
+    return isinstance(capabilities, dict) and capabilities.get("models_limited") is True
 
 
 def _listed(names: list[str], most: int = 8) -> str:
