@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-24
+
+**Your other computers, with the models they already have.** Install the agent on any
+computer, connect it in two lines, and use its local models, whatever program runs
+them, also for the agents of a workflow. It says exactly why something doesn't connect.
+
 ### Added
 
 - **Tools of your own MCP servers** for agents (ADR-059): list the servers in
@@ -973,7 +979,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/abdra7/Lycosa/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/abdra7/Lycosa/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/abdra7/Lycosa/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/abdra7/Lycosa/compare/v0.5.0...v0.5.1

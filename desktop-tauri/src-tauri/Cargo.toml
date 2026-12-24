@@ -1,6 +1,6 @@
 [package]
 name = "lycosa-desktop"
-version = "0.7.0"
+version = "0.8.0"
 description = "Lycosa desktop app: controller client and supervisor of the standalone local services"
 authors = ["abdra7"]
 license = "MIT"

@@ -543,7 +543,18 @@ controller can actually reach.
 
 ## Roadmap
 
-**Sprint 17 — universal agent runtime** (in progress):
+**Sprint 18 — other computers and their local models** (v0.8.0):
+
+- ✅ `lycosa-agent` connects, or says exactly why not; the controller tests the way
+  back and shows a computer that can't receive tasks.
+- ✅ Every local model program, the best models for each computer, an owner's limit,
+  and workflow agents on the model of any computer.
+- ✅ Token counts for every local model, estimated and marked where a program gives none.
+- ✅ A board of agents with blocks, and each agent's own copy of a Git project.
+- ✅ Files and commands only on the computer that runs Lycosa, until the connection
+  between two computers is encrypted.
+
+**Sprint 17 — universal agent runtime** (v0.6.0 and v0.7.0):
 
 - ✅ Agent inside CLI sessions with workspace tools, approvals, checkpoints and
   Undo; prompt-JSON tool calls for models without native tools.

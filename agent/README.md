@@ -33,14 +33,14 @@ one of these before you run it:
 
 | Variable | Installs |
 |---|---|
-| `LYCOSA_AGENT_VERSION=0.7.0` | That release (`main` for the newest code) |
+| `LYCOSA_AGENT_VERSION=0.8.0` | That release (`main` for the newest code) |
 | `LYCOSA_AGENT_FILE=<path>.whl` | A file you copied here. Each release has `lycosa_agent-<version>-py3-none-any.whl`, with its checksum in `SHA256SUMS.txt`. Its Python packages still come from PyPI |
 
 With an existing [pipx](https://pipx.pypa.io) installation, you can also install
 directly (replace `python3.11` with your Python 3.11+ executable):
 
 ```bash
-pipx install --python python3.11 "https://github.com/abdra7/Lycosa/archive/refs/tags/v0.7.0.zip#subdirectory=agent"
+pipx install --python python3.11 "https://github.com/abdra7/Lycosa/archive/refs/tags/v0.8.0.zip#subdirectory=agent"
 ```
 
 For local models, install and start a program that runs them (see *Local models*).

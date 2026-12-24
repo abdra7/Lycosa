@@ -3,13 +3,13 @@
 #
 # It installs the agent of the Lycosa version this script belongs to. The app's
 # "Add node" gives the address of the script that fits the controller. To choose:
-#   $env:LYCOSA_AGENT_FILE = "C:\Users\me\Downloads\lycosa_agent-0.7.0-py3-none-any.whl"
-#   $env:LYCOSA_AGENT_VERSION = "0.7.0"     (or "main" for the newest code)
+#   $env:LYCOSA_AGENT_FILE = "C:\Users\me\Downloads\lycosa_agent-0.8.0-py3-none-any.whl"
+#   $env:LYCOSA_AGENT_VERSION = "0.8.0"     (or "main" for the newest code)
 # Keep helpers/preferences scoped even when invoked with iex.
 & {
     $ErrorActionPreference = "Stop"
     $PSNativeCommandUseErrorActionPreference = $false
-    $Version = "0.7.0"
+    $Version = "0.8.0"
     if ($env:LYCOSA_AGENT_VERSION) { $Version = $env:LYCOSA_AGENT_VERSION.Trim().TrimStart("v") }
     if ($env:LYCOSA_AGENT_FILE) {
         $File = $env:LYCOSA_AGENT_FILE.Trim().Trim('"')
