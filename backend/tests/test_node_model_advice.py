@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import API_KEY_HEADER
 from app.models import AuditLog, Node
+from app.services import node_models
 from app.services.model_fit import fit_of_file, machine_from
 from tests.conftest import ADMIN_EMAIL, bearer, login, make_node
 from tests.test_model_fit import hardware
@@ -210,3 +211,14 @@ async def test_the_advice_knows_the_programs_of_the_computer(
     answer = await client.get(f"/api/v1/nodes/{bare.id}/recommendations", headers=headers)
     assert answer.json()["programs"] == []
     assert {"ollama", "lmstudio", "llama.cpp"} == answer.json()["runtime_downloads"].keys()
+
+
+async def test_a_computer_without_any_program_isnt_told_to_start_ollama(
+    client: AsyncClient, db_session: AsyncSession, users: dict
+) -> None:
+    node = await with_programs(db_session, "bare", health={"ollama": False})
+    assert "Start Ollama there" in node_models.refusal(node, None)  # an older agent
+    node.hardware_profile = {"runtimes": [], "extra": {"agent_capabilities": {"local_chat": True}}}
+    await db_session.commit()
+    said = node_models.refusal(node, None)
+    assert said.startswith("bare has no program that runs models. Install one there")

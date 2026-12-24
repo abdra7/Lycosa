@@ -133,11 +133,21 @@ def set_abilities(node: Node, runtime: str, name: str, abilities: list[str] | No
     node.model_abilities = kept or None
 
 
-def limited(node: Node) -> bool:
-    """Whether its owner lets Lycosa use only some of its models."""
+def _capability(node: Node, name: str) -> bool:
     extra = (node.hardware_profile or {}).get("extra") or {}
     capabilities = extra.get("agent_capabilities")
-    return isinstance(capabilities, dict) and capabilities.get("models_limited") is True
+    return isinstance(capabilities, dict) and capabilities.get(name) is True
+
+
+def limited(node: Node) -> bool:
+    """Whether its owner lets Lycosa use only some of its models."""
+    return _capability(node, "models_limited")
+
+
+def _names_every_program(node: Node) -> bool:
+    """Its agent also reports programs that are installed but closed (phase 3b),
+    so an empty list means that there is none."""
+    return _capability(node, "local_chat")
 
 
 def _listed(names: list[str], most: int = 8) -> str:
@@ -175,8 +185,13 @@ def refusal(
         # one stopped program must not look like a missing model
         stopped = [p for p in programs(node) if p["answering"] is False]
         health = (node.metrics or {}).get("runtime_health") or {}
-        if not stopped and health.get("ollama") is False:  # it has no Ollama to report
-            return _not_answering(node, "Ollama")
+        if not stopped and health.get("ollama") is False:
+            if _names_every_program(node):
+                return (
+                    f"{node.name} has no program that runs models. Install one there, for example "
+                    "Ollama or LM Studio. Its page in Nodes shows what fits."
+                )
+            return _not_answering(node, "Ollama")  # an older agent can't tell the two apart
         if stopped:
             told = next((p for p in stopped if p.get("state") not in (None, "not_answering")), None)
             if told is None:
