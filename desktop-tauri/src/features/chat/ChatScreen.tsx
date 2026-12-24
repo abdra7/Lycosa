@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { credentialProblemOf, friendly } from "../../api/errors";
 import { useAccountModels, useLlmAccounts, useLlmRouting } from "../../api/queries";
 import { accountIsActive, accountIsNodeRun, routeFor, type LlmAccount, type LlmModel } from "../../api/types";
+import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button, IconButton, Spinner, useCopy } from "../../components/ui";
 import { activeProfile, useSession } from "../../state/session";
@@ -200,7 +201,7 @@ function Bubble({ turn }: { turn: ChatTurn }) {
   const meta = [turn.model, turn.totalTokens != null ? `${turn.totalTokens} tokens` : null].filter(Boolean).join(" · ");
   return (
     <div className={`bubble ${turn.error ? "failed" : mine ? "user" : "assistant"}`}>
-      {(turn.text || turn.streaming) && <div className="own-direction">{turn.streaming ? `${turn.text}▍` : turn.text}</div>}
+      {mine ? <div className="own-direction">{turn.text}</div> : (turn.text || turn.streaming) && <Answer text={turn.text} streaming={turn.streaming} />}
       {turn.error && (
         <div className="row">
           <Icon name="warning" size={16} />

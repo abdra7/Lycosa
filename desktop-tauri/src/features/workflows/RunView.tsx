@@ -6,6 +6,7 @@ import { friendly } from "../../api/errors";
 import { humanize } from "../../api/format";
 import { useRun } from "../../api/queries";
 import { runFinished, type StepRun, type WorkflowRun } from "../../api/types";
+import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button, Card, IconButton, Spinner } from "../../components/ui";
 import { useNav } from "../../state/nav";
@@ -97,7 +98,7 @@ function StepTile({ step }: { step: StepRun }) {
     <details className="expander">
       <summary>{head}</summary>
       <div className="expander-body">
-        {step.output && <p className="pre-wrap" style={{ userSelect: "text" }}>{step.output}</p>}
+        {step.output && <Answer text={step.output} />}
         {step.error && <p className="pre-wrap error-text">{step.error}</p>}
       </div>
     </details>

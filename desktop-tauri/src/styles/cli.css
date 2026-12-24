@@ -47,7 +47,7 @@
 .cli-ready { padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); }
 .cli-prompt { background: var(--primary-light); border: 1px solid color-mix(in srgb,var(--cli-accent) 12%,var(--border)); padding: 9px 10px; border-radius: 7px; color: var(--cli-accent); white-space: pre-wrap; overflow-wrap: anywhere; }
 .cli-task-status { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: -5px !important; }
-.cli-output { color: var(--text); max-width: 100ch; user-select: text; }
+.cli-output { color: var(--text); max-width: 100ch; user-select: text; margin-bottom: 12px; }
 .cli-turn + .cli-turn { margin-top: 20px; }
 .cli-trace { font-size: 12px; margin-bottom: 12px; }
 .cli-trace summary { cursor: pointer; color: var(--text-2); }
@@ -73,7 +73,6 @@
 .cli-settings-row { display: grid; grid-template-columns: 150px 1fr; gap: 12px; }
 .cli-history { font-size: 12px; }
 .cli-history .cli-prompt { margin-bottom: 12px; }
-.cli-history .cli-output { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width:1150px) { .cli-grid { grid-template-columns: repeat(min(var(--cli-columns,1),2),minmax(0,1fr)); } .cli-badge { display: none; } }
 @media (max-width:720px) { .cli-grid { grid-template-columns: minmax(0,1fr); } .cli-header { padding: 12px; flex-wrap: wrap; gap: 12px; } .cli-controls { margin-left: auto; } .cli-workspace-button { padding: 8px; } .cli-workspace-button strong { max-width: 145px; } .cli-content { padding: 12px; } .cli-viewbar { font-size: 12px; } .cli-heading { gap: 7px; } .cli-menu { width: 240px; max-width: calc(100vw - 95px); } .cli-settings-row { grid-template-columns: 1fr; } }
 /* the agent inside a CLI session (Sprint 17 §13) */

@@ -12,6 +12,7 @@ import {
   type LlmModel,
   type LlmRouting,
 } from "../../api/types";
+import { Answer } from "../../components/Answer";
 import { Button, Chip, Dialog, IconButton, LinearProgress, TextField } from "../../components/ui";
 
 /** ✓ supported, ✗ not supported, ? unknown (never guessed). */
@@ -352,9 +353,7 @@ export function PromptTestDialog({ account, onClose }: { account?: LlmAccount; o
         {error && <p className="error-text">{error}</p>}
         {answer && (
           <>
-            <p className="pre-wrap" style={{ userSelect: "text" }}>
-              {answer.content}
-            </p>
+            <Answer text={answer.content} />
             <p className="small" style={{ color: answer.fallback_index > 0 ? "var(--warning-text)" : "var(--text-2)" }}>
               {[
                 `${answer.provider}:${answer.model}`,

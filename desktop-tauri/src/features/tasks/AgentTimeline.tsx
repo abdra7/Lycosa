@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import { agentIsBusy, type CliSession } from "../../api/cli";
 import { credentialProblem } from "../../api/errors";
 import type { AgentBackgroundCommand, AgentEvent } from "../../api/types";
+import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
@@ -141,7 +142,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     case "user":
       return <p className="cli-prompt">› {String(p["text"])}</p>;
     case "assistant":
-      return <p className="cli-output">{String(p["text"])}</p>;
+      return <Answer className="cli-output" text={String(p["text"])} />;
     case "tool_mode":
       return <p className="cli-agent-note small muted"><Icon name="info" size={12} /> {String(p["message"])}</p>;
     case "tool_repair":

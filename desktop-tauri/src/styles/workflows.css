@@ -151,7 +151,7 @@
 .wf-tab-body > section { flex: none; }
 .wf-chat { border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-2); overflow: hidden; }
 .wf-log { max-height: min(44vh, 420px); min-height: 96px; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; overflow-wrap: anywhere; user-select: text; }
-.wf-log .cli-prompt, .wf-log .cli-output { margin: 0; white-space: pre-wrap; }
+.wf-log .cli-prompt, .wf-log .cli-output { margin: 0; }
 .wf-empty-chat { margin: auto; text-align: center; }
 .wf-turn { display: flex; flex-direction: column; gap: 10px; }
 .wf-you { align-self: flex-end; max-width: 90%; padding: 7px 11px; border-radius: 12px 12px 3px 12px; background: var(--primary-light); white-space: pre-wrap; font-size: 13px; }

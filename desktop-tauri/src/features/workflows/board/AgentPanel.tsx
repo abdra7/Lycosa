@@ -8,6 +8,7 @@ import { credentialProblem, friendly } from "../../../api/errors";
 import { displayPath, localTime } from "../../../api/format";
 import { useCollections } from "../../../api/queries";
 import { taskOutput, taskPrompt, type AgentEvent, type TaskInfo } from "../../../api/types";
+import { Answer } from "../../../components/Answer";
 import { Icon } from "../../../components/icons";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
@@ -179,7 +180,7 @@ function Turn({ agent, task }: { agent: WorkflowAgent; task: TaskInfo }) {
         <div className="grow">
           <p><strong>{agent.name}</strong> <span className="small muted">{clock(task.finished_at ?? task.queued_at)}</span></p>
           {running && <p className="wf-working"><Spinner small /> Working…</p>}
-          {output !== null && <p className="wf-text">{output}</p>}
+          {output !== null && <Answer className="wf-text" text={output} />}
           {task.error && <p className="error-text wf-text">{task.error}</p>}
           {problem && <CredentialAction problem={problem} />}
           {!!model && <p className="small muted">{String(model)}{node ? ` on ${String(node)}` : ""}</p>}
@@ -235,7 +236,7 @@ function ContextTab({ agent, agents, working, onUpdate, onSelect }: { agent: Wor
         {!before.length && <p className="small muted">None. Connect another agent into this one, and its latest answer goes with each prompt.</p>}
         {before.map((a) => {
           const answer = [...a.tasks].reverse().map((t) => t.status === "succeeded" ? taskOutput(t) : null).find(Boolean);
-          return <details key={a.id} className="wf-received"><summary>{a.name}</summary><p className="wf-text small">{answer ?? (usesTools(a) ? "Its answer is in its own chat." : "No answer yet.")}</p><Button variant="text" onClick={() => onSelect(a.id)}>Open {a.name}</Button></details>;
+          return <details key={a.id} className="wf-received"><summary>{a.name}</summary>{answer ? <Answer className="wf-text small" text={answer} /> : <p className="wf-text small">{usesTools(a) ? "Its answer is in its own chat." : "No answer yet."}</p>}<Button variant="text" onClick={() => onSelect(a.id)}>Open {a.name}</Button></details>;
         })}
       </section>
     </>

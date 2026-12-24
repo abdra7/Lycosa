@@ -286,6 +286,33 @@ details.expander > .expander-body { padding: 12px 14px; }
 .bubble { max-width: 720px; padding: 12px; border-radius: 12px; margin: 4px 0; white-space: pre-wrap; word-break: break-word; user-select: text; }
 /* each line reads in the direction of its own script: Arabic from the right */
 .own-direction { unicode-bidi: plaintext; text-align: start; }
+/* a model's answer, formatted (components/Answer.tsx); twice .answer beats the
+   paragraph rules of the CLI and the Workflows panel */
+.answer.answer { user-select: text; overflow-wrap: anywhere; min-width: 0; white-space: normal; }
+.answer.answer > * { margin: 0 0 10px; }
+.answer.answer > :last-child { margin-bottom: 0; }
+.answer.answer :is(p, li, td, th, h3, h4, h5) { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
+.answer.answer h3 { font-size: 1.15em; margin-top: 14px; }
+.answer.answer h4 { font-size: 1.05em; font-weight: 600; margin-top: 12px; }
+.answer.answer h5 { font-size: 1em; font-weight: 600; }
+.answer.answer > :first-child { margin-top: 0; }
+.answer.answer :is(ul, ol) { padding-inline-start: 1.6em; }
+.answer.answer li { margin: 3px 0; }
+.answer.answer li > :is(p, ul, ol) { margin: 0 0 4px; }
+.answer.answer li:has(> input) { list-style: none; margin-inline-start: -1.3em; }
+.answer.answer blockquote { border-inline-start: 3px solid var(--border); padding-inline-start: 12px; color: var(--text-2); }
+.answer.answer hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
+.answer :not(pre) > code { padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, var(--text) 9%, transparent); font-size: .95em; unicode-bidi: isolate; }
+.answer-code .code { margin: 0; word-break: break-word; overflow-wrap: anywhere; }
+.answer-table { overflow-x: auto; }
+.answer-table table { border-collapse: collapse; }
+.answer-table :is(th, td) { border: 1px solid var(--border); padding: 5px 9px; vertical-align: top; }
+.answer-table th { background: color-mix(in srgb, var(--text) 5%, transparent); font-weight: 600; }
+.answer-link { text-decoration: underline; text-underline-offset: 2px; }
+.answer-link .muted { text-decoration: none; display: inline-block; }
+.answer .katex-error { color: inherit !important; }
+.answer math { font-size: 1.15em; }
+.answer math[display="block"] { margin: 4px 0; }
 .bubble.user { margin-left: auto; background: var(--primary-light); }
 .bubble.assistant { background: var(--bg-2); }
 .bubble.failed { background: var(--error-container); color: var(--on-error-container); }

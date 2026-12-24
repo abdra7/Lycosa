@@ -24,6 +24,10 @@ adheres to [Semantic Versioning](https://semver.org/).
   again" answer.
 - Guides: what an agent may do, which models work, and how to back up, update and go
   back.
+- **Answers are formatted** in CLI sessions, Chat and Workflows: bold text, headings,
+  lists, tables and formulas instead of their marks (`**`, `##`, `\[`). Code, and text
+  that is meant to be copied, stays as written and has a *Copy* button. Pictures in an
+  answer are not loaded, and a link shows its address.
 
 ### Fixed
 
