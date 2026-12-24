@@ -1018,6 +1018,7 @@ providers:
   notes:
   - Use a LiteLLM virtual key if your proxy has a master key set.
   stream_usage: true
+  forwards: true
   verified:
     source:
     - https://docs.litellm.ai/docs/proxy/user_keys
@@ -1077,6 +1078,7 @@ providers:
   - >-
     A local router (npx @blockrun/clawrouter) that pays upstream models from its own USDC
     wallet; Lycosa only talks to the local proxy.
+  forwards: true
   verified:
     source: https://github.com/BlockRunAI/ClawRouter
     date: '2026-12-20'

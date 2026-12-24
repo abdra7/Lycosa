@@ -421,3 +421,13 @@ async def test_private_requests_cannot_be_rebound_to_a_public_address(
     )
     with pytest.raises(errors.EndpointNotAllowedError):
         await gateway.generate(db_session, private_ctx, request(), [routing.Target(local, "m")])
+
+
+@pytest.mark.parametrize("router", ["litellm", "clawrouter"])
+async def test_a_router_on_this_computer_is_not_a_local_model(db_session, router):
+    """It runs here, but hands the prompt on to other servers: never local, never
+    for a privacy-only request."""
+    account = await make_account(db_session, router, is_local=True)
+    assert routing.is_local_target(account) is False
+    jan = await make_account(db_session, "jan", is_local=True)
+    assert routing.is_local_target(jan) is True

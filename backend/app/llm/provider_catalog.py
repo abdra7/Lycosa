@@ -123,6 +123,9 @@ class ProviderEntry(BaseModel):
     # ask for usage in streamed replies (stream_options.include_usage) where
     # the server documents it; non-streamed replies always carry usage
     stream_usage: bool = False
+    # a local router whose models may be somebody else's servers: never counted
+    # as local (Sprint 18, phase 3b)
+    forwards: bool = False
     verified: Verified
 
     @field_validator("adapter")
@@ -219,6 +222,7 @@ class ProviderEntry(BaseModel):
             data_source=self.data_source,
             plan_personal=self.personal_only,
             stream_usage=self.stream_usage,
+            forwards=self.forwards,
             verified_sources=tuple(self.verified.source),
             verified_date=self.verified.date.isoformat(),
         )

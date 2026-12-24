@@ -52,8 +52,10 @@ class Target:
 def is_local_target(account: LLMProviderAccount | NodeModel) -> bool:
     if isinstance(account, NodeModel):
         return account.is_local
-    kind = catalog.spec(account.provider).kind
-    return account.is_local and kind in (ProviderKind.LOCAL, ProviderKind.COMPATIBLE)
+    spec = catalog.spec(account.provider)
+    if spec.forwards:
+        return False  # it runs here, but hands prompts on to other servers
+    return account.is_local and spec.kind in (ProviderKind.LOCAL, ProviderKind.COMPATIBLE)
 
 
 async def get_policy(
