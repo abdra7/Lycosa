@@ -308,6 +308,7 @@ async def test_connection(
         detail=outcome.detail,
         latency_ms=outcome.latency_ms,
         models_available=outcome.models_available,
+        credential_rejected=outcome.credential_rejected,
         api_access=account.api_access,
         subscription_note=spec.subscription_note if outcome.status == "unauthorized" else None,
     )

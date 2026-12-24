@@ -64,6 +64,7 @@ async def test_request_is_store_false_streamed_and_translated():
         model="gpt-6-sol",
         system="Be brief.",
         max_tokens=64,
+        temperature=0.2,
         tools=[TOOL],
         tool_choice=ToolChoice(mode="tool", name="lookup"),
         response_format=ResponseFormat(
@@ -86,7 +87,8 @@ async def test_request_is_store_false_streamed_and_translated():
     assert route.calls.last.request.headers["Authorization"] == f"Bearer {TOKEN}"
     assert sent["store"] is False and sent["stream"] is True  # required by OpenAI
     assert sent["instructions"] == "Be brief."
-    assert sent["max_output_tokens"] == 64
+    # a plan refuses a request that names either of these (preview-limitations page)
+    assert "max_output_tokens" not in sent and "temperature" not in sent
     assert sent["tools"] == [
         {"type": "function", "name": "lookup", "description": "", "parameters": TOOL.parameters}
     ]
@@ -183,27 +185,54 @@ async def test_incomplete_maps_to_length():
     assert response.finish_reason == FinishReason.LENGTH
 
 
+def ask():
+    return adapter().generate(
+        CONN, LLMRequest(model="m", messages=[Message(role="user", content="hi")])
+    )
+
+
 @pytest.mark.parametrize(
-    "code", ["subscription_sharing_usage_limit_exceeded", "subscription_sharing_usage_unavailable"]
+    ("status", "code", "error", "says"),
+    [
+        (429, "subscription_sharing_usage_limit_exceeded", errors.QuotaExceededError, "limit"),
+        (403, "subscription_sharing_user_not_eligible", errors.PermissionDeniedError, "Plus"),
+        (403, "chatpass_v2_scope_not_authorized", errors.PermissionDeniedError, "connect it again"),
+        (400, "subscription_sharing_unsupported_capability", errors.UnsupportedCapabilityError, ""),
+        (503, "subscription_sharing_usage_unavailable", errors.ProviderUnavailableError, "moment"),
+        (503, "subscription_sharing_user_unavailable", errors.ProviderUnavailableError, "moment"),
+    ],
 )
+@pytest.mark.parametrize("where", ["answer", "stream"])
 @respx.mock
-async def test_plan_usage_limit_is_a_quota_error(code):
+async def test_the_documented_plan_errors_say_what_to_do(where, status, code, error, says):
+    payload = {"error": {"code": code, "message": "secret detail"}}
     respx.post(URL).mock(
-        return_value=httpx.Response(
+        return_value=httpx.Response(status, json=payload)
+        if where == "answer"
+        else httpx.Response(
             200,
             content=sse(
                 {"type": "response.output_text.delta", "delta": "a"},
-                {
-                    "type": "response.failed",
-                    "response": {"error": {"code": code, "message": "limit"}},
-                },
+                {"type": "response.failed", "response": payload},
             ),
         )
     )
-    with pytest.raises(errors.QuotaExceededError):
-        await adapter().generate(
-            CONN, LLMRequest(model="m", messages=[Message(role="user", content="hi")])
+    with pytest.raises(error) as caught:
+        await ask()
+    assert says in caught.value.public_message
+    assert "secret detail" not in caught.value.public_message
+
+
+@respx.mock
+async def test_the_model_list_says_when_a_plan_is_not_eligible():
+    respx.get("https://api.openai.com/v1/models").mock(
+        return_value=httpx.Response(
+            403, json={"error": {"code": "subscription_sharing_user_not_eligible"}}
         )
+    )
+    health = await adapter().health_check(CONN)
+    assert health.status == "unauthorized"
+    assert "Plus" in health.detail
 
 
 @respx.mock

@@ -31,6 +31,8 @@ class LLMError(Exception):
         self.provider = provider
         self.status = status
         self.retry_after = retry_after
+        # the provider's own error code, only when it is one of _KNOWN_CODES
+        self.provider_code: str | None = None
         # why a Lycosa agent refused to pass the call on to a local model
         self.refused_code: str | None = None
         # set when an account's credential failed: which account, and the one
@@ -185,6 +187,49 @@ _QUOTA_HINTS = (
 )
 
 
+# Codes that a provider documents, for a message or a log line that says what
+# happened. Nothing else of an error body is ever kept: only these exact words.
+_KNOWN_CODES = frozenset(
+    {
+        # OAuth token endpoint (RFC 6749, OpenAI's "Errors and recovery")
+        "invalid_client",
+        "invalid_grant",
+        "invalid_refresh_token",
+        "invalid_request",
+        "invalid_scope",
+        "refresh_token_expired",
+        "refresh_token_invalidated",
+        "refresh_token_reused",
+        "token_expired",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        # a ChatGPT plan in another app
+        "chatpass_v2_invalid_authorization_context",
+        "chatpass_v2_scope_not_authorized",
+        "insufficient_quota",
+        "subscription_sharing_invalid_user",
+        "subscription_sharing_route_not_supported",
+        "subscription_sharing_unsupported_capability",
+        "subscription_sharing_usage_limit_exceeded",
+        "subscription_sharing_usage_unavailable",
+        "subscription_sharing_user_not_eligible",
+        "subscription_sharing_user_unavailable",
+    }
+)
+
+
+def known_code(body: Any) -> str | None:
+    """The documented code in an error body, or None."""
+    if not isinstance(body, dict):
+        return None
+    err = body.get("error")
+    named = [err.get("code"), err.get("type")] if isinstance(err, dict) else [err]
+    for value in (*named, body.get("code")):
+        if isinstance(value, str) and value in _KNOWN_CODES:
+            return value
+    return None
+
+
 def parse_retry_after(value: str | None) -> float | None:
     """Retry-After as delta-seconds or an HTTP date, clamped to a sane bound."""
     if not value:
@@ -266,6 +311,14 @@ def from_http(
     status: int, body: Any, *, provider: str, headers: dict[str, str] | None = None
 ) -> LLMError:
     """Classify an HTTP error response into a normalized error."""
+    error = _classify_http(status, body, provider=provider, headers=headers)
+    error.provider_code = known_code(body)
+    return error
+
+
+def _classify_http(
+    status: int, body: Any, *, provider: str, headers: dict[str, str] | None
+) -> LLMError:
     code, message = _error_signals(body)
     signals = f"{code} {message}"
     retry_after = parse_retry_after((headers or {}).get("retry-after"))

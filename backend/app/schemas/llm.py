@@ -137,6 +137,8 @@ class AccountProbeOut(BaseModel):
     detail: str
     latency_ms: int | None
     models_available: int | None
+    # False: "unauthorized" is about the plan, the balance or a permission
+    credential_rejected: bool = False
     api_access: Literal["available", "unavailable", "unknown"]
     subscription_note: str | None
 

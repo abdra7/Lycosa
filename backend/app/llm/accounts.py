@@ -32,6 +32,7 @@ from app.llm.errors import (
     LLMError,
     NodeUnavailableError,
     PermissionDeniedError,
+    ProviderUnavailableError,
     QuotaExceededError,
 )
 from app.llm.http import Connection
@@ -618,6 +619,11 @@ async def _subscription_access_token(db: AsyncSession, account: LLMProviderAccou
         try:
             fresh = await chatgpt_oauth.refresh(bundle)
         except chatgpt_oauth.OAuthFlowError as exc:
+            if bundle.still_works():
+                return bundle.access_token
+            if isinstance(exc, chatgpt_oauth.OAuthUnavailableError):
+                # the sign-in is still good, so the account stays as it is
+                raise ProviderUnavailableError(str(exc), provider=account.provider) from None
             account.status = "error"
             await db.flush()
             raise CredentialUnavailableError(str(exc), provider=account.provider) from None
@@ -709,6 +715,8 @@ class ProbeOutcome:
     detail: str
     latency_ms: int | None = None
     models_available: int | None = None
+    # the key or sign-in itself was refused, not only this use of it
+    credential_rejected: bool = False
 
 
 async def probe_account(
@@ -771,4 +779,5 @@ async def probe_account(
         detail=health.detail,
         latency_ms=health.latency_ms,
         models_available=health.models_available,
+        credential_rejected=rejected,
     )
