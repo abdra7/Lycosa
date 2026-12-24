@@ -14,6 +14,7 @@ from lycosa_agent.netcheck import Problem
 from lycosa_agent.runtimes.chat import ChatMessage
 from lycosa_agent.runtimes.claude_code import (
     ClaudeCodeRuntime,
+    ClaudeRuntimeError,
     classify_failure,
     render_prompt,
 )
@@ -129,6 +130,30 @@ async def test_missing_binary_reports_not_installed() -> None:
     ]
     status = await rt.status()
     assert status["installed"] is False and status["signed_in"] is False
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="writes a POSIX launcher")
+async def test_claude_is_found_where_its_installer_puts_it(record, tmp_path, monkeypatch) -> None:
+    """A desktop app's PATH often lacks ~/.local/bin, which Anthropic's
+    installer uses on every system."""
+    home = tmp_path / "home"
+    launcher = home / ".local" / "bin" / "claude"
+    launcher.parent.mkdir(parents=True)
+    launcher.write_text(f'#!/bin/sh\nexec "{FAKE_CLI[0]}" "{FAKE_CLI[1]}" "$@"\n')
+    launcher.chmod(0o755)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))
+    rt = ClaudeCodeRuntime()
+    assert rt._command() == [str(launcher)]
+    assert (await rt.status())["installed"]
+
+
+def test_a_named_binary_is_never_replaced_by_another(tmp_path, monkeypatch) -> None:
+    home = tmp_path / "home"
+    (home / ".local" / "bin").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", lambda: home)
+    with pytest.raises(ClaudeRuntimeError):
+        ClaudeCodeRuntime(str(tmp_path / "my-claude"))._command()
 
 
 async def test_status_reports_plan_but_never_identity(record) -> None:

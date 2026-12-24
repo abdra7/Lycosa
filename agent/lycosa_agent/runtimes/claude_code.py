@@ -22,6 +22,7 @@ import logging
 import os
 import re
 import shutil
+import sys
 import tempfile
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -64,6 +65,19 @@ ERROR_MESSAGES = {
 _PLAN_PATTERN = re.compile(r"^[a-z0-9_]{1,20}$")
 _VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+")
 _STOP_REASONS = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length"}
+
+
+def _install_folders() -> list[Path]:
+    """Where the official installers put `claude`. An app that starts with the
+    computer often has a PATH without these."""
+    folders = [Path.home() / ".local" / "bin"]  # Anthropic's own installer
+    if sys.platform == "win32":
+        for name, rest in (("LOCALAPPDATA", "Microsoft/WinGet/Links"), ("APPDATA", "npm")):
+            if os.environ.get(name):
+                folders.append(Path(os.environ[name]) / rest)
+    else:
+        folders += [Path("/opt/homebrew/bin"), Path("/usr/local/bin")]
+    return folders
 
 
 class ClaudeRuntimeError(Exception):
@@ -154,7 +168,9 @@ class ClaudeCodeRuntime:
     def _command(self) -> list[str]:
         if self._command_override is not None:
             return list(self._command_override)
-        path = shutil.which(self._binary)
+        path = shutil.which(self._binary) or shutil.which(
+            self._binary, path=os.pathsep.join(str(f) for f in _install_folders())
+        )
         if path is None:
             raise ClaudeRuntimeError("not_installed")
         return [path]
