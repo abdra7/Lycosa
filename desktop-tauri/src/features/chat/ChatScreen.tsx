@@ -200,7 +200,7 @@ function Bubble({ turn }: { turn: ChatTurn }) {
   const meta = [turn.model, turn.totalTokens != null ? `${turn.totalTokens} tokens` : null].filter(Boolean).join(" · ");
   return (
     <div className={`bubble ${turn.error ? "failed" : mine ? "user" : "assistant"}`}>
-      {(turn.text || turn.streaming) && <div>{turn.streaming ? `${turn.text}▍` : turn.text}</div>}
+      {(turn.text || turn.streaming) && <div className="own-direction">{turn.streaming ? `${turn.text}▍` : turn.text}</div>}
       {turn.error && (
         <div className="row">
           <Icon name="warning" size={16} />

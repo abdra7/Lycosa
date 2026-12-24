@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { agentProblem, agentState, type AgentRun, type WorkflowAgent } from "../api/agentWorkflows";
 import { DEFAULT_CLI_SETTINGS } from "../api/cli";
+import { changedFiles } from "../features/workflows/board/AgentPanel";
 import { inkOn } from "../features/workflows/board/color";
 import { boundsOf, CARD_H, CARD_W, depths, FIRST_W, fit, flowLayout, following, layout, lines, zoomAt, type Boxes, type Item } from "../features/workflows/board/layout";
 import { apiError, signedIn, type FakeTransport } from "./fakeTransport";
@@ -315,6 +316,38 @@ describe("the board of agents", () => {
     expect(await screen.findByRole("button", { name: "Workspace: agent-lab" })).toBeInTheDocument();
     expect(fake.apiCall("GET", "/api/v1/cli/workspaces").at(-1)!.query).toBeUndefined();
     expect(screen.queryByText("Lead")).not.toBeInTheDocument();
+  });
+});
+
+describe("the files an agent changed", () => {
+  const at = "2026-12-23T08:00:00Z";
+  const ran = (id: string, tool: string, args: object, change = "modified") => [
+    { seq: 0, kind: "tool_call", payload: { call_id: id, tool, arguments: args }, created_at: at },
+    { seq: 0, kind: "tool_result", payload: { call_id: id, tool, status: "succeeded", checkpoint_id: `c-${id}`, affected_paths: [{ path: "a.py", change }] }, created_at: at },
+  ];
+  const made = ran("1", "create_file", { path: "a.py", content: "one\ntwo\n" }, "created");
+  const edit = (id: string, from: string, to: string) => ran(id, "edit_file", { path: "a.py", old_text: from, new_text: to });
+
+  it("show every edit that is still there", () => {
+    const events = [...made, ...edit("2", "one", "ONE"), ...edit("3", "two", "TWO")];
+    expect(changedFiles(events)[0]!.edits).toEqual([{ removed: "", added: "one\ntwo\n" }, { removed: "one", added: "ONE" }, { removed: "two", added: "TWO" }]);
+    const undone = [...events, { seq: 9, kind: "rollback", payload: { checkpoint_id: "c-3" }, created_at: at }];
+    expect(changedFiles(undone)[0]!.edits).toHaveLength(2);
+    // written anew: what was there before doesn't count
+    expect(changedFiles([...events, ...ran("4", "create_file", { path: "a.py", content: "x" })])[0]!.edits).toEqual([{ removed: "", added: "x" }]);
+    expect(changedFiles([...events, ...ran("5", "delete_file", { path: "a.py" }, "deleted")])[0]!.edits).toEqual([]);
+  });
+
+  it("open as removed and added lines", async () => {
+    const tools = { ...DEFAULT_CLI_SETTINGS, agent: { mode: "agent" as const, node_id: "n1", workspace: "C:\\lab", cloud_consent: true } };
+    const { fake } = controller([agent("w", "Worker", { settings: tools, agent: { session_id: "s1", mode: "agent", status: "idle", last_error: null } })]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", [...edit("2", "one\ntwo", "ONE")].map((e, i) => ({ ...e, seq: i + 1 })));
+    const user = await openBoard(fake);
+    await user.click(within(await card("Worker")).getByText("Worker"));
+    await user.click(screen.getByRole("tab", { name: "Files" }));
+    const summary = await screen.findByLabelText("What changed in a.py");
+    expect(summary).toHaveTextContent("What changed +1 -2");
+    expect(summary.parentElement!.querySelector("pre")!.textContent).toBe("- one\n- two\n+ ONE\n");
   });
 });
 

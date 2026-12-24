@@ -241,9 +241,18 @@ function ContextTab({ agent, agents, working, onUpdate, onSelect }: { agent: Wor
   );
 }
 
-interface FileChange { path: string; change: string; checkpoint: string | null; at: string }
-/** The latest change of each file, newest first. */
+interface Edit { removed: string; added: string }
+interface FileChange { path: string; change: string; checkpoint: string | null; at: string; edits: Edit[] }
+/** What a call put into its file, from what the agent was asked to run. */
+function editOf(call: AgentEvent | undefined): Edit | null {
+  const a = (call?.payload["arguments"] ?? {}) as Record<string, unknown>;
+  if (call?.payload["tool"] === "edit_file") return { removed: String(a["old_text"] ?? ""), added: String(a["new_text"] ?? "") };
+  if (call?.payload["tool"] === "create_file") return { removed: "", added: String(a["content"] ?? "") };
+  return null;
+}
+/** The latest change of each file, newest first, with all edits still in it. */
 export function changedFiles(events: AgentEvent[]): FileChange[] {
+  const calls = new Map(events.filter((e) => e.kind === "tool_call").map((e) => [e.payload["call_id"], e]));
   const undone = new Set(events.filter((e) => e.kind === "rollback").map((e) => String(e.payload["checkpoint_id"])));
   const files = new Map<string, FileChange>();
   for (const e of events) {
@@ -251,11 +260,31 @@ export function changedFiles(events: AgentEvent[]): FileChange[] {
     const checkpoint = typeof e.payload["checkpoint_id"] === "string" ? e.payload["checkpoint_id"] : null;
     if (checkpoint && undone.has(checkpoint)) continue;
     for (const p of (e.payload["affected_paths"] as { path: string; change: string }[] | undefined) ?? []) {
+      const edit = editOf(calls.get(e.payload["call_id"]));
+      // a new or replaced file starts over; an edit adds to what was there
+      const before = calls.get(e.payload["call_id"])?.payload["tool"] === "edit_file" ? files.get(p.path)?.edits ?? [] : [];
       files.delete(p.path);
-      files.set(p.path, { ...p, checkpoint, at: e.created_at });
+      files.set(p.path, { ...p, checkpoint, at: e.created_at, edits: edit ? [...before, edit] : before });
     }
   }
   return [...files.values()].reverse();
+}
+
+const MAX_LINES = 200;
+/** The lines that went and the lines that came. */
+function Diff({ edits, path }: { edits: Edit[]; path: string }) {
+  const lines = edits.flatMap((e, i) => [
+    ...(i ? [{ sign: "…", text: "" }] : []),
+    ...(e.removed ? e.removed.replace(/\n$/, "").split("\n").map((text) => ({ sign: "-", text })) : []),
+    ...(e.added ? e.added.replace(/\n$/, "").split("\n").map((text) => ({ sign: "+", text })) : []),
+  ]);
+  const count = (sign: string) => lines.filter((l) => l.sign === sign).length;
+  return (
+    <details className="wf-diff">
+      <summary aria-label={`What changed in ${path}`}>What changed <span className="wf-added">+{count("+")}</span> <span className="wf-removed">-{count("-")}</span></summary>
+      <pre>{lines.slice(0, MAX_LINES).map((l, i) => <span key={i} className={l.sign === "+" ? "wf-added" : l.sign === "-" ? "wf-removed" : "muted"}>{l.sign} {l.text}{"\n"}</span>)}{lines.length > MAX_LINES && <span className="muted">{`… ${lines.length - MAX_LINES} more lines`}</span>}</pre>
+    </details>
+  );
 }
 
 function FilesTab({ agent, events, acting, act, onModel }: { agent: WorkflowAgent; events: Events; acting: boolean; act: Act; onModel: () => void }) {
@@ -268,9 +297,10 @@ function FilesTab({ agent, events, acting, act, onModel }: { agent: WorkflowAgen
       {!files.length && <p className="small muted">This agent has not changed a file.</p>}
       <ul className="wf-list">
         {files.map((f) => (
-          <li key={f.path}>
+          <li key={f.path} className="wf-file">
             <span className="wf-row"><Icon name="file" size={16} /><span className="grow"><span className="wf-path">{f.path}</span><span className="small muted">{f.change} · {localTime(f.at)}</span></span></span>
             {f.checkpoint && !agentIsBusy(agent) && <Button variant="text" disabled={acting} aria-label={`Undo ${f.path}`} onClick={() => void act(() => api.rollbackAgentChange(agent.agent!.session_id, f.checkpoint!))}>Undo</Button>}
+            {f.edits.length > 0 && <Diff edits={f.edits} path={f.path} />}
           </li>
         ))}
       </ul>

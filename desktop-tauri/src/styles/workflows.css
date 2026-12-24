@@ -158,6 +158,8 @@
 .wf-answer { display: flex; gap: 9px; align-items: flex-start; }
 .wf-answer .wf-avatar { width: 28px; height: 28px; border-radius: 8px; }
 .wf-text { white-space: pre-wrap; margin: 3px 0; }
+/* each line reads in the direction of its own script: Arabic from the right */
+.wf-you, .wf-text, .wf-purpose, .wf-problem p { unicode-bidi: plaintext; text-align: start; }
 .wf-working { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12.5px; }
 .wf-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--warning) 9%, var(--bg)); font-size: 13px; }
 .wf-composer { border-top: 1px solid var(--border); background: var(--bg); padding: 10px 10px 10px 12px; }
@@ -166,6 +168,12 @@
 .wf-send { width: 36px; height: 34px; border-radius: 9px; }
 .wf-list { list-style: none; margin: 0 0 8px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .wf-list li { display: flex; align-items: center; border: 1px solid var(--border); border-radius: 9px; }
+.wf-list li.wf-file { flex-wrap: wrap; }
+.wf-diff { flex: 1 0 100%; min-width: 0; border-top: 1px solid var(--border); font-size: 12.5px; }
+.wf-diff summary { padding: 6px 12px; cursor: pointer; }
+.wf-diff pre { margin: 0; padding: 6px 12px 10px; max-height: 320px; overflow: auto; font-size: 12px; line-height: 1.5; }
+.wf-added { color: var(--success-text); }
+.wf-removed { color: var(--error-text); }
 .wf-list li .icon-btn { width: 30px; height: 30px; margin-right: 3px; flex: none; }
 .wf-row { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 0; background: transparent; border-radius: 9px; text-align: left; font-size: 13px; }
 button.wf-row { cursor: pointer; }
