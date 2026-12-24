@@ -9,11 +9,14 @@ import pytest
 import respx
 
 from app.llm import catalog
+from app.llm.errors import LLMError, PermissionDeniedError
 from app.llm.http import Connection
 from app.llm.spec import AuthMethod, BaseUrlMode
 from app.llm.types import LLMRequest, Message
 
 KEY = "plan-key-test"
+FREE = {"text": {"input": {"price": 0, "cache": {"read": 0}}, "output": {"price": 0}}}
+PAID = {"text": {"input": {"price": 3}, "output": {"price": 15}}}
 
 
 @pytest.mark.parametrize(
@@ -35,7 +38,7 @@ def test_official_fixed_endpoints_with_a_key(provider, base):
     assert spec.capabilities.streaming is None
 
 
-def test_zen_warns_about_free_model_data_use():
+def test_zen_says_that_its_free_models_dont_work_here():
     assert any("free models" in note for note in catalog.spec("opencode_zen").notes)
 
 
@@ -65,6 +68,45 @@ async def test_zen_chat_uses_the_chat_completions_path():
 
 
 @respx.mock
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (403, {"error": {"message": "Free models require OpenCode"}}),
+        (429, {"error": {"type": "FreeUsageLimitError", "message": "Rate limit exceeded"}}),
+    ],
+)
+async def test_a_refused_free_zen_model_says_why_and_isnt_asked_again(status, body):
+    """Reported by the owner on 2026-12-24: every free model said only "rate-limited"."""
+    url = "https://opencode.ai/inference/openai/v1/chat/completions"
+    route = respx.post(url).mock(
+        return_value=httpx.Response(status, json=body, headers={"Retry-After": "3600"})
+    )
+    conn = Connection(
+        provider="opencode_zen",
+        base_url=catalog.spec("opencode_zen").default_base_url,
+        credential=KEY,
+    )
+    adapter = catalog.get("opencode_zen")
+
+    def ask(model: str) -> LLMRequest:
+        return LLMRequest(model=model, messages=[Message(role="user", content="hello")])
+
+    with pytest.raises(PermissionDeniedError) as refused:
+        await adapter.generate(conn, ask("deepseek-v4.1-flash-free"))
+    assert "only to its own app" in refused.value.public_message
+    assert not refused.value.retryable and refused.value.wait_reason is None
+    with pytest.raises(PermissionDeniedError) as refused:
+        [e async for e in adapter.stream(conn, ask("big-pickle"))]
+    assert "only to its own app" in refused.value.public_message
+    assert route.call_count == 2
+
+    # a paid model that is refused keeps its own reason
+    with pytest.raises(LLMError) as paid:
+        await adapter.generate(conn, ask("kimi-k3"))
+    assert "own app" not in paid.value.public_message
+
+
+@respx.mock
 async def test_zen_model_list_skips_non_chat_models():
     respx.get("https://opencode.ai/inference/v1/models").mock(
         return_value=httpx.Response(
@@ -72,7 +114,11 @@ async def test_zen_model_list_skips_non_chat_models():
             json={
                 "data": [
                     {"id": "kimi-k3"},
-                    {"id": "claude-sonnet-5-5", "type": "chat"},
+                    {"id": "claude-sonnet-5-5", "type": "chat", "cost": PAID},
+                    # free ones are only for OpenCode's own app
+                    {"id": "big-pickle", "type": "chat"},
+                    {"id": "mimo-v2.6-flash-free", "type": "chat"},
+                    {"id": "new-stealth", "type": "chat", "cost": FREE},
                     {"id": "gpt-image-2.5", "type": "image"},
                     {"id": "grok-imagine-video-1.5", "type": "video"},
                     {"id": "bge-m3", "type": "embedding"},

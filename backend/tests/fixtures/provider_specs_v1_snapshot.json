@@ -321,7 +321,7 @@
     "subscription_note": null,
     "notes": [
       "Pay-as-you-go gateway; use an OpenCode Console API key.",
-      "Some free models may use your data to improve the model during their free period; do not send personal or confidential data to them."
+      "OpenCode's free models work only in its own app, so Lycosa doesn't list them; its paid models work here."
     ],
     "adapter": "OpenCodeZenAdapter"
   },

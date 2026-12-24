@@ -20,7 +20,14 @@ from app.llm.adapters.base import (
     health_from_error,
     parse_arguments,
 )
-from app.llm.errors import LLMError, MalformedResponseError, from_stream_payload
+from app.llm.errors import (
+    LLMError,
+    MalformedResponseError,
+    PermissionDeniedError,
+    QuotaExceededError,
+    RateLimitError,
+    from_stream_payload,
+)
 from app.llm.http import Connection, iter_sse, loads_event, request_json, stream_lines
 from app.llm.types import (
     FinishReason,
@@ -425,7 +432,12 @@ class OpenCodeZenAdapter(OpenAICompatibleAdapter):
     """OpenCode Zen / Go (opencode.ai/docs/en/zen, checked 2026-12-15): Console
     translates every text model to Chat Completions. Its model list lives at
     /inference/v1/models and also names image, video and embedding models,
-    which are not chat models."""
+    which are not chat models.
+
+    Its free chat models are "only available from within OpenCode"
+    (opencode.ai/docs/console/harnesses, checked 2026-12-24). They are left out
+    of the list, and a refusal of one that was saved or typed says so: it can
+    come as a rate limit, which waiting doesn't end."""
 
     send_stream_usage = True
     models_path = "https://opencode.ai/inference/v1/models"
@@ -444,4 +456,36 @@ class OpenCodeZenAdapter(OpenAICompatibleAdapter):
             and isinstance(item.get("id"), str)
             and item["id"]
             and item.get("type") not in self._NOT_CHAT
+            and not self._free(item["id"], item)
         ]
+
+    @staticmethod
+    def _free(model: str, item: dict[str, Any] | None = None) -> bool:
+        if model.endswith("-free") or model == "big-pickle":
+            return True
+        text = as_dict(as_dict((item or {}).get("cost")).get("text"))
+        prices = [as_dict(text.get(side)).get("price") for side in ("input", "output")]
+        return prices == [0, 0]
+
+    def _refused(self, exc: LLMError, model: str) -> LLMError:
+        if not self._free(model):
+            return exc
+        return PermissionDeniedError(
+            "OpenCode gives its free models only to its own app, so this one doesn't work in "
+            "Lycosa. Choose a paid OpenCode model, or a model of another provider",
+            provider=self.provider,
+            status=exc.status,
+        )
+
+    async def generate(self, conn: Connection, request: LLMRequest) -> LLMResponse:
+        try:
+            return await super().generate(conn, request)
+        except (RateLimitError, PermissionDeniedError, QuotaExceededError) as exc:
+            raise self._refused(exc, request.model) from exc
+
+    async def stream(self, conn: Connection, request: LLMRequest) -> AsyncIterator[StreamEvent]:
+        try:
+            async for event in super().stream(conn, request):
+                yield event
+        except (RateLimitError, PermissionDeniedError, QuotaExceededError) as exc:
+            raise self._refused(exc, request.model) from exc
