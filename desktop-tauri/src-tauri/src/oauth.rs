@@ -2,19 +2,20 @@
 //! one-shot listener on 127.0.0.1 receives the redirect and hands its query
 //! parameters to the frontend, which relays them to the controller. Only
 //! this machine can deliver a code; the listener closes after the first
-//! callback or a timeout. PKCE verifiers, state and nonces never leave the
+//! callback, a cancel or a timeout. PKCE verifiers, state and nonces never leave the
 //! controller.
 //!
 //! - OpenRouter: `/callback?code=…`
 //! - Sign in with ChatGPT: `/auth/callback?code=…&state=…&client_id=…`
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
+use tokio::sync::Notify;
 
 use crate::error::{AppError, AppResult};
 use crate::supervisor::config::random_hex;
@@ -36,7 +37,11 @@ pub struct Callback {
 }
 
 #[derive(Default)]
-pub struct Receivers(Mutex<HashMap<String, (TcpListener, &'static str)>>);
+pub struct Receivers {
+    ready: Mutex<HashMap<String, (TcpListener, &'static str)>>,
+    /// The waits that are running, to end them on cancel.
+    waiting: Mutex<HashMap<String, Arc<Notify>>>,
+}
 
 impl Receivers {
     /// Bind a fresh listener for `path`; returns its id and the callback URL
@@ -49,58 +54,77 @@ impl Receivers {
         let listener = TcpListener::bind("127.0.0.1:0").await?;
         let port = listener.local_addr()?.port();
         let id = random_hex(8);
-        self.0.lock().unwrap().insert(id.clone(), (listener, path));
+        self.ready
+            .lock()
+            .unwrap()
+            .insert(id.clone(), (listener, path));
         Ok((id, format!("http://127.0.0.1:{port}{path}")))
     }
 
     pub fn cancel(&self, id: &str) {
-        self.0.lock().unwrap().remove(id);
+        self.ready.lock().unwrap().remove(id);
+        if let Some(wait) = self.waiting.lock().unwrap().remove(id) {
+            wait.notify_one();
+        }
     }
 
     /// Wait for the redirect; None on timeout or cancel.
     pub async fn wait(&self, id: &str, timeout: Duration) -> AppResult<Option<Callback>> {
         let (listener, path) = self
-            .0
+            .ready
             .lock()
             .unwrap()
             .remove(id)
             .ok_or_else(|| AppError::invalid("unknown sign-in listener"))?;
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            let accepted = tokio::time::timeout_at(deadline, listener.accept()).await;
-            let Ok(Ok((mut stream, _))) = accepted else {
-                return Ok(None);
-            };
-            let mut buf = vec![0u8; 8192];
-            let mut len = 0;
-            while len < buf.len() {
-                match tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf[len..]))
-                    .await
-                {
-                    Ok(Ok(0)) | Err(_) | Ok(Err(_)) => break,
-                    Ok(Ok(n)) => {
-                        len += n;
-                        if buf[..len].windows(4).any(|w| w == b"\r\n\r\n") {
-                            break;
-                        }
+        let cancelled = Arc::new(Notify::new());
+        self.waiting
+            .lock()
+            .unwrap()
+            .insert(id.to_string(), cancelled.clone());
+        let received = tokio::select! {
+            received = receive(listener, path, timeout) => received,
+            () = cancelled.notified() => None,
+        };
+        self.waiting.lock().unwrap().remove(id);
+        Ok(received)
+    }
+}
+
+/// The first callback on `path`; None on timeout.
+async fn receive(listener: TcpListener, path: &str, timeout: Duration) -> Option<Callback> {
+    let deadline = tokio::time::Instant::now() + timeout;
+    loop {
+        let accepted = tokio::time::timeout_at(deadline, listener.accept()).await;
+        let Ok(Ok((mut stream, _))) = accepted else {
+            return None;
+        };
+        let mut buf = vec![0u8; 8192];
+        let mut len = 0;
+        while len < buf.len() {
+            match tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buf[len..])).await {
+                Ok(Ok(0)) | Err(_) | Ok(Err(_)) => break,
+                Ok(Ok(n)) => {
+                    len += n;
+                    if buf[..len].windows(4).any(|w| w == b"\r\n\r\n") {
+                        break;
                     }
                 }
             }
-            let request = String::from_utf8_lossy(&buf[..len]);
-            let callback = callback_from_request(&request, path);
-            let (status, body) = match callback {
-                Some(_) => ("200 OK", PAGE),
-                None => ("404 Not Found", "Not found"),
-            };
-            let response = format!(
+        }
+        let request = String::from_utf8_lossy(&buf[..len]);
+        let callback = callback_from_request(&request, path);
+        let (status, body) = match callback {
+            Some(_) => ("200 OK", PAGE),
+            None => ("404 Not Found", "Not found"),
+        };
+        let response = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                 body.len()
             );
-            let _ = stream.write_all(response.as_bytes()).await;
-            let _ = stream.shutdown().await;
-            if callback.is_some() {
-                return Ok(callback);
-            }
+        let _ = stream.write_all(response.as_bytes()).await;
+        let _ = stream.shutdown().await;
+        if callback.is_some() {
+            return callback;
         }
     }
 }
@@ -211,6 +235,29 @@ mod tests {
     #[tokio::test]
     async fn unsupported_paths_are_refused() {
         assert!(Receivers::default().start("/evil").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn cancel_ends_a_wait_and_closes_the_port() {
+        let receivers = std::sync::Arc::new(Receivers::default());
+        let (id, callback) = receivers.start("/auth/callback").await.unwrap();
+        let address = url::Url::parse(&callback)
+            .unwrap()
+            .socket_addrs(|| None)
+            .unwrap()[0];
+        let waiting = receivers.clone();
+        let wait_id = id.clone();
+        let waiter =
+            tokio::spawn(async move { waiting.wait(&wait_id, Duration::from_secs(30)).await });
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        receivers.cancel(&id);
+        let ended = tokio::time::timeout(Duration::from_secs(2), waiter)
+            .await
+            .expect("the wait went on after cancel")
+            .unwrap()
+            .unwrap();
+        assert_eq!(ended, None);
+        assert!(tokio::net::TcpStream::connect(address).await.is_err());
     }
 
     #[tokio::test]

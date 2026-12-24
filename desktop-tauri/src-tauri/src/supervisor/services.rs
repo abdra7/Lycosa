@@ -145,11 +145,13 @@ pub fn serve_command(
     )
 }
 
-/// What the local agent may touch on this computer: the workspace folders
-/// (ADR-046) and whether it may run terminal commands in them (ADR-049).
+/// What the local agent may use on this computer: the workspace folders
+/// (ADR-046), terminal commands in them (ADR-049), and the owner's own
+/// Claude Code, for the one Lycosa user named here (ADR-032).
 pub struct AgentWorkspace<'a> {
     pub folders: &'a [String],
     pub commands: bool,
+    pub claude_owner: Option<&'a str>,
 }
 
 /// The local agent: a Lycosa node on this computer (ADR-009/011). It talks
@@ -176,6 +178,10 @@ pub fn agent_command(
             // terminal commands (ADR-049): only with workspace folders
             extra.push(("LYCOSA_AGENT_COMMANDS", "true".into()));
         }
+    }
+    if let Some(owner) = workspace.claude_owner {
+        extra.push(("LYCOSA_CLAUDE_SUBSCRIPTION", "true".into()));
+        extra.push(("LYCOSA_CLAUDE_SUBSCRIPTION_OWNER", owner.to_string()));
     }
     let env = process::with(
         &process::with(
@@ -266,6 +272,7 @@ mod tests {
             AgentWorkspace {
                 folders: &folders,
                 commands: true,
+                claude_owner: None,
             },
         );
         assert!(has(&on));
@@ -279,6 +286,7 @@ mod tests {
             AgentWorkspace {
                 folders: &folders,
                 commands: false,
+                claude_owner: None,
             },
         );
         assert!(!has(&off));
@@ -292,11 +300,48 @@ mod tests {
             AgentWorkspace {
                 folders: &[],
                 commands: true,
+                claude_owner: None,
             },
         );
         assert!(
             !has(&no_folders),
             "commands need an allowed workspace folder"
         );
+    }
+    #[test]
+    fn the_agent_offers_claude_only_for_the_named_user() {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = RuntimeLayout::new(dir.path().join("runtime"));
+        let data = DataLayout::new(dir.path().join("data"));
+        let claude = |owner: Option<&str>| {
+            let cmd = agent_command(
+                &runtime,
+                &data,
+                1,
+                2,
+                "k",
+                "pc",
+                AgentWorkspace {
+                    folders: &[],
+                    commands: false,
+                    claude_owner: owner,
+                },
+            );
+            let mut env = env_of(&cmd);
+            env.retain(|(k, _)| k.starts_with("LYCOSA_CLAUDE"));
+            env.sort();
+            env
+        };
+        assert_eq!(
+            claude(Some("me@example.com")),
+            [
+                ("LYCOSA_CLAUDE_SUBSCRIPTION".to_string(), "true".to_string()),
+                (
+                    "LYCOSA_CLAUDE_SUBSCRIPTION_OWNER".to_string(),
+                    "me@example.com".to_string()
+                ),
+            ]
+        );
+        assert!(claude(None).is_empty());
     }
 }

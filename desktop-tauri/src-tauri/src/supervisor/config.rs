@@ -40,6 +40,9 @@ pub struct StandaloneConfig {
     /// Let the local node's agent run terminal commands (ADR-049). Off by
     /// default; every command still needs the user's approval or a rule.
     pub agent_commands: bool,
+    /// The Lycosa user (e-mail) for whom the local node runs this computer's
+    /// own, signed-in Claude Code (ADR-032). None, the default, keeps it off.
+    pub claude_owner: Option<String>,
     pub ports: Ports,
     /// App version that last started these services; a change triggers a
     /// database backup before migrations run.
@@ -55,6 +58,7 @@ impl Default for StandaloneConfig {
             local_node: false,
             workspace_folders: Vec::new(),
             agent_commands: false,
+            claude_owner: None,
             ports: Ports::default(),
             last_app_version: None,
         }
@@ -211,6 +215,7 @@ mod tests {
             !partial.agent_commands,
             "terminal commands stay off unless chosen"
         );
+        assert_eq!(partial.claude_owner, None, "Claude stays off unless chosen");
     }
 
     #[test]

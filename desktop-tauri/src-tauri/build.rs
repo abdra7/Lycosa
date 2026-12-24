@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "open_provider_page",
     "standalone_set_workspace_folders",
     "standalone_set_agent_commands",
+    "standalone_set_claude_owner",
     "pick_folder",
     "standalone_status",
     "standalone_enable",

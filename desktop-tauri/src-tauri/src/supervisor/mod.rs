@@ -151,6 +151,8 @@ pub struct Status {
     pub local_node: bool,
     pub workspace_folders: Vec<String>,
     pub agent_commands: bool,
+    /// Who the local node runs this computer's Claude Code for, if anyone.
+    pub claude_owner: Option<String>,
     pub data_dir: String,
     pub runtime: Option<RuntimeInfo>,
     pub admin_email: String,
@@ -227,6 +229,7 @@ impl Supervisor {
             local_node: config.local_node,
             workspace_folders: config.workspace_folders.clone(),
             agent_commands: config.agent_commands,
+            claude_owner: config.claude_owner.clone(),
             data_dir: data.root.to_string_lossy().into_owned(),
             runtime: runtime_info.as_ref().ok().cloned(),
             admin_email: config::ADMIN_EMAIL.to_string(),
@@ -324,6 +327,7 @@ impl Supervisor {
             s.local_node = config.local_node;
             s.workspace_folders = config.workspace_folders.clone();
             s.agent_commands = config.agent_commands;
+            s.claude_owner = config.claude_owner.clone();
         });
     }
 
@@ -403,6 +407,28 @@ impl Supervisor {
         std::fs::create_dir_all(&self.inner.data.root).map_err(|e| e.to_string())?;
         let mut config = self.config();
         config.agent_commands = enabled;
+        config
+            .save(&self.inner.data.config_file())
+            .map_err(|e| format!("cannot save settings: {e}"))?;
+        self.sync_config_flags(&config);
+        if self.status().phase == Phase::Running && config.local_node {
+            let _guard = self.inner.ops.lock().await;
+            self.stop_service(ServiceName::Agent).await;
+            self.start_agent().await?;
+        }
+        Ok(self.status())
+    }
+
+    /// Let the local node run this computer's own Claude Code for one Lycosa
+    /// user (ADR-032), or for nobody. Turning it on also turns the local node
+    /// on, because the node is what runs it; a running one restarts to pick
+    /// the change up.
+    pub async fn set_claude_owner(&self, owner: Option<String>) -> Result<Status, String> {
+        let owner = owner.map(|o| validate_owner(&o)).transpose()?;
+        std::fs::create_dir_all(&self.inner.data.root).map_err(|e| e.to_string())?;
+        let mut config = self.config();
+        config.local_node = config.local_node || owner.is_some();
+        config.claude_owner = owner;
         config
             .save(&self.inner.data.config_file())
             .map_err(|e| format!("cannot save settings: {e}"))?;
@@ -862,6 +888,7 @@ impl Supervisor {
             services::AgentWorkspace {
                 folders: &config.workspace_folders,
                 commands: config.agent_commands,
+                claude_owner: config.claude_owner.as_deref(),
             },
         );
         let proc = process::spawn_service(cmd, "agent", &inner.logs)
@@ -1392,6 +1419,21 @@ pub fn validate_workspace_folders(
     Ok(out)
 }
 
+/// A Lycosa user's e-mail, as the controller sends it with each call.
+fn validate_owner(owner: &str) -> Result<String, String> {
+    let owner = owner.trim();
+    let plausible = owner.len() <= 320
+        && owner
+            .split_once('@')
+            .is_some_and(|(name, host)| !name.is_empty() && !host.is_empty())
+        && !owner.chars().any(|c| c.is_whitespace() || c.is_control());
+    if plausible {
+        Ok(owner.to_string())
+    } else {
+        Err("sign in to Lycosa with an e-mail address first".into())
+    }
+}
+
 fn dirs_home() -> Option<std::path::PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(std::path::PathBuf::from)
@@ -1616,5 +1658,37 @@ mod tests {
         assert!(status.expose_on_lan);
         assert_eq!(status.lan_port, 18123);
         assert!(sup.config().expose_on_lan);
+    }
+
+    #[tokio::test]
+    async fn claude_is_for_one_user_and_turns_the_local_node_on() {
+        let rt = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let sup = Supervisor::new(rt.path().into(), data.path().into(), "0.5.0");
+        assert_eq!(sup.status().claude_owner, None);
+        for bad in [
+            "",
+            "  ",
+            "nobody",
+            "@x",
+            "a b@x.com",
+            "a@x.com\nLYCOSA_API_KEY=x",
+        ] {
+            assert!(
+                sup.set_claude_owner(Some(bad.into())).await.is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(!sup.config().local_node);
+        let on = sup
+            .set_claude_owner(Some(" me@example.com ".into()))
+            .await
+            .unwrap();
+        assert_eq!(on.claude_owner.as_deref(), Some("me@example.com"));
+        assert!(on.local_node);
+        assert_eq!(sup.config().claude_owner, on.claude_owner);
+        let off = sup.set_claude_owner(None).await.unwrap();
+        assert_eq!(off.claude_owner, None);
+        assert!(off.local_node, "the node itself stays on");
     }
 }
