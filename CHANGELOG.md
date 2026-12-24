@@ -6,7 +6,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-## [0.8.0] - 2026-12-24
+## [0.8.0] - 2026-12-25
 
 **Your other computers, with the models they already have.** Install the agent on any
 computer, connect it in two lines, and use its local models, whatever program runs
