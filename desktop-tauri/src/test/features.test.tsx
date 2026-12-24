@@ -546,6 +546,33 @@ describe("chat screen", () => {
   });
 });
 
+describe("chat: the model it starts with", () => {
+  const OPENROUTER = { id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Mine", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "", is_local: false, status: "active", api_access: "unknown", credential_configured: true };
+  const model = (id: string) => ({ ref: `openrouter:${id}`, id, provider: "openrouter", account_id: "o1", account_label: "Mine" });
+  const open = async (models: string[], routing = { purposes: ["default"], personal: [] as unknown[], deployment: [] as unknown[] }) => {
+    renderApp(signedIn().route("GET /api/v1/llm/accounts", [OPENROUTER]).route("GET /api/v1/llm/accounts/:id/models", { models: models.map(model) }).route("GET /api/v1/llm/routing", routing));
+    await go("Chat");
+  };
+
+  it("is a free one, not the first of the list, which can cost money", async () => {
+    await open(["claude/opus", "small/model:free", "openrouter/free"]);
+    await waitFor(() => expect(screen.getByLabelText("Model")).toHaveValue("openrouter/free"));
+  });
+
+  it("is the first one when none is free", async () => {
+    await open(["a/one", "b/two"]);
+    await waitFor(() => expect(screen.getByLabelText("Model")).toHaveValue("a/one"));
+  });
+
+  it("is the default route when the user set one", async () => {
+    await open(["claude/opus"], { purposes: ["default"], personal: [{ purpose: "default", scope: "personal", chain: [{ account_id: "o1", model: "small/model:free" }] }], deployment: [] });
+    await screen.findByText(/Answers come from your default route/);
+    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
+    expect(screen.getByLabelText("Chat target")).toHaveValue("");
+    expect(screen.queryByLabelText("Model")).toBeNull();
+  });
+});
+
 describe("chat: a rejected key", () => {
   const ACCOUNT = { id: "a1", provider: "openai", provider_name: "OpenAI", label: "Work", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "https://api.openai.com/v1", is_local: false, status: "active", api_access: "unknown", credential_configured: true };
   const MODELS = { models: [{ id: "gpt-x", ref: "openai:gpt-x", display_name: "GPT X", provider: "openai", account_id: "a1" }] };

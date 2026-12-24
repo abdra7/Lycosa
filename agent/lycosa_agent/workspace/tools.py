@@ -290,6 +290,9 @@ def validate(tool: ToolDef, arguments: Any) -> dict[str, Any]:
     """Strict check against the tool's (flat) schema: no unknown keys, right types."""
     if not isinstance(arguments, dict):
         raise ToolInputError("arguments must be an object")
+    if tool.id == "search_files" and "glob" in arguments and "pattern" not in arguments:
+        # what models call it, as search_content and other agents' tools do
+        arguments = {("pattern" if k == "glob" else k): v for k, v in arguments.items()}
     props = tool.schema["properties"]
     unknown = set(arguments) - set(props)
     if unknown:

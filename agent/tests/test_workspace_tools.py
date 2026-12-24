@@ -472,3 +472,11 @@ def test_a_junction_out_of_the_workspace_is_never_followed(runner, root, tmp_pat
     assert found.result["matches"] == []
     assert [p.name for p in private.iterdir()] == ["salary.txt"]
     assert (private / "salary.txt").read_text() == "TOP SECRET"
+
+
+def test_search_files_takes_the_name_models_use(runner, root):
+    by_pattern = call(runner, root, "search_files", pattern="*.py")
+    by_glob = call(runner, root, "search_files", glob="*.py")
+    assert by_glob.status == "succeeded" and by_glob.result == by_pattern.result
+    both = call(runner, root, "search_files", glob="*.py", pattern="*.md")
+    assert both.status == "failed" and "glob" in both.error

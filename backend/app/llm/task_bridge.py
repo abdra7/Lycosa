@@ -68,9 +68,8 @@ async def complete_task(
         result = await gateway.generate(db, ctx, request, targets)
     except LLMError as exc:
         tried = len(getattr(exc, "skipped", []) or [1])
-        entries = "entry" if tried == 1 else "entries"
         return {
-            "error": f"{exc.public_message} ({tried} route {entries} tried)",
+            "error": exc.public_message + (f" ({tried} models tried)" if tried > 1 else ""),
             # which account's credential failed and how to fix it (Phase E), and
             # whether the same prompt can work after a wait
             "error_info": {"error_code": exc.code, **exc.credential_hint(), **retry_hint(exc)},
