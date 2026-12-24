@@ -24,12 +24,14 @@ from app.core.config import get_settings
 from app.core.events import get_event_bus
 from app.core.logging import task_id_var
 from app.core.metrics import TASK_DURATION, TASK_FAILOVERS, TASKS_TOTAL
+from app.llm import token_estimate
 from app.llm.task_bridge import complete_task as complete_llm_task
+from app.llm.types import Usage
 from app.models import ExecutionStatus, Node, Task, TaskExecution, TaskStatus
 from app.models.node import NodeStatus
 from app.models.task import TaskType
 from app.schemas.task import TaskCreate
-from app.services import node_link
+from app.services import node_link, node_models
 from app.services.audit import audit
 from app.services.classifier import classify, preferred_roles
 from app.services.knowledge.router import UnknownCollectionError, retrieve
@@ -37,7 +39,7 @@ from app.services.node_link import NodeLinkError
 from app.services.openrouter import complete as complete_openrouter
 from app.services.provider_adapters import complete as complete_provider
 from app.services.provider_secrets import SecretStoreUnavailable, provider_key
-from app.services.scheduler import route_candidates
+from app.services.scheduler import RoutingDecision, route_candidates
 
 logger = logging.getLogger("lycosa.orchestrator")
 
@@ -95,20 +97,31 @@ def _executing(task_id: uuid.UUID) -> Iterator[None]:
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
-def node_usage(outcome: dict[str, Any]) -> dict[str, int]:
-    """The token counts a node's runtime reported, as the LLM layer stores them;
-    an older agent sends none, and nothing is ever estimated."""
+def node_usage(outcome: dict[str, Any]) -> Usage:
+    """The token counts a node's runtime reported; an older agent sends none."""
     raw = outcome.get("usage")
     if not isinstance(raw, dict):
-        return {}
-    usage = {
-        key: raw[key]
-        for key in _USAGE_KEYS
-        if isinstance(raw.get(key), int) and not isinstance(raw[key], bool) and raw[key] >= 0
-    }
-    if "total_tokens" not in usage and {"prompt_tokens", "completion_tokens"} <= usage.keys():
-        usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
-    return usage
+        return Usage()
+    return Usage(
+        **{
+            key: raw[key]
+            for key in _USAGE_KEYS
+            if isinstance(raw.get(key), int) and not isinstance(raw[key], bool) and raw[key] >= 0
+        }
+    ).with_total()
+
+
+def _local_usage(
+    decision: RoutingDecision, outcome: dict[str, Any], prompt: str
+) -> dict[str, int | bool]:
+    """A node's own counts, and an estimate of the ones its program left out.
+    A cloud call sent through a node, or a model that answers on somebody else's
+    servers, keeps only what was reported (ADR-066)."""
+    usage = node_usage(outcome)
+    model = node_models.find(decision.node, decision.model, decision.runtime)
+    if decision.provider == "ollama" and not (model is not None and model.remote):
+        usage = token_estimate.for_text(usage, prompt, str(outcome.get("output") or ""))
+    return usage.counts()
 
 
 def knowledge_query_for(body: TaskCreate, task_type: TaskType, *, implicit: bool) -> str | None:
@@ -513,7 +526,11 @@ async def _execute(
                     "node": str(node.id),
                     "node_name": node.name,
                     "routing": routing,
-                    **({"usage": usage} if (usage := node_usage(outcome)) else {}),
+                    **(
+                        {"usage": usage}
+                        if (usage := _local_usage(decision, outcome, prompt))
+                        else {}
+                    ),
                 },
             )
 

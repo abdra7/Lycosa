@@ -269,6 +269,7 @@ class UsageOut(BaseModel):
     prompt_tokens: int | None
     completion_tokens: int | None
     total_tokens: int | None
+    tokens_estimated: bool
     latency_ms: int
     estimated_cost: float | None
     cost_source: str | None

@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.logging import request_id_var
 from app.core.metrics import LLM_FALLBACKS
-from app.llm import catalog, discovery, local_model, usage
+from app.llm import catalog, discovery, local_model, token_estimate, usage
 from app.llm.accounts import (
     Actor,
     annotate_credential_error,
@@ -33,13 +33,14 @@ from app.llm.accounts import (
 from app.llm.errors import LLMError, LLMTimeoutError, MalformedResponseError, NoRouteError
 from app.llm.http import Connection
 from app.llm.local_model import NodeModel
-from app.llm.routing import Target
+from app.llm.routing import Target, is_local_target
 from app.llm.types import (
     LLMRequest,
     LLMResponse,
     ModelInfo,
     StreamEvent,
     StreamEventType,
+    ToolCall,
     Usage,
 )
 
@@ -250,6 +251,27 @@ async def _record(
     return cost, source, latency_ms
 
 
+class _Heard:
+    """What a streamed answer said, to estimate the counts its program left out."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.calls: list[ToolCall] = []
+
+    def add(self, event: StreamEvent) -> None:
+        if event.text:
+            self.texts.append(event.text)
+        if event.tool_call is not None:
+            self.calls.append(event.tool_call)
+
+    def usage(self, reported: Usage | None, request: LLMRequest) -> Usage:
+        return token_estimate.fill(
+            reported or Usage(),
+            lambda: token_estimate.of_request(request),
+            lambda: token_estimate.of_answer("".join(self.texts), calls=self.calls),
+        )
+
+
 async def generate(
     db: AsyncSession, ctx: CallContext, request: LLMRequest, targets: list[Target]
 ) -> GatewayResult:
@@ -315,6 +337,8 @@ async def generate(
             continue
         response = _redact(response, credential)
         credential = None
+        if is_local_target(target.account):
+            response.usage = token_estimate.for_response(call_request, response)
         await _note(db, target, None)
         cost, source, latency_ms = await _record(
             db,
@@ -384,6 +408,8 @@ async def stream(
             attempts += 1
             emitted = False
             final_usage: Usage | None = None
+            # a local program's counts are completed when its answer is
+            heard = _Heard() if is_local_target(target.account) else None
             try:
                 async for event in _guarded(adapter.stream(conn, call_request)):
                     if not emitted:
@@ -400,6 +426,13 @@ async def stream(
                         )
                     if event.type == StreamEventType.USAGE:
                         final_usage = event.usage
+                        if heard is not None:
+                            continue
+                    if heard is not None:
+                        heard.add(event)
+                        if event.type == StreamEventType.FINISH:
+                            final_usage = heard.usage(final_usage, call_request)
+                            yield StreamEvent(type=StreamEventType.USAGE, usage=final_usage)
                     if event.text:
                         event = event.model_copy(update={"text": _redact_text(event.text, secret)})
                     yield event

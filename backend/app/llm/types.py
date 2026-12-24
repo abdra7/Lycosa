@@ -177,6 +177,8 @@ class Usage(BaseModel):
     completion_tokens: int | None = None
     total_tokens: int | None = None
     reasoning_tokens: int | None = None
+    # Lycosa estimated a count that a local program didn't give (ADR-066)
+    estimated: bool = False
     # cost reported by the provider itself (e.g. OpenRouter), never estimated here
     reported_cost: float | None = None
 
@@ -186,6 +188,37 @@ class Usage(BaseModel):
                 update={"total_tokens": (self.prompt_tokens or 0) + (self.completion_tokens or 0)}
             )
         return self
+
+    def counts(self) -> dict[str, int | bool]:
+        """What a task keeps of it: the known counts, and whether Lycosa
+        estimated any of them."""
+        kept = self.model_dump(exclude_none=True, exclude={"reported_cost", "estimated"})
+        return {**kept, "estimated": True} if self.estimated else kept
+
+
+class TokenTotals(BaseModel):
+    """The tokens of a whole session, and how far to trust the sum."""
+
+    prompt: int = 0
+    completion: int = 0
+    total: int = 0
+    estimated: bool = False  # Lycosa estimated a part of it (ADR-066)
+    uncounted_turns: int = 0  # turns whose provider gave no count: not in the sum
+
+    def add(self, usage: Usage) -> bool:
+        """False when there is no count to add."""
+        prompt, completion = usage.prompt_tokens, usage.completion_tokens
+        if prompt is None and completion is None and usage.total_tokens is None:
+            return False
+        self.prompt += prompt or 0
+        self.completion += completion or 0
+        self.total += (
+            usage.total_tokens
+            if usage.total_tokens is not None
+            else (prompt or 0) + (completion or 0)
+        )
+        self.estimated = self.estimated or usage.estimated
+        return True
 
 
 class LLMResponse(BaseModel):

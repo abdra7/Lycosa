@@ -44,7 +44,16 @@ from app.llm.errors import (
 )
 from app.llm.local_model import NodeModel, NodeModelError
 from app.llm.routing import Target, is_local_target
-from app.llm.types import MAX_TEXT_CHARS, LLMRequest, Message, Role, ToolCall, ToolSpec
+from app.llm.types import (
+    MAX_TEXT_CHARS,
+    LLMRequest,
+    Message,
+    Role,
+    TokenTotals,
+    ToolCall,
+    ToolSpec,
+    Usage,
+)
 from app.models import CliSession, LLMProviderAccount, Node
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.node import NodeStatus
@@ -269,29 +278,23 @@ async def emit(db: AsyncSession, session: AgentSession, kind: str, **payload: An
 
 
 def _count_usage(session: AgentSession, result: Any) -> None:
-    """Add a model call's reported tokens to the session's total, and its tokens
-    and cost to the turn's (`_check_budget`)."""
+    """Add a model call's tokens to the session's total, and its reported tokens
+    and cost to the turn's (`_check_budget`; an estimate never stops a turn)."""
     if cost := getattr(result, "estimated_cost", None):
         _set_state(session, turn_cost=float(session.state.get("turn_cost") or 0) + float(cost))
-    usage = result.response.usage
-    if usage is None:
+    usage = result.response.usage or Usage()
+    totals = TokenTotals.model_validate(session.state.get("usage") or {})
+    if not totals.add(usage):
+        if not session.state.get("turn_uncounted"):
+            totals.uncounted_turns += 1
+        _set_state(session, usage=totals.model_dump(), turn_uncounted=True)
         return
-    prompt, completion = usage.prompt_tokens, usage.completion_tokens
-    if prompt is None and completion is None and usage.total_tokens is None:
-        return
-    total = usage.total_tokens
-    if total is None:
-        total = (prompt or 0) + (completion or 0)
-    seen = session.state.get("usage") or {}
-    _set_state(
-        session,
-        usage={
-            "prompt": int(seen.get("prompt", 0)) + int(prompt or 0),
-            "completion": int(seen.get("completion", 0)) + int(completion or 0),
-            "total": int(seen.get("total", 0)) + int(total),
-        },
-        turn_tokens=int(session.state.get("turn_tokens") or 0) + int(total),
-    )
+    _set_state(session, usage=totals.model_dump())
+    if not usage.estimated:
+        total = usage.total_tokens
+        if total is None:
+            total = (usage.prompt_tokens or 0) + (usage.completion_tokens or 0)
+        _set_state(session, turn_tokens=int(session.state.get("turn_tokens") or 0) + total)
 
 
 def _check_budget(session: AgentSession, steps: int, budget: int) -> None:
@@ -369,7 +372,14 @@ async def start_turn(
         content = f"{content}\n\n<lycosa>\n{note}\n</lycosa>"
     _append(session, Message(role="user", content=content))
     # a turn that ended early must not eat the budget of this one
-    _set_state(session, iterations=0, turn_tokens=0, turn_cost=0.0, turn_text=text[:200])
+    _set_state(
+        session,
+        iterations=0,
+        turn_tokens=0,
+        turn_cost=0.0,
+        turn_uncounted=False,
+        turn_text=text[:200],
+    )
     _begin(session)
     await emit(db, session, "user", text=text)
     if knowledge is not None:

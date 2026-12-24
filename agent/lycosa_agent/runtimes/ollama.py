@@ -10,7 +10,8 @@ from lycosa_agent.runtimes.chat import RuntimeRequest, RuntimeResponse
 
 
 def token_usage(prompt: Any, completion: Any) -> dict[str, int]:
-    """OpenAI-style usage from counts a runtime reported; nothing is estimated."""
+    """OpenAI-style usage from the counts a runtime reported. One it left out stays
+    out: the controller estimates it, and marks it as an estimate."""
     counts = {
         key: value
         for key, value in (("prompt_tokens", prompt), ("completion_tokens", completion))
@@ -139,8 +140,5 @@ class OllamaAdapter:
             output=data["message"]["content"],
             provider=self.name,
             model=request.model,
-            usage={
-                "input_tokens": data.get("prompt_eval_count", 0),
-                "output_tokens": data.get("eval_count", 0),
-            },
+            usage=token_usage(data.get("prompt_eval_count"), data.get("eval_count")),
         )

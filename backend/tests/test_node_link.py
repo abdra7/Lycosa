@@ -347,5 +347,5 @@ async def test_tokens_of_a_cloud_call_through_a_node_are_kept(db_session, monkey
         node = await seed(db_session, "cloud", agent.url)
         body = TaskCreate(prompt="x", provider="anthropic", model="m")
         outcome = await orchestrator._dispatch_cloud(node, body, "x")
-    assert orchestrator.node_usage(outcome)["total_tokens"] == 12
+    assert orchestrator.node_usage(outcome).total_tokens == 12
     assert "secret-key" not in str(outcome)

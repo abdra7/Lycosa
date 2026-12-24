@@ -410,7 +410,14 @@ async def test_switching_modes_keeps_one_agent_and_its_transcript(
         "mode": "plan",
         "status": "idle",
         "last_error": None,
-        "tokens": None,
+        # the scripted model gives no counts: one turn is missing from the sum
+        "tokens": {
+            "prompt": 0,
+            "completion": 0,
+            "total": 0,
+            "estimated": False,
+            "uncounted_turns": 1,
+        },
         "worktree": None,
     }
     assert (await db_session.scalar(select(func.count()).select_from(AgentSession))) == 1
@@ -555,8 +562,9 @@ async def test_agent_token_usage_is_counted_for_the_session(
     listed = await client.get(
         f"/api/v1/cli/workspaces/{setup.workspace}/sessions", headers=setup.headers
     )
-    agent = listed.json()[0]["agent"]
-    assert agent["tokens"] == {"prompt": 250, "completion": 50, "total": 300}
+    session = listed.json()[0]
+    whole = {"prompt": 250, "completion": 50, "total": 300, "estimated": False}
+    assert session["agent"]["tokens"] == session["tokens"] == {**whole, "uncounted_turns": 0}
 
 
 async def test_stop_during_a_tool_call_still_records_its_result(

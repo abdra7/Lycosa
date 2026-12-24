@@ -3,6 +3,7 @@ import json
 import respx
 from httpx import Response
 
+from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest
 from lycosa_agent.runtimes.ollama import OllamaAdapter
 
 OLLAMA = "http://ollama:11434"
@@ -64,6 +65,20 @@ async def test_missing_counts_are_left_out_not_guessed() -> None:
     _, usage = await adapter.generate_with_usage("llama3:8b", "say hello")
     await adapter.aclose()
     assert usage == {"completion_tokens": 4}
+
+
+@respx.mock
+async def test_a_chat_without_counts_reports_none_and_not_zero() -> None:
+    chat = respx.post(f"{OLLAMA}/api/chat")
+    chat.mock(return_value=Response(200, json={"message": {"content": "hi"}}))
+    adapter = OllamaAdapter(OLLAMA)
+    request = RuntimeRequest(model="llama3:8b", messages=[ChatMessage(role="user", content="hi")])
+    assert (await adapter.complete(request)).usage == {}
+    counted = {"message": {"content": "hi"}, "prompt_eval_count": 26, "eval_count": 9}
+    chat.mock(return_value=Response(200, json=counted))
+    usage = (await adapter.complete(request)).usage
+    await adapter.aclose()
+    assert usage == {"prompt_tokens": 26, "completion_tokens": 9, "total_tokens": 35}
 
 
 def _show(request) -> Response:

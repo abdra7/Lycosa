@@ -89,7 +89,7 @@ async def complete_task(
         "output": response.content,
         "model": f"{used.provider}:{result.target.model}",
         "node": str(used.node_id) if on_node else None,
-        "usage": response.usage.model_dump(exclude_none=True, exclude={"reported_cost"}),
+        "usage": response.usage.counts(),
         "estimated_cost": result.estimated_cost,
         "cost_source": result.cost_source,
         "routing": {

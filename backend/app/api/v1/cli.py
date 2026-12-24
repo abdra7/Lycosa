@@ -29,7 +29,9 @@ from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
 from app.llm import local_model
 from app.llm.accounts import AccountError, Actor, require_account
+from app.llm.adapters.base import as_count
 from app.llm.routing import LOCAL_ONLY, is_local_target
+from app.llm.types import TokenTotals, Usage
 from app.models import (
     AgentWorkflowRun,
     CliSession,
@@ -375,6 +377,27 @@ def _agent_out(agent: AgentSession | None) -> AgentStatusOut | None:
     )
 
 
+def _tokens(tasks: list[Task], agent: AgentSession | None) -> TokenTotals | None:
+    """The whole session's tokens. A turn whose provider gave no count is
+    counted as such, so that a partial sum never looks complete."""
+    totals = TokenTotals.model_validate((agent.state or {}).get("usage") or {} if agent else {})
+    for task in tasks:
+        result = task.result or {}
+        if task.status != TaskStatus.SUCCEEDED or not result.get("model"):
+            continue  # no model answered
+        counts = result.get("usage")
+        counts = counts if isinstance(counts, dict) else {}
+        known = Usage(
+            prompt_tokens=as_count(counts.get("prompt_tokens")),
+            completion_tokens=as_count(counts.get("completion_tokens")),
+            total_tokens=as_count(counts.get("total_tokens")),
+            estimated=counts.get("estimated") is True,
+        )
+        if not totals.add(known):
+            totals.uncounted_turns += 1
+    return totals if totals.total or totals.uncounted_turns else None
+
+
 def _session_out(
     session: CliSession,
     tasks: list[Task],
@@ -390,6 +413,7 @@ def _session_out(
         settings=CliSettings.model_validate(session.settings),
         tasks=[TaskOut.model_validate(t) for t in tasks],
         agent=_agent_out(agent),
+        tokens=_tokens(tasks, agent),
         purpose=session.purpose,
         color=session.color,
         depends_on=[uuid.UUID(d) for d in session.depends_on or []],

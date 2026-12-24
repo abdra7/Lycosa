@@ -18,6 +18,7 @@ from sqlalchemy import (
     Numeric,
     String,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -110,6 +111,8 @@ class LLMUsage(UUIDPkMixin, Base):
     prompt_tokens: Mapped[int | None] = mapped_column(Integer)
     completion_tokens: Mapped[int | None] = mapped_column(Integer)
     total_tokens: Mapped[int | None] = mapped_column(Integer)
+    # any of the three is Lycosa's own estimate, for a local program that gave none
+    tokens_estimated: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     latency_ms: Mapped[int] = mapped_column(Integer)
     estimated_cost: Mapped[float | None] = mapped_column(Numeric(18, 8))
     cost_source: Mapped[str | None] = mapped_column(String(20))  # provider | configured

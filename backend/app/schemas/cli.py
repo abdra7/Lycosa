@@ -11,6 +11,7 @@ from pydantic import (
     model_validator,
 )
 
+from app.llm.types import TokenTotals
 from app.models.task import TaskType
 from app.schemas.blocks import Block, BlockOut, Side
 from app.schemas.task import LLM_ROUTE_PATTERN, NonBlankText, TaskCreate, TaskOut
@@ -157,8 +158,8 @@ class AgentStatusOut(BaseModel):
     mode: str
     status: str
     last_error: str | None
-    # tokens the agent's model calls reported in this session
-    tokens: dict[str, int] | None = None
+    # tokens of the agent's model calls in this session
+    tokens: TokenTotals | None = None
     worktree: AgentCopy | None = None
 
 
@@ -171,6 +172,9 @@ class SessionOut(BaseModel):
     settings: CliSettings
     tasks: list[TaskOut]
     agent: AgentStatusOut | None = None
+    # every turn of the session, the plain ones and the agent's; null: no model
+    # has answered yet
+    tokens: TokenTotals | None = None
     purpose: str | None
     color: str | None
     depends_on: list[uuid.UUID]
