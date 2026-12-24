@@ -28,12 +28,14 @@ def _effective_role(node: Node) -> str | None:
     return node.role or node.recommended_role
 
 
-def _score(node: Node, role_rank: int, total_roles: int, model: str | None) -> float:
+def _score(
+    node: Node, role_rank: int, total_roles: int, model: str | None, runtime: str | None
+) -> float:
     # role preference dominates; resources break ties; load penalizes
     score = float((total_roles - role_rank) * 100)
     score += min(node.ram_gb or 0, 128) / 128 * 10
     score += min(node.gpu_vram_gb or 0, 48) / 48 * 10
-    if model is not None and node_models.find(node, model) is not None:
+    if model is not None and node_models.find(node, model, runtime) is not None:
         score += 20
     metrics = node.metrics or {}
     score -= float(metrics.get("cpu_percent", 0)) / 10
@@ -46,6 +48,7 @@ async def rank_candidates(
     db: AsyncSession,
     task_type: TaskType,
     model: str | None = None,
+    runtime: str | None = None,
     exclude: set[uuid.UUID] | None = None,
 ) -> list[Node]:
     """Online, dispatchable nodes whose role fits the task, best first."""
@@ -77,7 +80,7 @@ async def rank_candidates(
         role = _effective_role(node)
         if role not in roles:
             continue
-        scored.append((_score(node, roles.index(role), len(roles), model), node))
+        scored.append((_score(node, roles.index(role), len(roles), model, runtime), node))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
     return [node for _, node in scored]
@@ -92,11 +95,13 @@ class RoutingDecision:
     reasons: list[str]
     gpu_index: int | None = None
     cpu_only: bool = False
+    runtime: str | None = None  # the node's program that runs the model
 
     def explain(self) -> dict:
         return {
             "selected_node": str(self.node.id),
             "model": self.model,
+            "runtime": self.runtime,
             "provider": self.provider,
             "execution_mode": PROVIDERS[self.provider].execution_mode,
             "score": self.score,
@@ -126,9 +131,10 @@ async def route_candidates(
         or body.model not in settings.cloud_models
     ):
         return []
-    nodes = await rank_candidates(db, task_type, model=body.model)
+    nodes = await rank_candidates(db, task_type, model=body.model, runtime=body.model_runtime)
     decisions = []
     for node in nodes:
+        runtime = None
         metrics = node.metrics or {}
         profile = node.hardware_profile or {}
         if node.last_heartbeat_at:
@@ -145,18 +151,13 @@ async def route_candidates(
         if cloud:
             model = body.model
         else:
-            # one stopped program must not look like a missing model
-            if metrics.get("runtime_health", {}).get("ollama") is False:
-                refused[node.id] = (
-                    f"{node.name} is online, but its Ollama isn't answering. "
-                    "Start Ollama there, then try again."
-                )
-                continue
-            why = node_models.refusal(node, body.model, private=body.requires_privacy)
+            wanted = body.model, body.model_runtime
+            why = node_models.refusal(node, *wanted, private=body.requires_privacy)
             if why is not None:
                 refused[node.id] = why
                 continue
-            model = node_models.model_for(node, body.model).name
+            chosen = node_models.model_for(node, *wanted)
+            model, runtime = chosen.name, chosen.runtime
         reasons = ["online dispatchable node", "CPU, RAM and active task load evaluated"]
         roles = preferred_roles(task_type)
         score = (len(roles) - roles.index(_effective_role(node))) * 100
@@ -245,6 +246,8 @@ async def route_candidates(
             else:
                 reasons.append("GPU measurements unavailable or CPU fallback allowed")
         decisions.append(
-            RoutingDecision(node, model, body.provider, score, reasons, selected_gpu, cpu_only)
+            RoutingDecision(
+                node, model, body.provider, score, reasons, selected_gpu, cpu_only, runtime
+            )
         )
     return sorted(decisions, key=lambda decision: decision.score, reverse=True)

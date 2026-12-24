@@ -7,7 +7,7 @@ import { useNodeModels } from "../../api/queries";
 import type { NodeInfo, NodeModel, NodeModels } from "../../api/types";
 import { Button, Card, Chip, SelectField, Spinner } from "../../components/ui";
 import { useToast } from "../../state/toast";
-import { abilities, nodeModelOptions } from "./modelOptions";
+import { abilities, nodeModelOptions, optionOf, programLabel } from "./modelOptions";
 
 /** The models this computer's own programs can run, and the one it uses when a
  * session names none (Sprint 18). */
@@ -30,20 +30,23 @@ function Body({ node, data }: { node: NodeInfo; data: NodeModels }) {
   const toast = useToast();
   const queries = useQueryClient();
   const saved = data.default_model?.name ?? "";
+  const options = nodeModelOptions(data);
+  const savedValue = optionOf(options, saved, data.default_model?.runtime)?.value ?? "";
   const [draft, setDraft] = useState<string | null>(null); // null: as saved
-  const selected = draft ?? (data.default_installed ? saved : "");
+  const selected = draft ?? (data.default_installed ? savedValue : "");
   const [saving, setSaving] = useState(false);
-  const all = data.runtimes.flatMap((r) => r.models.map((m) => ({ runtime: r.name, model: m })));
   const missing = data.default_model && !data.default_installed;
 
   const save = async () => {
-    const choice = all.find((m) => m.model.name === selected);
+    const option = options.find((o) => o.value === selected);
+    const program = option && data.runtimes.find((r) => (option.runtime ? r.name === option.runtime : r.models.some((m) => m.name === option.model)));
+    const choice = option && program ? { runtime: program.name, name: option.model } : null;
     setSaving(true);
     try {
-      await api.setDefaultModel(node.id, choice ? { runtime: choice.runtime, name: choice.model.name } : null);
+      await api.setDefaultModel(node.id, choice);
       await queries.invalidateQueries({ queryKey: ["nodes", node.id] });
       setDraft(null);
-      toast.show(choice ? `${node.name} now uses ${choice.model.name} by default` : `Lycosa now picks the model on ${node.name}`);
+      toast.show(choice ? `${node.name} now uses ${choice.name} by default` : `Lycosa now picks the model on ${node.name}`);
     } catch (e) {
       toast.show(friendly(e), "error");
     } finally {
@@ -51,21 +54,32 @@ function Body({ node, data }: { node: NodeInfo; data: NodeModels }) {
     }
   };
 
-  if (all.length === 0)
-    return <p className="muted">No local model found here yet. Install one on this computer, then press Rescan models.</p>;
+  const programs = data.runtimes.filter((r) => r.models.length || r.message).map((r) => (
+    <div key={r.name} className="stack-8">
+      <p className="small muted">
+        {programLabel(r)}
+        {r.version ? ` ${r.version}` : ""}
+      </p>
+      {r.message && (
+        <p className="small" style={{ color: "var(--warning-text)", overflowWrap: "anywhere" }}>
+          {r.message}
+        </p>
+      )}
+      {r.models.map((m) => (
+        <ModelRow key={m.name} model={m} />
+      ))}
+    </div>
+  ));
+  if (options.length === 0)
+    return (
+      <div className="stack-8">
+        {programs}
+        <p className="muted">No local model found here yet. Install one on this computer, then press Rescan models.</p>
+      </div>
+    );
   return (
     <div className="stack-8">
-      {data.runtimes.map((r) => (
-        <div key={r.name} className="stack-8">
-          <p className="small muted">
-            {r.name}
-            {r.version ? ` ${r.version}` : ""}
-          </p>
-          {r.models.map((m) => (
-            <ModelRow key={m.name} model={m} />
-          ))}
-        </div>
-      ))}
+      {programs}
       {missing && (
         <p className="small" style={{ color: "var(--warning-text)" }}>
           {saved} is no longer on this computer. Choose another default.
@@ -80,11 +94,11 @@ function Body({ node, data }: { node: NodeInfo; data: NodeModels }) {
             disabled={saving}
             options={[
               { value: "", label: `Automatic${data.used_when_blank && !data.default_installed ? `: ${data.used_when_blank.name}` : ""}` },
-              ...nodeModelOptions(data),
+              ...options,
             ]}
           />
         </div>
-        <Button busy={saving} disabled={!missing && selected === saved} aria-label="Save default model" onClick={() => void save()}>
+        <Button busy={saving} disabled={!missing && selected === savedValue} aria-label="Save default model" onClick={() => void save()}>
           Save
         </Button>
       </div>

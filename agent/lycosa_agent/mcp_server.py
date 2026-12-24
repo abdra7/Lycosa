@@ -50,10 +50,12 @@ def build_server(adapter):
 
 def main():
     from lycosa_agent.config import AgentSettings
-    from lycosa_agent.runtimes.ollama import OllamaAdapter
+    from lycosa_agent.runtimes import local
 
     settings = AgentSettings()
-    adapter = OllamaAdapter(settings.ollama_url)
+    adapter = local.build(
+        settings.ollama_url, settings.local_servers, search=settings.find_local_servers
+    )
     try:
         server = build_server(adapter)
     except ImportError:

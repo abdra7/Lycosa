@@ -47,6 +47,8 @@ class TaskCreate(BaseModel):
     prompt: NonBlankText
     type: TaskType | None = None  # omit to let the classifier decide
     model: str | None = None  # omit to use the chosen node's first available model
+    # the program that runs it, when two on one computer hold a model of this name
+    model_runtime: str | None = Field(default=None, min_length=1, max_length=50)
     options: dict[str, Any] = {}
     # when set (or for retrieval-type tasks, using the prompt), the Knowledge
     # Router injects retrieved context into the prompt before dispatch
@@ -69,6 +71,10 @@ class TaskCreate(BaseModel):
     @model_validator(mode="after")
     def _llm_target(self) -> "TaskCreate":
         check_llm_target(self)
+        if self.model_runtime is not None and (
+            self.uses_llm_layer or self.provider != "ollama" or not self.model
+        ):
+            raise ValueError("model_runtime names the program of a local model; give its model too")
         if self.node_id is not None:
             if self.uses_llm_layer:
                 raise ValueError("node_id cannot be combined with llm_account_id/route")

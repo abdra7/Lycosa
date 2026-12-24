@@ -107,6 +107,19 @@ def describe() -> str:
         return f"Nothing is saved yet. Settings go to {path}"
     lines = [f"Saved in {path}:"]
     for key, value in sorted(values.items()):
-        shown = f"saved, {len(str(value))} characters" if key in SECRETS else json.dumps(value)
+        shown = _hidden(value) if key in SECRETS else json.dumps(_without_keys(value))
         lines.append(f"  {key} = {shown}")
     return "\n".join(lines)
+
+
+def _hidden(value: Any) -> str:
+    return f"saved, {len(str(value))} characters"
+
+
+def _without_keys(value: Any) -> Any:
+    """A model program's key is as secret as the node key."""
+    if isinstance(value, list):
+        return [_without_keys(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _hidden(v) if k == "key" and v else _without_keys(v) for k, v in value.items()}
+    return value

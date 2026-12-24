@@ -34,6 +34,9 @@ from app.llm.types import LLMRequest, Message
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "provider_specs_v1_snapshot.json"
 LINKS_RS = Path(__file__).parents[2] / "desktop-tauri" / "src-tauri" / "src" / "links.rs"
+AGENT_SERVERS = (
+    Path(__file__).parents[2] / "agent" / "lycosa_agent" / "runtimes" / "servers.json"
+)
 LAN = local_policy(parse_networks("127.0.0.0/8"))
 KEY = "sk-test-not-real"
 
@@ -125,6 +128,17 @@ def test_local_runtimes_default_to_this_computer_and_need_no_key():
         assert spec.kind == ProviderKind.LOCAL and spec.group == ProviderGroup.NETWORK
         assert urlsplit(spec.default_base_url).hostname == "localhost"
         assert not spec.credential_required and spec.allow_http
+
+
+def test_the_agent_ships_the_same_list_of_local_programs():
+    """The agent is installed without the controller, so it has a copy."""
+    if not AGENT_SERVERS.is_file():
+        pytest.skip("not in the repository")
+    specs = [s for s in catalog.specs() if s.kind == ProviderKind.LOCAL]
+    assert json.loads(AGENT_SERVERS.read_text(encoding="utf-8")) == [
+        {"id": s.id, "name": s.display_name, "url": s.default_base_url, "docs_url": s.docs_url}
+        for s in specs
+    ]
 
 
 def test_groups_follow_the_provider_kind():

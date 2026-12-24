@@ -272,7 +272,7 @@ async def test_rescan_refreshes_inventory_from_the_agent(
     token = await login(client, ADMIN_EMAIL)
     response = await client.post(f"/api/v1/nodes/{node.id}/models/rescan", headers=bearer(token))
     assert response.status_code == 200, response.text
-    assert response.json() == {"models": ["llama3.1:8b", "qwen2.5-coder:7b"]}
+    assert response.json()["models"] == ["llama3.1:8b", "qwen2.5-coder:7b"]
     recs = await client.get(f"/api/v1/nodes/{node.id}/llm-recommendations", headers=bearer(token))
     installed = {r["model"] for r in recs.json() if r["installed"]}
     assert installed == {"llama3.1:8b", "qwen2.5-coder:7b"}

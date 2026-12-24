@@ -28,6 +28,8 @@ export interface CliSettings {
   route: string | null;
   llm_account_id: string | null;
   model: string | null;
+  /** The computer's program that runs it, saved only when two hold the same name. */
+  model_runtime?: string | null;
   type: string | null;
   knowledge_query: string | null;
   knowledge_collection: string | null;

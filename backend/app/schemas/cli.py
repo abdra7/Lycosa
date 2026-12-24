@@ -50,6 +50,7 @@ class CliSettings(BaseModel):
     route: str | None = Field(default=None, pattern=LLM_ROUTE_PATTERN)
     llm_account_id: uuid.UUID | None = None
     model: str | None = Field(default=None, max_length=255)
+    model_runtime: str | None = Field(default=None, max_length=50)  # see TaskCreate
     type: TaskType | None = None
     knowledge_query: str | None = Field(default=None, max_length=10000)
     knowledge_collection: str | None = Field(default=None, max_length=100)

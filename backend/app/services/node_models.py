@@ -9,12 +9,17 @@ from typing import Any
 
 from app.models import Node
 
+# programs an agent from before phase 3a reports by their id alone
+_LABELS = {"ollama": "Ollama"}
+
 
 @dataclass(frozen=True)
 class InstalledModel:
     runtime: str  # the program that runs it, such as "ollama"
     name: str
     info: dict[str, Any]
+    label: str = ""  # the program's name for people
+    answering: bool | None = None  # whether that program answers now; None = not known
 
     @property
     def capabilities(self) -> list[str] | None:
@@ -38,34 +43,62 @@ class InstalledModel:
         return {"runtime": self.runtime, "name": self.name}
 
 
+def programs(node: Node) -> list[dict[str, Any]]:
+    """The programs that run models there, with `label`, `answering` and why
+    one can't be used. A heartbeat is newer than the profile, so it wins."""
+    health = (node.metrics or {}).get("runtime_health") or {}
+    found = []
+    for runtime in (node.hardware_profile or {}).get("runtimes", []):
+        label = runtime.get("label") or _LABELS.get(runtime["name"]) or runtime["name"]
+        state, message = runtime.get("state"), runtime.get("message")
+        answering = health.get(runtime["name"])
+        if answering is None and state is not None:
+            answering = state in ("ready", "no_models")
+        if answering:
+            message = message if state == "no_models" else None
+        elif answering is False and state in (None, "ready", "no_models", "not_answering"):
+            message = f"{label} isn't answering. Start it there, then try again."
+        found.append({**runtime, "label": label, "answering": answering, "message": message})
+    return found
+
+
 def installed(node: Node) -> list[InstalledModel]:
     models = []
-    for runtime in (node.hardware_profile or {}).get("runtimes", []):
+    for runtime in programs(node):
         details = {d["name"]: d for d in runtime.get("details") or []}
         models += [
-            InstalledModel(runtime["name"], name, details.get(name, {}))
+            InstalledModel(
+                runtime["name"],
+                name,
+                details.get(name, {}),
+                runtime["label"],
+                runtime["answering"],
+            )
             for name in runtime.get("models", [])
         ]
     return models
 
 
 def find(node: Node, name: str, runtime: str | None = None) -> InstalledModel | None:
-    return next(
-        (m for m in installed(node) if m.name == name and runtime in (None, m.runtime)), None
-    )
+    """That model, from the program named, else from one that answers now."""
+    found = [m for m in installed(node) if m.name == name and runtime in (None, m.runtime)]
+    return min(found, key=lambda m: (m.answering is False, m.remote), default=None)
 
 
-def model_for(node: Node, requested: str | None = None) -> InstalledModel | None:
+def model_for(
+    node: Node, requested: str | None = None, runtime: str | None = None
+) -> InstalledModel | None:
     """The requested model; when none is named, this computer's default, or
-    else its first model that can chat and runs on the computer itself."""
+    else its first model that can chat, runs on the computer itself and whose
+    program answers."""
     if requested:
-        return find(node, requested)
+        return find(node, requested, runtime)
     if node.default_model:
         chosen = find(node, node.default_model["name"], node.default_model["runtime"])
         if chosen is not None and chosen.can_chat is not False:
             return chosen
     local = [m for m in installed(node) if not m.remote and m.can_chat is not False]
-    return next((m for m in local if m.can_chat), None) or next(iter(local), None)
+    return min(local, key=lambda m: (m.answering is False, not m.can_chat), default=None)
 
 
 def _listed(names: list[str], most: int = 8) -> str:
@@ -73,10 +106,26 @@ def _listed(names: list[str], most: int = 8) -> str:
     return ", ".join(names[:most]) + (f" and {more} more" if more > 0 else "")
 
 
-def refusal(node: Node, requested: str | None, *, private: bool = False) -> str | None:
+def _not_answering(node: Node, label: str) -> str:
+    return (
+        f"{node.name} is online, but its {label} isn't answering. "
+        f"Start {label} there, then try again."
+    )
+
+
+def refusal(
+    node: Node, requested: str | None, runtime: str | None = None, *, private: bool = False
+) -> str | None:
     """Why this computer can't answer with that model; None when it can."""
     models = installed(node)
-    chosen = model_for(node, requested)
+    chosen = model_for(node, requested, runtime)
+    if chosen is None and requested and runtime:
+        elsewhere = find(node, requested)
+        if elsewhere is not None:
+            return (
+                f"{node.name} has {requested}, but not in the program chosen for it. It is in "
+                f"{elsewhere.label} now. Choose the model again."
+            )
     if chosen is None:
         usable = [m.name for m in models if m.can_chat is not False]
         if requested and usable:
@@ -84,6 +133,16 @@ def refusal(node: Node, requested: str | None, *, private: bool = False) -> str 
                 f"{node.name} doesn't have the model {requested}. It has: {_listed(usable)}. "
                 "If you just installed it, press Rescan models on this computer's page in Nodes."
             )
+        # one stopped program must not look like a missing model
+        stopped = [p for p in programs(node) if p["answering"] is False]
+        health = (node.metrics or {}).get("runtime_health") or {}
+        if not stopped and health.get("ollama") is False:  # it has no Ollama to report
+            return _not_answering(node, "Ollama")
+        if stopped:
+            told = next((p for p in stopped if p.get("state") not in (None, "not_answering")), None)
+            if told is None:
+                return _not_answering(node, stopped[0]["label"])
+            return f"{node.name} has no model Lycosa can use now. {told['message']}"
         what = f"doesn't have the model {requested}, and it" if requested else ""
         return (
             f"{node.name} {what + ' ' if what else ''}has no local model that can answer. "
@@ -91,9 +150,14 @@ def refusal(node: Node, requested: str | None, *, private: bool = False) -> str 
         )
     if chosen.can_chat is False:
         return f"{node.name} has {chosen.name}, but {chosen.name} can't answer prompts."
+    if chosen.answering is False:
+        why = next(p for p in programs(node) if p["name"] == chosen.runtime)
+        if why.get("state") in ("needs_key", "wrong_key"):
+            return f"{node.name} can't use {chosen.name} now. {why['message']}"
+        return _not_answering(node, chosen.label)
     if private and chosen.remote:
         return (
             f"{node.name} has {chosen.name}, but your prompt would leave this computer: "
-            "that model runs on its maker's servers. Choose a model that runs locally."
+            "that model can run on somebody else's servers. Choose one that runs locally."
         )
     return None

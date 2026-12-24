@@ -140,8 +140,15 @@ async def list_models(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) ->
     them, with what each can do, and which one is used when none is named."""
     node = await _node_or_404(db, node_id)
     groups: dict[str, NodeRuntimeOut] = {
-        r["name"]: NodeRuntimeOut(name=r["name"], version=r.get("version"), models=[])
-        for r in (node.hardware_profile or {}).get("runtimes", [])
+        r["name"]: NodeRuntimeOut(
+            name=r["name"],
+            version=r.get("version"),
+            models=[],
+            label=r["label"],
+            answering=r["answering"],
+            message=r["message"],
+        )
+        for r in node_models.programs(node)
     }
     for model in node_models.installed(node):
         size = model.info.get("size_bytes")
@@ -250,16 +257,28 @@ def _agent_failed(exc: NodeLinkError) -> HTTPException:
     return HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc))
 
 
-def _store_inventory(node, reported: list[RuntimeInfo]) -> None:
+def _store_inventory(node, reported: list[RuntimeInfo], *, everything: bool = False) -> None:
     """Replace what these programs report, so recommendations and the scheduler
-    see it immediately (not just at the next registration)."""
+    see it immediately (not just at the next registration). `everything`: a
+    program that isn't in the report is gone."""
     profile = dict(node.hardware_profile or {})
     new = {r.name: r.model_dump() for r in reported}
     runtimes = [new.pop(r.get("name"), r) for r in profile.get("runtimes", [])]
+    names = {r.name for r in reported}
+    if everything:
+        runtimes = [r for r in runtimes if r.get("name") in names]
     profile["runtimes"] = runtimes + list(new.values())
+    # the last heartbeat may be older than this answer
+    health = {r.name: r.state in ("ready", "no_models") for r in reported if r.state}
+    if health:
+        kept = (node.metrics or {}).get("runtime_health") or {}
+        node.metrics = {
+            **(node.metrics or {}),
+            "runtime_health": {k: v for k, v in kept.items() if k in names} | health,
+        }
     ollama_now = next((r for r in reported if r.name == "ollama"), None)
     v2 = profile.get("v2")
-    if isinstance(v2, dict) and ollama_now is not None:
+    if isinstance(v2, dict) and ollama_now is not None and ollama_now.state != "not_answering":
         v2 = dict(v2)  # the v2 view the recommendations read (Sprint 17 Phase C)
         runtime = dict(v2.get("runtime") or {})
         ollama = dict(runtime.get("ollama") or {})
@@ -313,8 +332,12 @@ async def rescan_models(
         runtimes = await _ask_models(node)
     except NodeLinkError as exc:
         raise _agent_failed(exc) from exc
-    _store_inventory(node, runtimes)
-    models = list(dict.fromkeys(m for r in runtimes for m in r.models))
+    # an agent that tells the state of its programs tells of all of them
+    _store_inventory(node, runtimes, everything=any(r.state for r in runtimes))
+    programs = node_models.programs(node)
+    usable = [p for p in programs if p["answering"] is not False]
+    models = list(dict.fromkeys(m for p in usable for m in p["models"]))
+    problems = [p["message"] for p in programs if p["message"]]
     await audit(
         db,
         action="node.models.rescan",
@@ -325,7 +348,7 @@ async def rescan_models(
         ip_address=_client_ip(request),
     )
     await db.commit()
-    return ModelRescanResponse(models=models)
+    return ModelRescanResponse(models=models, problems=problems)
 
 
 async def _node_or_404(db, node_id: uuid.UUID):

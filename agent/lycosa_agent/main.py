@@ -31,8 +31,8 @@ from lycosa_agent.hwprofile import collect_profile
 from lycosa_agent.knowledge import capabilities
 from lycosa_agent.metrics import collect_metrics
 from lycosa_agent.netcheck import Problem
+from lycosa_agent.runtimes import local as local_models
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
-from lycosa_agent.runtimes.ollama import OllamaAdapter
 from lycosa_agent.runtimes.registry import with_model_details
 from lycosa_agent.workspace.mcp_client import McpServers, report
 from lycosa_agent.workspace.tools import ToolRunner
@@ -296,31 +296,38 @@ async def _auto_configure_model(
 
 
 async def _heartbeat_loop(
-    client: ControllerClient, interval: float, exec_app=None, adapter=None, *, moved=None
+    client: ControllerClient,
+    interval: float,
+    exec_app=None,
+    adapter=None,
+    *,
+    moved=None,
+    models_changed=None,
 ) -> None:
     """Report this computer's state until the controller says it was removed or
     its key was revoked, which raises a Problem. `moved` registers again when
-    this computer's address changed."""
+    this computer's address changed, and `models_changed` when a program or a
+    model came or went."""
     trouble = _Trouble()
     while True:
         try:
             metrics = await asyncio.to_thread(
                 collect_metrics, exec_app.state.running_tasks if exec_app else 0
             )
+            changed = False
             if adapter is not None:
-                healthy = False
-                try:
-                    await asyncio.wait_for(adapter.list_models(), timeout=2)
-                    healthy = True
-                except Exception:
-                    pass
-                metrics["runtime_health"] = {"ollama": healthy}
+                local = local_models.LocalModels.of(adapter)
+                changed = await local.check()
+                metrics["runtime_health"] = local.health()
             response = await client.heartbeat(metrics)
             interval = float(response.get("heartbeat_interval_seconds", interval))
             if trouble.over():
                 logger.info("the controller answers again")
             if moved is not None:
                 await moved()
+            if changed and models_changed is not None:
+                logger.info("the models on this computer changed; telling the controller")
+                await models_changed()
         except _CALL_ERRORS as exc:
             problem = netcheck.explain(exc, client.url, registered=True)
             if problem.code in ("removed", "bad_key"):
@@ -345,7 +352,9 @@ async def run(settings: AgentSettings, *, remember: dict[str, Any] | None = None
         raise
     port = sock.getsockname()[1]
 
-    adapter = OllamaAdapter(settings.ollama_url)
+    adapter = local_models.build(
+        settings.ollama_url, settings.local_servers, search=settings.find_local_servers
+    )
     exec_app = create_app(
         adapter,
         token=agent_token,
@@ -407,7 +416,12 @@ async def run(settings: AgentSettings, *, remember: dict[str, Any] | None = None
         _remember(remember)
         await asyncio.gather(
             _heartbeat_loop(
-                client, settings.heartbeat_interval_seconds, exec_app, adapter, moved=moved
+                client,
+                settings.heartbeat_interval_seconds,
+                exec_app,
+                adapter,
+                moved=moved,
+                models_changed=register,
             ),
             _auto_configure_model(
                 client,
@@ -497,6 +511,15 @@ def _parser() -> argparse.ArgumentParser:
         "--advertise-url", metavar="URL", help="address the controller uses to reach this computer"
     )
     connection.add_argument(
+        "--local-server",
+        action="append",
+        nargs="+",
+        metavar=("URL", "KEY"),
+        help="address of a program that runs models on this computer and speaks the OpenAI API, "
+        "with its key if it asks for one; repeat it for several. Programs Lycosa knows are "
+        "found by themselves",
+    )
+    connection.add_argument(
         "--workspace",
         action="append",
         metavar="FOLDER",
@@ -514,6 +537,18 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _local_servers(given: list[list[str]] | None) -> list[dict[str, str]] | None:
+    if given is None:
+        return None
+    if any(len(one) > 2 for one in given):
+        raise Problem(
+            "bad_settings",
+            "--local-server takes an address and, if needed, one key.",
+            "Repeat --local-server for each program.",
+        )
+    return [{"url": one[0], "key": one[1] if len(one) > 1 else ""} for one in given]
+
+
 def _settings(args: argparse.Namespace) -> tuple[AgentSettings, dict[str, Any]]:
     """The settings to use, and the ones given as flags."""
     flags = {
@@ -524,6 +559,7 @@ def _settings(args: argparse.Namespace) -> tuple[AgentSettings, dict[str, Any]]:
         "exec_port": args.port,
         "advertise_url": args.advertise_url,
         "workspace_roots": args.workspace,
+        "local_servers": _local_servers(args.local_server),
     }
     given = {key: value for key, value in flags.items() if value is not None}
     try:

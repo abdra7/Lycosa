@@ -191,6 +191,8 @@ async def test_a_closed_model_program_is_named_instead_of_a_bare_500() -> None:
 
 async def test_the_profile_carries_the_models_as_they_are_now() -> None:
     class Described(FakeAdapter):
+        name = "ollama"
+
         async def describe(self) -> dict[str, Any]:
             return {"name": "ollama", "models": ["new:1b"], "details": [{"name": "new:1b"}]}
 

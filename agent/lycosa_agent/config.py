@@ -1,7 +1,8 @@
+import os
 import platform
 from typing import Any
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import (
     BaseSettings,
     InitSettingsSource,
@@ -10,6 +11,7 @@ from pydantic_settings import (
 )
 
 from lycosa_agent import settings_file
+from lycosa_agent.runtimes.local import LocalServerSetting, ollama_address
 
 
 class AgentSettings(BaseSettings):
@@ -38,6 +40,11 @@ class AgentSettings(BaseSettings):
         saved = InitSettingsSource(settings_cls, init_kwargs=known)
         return init_settings, env_settings, dotenv_settings, saved
 
+    @model_validator(mode="after")
+    def _find_ollama(self) -> "AgentSettings":
+        self.ollama_url = self.ollama_url.strip() or ollama_address(os.environ.get("OLLAMA_HOST"))
+        return self
+
     controller_url: str = "http://localhost:8000"
     api_key: str = ""
     node_name: str = Field(default_factory=platform.node)
@@ -52,7 +59,14 @@ class AgentSettings(BaseSettings):
     # announce this agent over mDNS so the dashboard's LAN scan can find it
     discovery_enabled: bool = True
 
-    ollama_url: str = "http://localhost:11434"
+    # empty = OLLAMA_HOST, as Ollama itself reads it, else http://localhost:11434
+    ollama_url: str = ""
+    # Other programs that run models here (LM Studio, llama.cpp, vLLM, ...).
+    # Lycosa looks for the ones it knows on this computer's own addresses;
+    # give the address of any other one that speaks the OpenAI API, e.g.
+    # LYCOSA_LOCAL_SERVERS='[{"url": "http://localhost:9000/v1", "key": ""}]'
+    local_servers: list[LocalServerSetting] = []
+    find_local_servers: bool = True
     cloud_execution_enabled: bool = False
     # opt-in model setup: on first run with an empty Ollama, pull the best-fit
     # model for this hardware (LYCOSA_AUTO_PULL_MODEL=true). Off by default:

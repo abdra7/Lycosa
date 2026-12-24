@@ -11,7 +11,6 @@ import shutil
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
 
-import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
@@ -20,7 +19,9 @@ from lycosa_agent.knowledge import GroundedRequest, GroundedResponse, answer, ca
 from lycosa_agent.runtimes.base import LocalRuntimeAdapter
 from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
+from lycosa_agent.runtimes.local import LocalModels
 from lycosa_agent.runtimes.ollama import token_usage
+from lycosa_agent.runtimes.openai_compat import ServerError
 from lycosa_agent.runtimes.registry import provider_registry, with_model_details
 from lycosa_agent.workspace.fs import FsError, PathRefused
 from lycosa_agent.workspace.tools import ApprovalError, ToolRunner
@@ -34,7 +35,10 @@ class ExecuteRequest(BaseModel):
     model: str = Field(min_length=1)
     prompt: str = ""
     messages: list[ChatMessage] | None = None
-    provider: Literal["ollama", "anthropic"] = "ollama"
+    provider: Literal["ollama", "anthropic"] = "ollama"  # "ollama": a local model
+    # the program that runs it, as named in the profile; older controllers
+    # don't say (Sprint 18, phase 3a)
+    runtime: str | None = Field(default=None, min_length=1, max_length=50)
     max_tokens: int = Field(default=4096, ge=1, le=16384)
     temperature: float = Field(default=0.2, ge=0, le=1)
     stream: Literal[False] = False
@@ -118,7 +122,7 @@ class PullResponse(BaseModel):
 
 
 def create_app(
-    adapter: LocalRuntimeAdapter,
+    adapter: LocalRuntimeAdapter | LocalModels,
     token: str,
     *,
     cloud_enabled: bool = False,
@@ -129,7 +133,8 @@ def create_app(
 ) -> FastAPI:
     app = FastAPI(title="Lycosa Local Agent", docs_url=None, redoc_url=None)
     app.state.running_tasks = 0
-    registry = provider_registry(adapter)
+    local = LocalModels.of(adapter)
+    registry = provider_registry(local)
     rag_slots = asyncio.Semaphore(2)
 
     async def check_token(
@@ -144,31 +149,28 @@ def create_app(
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
-    def not_answering() -> HTTPException:
+    def unavailable(problem: ServerError) -> HTTPException:
         return HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,
-            {
-                "code": "runtime_not_answering",
-                "message": f"{adapter.name.capitalize()} isn't answering at {adapter.url}. "
-                "Start it on that computer, then try again.",
-            },
+            {"code": problem.code, "message": str(problem)},
         )
 
     @app.get("/models", dependencies=[Depends(check_token)])
     async def models() -> list[str]:
         """Model names only, for controllers older than 0.8."""
         try:
-            return await adapter.list_models()
-        except httpx.HTTPError:
-            raise not_answering() from None
+            return await local.list_models()
+        except ServerError as exc:
+            raise unavailable(exc) from None
 
     @app.get("/runtimes", dependencies=[Depends(check_token)])
     async def runtimes() -> dict[str, list[dict]]:
-        """The programs that run models here, and what each model can do."""
-        try:
-            return {"runtimes": [await adapter.describe()]}
-        except httpx.HTTPError:
-            raise not_answering() from None
+        """The programs that run models here, the state of each, and what each
+        model can do."""
+        await local.refresh()
+        if not any(s.answering for s in local.servers):
+            raise unavailable(local.problem())
+        return {"runtimes": local.runtimes()}
 
     @app.get("/hardware", dependencies=[Depends(check_token)])
     async def hardware_profile(refresh: bool = False) -> dict:
@@ -176,7 +178,7 @@ def create_app(
         `refresh=true` probes again (Sprint 17 Phase B)."""
         if hardware is None:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Hardware profile not available")
-        return await with_model_details(await asyncio.to_thread(hardware, refresh), adapter)
+        return await with_model_details(await asyncio.to_thread(hardware, refresh), local)
 
     @app.get("/capabilities", dependencies=[Depends(check_token)])
     async def agent_capabilities() -> dict:
@@ -193,7 +195,7 @@ def create_app(
         async with rag_slots:
             app.state.running_tasks += 1
             try:
-                return await answer(adapter, body)
+                return await answer(local, body)
             except TimeoutError:
                 raise HTTPException(504, "Local grounded answer timed out") from None
             except Exception:
@@ -322,8 +324,8 @@ def create_app(
     async def pull_model(body: PullRequest) -> PullResponse:
         """Download a model into the local runtime (controller-initiated)."""
         try:
-            await adapter.pull_model(body.model)
-            return PullResponse(status="succeeded", models=await adapter.list_models())
+            await local.pull_model(body.model)
+            return PullResponse(status="succeeded", models=await local.list_models())
         except Exception as exc:  # noqa: BLE001 — report, don't crash the agent
             return PullResponse(status="failed", error=str(exc))
 
@@ -335,30 +337,39 @@ def create_app(
         if body.provider != "ollama" and (not cloud_enabled or not x_provider_credential):
             raise HTTPException(403, "Cloud execution is not authorized")
         app.state.running_tasks += 1
+        cloud = body.provider != "ollama"
+        program = "The model program"
         try:
-            if body.messages is not None or body.provider != "ollama":
+            runner: Any = registry[body.provider]
+            if not cloud:
+                server = await local.server_for(body.model, body.runtime)
+                runner, program = server.adapter, server.label
+            if body.messages is not None or cloud:
                 request = RuntimeRequest(
                     model=body.model,
                     messages=body.messages or [ChatMessage(role="user", content=body.prompt)],
                     max_tokens=body.max_tokens,
                     temperature=body.temperature,
                 )
-                result = await registry[body.provider].complete(request, x_provider_credential)
+                result = await runner.complete(request, x_provider_credential)
                 output = result.output
                 usage = token_usage(
                     result.usage.get("input_tokens", result.usage.get("prompt_tokens")),
                     result.usage.get("output_tokens", result.usage.get("completion_tokens")),
                 )
-            elif hasattr(adapter, "generate_with_usage"):
-                output, usage = await adapter.generate_with_usage(
+            elif hasattr(runner, "generate_with_usage"):
+                output, usage = await runner.generate_with_usage(
                     body.model, body.prompt, body.options
                 )
             else:
-                output, usage = await adapter.generate(body.model, body.prompt, body.options), {}
+                output, usage = await runner.generate(body.model, body.prompt, body.options), {}
         except Exception as exc:  # noqa: BLE001 — report, don't crash the agent
             return ExecuteResponse(
                 status="failed",
-                error=("Cloud provider request failed" if body.provider != "ollama" else str(exc)),
+                error="Cloud provider request failed"
+                if cloud
+                # some of httpx's errors have no text
+                else str(exc) or f"{program} gave no answer ({type(exc).__name__}).",
             )
         finally:
             app.state.running_tasks -= 1

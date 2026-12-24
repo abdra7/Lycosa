@@ -9,7 +9,7 @@ import { useAccountModels, useCollections, useLlmAccounts, useNodeModels, useNod
 import { accountIsActive, accountIsNodeRun, type AgentMode } from "../../api/types";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
-import { anyNodeModelOptions, nodeModelOptions } from "../nodes/modelOptions";
+import { anyNodeModelOptions, nodeModelOptions, optionOf } from "../nodes/modelOptions";
 import { AGENT_MODES } from "./AgentTimeline";
 import { PROVIDER_LABELS } from "./providerLabels";
 
@@ -74,12 +74,17 @@ export function SessionSettings({ session, onClose, onSave }: {
   ];
   const installed = nodeId ? nodeModels.data && nodeModelOptions(nodeModels.data) : nodes.data && anyNodeModelOptions(online);
   const blank = nodeModels.data?.used_when_blank?.name;
+  const savedOption = installed && optionOf(installed, savedModel, settings.model_runtime);
   const localOptions = installed && [
     { value: "", label: !nodeId ? "Each computer's default" : blank ? `Default: ${blank}` : "No model here can answer" },
-    ...(savedModel && !installed.some((m) => m.value === savedModel) ? [{ value: savedModel, label: `${savedModel} (not on ${nodeId ? "this computer" : "an online computer"})` }] : []),
+    ...(savedModel && !savedOption ? [{ value: savedModel, label: `${savedModel} (not on ${nodeId ? "this computer" : "an online computer"})` }] : []),
     ...installed,
   ];
   const model = savedModel ?? (pickModel && account && !accountIsNodeRun(account) ? modelList[0]!.id : null);
+  const chooseLocal = (value: string) => {
+    const chosen = installed ? installed.find((m) => m.value === value) : undefined;
+    setSettings((previous) => ({ ...previous, model: chosen?.model ?? (value || null), model_runtime: chosen?.runtime ?? null }));
+  };
   const update = <K extends keyof CliSettings>(key: K, value: CliSettings[K]) => setSettings((previous) => ({ ...previous, [key]: value }));
   const save = useMutation({ mutationFn: async () => {
     if (route.startsWith("account:") && !account) throw new Error("This account is unavailable. Choose another route or account.");
@@ -93,6 +98,7 @@ export function SessionSettings({ session, onClose, onSave }: {
       route: route === "node" || account ? null : route,
       llm_account_id: account?.id ?? null,
       model: model || (account && accountIsNodeRun(account) ? "default" : null),
+      model_runtime: onNode && settings.provider === "ollama" && nodeId && model ? settings.model_runtime ?? null : null,
       knowledge_query: settings.knowledge_query?.trim() || null,
       knowledge_collection: settings.knowledge_collection?.trim() || null,
       agent: toolMode ? { ...agent, node_id: agentNode, workspace: folder } : { ...agent, mode: "chat" },
@@ -120,7 +126,7 @@ export function SessionSettings({ session, onClose, onSave }: {
       <SelectField label="Provider" value={settings.provider} onChange={(provider) => setSettings((previous) => ({ ...previous, provider, model: null }))} disabled={route !== "node" || save.isPending} options={providers.map((p) => ({ value: p, label: PROVIDER_LABELS[p] ?? p }))} />
       {onNode && <SelectField label="Computer" value={nodeId ?? ""} onChange={(id) => setNodeId(id || null)} disabled={save.isPending} options={nodeOptions} />}
       {account ? <p className="small muted">{accountIsNodeRun(account) ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan. Model: sonnet, opus, haiku, or blank for the plan default.` : pickModel ? "Runs on this account only. Pick the model to use." : "Runs on this account only. Enter the model to use."}</p> : route !== "node" ? <p className="small muted">The route picks the account and model configured under Providers.</p> : settings.provider !== "ollama" ? <p className="small muted">This external provider receives your prompt and retrieved context. Configure its key in Admin → Legacy provider keys.{settings.provider === "openrouter" ? " Enter any OpenRouter model id (for example anthropic/claude-sonnet-5), or leave Model blank to let OpenRouter Auto choose. Usage is billed to your OpenRouter account." : ""}</p> : <p className="small muted">Your selected node runs the model. Auto-select lets Lycosa choose an available node.</p>}
-      <div className="cli-settings-row"><SelectField label="Type" value={settings.type ?? "auto"} onChange={(value) => update("type", value === "auto" ? null : value)} options={["auto", "coding", "retrieval", "tool", "vision", "general"].map((value) => ({ value, label: value }))} />{!account && onNode && settings.provider === "ollama" && localOptions ? <SelectField label="Model" value={settings.model ?? ""} onChange={(value) => update("model", value || null)} disabled={save.isPending} options={localOptions} /> : !account && onNode && (nodeModels.isLoading || nodes.isPending) ? <Spinner small /> : !account ? <TextField label="Model (optional)" value={settings.model ?? ""} onChange={(value) => update("model", value)} /> : accountModels.isPending ? <Spinner small /> : pickModel ? <SelectField label="Model" value={model ?? ""} onChange={(value) => update("model", value || null)} disabled={save.isPending} options={modelOptions} /> : <TextField label="Model" value={settings.model ?? ""} onChange={(value) => update("model", value)} />}</div>
+      <div className="cli-settings-row"><SelectField label="Type" value={settings.type ?? "auto"} onChange={(value) => update("type", value === "auto" ? null : value)} options={["auto", "coding", "retrieval", "tool", "vision", "general"].map((value) => ({ value, label: value }))} />{!account && onNode && settings.provider === "ollama" && localOptions ? <SelectField label="Model" value={savedOption ? savedOption.value : settings.model ?? ""} onChange={chooseLocal} disabled={save.isPending} options={localOptions} /> : !account && onNode && (nodeModels.isLoading || nodes.isPending) ? <Spinner small /> : !account ? <TextField label="Model (optional)" value={settings.model ?? ""} onChange={(value) => update("model", value)} /> : accountModels.isPending ? <Spinner small /> : pickModel ? <SelectField label="Model" value={model ?? ""} onChange={(value) => update("model", value || null)} disabled={save.isPending} options={modelOptions} /> : <TextField label="Model" value={settings.model ?? ""} onChange={(value) => update("model", value)} />}</div>
       {account && accountModels.isError && <div className="row small" role="status"><span className="error-text grow">Could not list this account's models: {friendly(accountModels.error)}</span>{modelsProblem && <CredentialAction problem={modelsProblem} />}</div>}
       <SelectField label="Knowledge" value={settings.knowledge_collection ?? ""} onChange={(value) => update("knowledge_collection", value || null)} disabled={save.isPending} options={knowledgeOptions} />
       <TextField label="Knowledge query (optional)" value={settings.knowledge_query ?? ""} onChange={(value) => update("knowledge_query", value)} help={settings.knowledge_collection ? "Leave blank to search the collection for each prompt." : "Searches every collection for this text on each prompt. Leave blank to use no knowledge."} />

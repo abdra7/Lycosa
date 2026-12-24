@@ -340,7 +340,7 @@ async def test_rescan_reads_what_each_model_can_do(
     headers = bearer(await login(client, ADMIN_EMAIL))
     response = await client.post(f"/api/v1/nodes/{node.id}/models/rescan", headers=headers)
     assert response.status_code == 200, response.text
-    assert response.json() == {"models": ["embed", "new:1b"]}
+    assert response.json() == {"models": ["embed", "new:1b"], "problems": []}
     listed = (await client.get(f"/api/v1/nodes/{node.id}/models", headers=headers)).json()
     assert [m["can_chat"] for m in listed["runtimes"][0]["models"]] == [False, True]
     assert listed["used_when_blank"]["name"] == "new:1b"
@@ -363,3 +363,212 @@ async def test_rescan_keeps_the_list_when_the_model_server_is_closed(
     assert message in response.text
     listed = (await client.get(f"/api/v1/nodes/{node.id}/models", headers=headers)).json()
     assert [m["name"] for m in listed["runtimes"][0]["models"]] == ["old:1b"]
+
+
+# --- more programs than Ollama (phase 3a) -----------------------------------------
+
+
+def program(name: str, label: str, *models: dict, state: str = "ready", message=None) -> dict:
+    """A program as an agent of this version reports it."""
+    return {
+        "name": name,
+        "kind": name.partition("-")[0],
+        "label": label,
+        "state": state,
+        "message": message,
+        "models": [m["name"] for m in models],
+        "details": list(models),
+    }
+
+
+async def with_programs(db: AsyncSession, name: str, *programs: dict, health=None):
+    node = await make_node(db, name, role="hybrid", metrics={"runtime_health": health or {}})
+    node.hardware_profile = {"runtimes": list(programs)}
+    await db.commit()
+    return node
+
+
+@respx.mock(assert_all_mocked=False)
+async def test_a_computer_without_ollama_takes_local_tasks(
+    respx_mock, client: AsyncClient, db_session: AsyncSession, users: dict
+) -> None:
+    await with_programs(
+        db_session,
+        "studio",
+        program("lmstudio", "LM Studio", details("google/gemma-4", "completion", "tools")),
+        health={"lmstudio": True},
+    )
+    target = respx_mock.post("http://studio:8010/execute").mock(return_value=OK)
+    task = await ask(client)
+    assert task["status"] == "succeeded", task["error"]
+    sent = json.loads(target.calls.last.request.content)
+    assert (sent["model"], sent["runtime"]) == ("google/gemma-4", "lmstudio")
+    assert task["result"]["model_runtime"] == "lmstudio"
+
+
+@respx.mock(assert_all_mocked=False)
+async def test_two_programs_with_a_model_of_the_same_name(
+    respx_mock, client: AsyncClient, db_session: AsyncSession, users: dict
+) -> None:
+    same = details("llama3.2:1b", "completion")
+    node = await with_programs(
+        db_session,
+        "both",
+        program("ollama", "Ollama", same),
+        program("custom-localhost-11434", "Ollama (localhost:11434)", same),
+        health={"ollama": True, "custom-localhost-11434": True},
+    )
+    target = respx_mock.post("http://both:8010/execute").mock(return_value=OK)
+    for runtime in ("custom-localhost-11434", "ollama"):
+        task = await ask(client, node_id=str(node.id), model="llama3.2:1b", model_runtime=runtime)
+        assert task["status"] == "succeeded", task["error"]
+        assert json.loads(target.calls.last.request.content)["runtime"] == runtime
+        assert task["payload"]["model_runtime"] == runtime
+    task = await ask(client, node_id=str(node.id), model="llama3.2:1b", model_runtime="jan")
+    assert "not in the program chosen for it. It is in Ollama now" in task["error"]
+
+
+@respx.mock(assert_all_mocked=False)
+async def test_one_stopped_program_doesnt_stop_the_others(
+    respx_mock, client: AsyncClient, db_session: AsyncSession, users: dict
+) -> None:
+    node = await with_programs(
+        db_session,
+        "pc",
+        program("ollama", "Ollama", details("llama3.2:1b", "completion")),
+        program("llamacpp", "llama.cpp", details("qwen3-8b")),
+        health={"ollama": False, "llamacpp": True},
+    )
+    target = respx_mock.post("http://pc:8010/execute").mock(return_value=OK)
+    task = await ask(client, node_id=str(node.id))  # no model named: one that can answer
+    assert task["status"] == "succeeded", task["error"]
+    assert json.loads(target.calls.last.request.content)["model"] == "qwen3-8b"
+    task = await ask(client, node_id=str(node.id), model="llama3.2:1b")
+    assert "its Ollama isn't answering. Start Ollama there" in task["error"]
+    # the user's default isn't swapped for another model without a word
+    node.default_model = {"runtime": "ollama", "name": "llama3.2:1b"}
+    await db_session.commit()
+    task = await ask(client, node_id=str(node.id))
+    assert "its Ollama isn't answering" in task["error"]
+
+    headers = bearer(await login(client, ADMIN_EMAIL))
+    listed = (await client.get(f"/api/v1/nodes/{node.id}/models", headers=headers)).json()
+    ollama, llama = listed["runtimes"]
+    assert (ollama["label"], ollama["answering"], llama["answering"]) == ("Ollama", False, True)
+    assert "isn't answering" in ollama["message"] and llama["message"] is None
+    assert [m["name"] for m in ollama["models"]] == ["llama3.2:1b"]
+
+
+async def test_a_program_that_needs_a_key_says_so(
+    client: AsyncClient, db_session: AsyncSession, users: dict
+) -> None:
+    message = "Jan at http://localhost:1337 asks for a key. On that computer, run: …"
+    node = await with_programs(
+        db_session, "jan", program("jan", "Jan", state="needs_key", message=message)
+    )
+    task = await ask(client, node_id=str(node.id))
+    assert message in task["error"]
+
+
+async def test_a_model_that_may_leave_the_computer_is_never_private_nor_the_automatic_one(
+    client: AsyncClient, db_session: AsyncSession, users: dict
+) -> None:
+    node = await with_programs(
+        db_session,
+        "proxy",
+        program("custom-localhost-4000", "LiteLLM", details("gpt-6", "completion", remote=True)),
+        health={"custom-localhost-4000": True},
+    )
+    assert node_models.model_for(node) is None
+    assert node_models.model_for(node, "gpt-6").remote
+    task = await ask(client, node_id=str(node.id), model="gpt-6", requires_privacy=True)
+    assert "your prompt would leave this computer" in task["error"]
+
+
+async def test_the_program_belongs_to_a_local_model(
+    client: AsyncClient, users: dict, db_session: AsyncSession
+) -> None:
+    headers = bearer(await login(client, ADMIN_EMAIL))
+    for wrong in (
+        {"model_runtime": "jan"},
+        {"model_runtime": "jan", "model": "m", "route": "default"},
+        {"model_runtime": "jan", "model": "m", "provider": "openrouter"},
+    ):
+        body = {"prompt": "hi", **wrong}
+        assert (await client.post("/api/v1/tasks", json=body, headers=headers)).status_code == 422
+
+
+@respx.mock(assert_all_mocked=False)
+async def test_rescan_knows_every_program_and_forgets_the_ones_that_are_gone(
+    respx_mock, client: AsyncClient, db_session: AsyncSession, users: dict
+) -> None:
+    node = await with_programs(
+        db_session,
+        "scan",
+        program("ollama", "Ollama", details("a:1b", "completion")),
+        program("vllm", "vLLM", details("old", "completion")),
+        health={"ollama": True, "vllm": True},
+    )
+    why = "Ollama isn't answering at http://localhost:11434. Start it on that computer."
+    answer = [
+        program("ollama", "Ollama", details("a:1b"), state="not_answering", message=why),
+        program("lmstudio", "LM Studio", details("gemma", "completion")),
+    ]
+    respx_mock.get("http://scan:8010/runtimes").mock(
+        return_value=Response(200, json={"runtimes": answer})
+    )
+    headers = bearer(await login(client, ADMIN_EMAIL))
+    response = await client.post(f"/api/v1/nodes/{node.id}/models/rescan", headers=headers)
+    assert response.json()["models"] == ["gemma"]
+    assert response.json()["problems"] == [
+        "Ollama isn't answering. Start it there, then try again."
+    ]
+    listed = (await client.get(f"/api/v1/nodes/{node.id}/models", headers=headers)).json()
+    assert [(r["name"], r["answering"]) for r in listed["runtimes"]] == [
+        ("ollama", False),
+        ("lmstudio", True),
+    ]
+    assert listed["used_when_blank"] == {"runtime": "lmstudio", "name": "gemma"}
+
+
+async def test_odd_words_about_a_program_never_refuse_the_computer(
+    client: AsyncClient, node_api_key: tuple, users: dict
+) -> None:
+    body = {
+        "name": "pc",
+        "hardware_profile": {
+            "cpu_model": "x",
+            "cpu_cores": 4,
+            "ram_gb": 16,
+            "storage_gb": 100,
+            "os": {"name": "Linux"},
+            "runtimes": [
+                {"name": "jan", "models": ["m"], "label": "J" * 900, "state": 7, "message": []}
+            ],
+        },
+    }
+    key = {API_KEY_HEADER: node_api_key[0]}
+    made = await client.post("/api/v1/nodes/register", json=body, headers=key)
+    assert made.status_code == 201, made.text
+    headers = bearer(await login(client, ADMIN_EMAIL))
+    url = f"/api/v1/nodes/{made.json()['id']}/models"
+    (jan,) = (await client.get(url, headers=headers)).json()["runtimes"]
+    assert jan["label"] == "J" * 100 and jan["answering"] is None
+
+
+async def test_a_session_remembers_the_program_of_its_model(
+    client: AsyncClient, db_session: AsyncSession, users: dict
+) -> None:
+    node = await with_programs(
+        db_session, "pc", program("lmstudio", "LM Studio", details("gemma", "completion"))
+    )
+    headers = bearer(await login(client, ADMIN_EMAIL))
+    space = await client.post("/api/v1/cli/workspaces", json={"name": "w"}, headers=headers)
+    settings = {"provider": "ollama", "model": "gemma", "model_runtime": "lmstudio"}
+    made = await client.post(
+        f"/api/v1/cli/workspaces/{space.json()['id']}/sessions",
+        json={"name": "s", "node_id": str(node.id), "settings": settings},
+        headers=headers,
+    )
+    assert made.status_code == 201, made.text
+    assert made.json()["settings"]["model_runtime"] == "lmstudio"

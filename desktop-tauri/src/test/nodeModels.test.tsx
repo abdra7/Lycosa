@@ -125,3 +125,62 @@ describe("the node page", () => {
     expect(await screen.findByText(/gone:7b is no longer on this computer/)).toBeInTheDocument();
   });
 });
+
+describe("more programs than Ollama on one computer", () => {
+  const both: NodeModels = {
+    default_model: null,
+    default_installed: false,
+    used_when_blank: { runtime: "ollama", name: "small:1b" },
+    runtimes: [
+      { name: "ollama", label: "Ollama", version: "0.32.6", answering: true, message: null, models: [model("small:1b")] },
+      { name: "custom-localhost-11434", label: "Ollama (localhost:11434)", version: null, answering: true, message: null, models: [model("small:1b")] },
+      { name: "lmstudio", label: "LM Studio", version: null, answering: false, message: "LM Studio isn't answering. Start it there, then try again.", models: [model("gemma", { tools: true })] },
+      { name: "litellm", label: "LiteLLM", version: null, answering: false, message: "LiteLLM can send your prompts to other companies.", models: [] },
+    ],
+  };
+
+  it("names the program, and saves it only when two hold the same model", async () => {
+    const fake = setup({ node_id: "n2" }).route("GET /api/v1/nodes/:id/models", both);
+    const { user, dialog } = await openSettings(fake);
+    const list = await dialog.findByLabelText("Model");
+    await waitFor(() => expect(options(list)).toEqual([
+      "Default: small:1b",
+      "small:1b · Ollama",
+      "small:1b · Ollama (localhost:11434)",
+      "gemma · tools · LM Studio · not answering",
+    ]));
+    await user.selectOptions(list, "small:1b · Ollama (localhost:11434)");
+    await user.click(dialog.getByRole("button", { name: "Save settings" }));
+    const saved = () => fake.apiCall("PATCH", "/api/v1/cli/sessions/s1").map((c) => (c.body as { settings: unknown }).settings);
+    await waitFor(() => expect(saved()[0]).toMatchObject({ model: "small:1b", model_runtime: "custom-localhost-11434" }));
+
+    await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+    const again = within(screen.getByRole("dialog"));
+    const second = await again.findByLabelText("Model");
+    await waitFor(() => expect(within(second).getByRole("option", { name: "small:1b · Ollama (localhost:11434)" })).toHaveProperty("selected", true));
+    await user.selectOptions(second, "gemma · tools · LM Studio · not answering");
+    await user.click(again.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(saved()[1]).toMatchObject({ model: "gemma", model_runtime: null }));
+  });
+
+  it("shows each program on the node page, with what is wrong and what to do", async () => {
+    const fake = setup().route("GET /api/v1/nodes/:id/models", both);
+    renderApp(fake);
+    const user = userEvent.setup();
+    await user.click(await screen.findByText("Laptop"));
+    expect(await screen.findByText("Ollama 0.32.6")).toBeInTheDocument();
+    expect(screen.getByText("LM Studio isn't answering. Start it there, then try again.")).toBeInTheDocument();
+    expect(screen.getByText("LiteLLM can send your prompts to other companies.")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Default model"), "small:1b · Ollama (localhost:11434)");
+    await user.click(screen.getByRole("button", { name: "Save default model" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/nodes/n2")[0]!.body).toEqual({ default_model: { runtime: "custom-localhost-11434", name: "small:1b" } }));
+  });
+
+  it("says why there is no model yet", async () => {
+    const fake = setup().route("GET /api/v1/nodes/:id/models", { ...both, used_when_blank: null, runtimes: [{ name: "jan", label: "Jan", version: null, answering: false, message: "Jan asks for a key.", models: [] }] });
+    renderApp(fake);
+    await userEvent.setup().click(await screen.findByText("Laptop"));
+    expect(await screen.findByText("Jan asks for a key.")).toBeInTheDocument();
+    expect(screen.getByText(/No local model found here yet/)).toBeInTheDocument();
+  });
+});

@@ -57,7 +57,20 @@ export interface NodeModels {
   default_installed: boolean;
   /** What runs when a task names no model. */
   used_when_blank: ModelChoice | null;
-  runtimes: { name: string; version: string | null; models: NodeModel[] }[];
+  runtimes: NodeProgram[];
+}
+
+/** A program that runs models on a computer: Ollama, LM Studio, llama.cpp, …
+ * An older controller sends only its name, version and models. */
+export interface NodeProgram {
+  name: string;
+  version: string | null;
+  models: NodeModel[];
+  /** Its name for people; `name` tells two of a kind apart. */
+  label?: string;
+  answering?: boolean | null;
+  /** Why its models can't be used now, and what to do. */
+  message?: string | null;
 }
 
 export const NODE_ROLES = ["ai_compute", "hybrid", "knowledge", "tool", "vision", "storage"] as const;
@@ -84,7 +97,7 @@ export function nodeOffersClaude(node: NodeInfo): boolean {
 export function nodeRuntimesLabel(node: NodeInfo): string {
   const parts = runtimes(node).map((r) => {
     const models = Array.isArray(r["models"]) ? (r["models"] as unknown[]).length : 0;
-    return `${String(r["name"])}${models > 0 ? ` (${models} models)` : ""}`;
+    return `${String(r["label"] ?? r["name"])}${models > 0 ? ` (${models} models)` : ""}`;
   });
   if (nodeOffersClaude(node)) parts.push("Claude Code (owner's plan)");
   return parts.length ? parts.join(", ") : "none detected";

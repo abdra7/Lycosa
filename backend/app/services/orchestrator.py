@@ -157,14 +157,22 @@ def _why_not(
     return f"{node.name} can't take tasks now. Start lycosa-agent on it again."
 
 
-async def _dispatch(node: Node, model: str, prompt: str, options: dict[str, Any]) -> dict[str, Any]:
+async def _dispatch(
+    node: Node, model: str, prompt: str, options: dict[str, Any], runtime: str | None = None
+) -> dict[str, Any]:
     """POST to the agent's exec API. Raises NodeLinkError when it gives no
     usable answer."""
     outcome = await node_link.call(
         node,
         "POST",
         "/execute",
-        json={"model": model, "prompt": prompt, "options": options},
+        json={
+            "model": model,
+            "prompt": prompt,
+            "options": options,
+            # an agent from before phase 3a has only Ollama, and ignores this
+            **({"runtime": runtime} if runtime else {}),
+        },
         answer_seconds=get_settings().task_dispatch_timeout_seconds,
     )
     return outcome if isinstance(outcome, dict) else {}
@@ -231,6 +239,7 @@ async def submit_task(
         payload={
             "prompt": body.prompt,
             "model": body.model,
+            **({"model_runtime": body.model_runtime} if body.model_runtime else {}),
             "options": body.options,
             "knowledge_query": body.knowledge_query,
             "knowledge_collection": body.knowledge_collection,
@@ -445,7 +454,8 @@ async def _execute(
 
     last_error = "unknown"
     for attempt, node in enumerate(candidates[:max_attempts], start=1):
-        routing = decisions[attempt - 1].explain()
+        decision = decisions[attempt - 1]
+        routing = decision.explain()
         await audit(
             db,
             action="task.routing",
@@ -468,19 +478,19 @@ async def _execute(
             task.started_at = datetime.now(UTC)
         await db.commit()
 
-        model = decisions[attempt - 1].model
+        model = decision.model
         try:
             options = dict(body.options)
             if "max_tokens" in body.model_fields_set:
                 options["num_predict"] = body.max_tokens
             if "temperature" in body.model_fields_set:
                 options["temperature"] = body.temperature
-            if decisions[attempt - 1].cpu_only:
+            if decision.cpu_only:
                 options["num_gpu"] = 0
             outcome = (
                 await _dispatch_cloud(node, body, prompt)
                 if body.provider != "ollama"
-                else await _dispatch(node, model, prompt, options)
+                else await _dispatch(node, model, prompt, options, decision.runtime)
             )
         except NodeLinkError as exc:
             last_error = str(exc)
@@ -499,6 +509,7 @@ async def _execute(
                 result={
                     "output": outcome.get("output"),
                     "model": model,
+                    **({"model_runtime": runtime} if (runtime := decision.runtime) else {}),
                     "node": str(node.id),
                     "node_name": node.name,
                     "routing": routing,

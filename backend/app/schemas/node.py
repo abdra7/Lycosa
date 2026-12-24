@@ -1,8 +1,8 @@
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError, field_validator
 
 from app.core.agenturl import normalize_agent_url
 from app.models.node import NodeRole, NodeStatus
@@ -34,10 +34,25 @@ class ModelDetails(BaseModel):
     remote: bool = False  # answers on somebody else's servers
 
 
+def _clipped(length: int) -> BeforeValidator:
+    """Text for a person: a long one is cut, never a reason to refuse the node."""
+    return BeforeValidator(lambda v: v[:length] if isinstance(v, str) else None)
+
+
 class RuntimeInfo(BaseModel):
-    name: str = Field(min_length=1, max_length=50)  # "ollama", "llama.cpp", ...
+    """A program that runs models on this computer. `name` tells two of them
+    apart, also two of the same kind."""
+
+    name: str = Field(min_length=1, max_length=50)  # "ollama", "lmstudio", "llamacpp-8081"
     version: str | None = Field(default=None, max_length=50)
     models: list[str] = []
+    # additive (Sprint 18, phase 3a). What it is, how to call it, its state
+    # (ready, no_models, not_answering, needs_key, wrong_key, not_allowed, ...)
+    # and what to do about it, in the agent's words
+    kind: Annotated[str | None, _clipped(50)] = None
+    label: Annotated[str | None, _clipped(100)] = None
+    state: Annotated[str | None, _clipped(30)] = None
+    message: Annotated[str | None, _clipped(1000)] = None
     # additive (Sprint 18); unreadable details are dropped rather than failing
     # the registration
     details: list[ModelDetails] = []
@@ -160,6 +175,9 @@ class NodeRuntimeOut(BaseModel):
     name: str
     version: str | None
     models: list[NodeModelOut]
+    label: str  # its name for people
+    answering: bool | None  # None: nobody asked it yet
+    message: str | None  # why its models can't be used now, and what to do
 
 
 class NodeModelsOut(BaseModel):
@@ -174,7 +192,8 @@ class ModelInstallRequest(BaseModel):
 
 
 class ModelRescanResponse(BaseModel):
-    models: list[str]  # models the node's runtime reports as installed
+    models: list[str]  # models the node's programs report as installed
+    problems: list[str] = []  # programs whose models can't be used now, and why
 
 
 class ModelInstallResponse(BaseModel):

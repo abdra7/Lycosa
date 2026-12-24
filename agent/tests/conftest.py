@@ -21,6 +21,7 @@ def _no_saved_settings(monkeypatch):
 def quick_agent(monkeypatch, tmp_path):
     """The real agent without hardware probes, mDNS, a runtime or long waits."""
     from lycosa_agent import main
+    from lycosa_agent.runtimes.ollama import OllamaAdapter
 
     async def no_runtime(self):
         raise ConnectionError("no runtime in this test")
@@ -33,8 +34,9 @@ def quick_agent(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "collect_profile", lambda *a, **k: dict(PROFILE, extra={}))
     monkeypatch.setattr(main, "_MIN_HEARTBEAT_SECONDS", 0.05)
     monkeypatch.setattr(main, "_RETRY_SECONDS", [0.05])
-    monkeypatch.setattr(main.OllamaAdapter, "list_models", no_runtime)
-    monkeypatch.setattr(main.OllamaAdapter, "describe", no_runtime)
+    monkeypatch.setenv("LYCOSA_FIND_LOCAL_SERVERS", "false")
+    monkeypatch.setattr(OllamaAdapter, "list_models", no_runtime)
+    monkeypatch.setattr(OllamaAdapter, "describe", no_runtime)
 
 
 @pytest.fixture
