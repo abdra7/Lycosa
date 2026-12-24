@@ -118,6 +118,14 @@ async def test_websocket_streams_node_and_alert_events(
             assert second["type"] == "node.metrics.updated"
             assert second["data"]["metrics"]["cpu_percent"] == 21.0
 
+            # its models changed: an open page asks for them again
+            await client.post(
+                "/api/v1/nodes/register", json=payload(), headers={API_KEY_HEADER: full_key}
+            )
+            again = ws.receive_json()
+            assert again["type"] == "node.registered"
+            assert again["data"] == {"node_id": registered["id"], "name": "workstation-01"}
+
             # stale heartbeat + sweep -> node.disconnected + alert.created
             record = (
                 await db_session.execute(

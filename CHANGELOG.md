@@ -88,6 +88,8 @@ them, also for the agents of a workflow. It says exactly why something doesn't c
 - A computer sometimes needed several tries to join, because the agent sent its request
   on a connection that the controller was just closing.
 - The agent reported 0 tokens for a chat whose program gave no count.
+- An open *Nodes* page asked for every computer's recommendations again at each
+  heartbeat. It now does when a computer sends its hardware or models again.
 - **Some local models never saw the tools they were given.** The chat template of a model
   can leave them out, and its server says nothing. Lycosa now sees it in the size of the
   prompt and gives the tools as text instead.

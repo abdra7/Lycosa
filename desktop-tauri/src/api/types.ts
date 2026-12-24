@@ -461,6 +461,8 @@ export function eventSummary(e: LycosaEvent): string {
   switch (e.type) {
     case "node.connected":
       return `Node ${s("name")} connected`;
+    case "node.registered":
+      return `Node ${s("name")} sent its hardware and models`;
     case "node.disconnected":
       return `Node ${s("name")} disconnected`;
     case "node.metrics.updated":

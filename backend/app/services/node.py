@@ -87,6 +87,8 @@ async def register_node(
     )
     await db.commit()
     await db.refresh(node)
+    # its hardware or models may be new, and an open page shows both
+    get_event_bus().publish("node.registered", {"node_id": str(node.id), "name": node.name})
     return node, created
 
 

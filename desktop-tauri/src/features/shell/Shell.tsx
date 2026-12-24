@@ -43,8 +43,13 @@ export function Shell() {
   useSessionExpiry();
 
   const { connected, last } = useLiveEvents((event) => {
-    // push beats polling: refresh the node list right away
-    if (event.type.startsWith("node.")) void queries.invalidateQueries({ queryKey: ["nodes"] });
+    // push beats polling: refresh the node list right away. A heartbeat brings new
+    // readings and nothing else, so what follows from the hardware and the models
+    // is not asked for again: that comes with `node.registered`.
+    if (event.type === "node.metrics.updated") {
+      void queries.invalidateQueries({ queryKey: ["nodes"], exact: true });
+      void queries.invalidateQueries({ queryKey: ["nodes", event.data["node_id"]], exact: true });
+    } else if (event.type.startsWith("node.")) void queries.invalidateQueries({ queryKey: ["nodes"] });
     if (event.type === "alert.created") toast.show(eventSummary(event), "error");
   });
 
