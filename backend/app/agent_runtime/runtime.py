@@ -21,6 +21,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -576,7 +577,8 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 await db.commit()
                 continue
             _count_usage(session, result)
-            content, calls = result.response.content or "", list(result.response.tool_calls)
+            content = result.response.content or ""
+            calls = _with_own_ids(session, list(result.response.tool_calls))
         _append(session, Message(role="assistant", content=content, tool_calls=calls))
         if content:
             await emit(db, session, "assistant", text=content)
@@ -590,6 +592,30 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         if not await _process(db, session, actor, by_id, pending):
             return  # waiting for the user's approval
         await db.commit()
+
+
+def _with_own_ids(session: AgentSession, calls: list[ToolCall]) -> list[ToolCall]:
+    """Each call under a name of its own. Ollama and some other servers name
+    none, and then every step's first call is `call_0`; an approval, its
+    feedback and the shown change belong to one call."""
+    seen = {c["id"] for m in session.state.get("messages", []) for c in m.get("tool_calls") or []}
+    own: list[ToolCall] = []
+    for call in calls:
+        if call.id in seen or re.fullmatch(r"call_\d+", call.id):
+            call = call.model_copy(update={"id": f"call_{uuid.uuid4().hex}"})
+        seen.add(call.id)
+        own.append(call)
+    return own
+
+
+def _run_id(session: AgentSession, call: ToolCall) -> str:
+    """What the computer's agent knows a call by. It accepts an approval once
+    per name, for all sessions together, and a provider's names can come again
+    in another session."""
+    name = call.id
+    if not re.fullmatch(r"[\w.-]{1,60}", name, re.A):  # more than the agent takes
+        name = hashlib.sha256(name.encode()).hexdigest()[:24]
+    return f"{name}.{session.id.hex[:12]}"
 
 
 def _model_schema(tool: dict[str, Any]) -> dict[str, Any]:
@@ -878,7 +904,7 @@ def _leading_reads(by_id: dict[str, dict[str, Any]], calls: list[dict[str, Any]]
 
 def _tool_body(session: AgentSession, call: ToolCall, arguments: dict[str, Any]) -> dict[str, Any]:
     return {
-        "call_id": call.id,
+        "call_id": _run_id(session, call),
         "tool": call.name,
         "arguments": arguments,
         "workspace": session.workspace,
@@ -955,7 +981,7 @@ async def _execute(
         body["approval"] = {
             "signature": sign_approval(
                 node.token,
-                call_id=call.id,
+                call_id=body["call_id"],
                 tool=call.name,
                 arguments=arguments,
                 workspace=session.workspace,
@@ -965,7 +991,7 @@ async def _execute(
         }
     waits = call.name == "run_command" and not arguments.get("run_in_background")
     if waits or risk == EXTERNAL:
-        _running_commands[session.id] = (await _node_target(db, session.node_id), call.id)
+        _running_commands[session.id] = (await _node_target(db, session.node_id), body["call_id"])
     try:
         result = await _node_post(db, session.node_id, "/tools/execute", body, answer_seconds)
     except RuntimeError_ as exc:

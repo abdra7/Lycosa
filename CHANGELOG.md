@@ -31,6 +31,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A local model could do only one approved action.** Ollama gives its tool calls no
+  names, and Lycosa refused the second one with "this approval was already used". The
+  same could happen with other servers in a second session.
 - After an agent had used up its steps, every later prompt in that session failed at
   once.
 - Chat could start with a paid model of an account. It now starts with your default

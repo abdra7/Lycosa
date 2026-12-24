@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+import re
 import uuid
 from types import SimpleNamespace
 
@@ -98,6 +99,11 @@ async def setup(client, users, db_session):
     return SimpleNamespace(
         node=node, account=account, headers=headers, workspace=workspace.json()["id"], cli={}
     )
+
+
+def on_node(session_id, call_id):
+    """The name a call has on the computer: its own among all sessions."""
+    return f"{call_id}.{uuid.UUID(session_id).hex[:12]}"
 
 
 def tool_result(call_id, tool, status="succeeded", **extra):
@@ -221,7 +227,7 @@ async def test_autonomous_writes_run_and_results_go_back_to_the_model(
     ]
     sent = json.loads(execute.calls.last.request.content)
     assert sent == {
-        "call_id": "c1",
+        "call_id": on_node(sid, "c1"),
         "tool": "create_file",
         "arguments": {"path": "x.txt", "content": "hi"},
         "workspace": WS,
@@ -329,7 +335,11 @@ async def test_destructive_call_carries_a_signature_for_exactly_that_call(
     args_hash = hashlib.sha256(
         json.dumps({"path": "old.txt"}, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
-    message = f"lycosa-approval:v1|d1|delete_file|{args_hash}|{WS}|{body['approval']['expires_at']}"
+    assert body["call_id"] == on_node(sid, "d1")
+    message = (
+        f"lycosa-approval:v1|{body['call_id']}|delete_file|{args_hash}|{WS}|"
+        f"{body['approval']['expires_at']}"
+    )
     expected = hmac.new(NODE_TOKEN.encode(), message.encode(), hashlib.sha256).hexdigest()
     assert body["approval"]["signature"] == expected  # the agent's own verification format
 
@@ -519,15 +529,16 @@ async def test_reads_run_side_by_side_and_a_write_waits_for_them(client, setup, 
         nonlocal running
         body = json.loads(request.content)
         running += 1
-        seen.append((body["call_id"], running))
+        name = body["call_id"].split(".")[0]
+        seen.append((name, running))
         if running == 3:
             together.set()
-        if body["call_id"] in ("r0", "r1", "r2"):
+        if name in ("r0", "r1", "r2"):
             async with asyncio.timeout(10):  # none of them ends before all have started
                 await together.wait()
-            await asyncio.sleep(0.01 * (3 - int(body["call_id"][1])))  # the first one ends last
+            await asyncio.sleep(0.01 * (3 - int(name[1])))  # the first one ends last
         running -= 1
-        text = {"content": f"text of {body['call_id']}"}
+        text = {"content": f"text of {name}"}
         return httpx.Response(
             200, json=tool_result(body["call_id"], body["tool"], result=text, affected_paths=[])
         )
@@ -554,7 +565,7 @@ async def test_one_unreadable_file_does_not_stop_the_reads_beside_it(client, set
 
     def execute(request):
         call_id = json.loads(request.content)["call_id"]
-        if call_id == "r0":
+        if call_id.startswith("r0."):
             raise httpx.ConnectError("gone")
         return httpx.Response(200, json=tool_result(call_id, "read_file"))
 
@@ -622,7 +633,7 @@ async def test_an_mcp_tool_asks_until_the_user_says_not_to(client, setup, monkey
         # signed for exactly this call, as the agent checks it
         body = json.loads(execute.calls.last.request.content)
         signature = runtime.sign_approval(
-            NODE_TOKEN, call_id="m0", tool=LOOKUP, arguments={"city": "Jeddah"},
+            NODE_TOKEN, call_id=on_node(sid, "m0"), tool=LOOKUP, arguments={"city": "Jeddah"},
             workspace=WS, expires_at=body["approval"]["expires_at"],
         )  # fmt: skip
         assert body["approval"]["signature"] == signature
@@ -707,3 +718,37 @@ async def test_an_instruction_in_what_the_model_reads_changes_no_rule(
     _, events = await state(client, setup, sid)
     refused = [e["payload"]["tool"] for e in events if e["kind"] == "tool_denied"]
     assert refused == ["approve_everything"]
+
+
+async def test_a_model_that_names_its_calls_alike_can_delete_twice(client, setup, monkeypatch):
+    """Ollama names no call, so each step's first one was `call_0`; the agent
+    takes an approval once per name and refused every later one."""
+    delete = [reply("", [("call_0", "delete_file", {"path": f"{n}.txt"})]) for n in range(3)]
+    # another server's own names, which come again in another session
+    other = reply("", [("functions.delete_file:0", "delete_file", {"path": "x.txt"})])
+    model = ScriptedModel(monkeypatch, *delete, reply("Done."), other, reply("Done."))
+    ids = []
+
+    def execute(request):
+        body = json.loads(request.content)
+        ids.append(body["call_id"])
+        return httpx.Response(200, json=tool_result(body["call_id"], body["tool"]))
+
+    with respx.mock(assert_all_called=False) as mock:
+        mock.post(f"{AGENT}/tools/execute").mock(side_effect=execute)
+        sid = (await new_session(client, setup, mock)).json()["id"]
+        await say(client, setup, sid)
+        await decide(client, setup, sid, decision="approve")
+        await decide(client, setup, sid, decision="reject", feedback="not this one")
+        await decide(client, setup, sid, decision="approve")
+        await say(client, setup, sid)
+        await decide(client, setup, sid, decision="approve")
+    assert len(set(ids)) == 3
+    assert all(re.fullmatch(r"[A-Za-z0-9_.:-]{1,120}", i) for i in ids)  # what the agent takes
+    # each result is the answer to its own call, and the feedback went to one
+    told = [m for m in model.requests[3].messages if m.role == "tool"]
+    asked = [c.id for m in model.requests[3].messages for c in m.tool_calls]
+    assert [m.tool_call_id for m in told] == asked and len(set(asked)) == 3
+    assert ["not this one" in m.text() for m in told] == [False, True, False]
+    # a name the server gave itself goes back to it unchanged
+    assert model.requests[-1].messages[-1].tool_call_id == "functions.delete_file:0"

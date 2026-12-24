@@ -23,6 +23,7 @@ from tests.test_agent_sessions import (
     ScriptedModel,
     agent_settings,
     new_session,
+    on_node,
     reply,
     say,
     setup,  # noqa: F401 — pytest fixture
@@ -118,7 +119,7 @@ async def test_read_only_commands_run_signed_in_the_sessions_folder(
     assert second["arguments"]["cwd"] == "src"  # the folder persists between commands
     expected = sign_approval(
         NODE_TOKEN,
-        call_id="c1",
+        call_id=on_node(sid, "c1"),
         tool="run_command",
         arguments=first["arguments"],
         workspace=WS,
@@ -307,7 +308,7 @@ async def test_stop_cancels_a_running_command_on_the_node(
             client.post(f"/api/v1/agent/sessions/{sid}/stop", headers=setup.headers), 15
         )
         await runtime.wait(uuid.UUID(sid))
-    assert stopped.status_code == 200 and cancelled == ["c1"]
+    assert stopped.status_code == 200 and cancelled == [on_node(sid, "c1")]
     current, events = await state(client, setup, sid)
     assert current["status"] == "stopped"
     assert kinds(events)[-3:] == ["tool_call", "tool_result", "stopped"]
