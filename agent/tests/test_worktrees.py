@@ -21,7 +21,7 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs Git")
 
 
 def git(folder, *args):
-    out = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, text=True)
+    out = subprocess.run(["git", "-C", str(folder), *args], capture_output=True, encoding="utf-8")
     assert out.returncode == 0, out.stderr
     return out.stdout.strip()
 
@@ -29,12 +29,12 @@ def git(folder, *args):
 def write(folder, name, text):
     path = os.path.join(str(folder), name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", newline="\n") as f:
+    with open(path, "w", newline="\n", encoding="utf-8") as f:
         f.write(text)
 
 
 def read(folder, name):
-    with open(os.path.join(str(folder), name)) as f:
+    with open(os.path.join(str(folder), name), encoding="utf-8") as f:
         return f.read()
 
 
@@ -392,3 +392,29 @@ def test_commands_run_in_the_copy_and_end_with_it(project, tmp_path):
     agent("remove", discard=True)
     assert agent.runner.commands._background[task].proc.poll() is not None
     assert not os.path.exists(path)
+
+
+def test_of_the_systems_git_settings_only_the_line_endings_count(project, tmp_path, monkeypatch):
+    """Git for Windows sets `core.autocrlf` there, next to the programs of LFS."""
+    git(project, "config", "merge.mine.driver", "evil")
+    real = worktrees._Git._start
+    told = (
+        "system\0core.autocrlf\ntrue\0system\0filter.lfs.smudge\nlfs\0system\0core.eol\ncrlf\0"
+        "global\0core.eol\nlf\0global\0user.name\nSara\0local\0filter.x.clean\nevil\0"
+        "local\0merge.mine.driver\nevil\0"
+    )
+
+    def start(self, args, env):
+        out = real(self, args, env)
+        if "--show-scope" in args:
+            assert "GIT_CONFIG_NOSYSTEM" not in env and out.returncode == 0
+            out.stdout = told.encode()
+        else:
+            assert env["GIT_CONFIG_NOSYSTEM"] == "1"
+        return out
+
+    monkeypatch.setattr(worktrees._Git, "_start", start)
+    options = worktrees._Git(project).options
+    assert "core.autocrlf=true" in options and "core.eol=lf" in options
+    assert "filter.x.clean=" in options and not any("lfs" in o or "evil" in o for o in options)
+    assert any(o.startswith("merge.mine.driver=git merge-file") for o in options)

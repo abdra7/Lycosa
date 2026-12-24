@@ -93,19 +93,18 @@ class _Git:
         for name in ("SYSTEMROOT", "TEMP", "TMP", "TMPDIR", "USERPROFILE"):
             if name in os.environ:
                 self.env[name] = os.environ[name]
-        # Git for Windows keeps the line endings it uses in the system file
-        endings = self._system_endings()
         if git_dir is not None:
             self.env |= {"GIT_DIR": git_dir, "GIT_WORK_TREE": self.folder}
+        settings = self._settings()
+        self.has_user = "user.name" in settings and "user.email" in settings
         self.options = [
             *("-c", "core.fsmonitor=false", "-c", "core.hooksPath=" + os.devnull),
             *("-c", "commit.gpgsign=false", "-c", "submodule.recurse=false"),
             *("-c", "core.longpaths=true", "-c", "core.quotepath=false"),
             *("-c", "gc.auto=0", "-c", "maintenance.auto=false", "-c", "rerere.enabled=false"),
             *("-c", "merge.conflictStyle=merge", "-c", "core.pager=cat"),
-            *endings,
+            *_without_programs(settings),
         ]
-        self.options += self._without_programs()
 
     def _start(self, args: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[bytes]:
         try:
@@ -121,41 +120,23 @@ class _Git:
         except subprocess.TimeoutExpired:
             raise FsError("timeout", "Git took too long") from None
 
-    def _system_endings(self) -> list[str]:
-        if os.name != "nt":
-            return []
+    def _settings(self) -> dict[str, str]:
+        """The user's and the project's settings, in one call. Of the system's
+        file only the line endings count: Git for Windows keeps them there, and
+        its other settings name programs."""
         env = {k: v for k, v in self.env.items() if k != "GIT_CONFIG_NOSYSTEM"}
-        found: list[str] = []
-        for key in ("core.autocrlf", "core.eol"):
-            own = self._start(["config", "--get", key], self.env)
-            if own.returncode == 0:
-                continue  # the user or the project says it; that counts
-            value = self._start(["config", "--system", "--get", key], env).stdout.decode().strip()
-            if value:
-                found += ["-c", f"{key}={value}"]
-        return found
-
-    def _without_programs(self) -> list[str]:
-        """Filters and merge drivers are programs that a repository names."""
-        listed = self._start(
-            ["config", "--null", "--get-regexp", r"^(filter|merge)\..*\."], self.env
-        )
-        options: list[str] = []
-        names = set()
-        for record in listed.stdout.split(b"\0"):
-            key = record.split(b"\n", 1)[0].decode("utf-8", "replace")
-            if key.count(".") >= 2:
-                names.add(key.rsplit(".", 1)[0])
-        for name in sorted(names):
-            if name.startswith("filter."):
-                for kind in ("clean", "smudge", "process"):
-                    options += ["-c", f"{name}.{kind}="]
-                options += ["-c", f"{name}.required=false"]
-            else:
-                # Git's own way to merge a text file, with marks where it can't
-                own = "git merge-file --marker-size=%L %A %O %B"
-                options += ["-c", f"{name}.driver={own}"]
-        return options
+        listed = self._start(["config", "--null", "--show-scope", "--list"], env)
+        if listed.returncode != 0:  # Git before 2.26
+            listed = self._start(["config", "--null", "--list"], self.env)
+            return dict(map(_setting, _records(listed.stdout.decode("utf-8", "replace"))))
+        parts = _records(listed.stdout.decode("utf-8", "replace"))
+        system: dict[str, str] = {}
+        own: dict[str, str] = {}
+        for scope, record in zip(parts[::2], parts[1::2], strict=False):
+            key, value = _setting(record)
+            (system if scope == "system" else own)[key] = value
+        endings = {k: system[k] for k in ("core.autocrlf", "core.eol") if k in system}
+        return {**endings, **own}
 
     def run(self, *args: str, index: str | None = None) -> str:
         env = {**self.env, "GIT_INDEX_FILE": index} if index else self.env
@@ -178,21 +159,47 @@ class _Git:
         except _GitFailed:
             return None
 
+    def _who(self) -> list[str]:
+        """A name for the commits of somebody who never told Git theirs."""
+        if self.has_user:
+            return []
+        return ["-c", "user.name=Lycosa", "-c", "user.email=lycosa@localhost"]
+
     def commit(self, message: str) -> None:
-        who: list[str] = []
-        if not (self.line("config", "user.name") and self.line("config", "user.email")):
-            who = ["-c", "user.name=Lycosa", "-c", "user.email=lycosa@localhost"]
-        self.run(*who, "commit", "--quiet", "--no-verify", "--allow-empty-message", "-m", message)
+        self.run(
+            *self._who(), "commit", "--quiet", "--no-verify", "--allow-empty-message", "-m", message
+        )
 
     def merge(self, commit: str, message: str, *options: str) -> None:
-        who: list[str] = []
-        if not (self.line("config", "user.name") and self.line("config", "user.email")):
-            who = ["-c", "user.name=Lycosa", "-c", "user.email=lycosa@localhost"]
-        self.run(*who, "merge", "--quiet", "--no-verify", *options, "-m", message, commit)
+        self.run(*self._who(), "merge", "--quiet", "--no-verify", *options, "-m", message, commit)
 
 
 def _records(text: str) -> list[str]:
     return [r for r in text.split("\0") if r]
+
+
+def _setting(record: str) -> tuple[str, str]:
+    key, _, value = record.partition("\n")
+    return key, value
+
+
+def _without_programs(settings: dict[str, str]) -> list[str]:
+    """Filters and merge drivers are programs that a repository names. The line
+    endings are said again, because the system's file is not read later."""
+    options: list[str] = []
+    for key in ("core.autocrlf", "core.eol"):
+        if key in settings:
+            options += ["-c", f"{key}={settings[key]}"]
+    for name in sorted({k.rsplit(".", 1)[0] for k in settings if k.count(".") >= 2}):
+        if name.startswith("filter."):
+            for kind in ("clean", "smudge", "process"):
+                options += ["-c", f"{name}.{kind}="]
+            options += ["-c", f"{name}.required=false"]
+        elif name.startswith("merge."):
+            # Git's own way to merge a text file, with marks where it can't
+            own = "git merge-file --marker-size=%L %A %O %B"
+            options += ["-c", f"{name}.driver={own}"]
+    return options
 
 
 def _names(files: list[str], most: int = 5) -> str:
