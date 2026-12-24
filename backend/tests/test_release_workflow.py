@@ -62,3 +62,14 @@ def test_run_scripts_take_no_expressions() -> None:
 
 def test_ci_token_is_read_only() -> None:
     assert _workflow("ci.yml")["permissions"] == {"contents": "read"}
+
+
+def test_the_release_holds_the_agent_package_with_its_checksum() -> None:
+    jobs = _workflow("release.yml")["jobs"]
+    assert "agent" in jobs["release"]["needs"]
+    built = "\n".join(s.get("run", "") for s in jobs["agent"]["steps"])
+    assert "wheel" in built and "lycosa-agent --version" in built
+    (upload,) = [s for s in jobs["agent"]["steps"] if "upload-artifact" in s.get("uses", "")]
+    assert upload["with"]["name"].startswith("installer-")  # what the release collects
+    checked = "\n".join(s.get("run", "") for s in jobs["release"]["steps"])
+    assert "sha256sum Lycosa-* lycosa_agent-*" in checked

@@ -8,8 +8,10 @@ name: Release
 #      macOS arm64 and x64 (.dmg). Each package is installed and smoke-tested
 #      (start the bundled PostgreSQL + Qdrant + API, sign in, knowledge round
 #      trip, clean stop, restart, data check) before it is uploaded.
-#   3. creates the GitHub Release with the installers, SHA256SUMS.txt and the
-#      notes from CHANGELOG.md
+#   3. builds the lycosa-agent package for other computers, installs it and
+#      starts it once
+#   4. creates the GitHub Release with the installers, the agent package,
+#      SHA256SUMS.txt and the notes from CHANGELOG.md
 #
 # Supply-chain hardening (ADR-030): the token is read-only unless a job
 # publishes; actions are pinned to commit SHAs (Dependabot keeps them
@@ -83,10 +85,37 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
+  # for a computer without internet, or for a certain version: the installers
+  # take it with LYCOSA_AGENT_FILE
+  agent:
+    name: Agent package
+    needs: version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the wheel, install it and start it
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 -m venv venv
+          venv/bin/python -m pip wheel --no-deps --wheel-dir dist ./agent
+          venv/bin/python -m pip install dist/lycosa_agent-*-py3-none-any.whl
+          said="$(venv/bin/lycosa-agent --version)"
+          [ "$said" = "lycosa-agent ${VERSION%%-*}" ] || { echo "the agent says '$said', not $VERSION" >&2; exit 1; }
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: installer-agent
+          path: dist/lycosa_agent-*-py3-none-any.whl
+          if-no-files-found: error
+
   release:
     name: Create GitHub Release
     runs-on: ubuntu-latest
-    needs: [backend-image, desktop]
+    needs: [backend-image, desktop, agent]
     permissions:
       contents: write
     steps:
@@ -111,7 +140,9 @@ jobs:
                    "Lycosa-macos-x64-$version.dmg"; do
             test -s "$f" || { echo "missing installer: $f" >&2; exit 1; }
           done
-          sha256sum Lycosa-* > SHA256SUMS.txt
+          test "$(ls lycosa_agent-*-py3-none-any.whl | wc -l)" = 1 \
+            || { echo "expected one agent package" >&2; exit 1; }
+          sha256sum Lycosa-* lycosa_agent-* > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Extract release notes from CHANGELOG.md

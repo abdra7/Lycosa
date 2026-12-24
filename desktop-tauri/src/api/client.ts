@@ -79,6 +79,8 @@ export interface SubmitTask {
 
 export const api = {
   me: () => get<Principal>("/api/v1/me"),
+  /** The controller's own version, which can differ from this app's. */
+  controllerVersion: async () => (await get<{ version?: string }>("/healthz")).version ?? null,
 
   listNodes: () => get<NodeInfo[]>("/api/v1/nodes"),
   getNode: (id: string) => get<NodeInfo>(`/api/v1/nodes/${enc(id)}`),

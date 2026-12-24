@@ -1,10 +1,30 @@
 # Lycosa agent installer (Windows PowerShell 5.1+ / PowerShell 7).
 # irm https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.ps1 | iex
+#
+# It installs the agent of the Lycosa version this script belongs to. The app's
+# "Add node" gives the address of the script that fits the controller. To choose:
+#   $env:LYCOSA_AGENT_FILE = "C:\Users\me\Downloads\lycosa_agent-0.7.0-py3-none-any.whl"
+#   $env:LYCOSA_AGENT_VERSION = "0.7.0"     (or "main" for the newest code)
 # Keep helpers/preferences scoped even when invoked with iex.
 & {
     $ErrorActionPreference = "Stop"
     $PSNativeCommandUseErrorActionPreference = $false
-    $Package = "https://github.com/abdra7/Lycosa/archive/refs/heads/main.zip#subdirectory=agent"
+    $Version = "0.7.0"
+    if ($env:LYCOSA_AGENT_VERSION) { $Version = $env:LYCOSA_AGENT_VERSION.Trim().TrimStart("v") }
+    if ($env:LYCOSA_AGENT_FILE) {
+        $File = $env:LYCOSA_AGENT_FILE.Trim().Trim('"')
+        if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { throw "LYCOSA_AGENT_FILE isn't a file: $File" }
+        $Package = (Resolve-Path -LiteralPath $File).ProviderPath
+        $What = $Package
+    } elseif ($Version -eq "main") {
+        $Package = "https://github.com/abdra7/Lycosa/archive/refs/heads/main.zip#subdirectory=agent"
+        $What = "the newest code"
+    } elseif ($Version -match '^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$') {
+        $Package = "https://github.com/abdra7/Lycosa/archive/refs/tags/v$Version.zip#subdirectory=agent"
+        $What = "version $Version"
+    } else {
+        throw "LYCOSA_AGENT_VERSION isn't a version: $Version"
+    }
 
     function Say($Message) { Write-Host "==> $Message" -ForegroundColor Cyan }
     function Warn($Message) { Write-Host "warn: $Message" -ForegroundColor Yellow }
@@ -58,7 +78,7 @@
         $PipxPrefix = @("-m", "pipx")
     }
 
-    Say "installing lycosa-agent (Git is not required)"
+    Say "installing lycosa-agent, $What (Git is not required)"
     Invoke-Checked $Pipx ($PipxPrefix + @("install", "--force", "--python", $Python, $Package)) "Agent installation failed; check the download/build error above"
     $BinDir = & $Pipx @PipxPrefix environment --value PIPX_BIN_DIR
     if ($LASTEXITCODE -ne 0 -or -not $BinDir) { throw "Could not locate pipx's application directory" }
@@ -98,12 +118,11 @@ try {
         }
     }
 
-    Say "Done. Run each line separately in PowerShell:"
-    Write-Host '  $env:LYCOSA_CONTROLLER_URL = "http://192.168.1.10:8000"'
-    Write-Host '  $env:LYCOSA_API_KEY = "lyc_..."'
-    Write-Host "  lycosa-agent run"
+    Say "Done. Connect this computer with the line that Nodes -> Add node shows in the Lycosa app:"
+    Write-Host "  lycosa-agent run --controller-url http://192.168.1.10:8000 --api-key lyc_..."
+    Write-Host "It is remembered, so the next time 'lycosa-agent run' is enough."
     $QuotedAgent = $Agent.Replace("'", "''")
-    Write-Host "  Full-path alternative: & '$QuotedAgent' run"
-    Write-Host "Use your controller's LAN IP and a key from Nodes -> Add node."
-    Write-Host "For local inference, install/start Ollama separately; the agent does not install it."
+    Write-Host "  If the short name isn't found: & '$QuotedAgent' run ..."
+    Write-Host "See the models it can use here: lycosa-agent models"
+    Write-Host "The agent uses the model programs you have (Ollama, LM Studio, llama.cpp and others). It doesn't install one."
 }

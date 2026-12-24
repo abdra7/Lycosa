@@ -27,11 +27,20 @@ Open a new terminal after the Bash installer, or use the full executable path
 it prints. A child shell cannot update the current terminal's PATH. Windows
 updates the current PowerShell PATH as well as asking pipx to persist it.
 
+The installer sets up the agent of its own Lycosa version. **Nodes > Add node** in
+the app shows the installer that fits your controller. To choose something else, set
+one of these before you run it:
+
+| Variable | Installs |
+|---|---|
+| `LYCOSA_AGENT_VERSION=0.7.0` | That release (`main` for the newest code) |
+| `LYCOSA_AGENT_FILE=<path>.whl` | A file you copied here. Each release has `lycosa_agent-<version>-py3-none-any.whl`, with its checksum in `SHA256SUMS.txt`. Its Python packages still come from PyPI |
+
 With an existing [pipx](https://pipx.pypa.io) installation, you can also install
 directly (replace `python3.11` with your Python 3.11+ executable):
 
 ```bash
-pipx install --python python3.11 "https://github.com/abdra7/Lycosa/archive/refs/heads/main.zip#subdirectory=agent"
+pipx install --python python3.11 "https://github.com/abdra7/Lycosa/archive/refs/tags/v0.7.0.zip#subdirectory=agent"
 ```
 
 For local models, install and start a program that runs them (see *Local models*).
@@ -73,6 +82,11 @@ lycosa-agent run --local-server http://localhost:9000/v1 --local-server http://l
 - With LM Link, LM Studio can answer from another device of yours and doesn't say so.
 - A model file (`.gguf`) can't answer by itself; a program must run it.
   `lycosa-agent models` shows how, for the programs you have.
+- Limit what Lycosa may use here: `--only-program` and `--only-model`, repeated for
+  several. The agent refuses everything else, whatever the controller asks.
+  `--only-model all` lifts the limit.
+- Tokens are the program's own count. Where it gives none, the controller estimates
+  them from the text and marks them with ≈.
 
 ### Workspace tools (file agent)
 
@@ -183,7 +197,30 @@ one under **Nodes > Add node**.
 | `--host`, `--port` | Where the agent listens (`0.0.0.0`, `8010`) |
 | `--advertise-url` | Address the controller uses, when the one found is wrong |
 | `--local-server URL [KEY]` | A program that runs models, when it isn't found by itself; repeatable |
+| `--only-program NAME`, `--only-model NAME` | Lycosa may use only these; repeatable, `all` lifts the limit |
 | `--workspace FOLDER` | Folder Lycosa agents may read and change; repeatable |
+
+### Ports and firewalls
+
+| Port | On | Who connects |
+|---|---|---|
+| TCP 8000 | The computer with the Lycosa app (**Network** on) | This agent |
+| TCP 8010 | This computer | The controller, with every task |
+| UDP 5353 | Both | mDNS, only to find each other under **Scan** |
+
+- **Windows:** the installer opens 8010 and 5353 here after the administrator prompt.
+  On the app's computer, **This computer > Network > Allow in Windows Firewall** opens
+  its port.
+- **macOS:** the firewall is off by default. When it is on, allow incoming connections
+  for Python when macOS asks.
+- **Linux:** for example `sudo ufw allow from 192.168.1.0/24 to any port 8010 proto tcp`,
+  or `sudo firewall-cmd --permanent --add-port=8010/tcp && sudo firewall-cmd --reload`.
+
+The connection is plain HTTP, so prompts, answers and tokens can be read on the
+network. Use a network you trust.
+
+If this computer is **online** in the app but shows *no tasks*, the controller can't
+reach port 8010 here; the app says why.
 
 ### When it doesn't connect
 

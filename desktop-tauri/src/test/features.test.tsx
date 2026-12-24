@@ -129,6 +129,7 @@ describe("nodes", () => {
       .route("POST /api/v1/admin/api-keys", { id: "k", name: "garage", api_key: "lyc_abcd1234_SECRET" });
     renderApp(fake);
     const user = userEvent.setup();
+    fake.route("GET /healthz", { status: "ok", version: "0.8.0" });
     await user.click(await screen.findByRole("button", { name: "Add node" }));
     await user.type(screen.getByLabelText("Key name"), "garage");
     await user.click(screen.getByRole("button", { name: "Create key" }));
@@ -136,6 +137,7 @@ describe("nodes", () => {
     expect(fake.apiCall("POST", "/api/v1/admin/api-keys")[0]!.body).toEqual({ name: "garage", role: "node" });
     expect(screen.getByText("lycosa-agent run --controller-url http://192.168.1.20:8000 --api-key lyc_abcd1234_SECRET")).toBeInTheDocument();
     expect(screen.getByText(/Chat apps can remove the _ signs/)).toBeInTheDocument();
+    expect(await screen.findByText(/\/Lycosa\/v0\.8\.0\/scripts\/install-agent\.ps1/)).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("New device operating system"), "unix");
     expect(screen.getByText(/install-agent\.sh/)).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("New device operating system"), "windows");

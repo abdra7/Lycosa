@@ -189,6 +189,18 @@ def test_agent_backend_and_desktop_have_one_version():
         "backend": toml["backend/pyproject.toml"]["project"]["version"],
         "desktop": json.loads((desktop / "package.json").read_text(encoding="utf-8"))["version"],
         "desktop (rust)": toml["desktop-tauri/src-tauri/Cargo.toml"]["package"]["version"],
+        # each installs the agent of its own version
+        **{
+            f"install-agent{end}": re.search(
+                r"""^ *\$?VERSION *= *"([\d.]+)"$""",
+                (ROOT / f"scripts/install-agent{end}").read_text(encoding="utf-8"),
+                re.MULTILINE | re.IGNORECASE,
+            )[1]
+            for end in (".ps1", ".sh")
+        },
+        "agent/README.md": re.search(
+            r"/tags/v([\d.]+)\.zip", (ROOT / "agent/README.md").read_text(encoding="utf-8")
+        )[1],
     }
     assert len(set(versions.values())) == 1, versions
     assert re.fullmatch(r"\d+\.\d+\.\d+", lycosa_agent.__version__)

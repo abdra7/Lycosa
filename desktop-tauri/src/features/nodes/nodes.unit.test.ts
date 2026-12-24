@@ -25,6 +25,9 @@ describe("add-node helpers", () => {
     const nix = agentCommands("http://10.0.0.5:8000", "lyc_x_y", false);
     expect(nix.install).toContain("install-agent.sh");
     expect(nix.run).toBe(win.run);
+    // the new computer gets the agent that fits the controller
+    expect(agentCommands("http://10.0.0.5:8000", "k", true, "0.8.1").install).toBe("irm https://raw.githubusercontent.com/abdra7/Lycosa/v0.8.1/scripts/install-agent.ps1 | iex");
+    for (const unknown of [null, "dev"]) expect(agentCommands("http://10.0.0.5:8000", "k", false, unknown).install).toContain("/Lycosa/main/scripts/install-agent.sh");
   });
 });
 

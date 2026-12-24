@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
+import { useControllerVersion } from "../../api/queries";
 import type { MintedApiKey } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { Banner, Button, CodeBlock, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
@@ -10,12 +11,12 @@ import { useStandalone } from "../../state/standalone";
 import { FirewallNote } from "./FirewallNote";
 import { useControllerAddress } from "./useControllerAddress";
 
-const INSTALL_POWERSHELL = "irm https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.ps1 | iex";
-const INSTALL_BASH = "curl -fsSL https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.sh | bash";
-
-export function agentCommands(baseUrl: string, apiKey: string, windows: boolean) {
+/** The installer of a version installs the agent of that version, so the new
+ * computer fits this controller. Without a known version: the newest one. */
+export function agentCommands(baseUrl: string, apiKey: string, windows: boolean, version: string | null = null) {
+  const scripts = `https://raw.githubusercontent.com/abdra7/Lycosa/${version && /^\d+\.\d+\.\d+$/.test(version) ? `v${version}` : "main"}/scripts`;
   return {
-    install: windows ? INSTALL_POWERSHELL : INSTALL_BASH,
+    install: windows ? `irm ${scripts}/install-agent.ps1 | iex` : `curl -fsSL ${scripts}/install-agent.sh | bash`,
     // the agent remembers both once the controller took it, so the next time
     // `lycosa-agent run` is enough
     run: `lycosa-agent run --controller-url ${baseUrl} --api-key ${apiKey}`,
@@ -130,7 +131,8 @@ function TurnOnNetwork({ port, restarting, problem }: { port: number; restarting
 
 /** What to run on the other computer. */
 function Connect({ apiKey, address, windows, onOs }: { apiKey: string; address: string; windows: boolean; onOs: (os: "windows" | "unix") => void }) {
-  const commands = agentCommands(address, apiKey, windows);
+  const version = useControllerVersion();
+  const commands = agentCommands(address, apiKey, windows, version.data ?? null);
   return (
     <div className="stack-8">
       <div className="row">

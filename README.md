@@ -455,22 +455,35 @@ starts local services for a remote controller.
 
 ### 3. Add nodes (each participating device)
 
-In the desktop app, **Nodes → Add node** mints a one-time node API key and
-shows the exact commands to run on the new machine:
+1. In the desktop app, open **Nodes → Add node**. If other computers can't reach
+   this one yet, it offers to turn **Network** on (and, on Windows, to allow the
+   port in the firewall). Then it makes a key and shows the two lines to run.
+2. On the new computer (Python 3.11+), install the agent:
 
-```bash
-# install the agent (Python 3.11+; installs pipx if needed)
-curl -fsSL https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.sh | bash
+   ```bash
+   # macOS / Linux
+   curl -fsSL https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.sh | bash
+   ```
+   ```powershell
+   # Windows
+   irm https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.ps1 | iex
+   ```
+3. Open a new terminal there and connect it. It remembers this, so the next time
+   `lycosa-agent run` is enough:
 
-# join the fabric
-LYCOSA_CONTROLLER_URL=http://<controller-host>:8000 \
-LYCOSA_API_KEY=lyc_... \
-lycosa-agent run
-```
+   ```
+   lycosa-agent run --controller-url http://<controller-host>:8000 --api-key lyc_...
+   ```
+4. Choose a model: open the computer under **Nodes**. It lists the models of every
+   program there (Ollama, LM Studio, llama.cpp and others), which ones fit its
+   memory, and the best ones to add. `lycosa-agent models` shows the same on the
+   computer itself, and its owner can limit what Lycosa may use.
 
-On Windows, use `scripts/install-agent.ps1` instead — it also opens the
-firewall ports discovery needs (see below), so LAN scan works without any
-manual Windows Firewall or network-profile steps.
+The installer sets up the agent of its own version, so it fits the controller; the
+Windows one also opens the firewall ports of the agent. For a computer without
+internet, take `lycosa_agent-<version>-py3-none-any.whl` from the
+[release](https://github.com/abdra7/Lycosa/releases/latest) and set
+`LYCOSA_AGENT_FILE` to it before you run the installer.
 
 The node registers itself, gets a recommended role, and starts heartbeating.
 See [agent/README.md](agent/README.md) for configuration and running the
@@ -486,7 +499,8 @@ minted-key flow above. Set `LYCOSA_DISCOVERY_ENABLED=false` on an agent to
 opt out.
 
 The Windows installers (`install.ps1`, `install-agent.ps1`) open the ports
-below automatically. If you installed another way, or devices still don't
+below automatically, and the desktop app opens its own with one button under
+**This computer → Network**. If you installed another way, or devices still don't
 appear, check firewalls on both ends:
 
 | Port | Protocol | Machine | Used for |

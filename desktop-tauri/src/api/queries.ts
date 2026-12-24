@@ -14,6 +14,9 @@ export const RUN_POLL_MS = 3_000;
 
 export const useNodes = () => useQuery({ queryKey: ["nodes"], queryFn: api.listNodes, refetchInterval: NODE_POLL_MS });
 
+export const useControllerVersion = () =>
+  useQuery({ queryKey: ["controller-version"], queryFn: api.controllerVersion, staleTime: 60_000, retry: false });
+
 export const useNode = (id: string) =>
   useQuery({ queryKey: ["nodes", id], queryFn: () => api.getNode(id), refetchInterval: NODE_DETAIL_POLL_MS });
 
