@@ -35,7 +35,12 @@ from app.db.session import get_runtime_sessionmaker
 from app.llm import gateway, routing
 from app.llm.accounts import Actor
 from app.llm.catalog import spec as provider_spec
-from app.llm.errors import LLMError, UnsupportedCapabilityError, retry_hint
+from app.llm.errors import (
+    InvalidRequestError,
+    LLMError,
+    UnsupportedCapabilityError,
+    retry_hint,
+)
 from app.llm.routing import Target, is_local_target
 from app.llm.types import MAX_TEXT_CHARS, LLMRequest, Message, Role, ToolCall, ToolSpec
 from app.models import CliSession, LLMProviderAccount, Node
@@ -72,6 +77,7 @@ PLAN_PROVIDERS = frozenset({"claude_subscription"})
 # a model that runs out of JSON repairs this many times drops to chat mode
 MAX_PROTOCOL_FAILURES = 2
 NATIVE, PROMPT_JSON = "native", "prompt_json"
+PARALLEL_READS = 4  # calls that only read run side by side
 MAX_MESSAGES = 200
 MAX_TOOL_RESULT_CHARS = 20_000
 APPROVAL_TTL = timedelta(minutes=10)
@@ -245,8 +251,12 @@ async def emit(db: AsyncSession, session: AgentSession, kind: str, **payload: An
     await db.flush()
 
 
-def _count_usage(session: AgentSession, usage: Any) -> None:
-    """Add a model call's reported tokens to the session's total."""
+def _count_usage(session: AgentSession, result: Any) -> None:
+    """Add a model call's reported tokens to the session's total, and its tokens
+    and cost to the turn's (`_check_budget`)."""
+    if cost := getattr(result, "estimated_cost", None):
+        _set_state(session, turn_cost=float(session.state.get("turn_cost") or 0) + float(cost))
+    usage = result.response.usage
     if usage is None:
         return
     prompt, completion = usage.prompt_tokens, usage.completion_tokens
@@ -263,7 +273,28 @@ def _count_usage(session: AgentSession, usage: Any) -> None:
             "completion": int(seen.get("completion", 0)) + int(completion or 0),
             "total": int(seen.get("total", 0)) + int(total),
         },
+        turn_tokens=int(session.state.get("turn_tokens") or 0) + int(total),
     )
+
+
+def _check_budget(session: AgentSession, steps: int, budget: int) -> None:
+    """Before each model call: a loop must not use up an account unnoticed."""
+    if steps >= budget:
+        raise RuntimeError_(409, f"Stopped after {budget} steps without finishing")
+    settings = get_settings()
+    tokens, cost = session.state.get("turn_tokens") or 0, session.state.get("turn_cost") or 0
+    if 0 < settings.agent_turn_token_budget <= tokens:
+        raise RuntimeError_(
+            409,
+            f"Stopped after {tokens:,} tokens in this turn "
+            f"(limit {settings.agent_turn_token_budget:,}). Prompt it to go on.",
+        )
+    if 0 < settings.agent_turn_cost_budget <= cost:
+        raise RuntimeError_(
+            409,
+            f"Stopped after an estimated cost of {cost:.4f} in this turn "
+            f"(limit {settings.agent_turn_cost_budget:g}). Prompt it to go on.",
+        )
 
 
 def _messages(session: AgentSession) -> list[Message]:
@@ -316,6 +347,8 @@ async def start_turn(
             content = f"{content}\n\n<answers>\n{answers}\n</answers>"
             _set_state(session, answers_seen=seen)
     _append(session, Message(role="user", content=content))
+    # a turn that ended early must not eat the budget of this one
+    _set_state(session, iterations=0, turn_tokens=0, turn_cost=0.0)
     _begin(session)
     await emit(db, session, "user", text=text)
     if knowledge is not None:
@@ -511,8 +544,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         await db.refresh(session)
         if session.status == "stopped" or session.id in _stopping:
             return
-        if iterations >= budget:
-            raise RuntimeError_(409, f"Stopped after {budget} steps without finishing")
+        _check_budget(session, iterations, budget)
         iterations += 1
         _set_state(session, iterations=iterations)
         system = f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}"
@@ -535,7 +567,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 _set_state(session, tool_strategy=PROMPT_JSON, iterations=iterations)
                 await db.commit()
                 continue
-            _count_usage(session, result.response.usage)
+            _count_usage(session, result)
             content, calls = result.response.content or "", list(result.response.tool_calls)
         _append(session, Message(role="assistant", content=content, tool_calls=calls))
         if content:
@@ -614,24 +646,42 @@ async def _prompt_json_step(
     """One step in prompt-JSON: at most MAX_REPAIRS repairs. Returns the final
     text, or exactly one validated tool call. The model's text is never run."""
     by_name = {s.name: s for s in specs}
-    request_system = prompt_tools.system_prompt(system, specs)
     messages = prompt_tools.render(_messages(session))
-    for attempt in range(prompt_tools.MAX_REPAIRS + 1):
-        request = LLMRequest(model=target.model, system=request_system, messages=messages)
-        response = (await _think(session.id, gateway.generate(db, ctx, request, [target]))).response
-        _count_usage(session, response.usage)
-        text = response.content or ""
-        parsed = prompt_tools.parse(text, by_name)
+    # where the provider can bind an answer to a JSON schema, the model can't miss
+    # the format; a model that refuses it gets the plain protocol from then on
+    bound = provider_spec(target.account.provider).capabilities.structured_output is True
+    bound = bound and session.state.get("bound_answers") is not False
+    attempt = 0
+    while True:
+        request = LLMRequest(
+            model=target.model,
+            system=prompt_tools.system_prompt(system, specs, bound=bound),
+            messages=messages,
+            response_format=prompt_tools.answer_format(specs) if bound else None,
+        )
+        try:
+            result = await _think(session.id, gateway.generate(db, ctx, request, [target]))
+        except (UnsupportedCapabilityError, InvalidRequestError):
+            if not bound:
+                raise
+            bound = False
+            _set_state(session, bound_answers=False)
+            await db.commit()
+            continue
+        _count_usage(session, result)
+        text = result.response.content or ""
+        parsed = prompt_tools.parse(text, by_name, bound=bound)
         if isinstance(parsed, prompt_tools.Final):
             return parsed.text, []
         if isinstance(parsed, prompt_tools.Call):
             return "", [parsed.call]
         if attempt == prompt_tools.MAX_REPAIRS:
             break
-        await emit(db, session, "tool_repair", reason=parsed.reason, attempt=attempt + 1)
+        attempt += 1
+        await emit(db, session, "tool_repair", reason=parsed.reason, attempt=attempt)
         if text.strip():
             messages = [*messages, Message(role=Role.ASSISTANT, content=text[:MAX_TEXT_CHARS])]
-        messages = [*messages, prompt_tools.repair_message(parsed.reason)]
+        messages = [*messages, prompt_tools.repair_message(parsed.reason, bound=bound)]
     failures = int(session.state.get("protocol_failures", 0)) + 1
     _set_state(session, protocol_failures=failures)
     if failures >= MAX_PROTOCOL_FAILURES:
@@ -672,10 +722,17 @@ async def _process(
     """Run calls in order. Returns False when one needs approval (the rest stay
     queued on the session)."""
     decided = decided or {}
+    done = 0  # calls already run by _execute_reads
     for index, raw in enumerate(calls):
+        if index < done:
+            continue
         if session.id in _stopping:
             await db.commit()  # keep what already ran; stop() records the rest
             return False
+        if len(reads := _leading_reads(by_id, calls[index:])) > 1:
+            await _execute_reads(db, session, actor, reads)
+            done = index + len(reads)
+            continue
         call = ToolCall.model_validate(raw)
         tool = by_id.get(call.name)
         if tool is None:
@@ -772,6 +829,73 @@ async def _process(
     return True
 
 
+def _leading_reads(by_id: dict[str, dict[str, Any]], calls: list[dict[str, Any]]) -> list[ToolCall]:
+    """The first calls that only read: they can't change what another one sees,
+    and no mode asks before them."""
+    reads: list[ToolCall] = []
+    for raw in calls[:PARALLEL_READS]:
+        call = ToolCall.model_validate(raw)
+        tool = by_id.get(call.name)  # only the tools this mode permits
+        if tool is None or risk_of(tool, call.arguments) != READ:
+            break
+        reads.append(call)
+    return reads
+
+
+def _tool_body(session: AgentSession, call: ToolCall, arguments: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "call_id": call.id,
+        "tool": call.name,
+        "arguments": arguments,
+        "workspace": session.workspace,
+    }
+
+
+async def _announce_call(
+    db: AsyncSession, session: AgentSession, call: ToolCall, risk: str
+) -> None:
+    await emit(
+        db,
+        session,
+        "tool_call",
+        call_id=call.id,
+        tool=call.name,
+        arguments=call.arguments,
+        risk=risk,
+    )
+
+
+def _unreachable(exc: Exception) -> dict[str, Any]:
+    return {"status": "failed", "error": str(exc), "error_code": "agent_unreachable"}
+
+
+async def _execute_reads(
+    db: AsyncSession, session: AgentSession, actor: Actor, calls: list[ToolCall]
+) -> None:
+    """Run calls that only read side by side; the model gets their results in the
+    order it asked."""
+    for call in calls:
+        await _announce_call(db, session, call, READ)
+    try:
+        node = await _node_target(db, session.node_id)
+    except RuntimeError_ as exc:
+        results = [_unreachable(exc) for _ in calls]
+    else:
+
+        async def ask(call: ToolCall) -> dict[str, Any]:
+            body = _tool_body(session, call, call.arguments)
+            try:
+                return await node_link.call(
+                    node, "POST", "/tools/execute", json=body, answer_seconds=TOOL_ANSWER_SECONDS
+                )
+            except NodeLinkError as exc:
+                return _unreachable(exc)
+
+        results = await asyncio.gather(*(ask(call) for call in calls))
+    for call, result in zip(calls, results, strict=True):
+        await _record_result(db, session, actor, call, READ, call.arguments, result)
+
+
 async def _execute(
     db: AsyncSession, session: AgentSession, actor: Actor, call: ToolCall, risk: str
 ) -> None:
@@ -785,21 +909,8 @@ async def _execute(
             wait_ms = requested if isinstance(requested, int) and requested > 0 else 0
             wait_ms = min(wait_ms or COMMAND_DEFAULT_MS, COMMAND_MAX_MS)
             answer_seconds = wait_ms / 1000 + 60.0
-    body: dict[str, Any] = {
-        "call_id": call.id,
-        "tool": call.name,
-        "arguments": arguments,
-        "workspace": session.workspace,
-    }
-    await emit(
-        db,
-        session,
-        "tool_call",
-        call_id=call.id,
-        tool=call.name,
-        arguments=call.arguments,
-        risk=risk,
-    )
+    body = _tool_body(session, call, arguments)
+    await _announce_call(db, session, call, risk)
     if risk in (DESTRUCTIVE, COMMAND):
         # the agent runs destructive actions and every command only with this
         # signature, bound to the exact arguments (cwd included) and workspace
@@ -821,9 +932,21 @@ async def _execute(
     try:
         result = await _node_post(db, session.node_id, "/tools/execute", body, answer_seconds)
     except RuntimeError_ as exc:
-        result = {"status": "failed", "error": str(exc), "error_code": "agent_unreachable"}
+        result = _unreachable(exc)
     finally:
         _running_commands.pop(session.id, None)
+    await _record_result(db, session, actor, call, risk, arguments, result)
+
+
+async def _record_result(
+    db: AsyncSession,
+    session: AgentSession,
+    actor: Actor,
+    call: ToolCall,
+    risk: str,
+    arguments: dict[str, Any],
+    result: dict[str, Any],
+) -> None:
     value = result.get("result") if isinstance(result.get("result"), dict) else {}
     if call.name == "run_command" and result.get("status") == "succeeded":
         if value.get("task_id"):

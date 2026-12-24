@@ -121,6 +121,12 @@ class Settings(BaseSettings):
     llm_models_cache_seconds: int = Field(default=300, ge=0, le=86400)
     llm_pricing_file: str = ""  # empty = config/llm_pricing.yml
 
+    # One turn of an agent with tools ends after this many tokens, counted as its
+    # model reports them (0 = no limit), or after this estimated cost in the
+    # currency of the price list (0 = no limit). The next prompt starts at zero.
+    agent_turn_token_budget: int = Field(default=1_000_000, ge=0)
+    agent_turn_cost_budget: float = Field(default=0.0, ge=0)
+
     # Legacy one-click model install through the node agent (POST /nodes/{id}/models).
     # Off by default: Lycosa links to the official download page instead (ADR-044).
     node_model_install_enabled: bool = False

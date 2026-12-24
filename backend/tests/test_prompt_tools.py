@@ -134,3 +134,19 @@ def test_render_turns_tool_roles_into_text_and_merges_turns():
 def test_repair_message_explains_nothing_ran():
     message = pt.repair_message("the JSON object could not be parsed")
     assert message.role == "user" and "Nothing was run" in message.text()
+
+
+def test_a_bound_reply_is_a_call_or_an_answer():
+    def parsed(**reply):
+        return pt.parse(json.dumps(reply), SPECS, bound=True)
+
+    call = parsed(tool="edit_file", arguments={"path": "a"}, answer="")
+    assert isinstance(call, pt.Call) and call.call.arguments == {"path": "a"}
+    assert parsed(tool="none", arguments={}, answer="It says hi.") == pt.Final("It says hi.")
+    # what the schema can't promise is still checked, and repaired
+    assert isinstance(parsed(tool="none", arguments={}, answer=" "), pt.Invalid)
+    wrong = parsed(tool="edit_file", arguments={"path": 5}, answer="")
+    assert isinstance(wrong, pt.Invalid) and "path" in wrong.reason
+    # without the schema the same text is no call: "answer" is not part of it
+    text = json.dumps({"tool": "edit_file", "arguments": {"path": "a"}, "answer": ""})
+    assert isinstance(pt.parse(text, SPECS), pt.Invalid)

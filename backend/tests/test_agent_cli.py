@@ -15,7 +15,7 @@ import respx
 from sqlalchemy import func, select
 
 from app.agent_runtime import runtime
-from app.llm.errors import UnsupportedCapabilityError
+from app.llm.errors import InvalidRequestError, UnsupportedCapabilityError
 from app.llm.routing import Target
 from app.models import AgentEvent, AgentSession, CliSession, LLMProviderAccount
 from tests.conftest import ADMIN_EMAIL, bearer, login
@@ -619,3 +619,66 @@ async def test_settings_naming_a_deleted_account_can_still_be_saved(client, setu
     assert saved.status_code == 200, saved.text
     agent = await db_session.get(AgentSession, uuid.UUID(agent_id), populate_existing=True)
     assert agent.account_id is None
+
+
+async def test_a_model_without_tools_is_bound_to_the_answer_schema(
+    client,
+    setup,  # noqa: F811
+    monkeypatch,
+):
+    """Ollama can bind any model's answer to a JSON schema: no format to miss."""
+    seen = []
+    replies = [
+        {"tool": "create_file", "arguments": {"path": "a.txt", "content": "hi"}, "answer": ""},
+        {"tool": "none", "arguments": {}, "answer": "Created a.txt."},
+    ]
+
+    async def generate(db, ctx, request, targets):
+        seen.append(request)
+        if request.tools:
+            raise UnsupportedCapabilityError("no tools for this model", provider="ollama")
+        return SimpleNamespace(response=reply(json.dumps(replies[len(seen) - 2])))
+
+    monkeypatch.setattr(runtime.gateway, "generate", generate)
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="autonomous")).json()["id"]
+        execute = mock.post(f"{AGENT}/tools/execute").mock(
+            return_value=httpx.Response(200, json=tool_result("c", "create_file"))
+        )
+        await say(client, setup, sid)
+    session, events = await state(client, setup, sid)
+    assert session["status"] == "idle", session["last_error"]
+    body = json.loads(execute.calls.last.request.content)
+    assert body["tool"] == "create_file"
+    assert body["arguments"] == {"path": "a.txt", "content": "hi"}
+    schema = seen[1].response_format.json_schema
+    assert "create_file" in schema["properties"]["tool"]["enum"]
+    assert '"answer"' in seen[1].system
+    said = [e["payload"]["text"] for e in events if e["kind"] == "assistant"]
+    assert said == ["Created a.txt."]
+
+
+async def test_a_model_that_refuses_the_schema_gets_the_plain_protocol(
+    client,
+    setup,  # noqa: F811
+    monkeypatch,
+):
+    seen = []
+
+    async def generate(db, ctx, request, targets):
+        seen.append(request)
+        if request.tools:
+            raise UnsupportedCapabilityError("no tools for this model", provider="ollama")
+        if request.response_format is not None:
+            raise InvalidRequestError(provider="ollama")
+        return SimpleNamespace(response=reply("Hello."))
+
+    monkeypatch.setattr(runtime.gateway, "generate", generate)
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="plan")).json()["id"]
+        await say(client, setup, sid)
+        await say(client, setup, sid)
+    session, _ = await state(client, setup, sid)
+    assert session["status"] == "idle"
+    # native, bound, plain; the next turn knows: plain at once
+    assert [bool(r.response_format) for r in seen] == [False, True, False, False]

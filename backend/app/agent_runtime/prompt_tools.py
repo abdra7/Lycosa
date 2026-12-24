@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from app.llm.types import MAX_TEXT_CHARS, Message, Role, ToolCall, ToolSpec
+from app.llm.types import MAX_TEXT_CHARS, Message, ResponseFormat, Role, ToolCall, ToolSpec
 
 MAX_REPAIRS = 2
 MAX_SCHEMA_CHARS = 4_000
@@ -35,6 +35,18 @@ tool, reply with ONLY one JSON object, with no other text and no code fence:
 Use one tool per reply. The next message will give you the tool's result. Never \
 claim a result you did not receive. When you are finished, or need no tool, \
 reply in plain text with no JSON object.
+
+Available tools:"""
+
+# the same, where the provider binds every reply to `answer_format`
+NO_TOOL = "none"
+BOUND_PROTOCOL = """\
+Tools: you act in the workspace only through the tools listed below. Every \
+reply is one JSON object:
+{"tool": "<tool name>", "arguments": {<arguments matching the tool's parameters>}, "answer": ""}
+Use one tool per reply. The next message will give you the tool's result. Never \
+claim a result you did not receive. When you are finished, or need no tool, reply:
+{"tool": "none", "arguments": {}, "answer": "<your answer to the user>"}
 
 Available tools:"""
 
@@ -57,8 +69,28 @@ class Invalid:
 Parsed = Final | Call | Invalid
 
 
-def system_prompt(base: str, specs: list[ToolSpec]) -> str:
-    lines = [base, "", PROTOCOL]
+def answer_format(specs: list[ToolSpec]) -> ResponseFormat:
+    """Holds the model to one well-formed call or answer. The arguments stay
+    open: each tool has its own schema, checked in `parse` and by the agent."""
+    return ResponseFormat(
+        type="json_schema",
+        name="lycosa_step",
+        strict=False,
+        json_schema={
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string", "enum": [*(s.name for s in specs), NO_TOOL]},
+                "arguments": {"type": "object"},
+                "answer": {"type": "string"},
+            },
+            "required": ["tool", "arguments", "answer"],
+            "additionalProperties": False,
+        },
+    )
+
+
+def system_prompt(base: str, specs: list[ToolSpec], *, bound: bool = False) -> str:
+    lines = [base, "", BOUND_PROTOCOL if bound else PROTOCOL]
     for spec in specs:
         schema = json.dumps(spec.parameters, separators=(",", ":"), ensure_ascii=False)
         lines.append(f"- {spec.name}: {spec.description}".rstrip())
@@ -66,21 +98,30 @@ def system_prompt(base: str, specs: list[ToolSpec]) -> str:
     return "\n".join(lines)
 
 
-def repair_message(reason: str) -> Message:
+def repair_message(reason: str, *, bound: bool = False) -> Message:
+    finish = (
+        f'or {{"tool": "{NO_TOOL}", "arguments": {{}}, "answer": "..."}} to finish.'
+        if bound
+        else "or plain text with no JSON to finish."
+    )
     return Message(
         role=Role.USER,
         content=(
             f"Your last reply was not a valid tool call: {reason}. Nothing was run. "
             'Reply with ONLY one JSON object {"tool": "<tool name>", "arguments": {...}} '
-            "to use a tool, or plain text with no JSON to finish."
+            f"to use a tool, {finish}"
         ),
     )
 
 
-def parse(text: str, specs: dict[str, ToolSpec]) -> Parsed:
+def parse(text: str, specs: dict[str, ToolSpec], *, bound: bool = False) -> Parsed:
     stripped = (text or "").strip()
     if not stripped:
         return Invalid("the reply was empty")
+    if bound and (answer := _bound_answer(stripped)) is not None:
+        if isinstance(answer, str):
+            return Final(answer) if answer.strip() else Invalid('"answer" is empty')
+        stripped = json.dumps(answer)
     if not (stripped.startswith("{") and stripped.endswith("}")):
         if _ATTEMPT.search(stripped):
             return Invalid("the reply must be only the JSON object, with no other text or fence")
@@ -108,6 +149,20 @@ def parse(text: str, specs: dict[str, ToolSpec]) -> Parsed:
     if problem:
         return Invalid(f"{name}: {problem}")
     return Call(call)
+
+
+def _bound_answer(text: str) -> str | dict[str, Any] | None:
+    """The answer, or the call without its empty "answer", of a reply bound to
+    `answer_format`; None when it isn't one, which `parse` judges as usual."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("answer", ""), str):
+        return None
+    if data.get("tool") == NO_TOOL:
+        return str(data.get("answer", ""))
+    return {k: v for k, v in data.items() if k != "answer"}
 
 
 # --- a strict subset of JSON Schema: what the Local Agent's tool schemas use -----

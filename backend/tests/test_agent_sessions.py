@@ -2,6 +2,7 @@
 execution on the node, stop, rollback and ownership. The model is scripted
 and the node's agent is mocked with respx; nothing leaves the test process."""
 
+import asyncio
 import hashlib
 import hmac
 import json
@@ -14,7 +15,8 @@ import respx
 from sqlalchemy import select
 
 from app.agent_runtime import runtime
-from app.llm.types import FinishReason, LLMResponse, ToolCall
+from app.core.config import get_settings
+from app.llm.types import FinishReason, LLMResponse, ToolCall, Usage
 from app.models import AuditLog
 from app.models.agent_session import AgentApproval
 from tests.conftest import ADMIN_EMAIL, OPERATOR_EMAIL, bearer, login, make_node
@@ -440,3 +442,127 @@ async def test_approval_records_bind_the_exact_arguments(client, setup, monkeypa
     record = (await db_session.execute(select(AgentApproval))).scalars().one()
     assert record.args_sha256 == runtime.args_sha256({"path": "a", "content": "1"})
     assert record.status == "pending"
+
+
+async def test_a_new_prompt_starts_with_a_full_step_budget(client, setup, monkeypatch):
+    """A turn that ended early (here: too many steps) must not eat the steps of
+    the next one, or the session never answers again."""
+    monkeypatch.setattr(runtime, "MAX_ITERATIONS", 2)
+    reads = [reply("", [(f"r{i}", "read_file", {"path": "x"})]) for i in range(2)]
+    model = ScriptedModel(monkeypatch, *reads, reply("All good."))
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="autonomous")).json()["id"]
+        mock.post(f"{AGENT}/tools/execute").mock(
+            return_value=httpx.Response(200, json=tool_result("r", "read_file"))
+        )
+        await say(client, setup, sid)
+        session, _ = await state(client, setup, sid)
+        assert session["status"] == "failed" and len(model.requests) == 2
+        await say(client, setup, sid)
+    session, _ = await state(client, setup, sid)
+    assert session["status"] == "idle", session["last_error"]
+    assert len(model.requests) == 3
+
+
+def used(response, tokens):
+    usage = Usage(prompt_tokens=tokens, completion_tokens=0)
+    return response.model_copy(update={"usage": usage})
+
+
+async def test_a_turn_ends_at_its_token_budget(client, setup, monkeypatch):
+    monkeypatch.setattr(get_settings(), "agent_turn_token_budget", 1000)
+    reads = [used(reply("", [(f"r{i}", "read_file", {"path": "x"})]), 600) for i in range(2)]
+    model = ScriptedModel(monkeypatch, *reads, used(reply("Done."), 600))
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="autonomous")).json()["id"]
+        mock.post(f"{AGENT}/tools/execute").mock(
+            return_value=httpx.Response(200, json=tool_result("r", "read_file"))
+        )
+        await say(client, setup, sid)
+        session, _ = await state(client, setup, sid)
+        assert session["status"] == "failed" and len(model.requests) == 2
+        assert "1,200 tokens" in session["last_error"] and "1,000" in session["last_error"]
+        await say(client, setup, sid, "go on")  # the next prompt has a budget of its own
+    session, _ = await state(client, setup, sid)
+    assert session["status"] == "idle" and len(model.requests) == 3
+
+
+async def test_a_turn_ends_at_its_cost_budget(client, setup, monkeypatch):
+    monkeypatch.setattr(get_settings(), "agent_turn_cost_budget", 0.05)
+    calls = []
+
+    async def generate(db, ctx, request, targets):
+        calls.append(1)
+        answer = reply("", [(f"r{len(calls)}", "read_file", {"path": "x"})])
+        return SimpleNamespace(response=answer, estimated_cost=0.03)
+
+    monkeypatch.setattr(runtime.gateway, "generate", generate)
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="autonomous")).json()["id"]
+        mock.post(f"{AGENT}/tools/execute").mock(
+            return_value=httpx.Response(200, json=tool_result("r", "read_file"))
+        )
+        await say(client, setup, sid)
+    session, _ = await state(client, setup, sid)
+    assert session["status"] == "failed" and len(calls) == 2
+    assert "0.06" in session["last_error"]
+
+
+async def test_reads_run_side_by_side_and_a_write_waits_for_them(client, setup, monkeypatch):
+    reads = [(f"r{i}", "read_file", {"path": f"{i}.txt"}) for i in range(3)]
+    write = ("w1", "create_file", {"path": "x.txt", "content": "x"})
+    last = ("r9", "read_file", {"path": "x.txt"})
+    model = ScriptedModel(monkeypatch, reply("", [*reads, write, last]), reply("Done."))
+    running, seen, together = 0, [], asyncio.Event()
+
+    async def execute(request):
+        nonlocal running
+        body = json.loads(request.content)
+        running += 1
+        seen.append((body["call_id"], running))
+        if running == 3:
+            together.set()
+        if body["call_id"] in ("r0", "r1", "r2"):
+            async with asyncio.timeout(10):  # none of them ends before all have started
+                await together.wait()
+            await asyncio.sleep(0.01 * (3 - int(body["call_id"][1])))  # the first one ends last
+        running -= 1
+        text = {"content": f"text of {body['call_id']}"}
+        return httpx.Response(
+            200, json=tool_result(body["call_id"], body["tool"], result=text, affected_paths=[])
+        )
+
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="autonomous")).json()["id"]
+        mock.post(f"{AGENT}/tools/execute").mock(side_effect=execute)
+        await say(client, setup, sid)
+    session, events = await state(client, setup, sid)
+    assert session["status"] == "idle", session["last_error"]
+    assert {c for c, _ in seen[:3]} == {"r0", "r1", "r2"}
+    assert seen[3:] == [("w1", 1), ("r9", 1)]  # a write, and what follows it, run alone
+    # the model reads the results in the order it asked, each with its own text
+    results = [m for m in model.requests[1].messages if m.role == "tool"]
+    assert [m.tool_call_id for m in results] == ["r0", "r1", "r2", "w1", "r9"]
+    assert all(f"text of {m.tool_call_id}" in m.text() for m in results)
+    done = [e["payload"]["call_id"] for e in events if e["kind"] == "tool_result"]
+    assert done == ["r0", "r1", "r2", "w1", "r9"]
+
+
+async def test_one_unreadable_file_does_not_stop_the_reads_beside_it(client, setup, monkeypatch):
+    calls = [(f"r{i}", "read_file", {"path": f"{i}.txt"}) for i in range(2)]
+    ScriptedModel(monkeypatch, reply("", calls), reply("Done."))
+
+    def execute(request):
+        call_id = json.loads(request.content)["call_id"]
+        if call_id == "r0":
+            raise httpx.ConnectError("gone")
+        return httpx.Response(200, json=tool_result(call_id, "read_file"))
+
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="plan")).json()["id"]
+        mock.post(f"{AGENT}/tools/execute").mock(side_effect=execute)
+        await say(client, setup, sid)
+    session, events = await state(client, setup, sid)
+    assert session["status"] == "idle"
+    results = [e["payload"]["status"] for e in events if e["kind"] == "tool_result"]
+    assert results == ["failed", "succeeded"]

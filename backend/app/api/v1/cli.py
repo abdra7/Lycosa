@@ -225,7 +225,7 @@ async def _sync_agent(
     state = dict(agent.state or {})
     if state.get("inference") != inference:
         # another model: learn its tool mode afresh
-        for key in ("tool_strategy", "announced_strategy", "protocol_failures"):
+        for key in ("tool_strategy", "announced_strategy", "protocol_failures", "bound_answers"):
             state.pop(key, None)
     state.update(inference=inference, route=settings.route, cloud_consent=config.cloud_consent)
     if session.purpose:
