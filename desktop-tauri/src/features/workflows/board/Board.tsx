@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { agentState, agentWorkflowApi, isTrigger, modelLabel, type AgentFields, type BlockType, type Point, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { agentState, agentWorkflowApi, isTrigger, modelLabel, type AgentFields, type Point, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { agentIsBusy, DEFAULT_CLI_SETTINGS, sessionIsRunning, usesTools, type CliSettings } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
@@ -33,7 +33,7 @@ const triggerText = (cards: (WorkflowAgent | undefined)[]) => cards.flatMap((c) 
 
 type Modal =
   | { kind: "workflow" } | { kind: "rename" } | { kind: "runs" }
-  | { kind: "agent"; after: string | null; at: Point | null; side?: Side; type?: BlockType }
+  | { kind: "agent"; after: string | null; at: Point | null; side?: Side }
   | { kind: "run"; from: string | null }
   | { kind: "model"; id: string }
   | null;
@@ -197,7 +197,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   const dialogs = <>
     {modal?.kind === "workflow" && <WorkflowNameDialog onClose={() => setModal(null)} onSave={async (name) => { const f = await agentWorkflowApi.create(name); await queries.invalidateQueries({ queryKey: keys.list(scope) }); choose(f.id); setModal(null); }} />}
     {modal?.kind === "rename" && flow && <WorkflowNameDialog name={flow.name} onClose={() => setModal(null)} onSave={async (name) => { await agentWorkflowApi.rename(flow.id, name); await queries.invalidateQueries({ queryKey: keys.list(scope) }); setModal(null); }} />}
-    {modal?.kind === "agent" && flow && <AgentDialog agents={agents} after={modal.after} side={modal.side ?? null} type={modal.type ?? null} onClose={() => setModal(null)} onSave={(made) => addAgent(made, modal.at)} />}
+    {modal?.kind === "agent" && flow && <AgentDialog agents={agents} after={modal.after} side={modal.side ?? null} onClose={() => setModal(null)} onSave={(made) => addAgent(made, modal.at)} />}
     {modal?.kind === "run" && flow && <RunDialog count={(modal.from ? bots.filter((a) => following(agents, modal.from!).has(a.id)) : bots).length} from={modal.from ? byId.get(modal.from)?.name ?? null : null} text={triggerText(modal.from ? [byId.get(modal.from)] : agents)} onClose={() => setModal(null)} onRun={async (input) => { await agentWorkflowApi.run(flow.id, input, modal.from); setModal(null); await refresh(); }} />}
     {modal?.kind === "runs" && <RunsDialog queryKey={keys.runs(scope, flow!.id)} workflowId={flow!.id} onClose={() => setModal(null)} onOpen={(id) => { setModal(null); if (byId.has(id)) select(id); }} />}
     {modal?.kind === "model" && byId.get(modal.id) && <SessionSettings session={byId.get(modal.id)!} onClose={() => setModal(null)} onSave={async (changes) => { await agentWorkflowApi.updateAgent(modal.id, changes as Partial<AgentFields>); await refresh(); setModal(null); }} />}
@@ -232,8 +232,8 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
         {tabs}
         <span className="wf-gap" />
         {running ? <Button variant="outlined" icon="stop" onClick={() => void stopAll()}>Stop</Button> : <Button icon="play" disabled={!agents.length} onClick={() => open({ kind: "run", from: null })}>Run workflow</Button>}
-        <Button variant="tonal" icon="add" onClick={() => open({ kind: "agent", after: null, at: null })}>Create agent</Button>
-        <Button variant="tonal" icon="branch" onClick={() => open({ kind: "agent", after: null, at: null, type: "if" })}>Add block</Button>
+        {/* an empty board has this button in its middle */}
+        {agents.length > 0 && <Button variant="tonal" icon="add" onClick={() => open({ kind: "agent", after: null, at: null })}>Add block</Button>}
         <IconButton icon="list" label="Runs" onClick={() => open({ kind: "runs" })} />
         <div className="wf-menu-wrap">
           <button type="button" className="btn btn-outlined" aria-haspopup="menu" aria-expanded={menu === "view"} onClick={() => setMenu(menu === "view" ? null : "view")}>View <Icon name="chevron" size={16} /></button>
@@ -251,7 +251,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
             <div className="wf-start">
               <Icon name="agents" size={40} /><h2>Add the first agent</h2>
               <p className="muted">Start with one agent and add others after it, or begin with a ready team and change it.</p>
-              {building ? <p className="row"><Spinner small />{building}</p> : <div className="row wrap center"><Button icon="add" onClick={() => open({ kind: "agent", after: null, at: null })}>Create agent</Button><Button variant="outlined" icon="agents" onClick={() => void buildTeam(flow.id)}>Start with a software team ({SOFTWARE_TEAM.length} agents)</Button></div>}
+              {building ? <p className="row"><Spinner small />{building}</p> : <div className="row wrap center"><Button icon="add" onClick={() => open({ kind: "agent", after: null, at: null })}>Add block</Button><Button variant="outlined" icon="agents" onClick={() => void buildTeam(flow.id)}>Start with a software team ({SOFTWARE_TEAM.length} agents)</Button></div>}
             </div>
           ) : (
             <Canvas boardKey={flow.id} focus={selected?.id ?? null} items={agents} boxes={boxes} active={new Set(agents.filter((a) => agentState(a, run).key === "running").map((a) => a.id))} tidied={agents.every((a) => !a.position)}

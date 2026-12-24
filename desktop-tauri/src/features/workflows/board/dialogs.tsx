@@ -37,9 +37,9 @@ export function WorkflowNameDialog({ name: old = "", onClose, onSave }: { name?:
 export interface NewAgent { name: string; purpose: string | null; color: string | null; after: string | null; side: Side | null; block: BlockConfig | null }
 
 /** A new agent, or a block of one of the kinds. */
-export function AgentDialog({ agents, after: first, side: firstSide, type: firstType, onClose, onSave }: { agents: WorkflowAgent[]; after: string | null; side: Side | null; type: BlockType | null; onClose: () => void; onSave: (agent: NewAgent) => Promise<void> }) {
-  const [type, setType] = useState(firstType);
-  const [block, setBlock] = useState<BlockConfig | null>(firstType && newBlock(firstType));
+export function AgentDialog({ agents, after: first, side: firstSide, onClose, onSave }: { agents: WorkflowAgent[]; after: string | null; side: Side | null; onClose: () => void; onSave: (agent: NewAgent) => Promise<void> }) {
+  const [type, setType] = useState<BlockType | null>(null);
+  const [block, setBlock] = useState<BlockConfig | null>(null);
   const [name, setName] = useState("");
   const [purpose, setPurpose] = useState("");
   const [after, setAfter] = useState(first ? place(agents, first, firstSide) : "");

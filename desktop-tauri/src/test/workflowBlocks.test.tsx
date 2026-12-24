@@ -106,7 +106,10 @@ describe("blocks on the board", () => {
     const { fake } = controller([card("lead", "Lead")]);
     const user = await openBoard(fake);
     await user.click(await screen.findByRole("button", { name: "Add block" }));
+    // one button for agents and blocks, with the agent chosen first
+    expect(screen.queryByRole("button", { name: "Create agent" })).toBe(within(screen.getByRole("dialog")).getByRole("button", { name: "Create agent" }));
     const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Agent" })).toHaveAttribute("aria-pressed", "true");
     await user.click(within(dialog).getByRole("button", { name: "Schedule" }));
     const add = within(dialog).getByRole("button", { name: "Add block" });
     expect(add).toBeDisabled();

@@ -29,7 +29,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - **Four blocks for workflows** (ADR-062), next to the agents on the board. *If* looks at
   an answer and goes one of two ways. *HTTP request* calls a web address and gives its
   answer to the next card. *Schedule* starts the workflow at the times you choose.
-  *Webhook* starts it when another app calls its address.
+  *Webhook* starts it when another app calls its address. One button, *Add block*,
+  adds agents and blocks.
 - **Every local model program, not only Ollama** (ADR-063): LM Studio, llama.cpp, vLLM,
   SGLang, LocalAI and Jan are found by themselves on each computer, and any other
   program that speaks the OpenAI API by its address (`--local-server`, with its key if

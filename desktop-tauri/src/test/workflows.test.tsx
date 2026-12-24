@@ -125,7 +125,7 @@ describe("the board of agents", () => {
     const user = await openBoard(fake);
     await user.click(await screen.findByRole("button", { name: "New workflow" }));
     await user.type(screen.getByLabelText("Workflow name"), "Shop{Enter}");
-    await user.click((await screen.findAllByRole("button", { name: "Create agent" }))[1]!);
+    await user.click(await screen.findByRole("button", { name: "Add block" })); // one, also on an empty board
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), "Writer");
     await user.type(within(dialog).getByLabelText("Job"), "Write the text");
