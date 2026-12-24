@@ -222,3 +222,14 @@ async def test_a_computer_without_any_program_isnt_told_to_start_ollama(
     await db_session.commit()
     said = node_models.refusal(node, None)
     assert said.startswith("bare has no program that runs models. Install one there")
+
+
+async def test_a_missing_model_may_be_one_the_owner_keeps(
+    client: AsyncClient, db_session: AsyncSession, users: dict
+) -> None:
+    node = await with_programs(db_session, "pc", program("jan", "Jan", details("a", "completion")))
+    assert "press Rescan models" in node_models.refusal(node, "b")
+    limit = {"agent_capabilities": {"models_limited": True}}
+    node.hardware_profile = {**node.hardware_profile, "extra": limit}
+    said = node_models.refusal(node, "b")
+    assert "its owner doesn't let Lycosa use it" in said and "Lycosa may use: a." in said

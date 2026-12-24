@@ -167,6 +167,7 @@ describe("an agent in Workflows on a computer's own model", () => {
     }));
     expect(await screen.findByText("small:1b on Laptop")).toBeInTheDocument();
     expect(screen.getByText("Tools run on Desk")).toBeInTheDocument();
+    expect(screen.getByTitle("small:1b on Laptop")).toBeInTheDocument(); // on its card
   });
 
   it("asks before files go to a model that can answer elsewhere", async () => {

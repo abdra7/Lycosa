@@ -178,6 +178,11 @@ def refusal(
     if chosen is None:
         usable = [m.name for m in models if m.can_chat is not False]
         if requested and usable:
+            if limited(node):
+                return (
+                    f"{node.name} doesn't have the model {requested}, or its owner doesn't let "
+                    f"Lycosa use it. Lycosa may use: {_listed(usable)}."
+                )
             return (
                 f"{node.name} doesn't have the model {requested}. It has: {_listed(usable)}. "
                 "If you just installed it, press Rescan models on this computer's page in Nodes."

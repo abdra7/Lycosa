@@ -281,7 +281,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
                   onSelect: () => select(a.id), onFold: () => setFolded((old) => { const next = new Set(old); if (!next.delete(a.id)) next.add(a.id); return next; }),
                   onMenu: () => setMenuFor((id) => (id === a.id ? null : a.id)), onAddNext: (side?: Side) => open({ kind: "agent", after: a.id, at: null, side }), onAgain: () => void runAgain(a.id),
                 };
-                return a.block ? <BlockCard key={a.id} {...common} /> : <AgentCard key={a.id} {...common} next={nextOf(a.id)} computer={computerOf(a)} refresh={refresh} />;
+                return a.block ? <BlockCard key={a.id} {...common} /> : <AgentCard key={a.id} {...common} next={nextOf(a.id)} computer={modelOn(a) ?? computerOf(a)} refresh={refresh} />;
               })}
             </Canvas>
           )}
