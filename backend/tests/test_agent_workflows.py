@@ -668,6 +668,27 @@ async def test_a_wait_of_hours_is_not_worth_it(client, db_session, users, monkey
     assert "5 hours" in step(run, "a")["error"], run
 
 
+async def test_a_waiting_agent_tries_at_once_with_another_model(
+    client, db_session, users, quick_waits
+):
+    board, made = await flow(client, db_session, users, a=[], b=["a"])
+    model = Busy({"a": 1}, headers={"retry-after": "600"})
+    with respx.mock(assert_all_mocked=False) as mock:
+        route = mock.post(OPENAI_CHAT).mock(side_effect=model)
+        run = await run_flow(board, finish=False)
+
+        async def rests():
+            return step(await latest(board), "a")["retry_at"]
+
+        await until(rests)
+        await board.patch(made["a"], settings={**board.settings, "model": "gpt-other"})
+        async with asyncio.timeout(10):
+            await agent_workflow.wait(uuid.UUID(run["id"]))
+    assert (await latest(board))["status"] == "succeeded"
+    asked = [json.loads(c.request.content)["model"] for c in route.calls]
+    assert asked == ["gpt-x", "gpt-other", "gpt-x"]
+
+
 async def test_stop_ends_the_waiting(client, db_session, users, quick_waits):
     board, _ = await flow(client, db_session, users, a=[], b=["a"])
     model = Busy({"a": 99}, headers={"retry-after": "60"})

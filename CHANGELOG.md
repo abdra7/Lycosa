@@ -19,8 +19,9 @@ adheres to [Semantic Versioning](https://semver.org/).
   hold an answer to a form (Ollama, vLLM), the model can't miss it any more.
 - Agents read several files side by side.
 - **Workflows:** a run waits when a model has too many requests, says until when, and
-  offers *Run again from here*. The side panel shows what changed in each file and
-  takes back a "don't ask again" answer.
+  offers *Run again from here*. Give the waiting agent another model and it goes on at
+  once. The side panel shows what changed in each file and takes back a "don't ask
+  again" answer.
 - Guides: what an agent may do, which models work, and how to back up, update and go
   back.
 

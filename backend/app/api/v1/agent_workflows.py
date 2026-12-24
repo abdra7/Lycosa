@@ -50,6 +50,7 @@ from app.services.audit import audit
 router = APIRouter(prefix="/cli", tags=["cli"])
 POLL_SECONDS = 0.5
 MAX_AGENTS = 50
+_MODEL_KEYS = ("provider", "route", "llm_account_id", "model")
 
 
 async def _place(db: DbDep, session: CliSession) -> agent_workflow.Place:
@@ -62,6 +63,15 @@ async def _place(db: DbDep, session: CliSession) -> agent_workflow.Place:
     if settings.provider != "ollama":
         return None
     return str(session.node_id) if session.node_id else agent_workflow.ANY_COMPUTER
+
+
+async def _look(session_id: uuid.UUID) -> tuple[Any, agent_workflow.Place]:
+    async with get_runtime_sessionmaker()() as db:
+        session = await db.get(CliSession, session_id)
+        if session is None:
+            return None, None
+        model = [str(session.settings.get(k)) for k in _MODEL_KEYS] + [str(session.node_id)]
+        return model, await _place(db, session)
 
 
 def _failure(error: str, retry: Any) -> StepFailed:
@@ -172,7 +182,7 @@ async def use_model_for_all(
     )
     if source is None:
         raise HTTPException(404, "Agent not found")
-    model = {k: source.settings.get(k) for k in ("provider", "route", "llm_account_id", "model")}
+    model = {k: source.settings.get(k) for k in _MODEL_KEYS}
     changed, kept = [], []
     others = select(CliSession.id).where(
         CliSession.workspace_id == workspace_id, CliSession.id != source.id
@@ -255,6 +265,7 @@ async def start_run(
         agent_workflow.plan(agents, body.start_at),
         {a.id: await _place(db, a) for a in agents},
         lambda session_id, again: _ask(principal, session_id, text, again),
+        _look,
     )
     return AgentRunOut.model_validate(run)
 

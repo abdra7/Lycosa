@@ -43,6 +43,8 @@ ANY_COMPUTER = "any"  # Lycosa picks one, which could be any of them
 # Prompts one agent and returns when it has answered; raises StepFailed. The
 # flag is set when its model had too many requests the last time.
 Work = Callable[[uuid.UUID, bool], Awaitable[None]]
+# The model an agent has now, in any form that changes with it, and its place.
+Look = Callable[[uuid.UUID], Awaitable[tuple[Any, Place]]]
 _live: dict[uuid.UUID, asyncio.Task[None]] = {}
 
 
@@ -66,6 +68,7 @@ class _Rest:
     times: int = 0
     seconds: float = 0.0
     until: float = 0.0  # time.monotonic()
+    model: Any = None  # the one that had too many requests
 
     def again_in(self, after: float | None) -> float | None:
         """Seconds until the next try; None when the run doesn't wait that long."""
@@ -127,6 +130,7 @@ async def start(
     needs: dict[uuid.UUID, list[uuid.UUID]],
     places: dict[uuid.UUID, Place],
     work: Work,
+    look: Look,
 ) -> AgentWorkflowRun:
     names = {a.id: a.name for a in agents}
     run = AgentWorkflowRun(
@@ -139,7 +143,7 @@ async def start(
     await db.commit()
     await db.refresh(run)
     get_event_bus().publish("workflow.started", {"run_id": str(run.id), "name": name})
-    task = asyncio.create_task(_drive(run.id, dict(run.steps), needs, places, work))
+    task = asyncio.create_task(_drive(run.id, dict(run.steps), needs, places, work, look))
     _live[run.id] = task
     task.add_done_callback(lambda _: _live.pop(run.id, None))
     return run
@@ -164,6 +168,7 @@ async def _drive(
     needs: dict[uuid.UUID, list[uuid.UUID]],
     places: dict[uuid.UUID, Place],
     work: Work,
+    look: Look,
 ) -> None:
     working: dict[asyncio.Task[None], uuid.UUID] = {}
     rests: dict[uuid.UUID, _Rest] = {}
@@ -177,6 +182,11 @@ async def _drive(
     try:
         while True:
             now = time.monotonic()
+            for agent, rest in rests.items():
+                if state(agent) == "waiting" and rest.until > now:
+                    model, places[agent] = await look(agent)
+                    if model != rest.model:  # the user gave it another one: no need to wait
+                        rests[agent] = _Rest()
             for agent, before in needs.items():  # skipping one can skip the next
                 if state(agent) != "waiting":
                     continue
@@ -214,6 +224,7 @@ async def _drive(
                     continue
                 if isinstance(error, TryLater):
                     rest = rests.setdefault(agent, _Rest())
+                    rest.model = (await look(agent))[0]
                     if (seconds := rest.again_in(error.after)) is not None:
                         put(agent, status="waiting", error=f"{error}.", retry_at=_now(seconds))
                         continue
