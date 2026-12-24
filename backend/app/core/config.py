@@ -130,6 +130,12 @@ class Settings(BaseSettings):
     agent_turn_token_budget: int = Field(default=1_000_000, ge=0)
     agent_turn_cost_budget: float = Field(default=0.0, ge=0)
 
+    # Agents use files and commands only on the controller's own computer (ADR-067).
+    # A controller in a container can't tell which address is its host's: name it
+    # here, comma-separated, as the agent there advertises it. Never another
+    # computer: its files and token would cross the network unencrypted.
+    same_computer_hosts: str = ""
+
     # Legacy one-click model install through the node agent (POST /nodes/{id}/models).
     # Off by default: Lycosa links to the official download page instead (ADR-044).
     node_model_install_enabled: bool = False

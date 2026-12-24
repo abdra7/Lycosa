@@ -6,7 +6,7 @@ import { DEFAULT_CLI_SETTINGS, type CliSession, type CliSettings } from "../../a
 import { credentialProblemOf, friendly } from "../../api/errors";
 import { displayPath } from "../../api/format";
 import { useAccountModels, useCollections, useLlmAccounts, useNodeModels, useNodes } from "../../api/queries";
-import { accountIsActive, accountIsNodeRun, type AgentMode } from "../../api/types";
+import { accountIsActive, accountIsNodeRun, type AgentMode, type NodeInfo } from "../../api/types";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
 import { anyNodeModelOptions, nodeModelOptions, optionOf } from "../nodes/modelOptions";
@@ -42,7 +42,9 @@ export function SessionSettings({ session, ownModels = false, onClose, onSave }:
   const toolMode = agent.mode !== "chat";
   const nodes = useNodes();
   const online = (nodes.data ?? []).filter((n) => n.status === "online");
-  const agentNode = agent.node_id ?? online[0]?.id ?? null;
+  // on the CLI page the choice stays as it is: the folder list below it says why
+  const refused = (n: NodeInfo) => ownModels && !!n.tools_refused;
+  const agentNode = agent.node_id ?? online.find((n) => !refused(n))?.id ?? online[0]?.id ?? null;
   const folders = useQuery({ queryKey: ["agent", "workspaces", agentNode], queryFn: () => api.agentNodeWorkspaces(agentNode!), enabled: toolMode && !!agentNode, retry: false });
   const allowed = folders.data?.workspaces ?? [];
   const folder = agent.workspace && allowed.includes(agent.workspace) ? agent.workspace : allowed[0] ?? null;
@@ -129,7 +131,7 @@ export function SessionSettings({ session, ownModels = false, onClose, onSave }:
       {toolMode && <div className="stack-12 cli-agent-settings">
         {route === "node" && !ownModels && <p className="error-text small">Agent modes need an account or an LLM route. Choose one above.</p>}
         {account && accountIsNodeRun(account) && <p className="small muted">Your Claude plan works through JSON tool calls: Lycosa checks each one, asks you where the mode requires it, and runs it on the computer below. Claude Code's own tools stay off. Each step is one Claude Code run on your plan (at most 12 per prompt).</p>}
-        <SelectField label="Computer (runs the tools)" value={agentNode ?? ""} onChange={(id) => setAgent((previous) => ({ ...previous, node_id: id || null, workspace: null }))} disabled={save.isPending} options={online.length ? online.map((n) => ({ value: n.id, label: n.name })) : [{ value: "", label: nodes.isPending ? "Loading computers…" : "No computer is online" }]} />
+        <SelectField label="Computer (runs the tools)" value={agentNode ?? ""} onChange={(id) => setAgent((previous) => ({ ...previous, node_id: id || null, workspace: null }))} disabled={save.isPending} options={online.length ? online.map((n) => ({ value: n.id, label: refused(n) ? `${n.name} (not encrypted yet: only its models)` : n.name, disabled: refused(n) })) : [{ value: "", label: nodes.isPending ? "Loading computers…" : "No computer is online" }]} />
         {agentNode && (folders.isPending ? <Spinner small /> : folders.isError ? <p className="error-text small">{friendly(folders.error)}</p> : allowed.length ? <SelectField label="Workspace folder" value={folder ?? ""} onChange={(workspace) => setAgent((previous) => ({ ...previous, workspace }))} disabled={save.isPending} options={allowed.map((w) => ({ value: w, label: displayPath(w) }))} /> : <p className="small muted">No folder is allowed on this computer yet. Add one under This computer → Agent workspace folders.</p>)}
         {cloud && <label className="row small"><input type="checkbox" checked={agent.cloud_consent} onChange={(e) => setAgent((previous) => ({ ...previous, cloud_consent: e.target.checked }))} />This model runs in the cloud. Files the agent reads may be sent to the provider.</label>}
         {leaves && <label className="row small"><input type="checkbox" checked={agent.cloud_consent} onChange={(e) => setAgent((previous) => ({ ...previous, cloud_consent: e.target.checked }))} />This model can answer on somebody else's servers. Files the agent reads may be sent there.</label>}

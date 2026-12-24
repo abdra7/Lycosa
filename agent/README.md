@@ -94,8 +94,12 @@ Lycosa agents can read and change files only inside folders that **this
 computer's owner** allows. Tools are off by default:
 
 ```bash
-LYCOSA_WORKSPACE_ROOTS='["/home/me/lycosa-lab"]' lycosa-agent run
+lycosa-agent run --workspace /home/me/lycosa-lab
 ```
+
+The controller uses them **only when it runs on this same computer**. On another
+computer they would cross the network over plain HTTP, so it refuses them there until
+that connection is encrypted; the models of this computer work either way.
 
 **Tools:**
 - read and list: `read_file`, `list_directory`;
@@ -198,7 +202,7 @@ one under **Nodes > Add node**.
 | `--advertise-url` | Address the controller uses, when the one found is wrong |
 | `--local-server URL [KEY]` | A program that runs models, when it isn't found by itself; repeatable |
 | `--only-program NAME`, `--only-model NAME` | Lycosa may use only these; repeatable, `all` lifts the limit |
-| `--workspace FOLDER` | Folder Lycosa agents may read and change; repeatable |
+| `--workspace FOLDER` | Folder Lycosa agents may read and change, when the controller runs on this computer too; repeatable |
 
 ### Ports and firewalls
 

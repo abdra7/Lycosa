@@ -45,6 +45,7 @@ from app.services.llm_recommendation import (
 )
 from app.services.model_fit import fit_of_file, machine_from
 from app.services.node_link import NodeLinkError
+from app.services.same_computer import tools_refusal
 
 # Ollama pulls download multi-GB weights; give them room before giving up.
 MODEL_PULL_TIMEOUT_SECONDS = 900.0
@@ -71,6 +72,7 @@ def _node_out(node) -> NodeOut:
     out.has_model = node_models.has_model(node)
     if node.status == NodeStatus.ONLINE:
         out.unreachable = node_link.unreachable_reason(node)
+    out.tools_refused = tools_refusal(node.name, node.agent_url)
     out.agent_version = node_link.agent_version(node)
     out.agent_outdated = node_link.agent_outdated(out.agent_version)
     return out

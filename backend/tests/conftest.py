@@ -108,6 +108,18 @@ def _rate_limit_off():
 
 
 @pytest.fixture(autouse=True)
+def _box_is_this_computer():
+    """Agents use tools only on the controller's own computer (ADR-067). The
+    tests' computer with tools is called "box"; test_same_computer.py tests the
+    rule itself."""
+    settings = get_settings()
+    original = settings.same_computer_hosts
+    settings.same_computer_hosts = "box"
+    yield
+    settings.same_computer_hosts = original
+
+
+@pytest.fixture(autouse=True)
 def _reset_login_guard():
     """The /auth/login brute-force throttle keeps process-wide failure buckets;
     clear them between tests so failed-login cases don't accumulate across the

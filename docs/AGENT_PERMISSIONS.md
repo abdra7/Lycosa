@@ -8,13 +8,34 @@ folder there are no tools at all.
 
 ## Turn it on
 
-| Permission | In the desktop app | On another computer |
+| Permission | In the desktop app | With an agent you start yourself |
 |---|---|---|
 | Files in a folder | *This computer → Local node → Agent workspace folders* | `lycosa-agent run --workspace FOLDER`, or `LYCOSA_WORKSPACE_ROOTS` |
 | Terminal commands in those folders | *Let the agent run terminal commands in these folders* | `LYCOSA_AGENT_COMMANDS=true` |
 | Tools of your MCP servers | the file `.lycosa-agent/mcp.json` in your user folder | the same file, or `LYCOSA_MCP_FILE` |
 
 A Lycosa user or administrator can't turn these on from the controller.
+
+### Only on the computer that runs Lycosa
+
+Lycosa talks to other computers over plain HTTP. Files, commands and the token that
+allows them must not travel like that, so the controller refuses tools on every
+computer but its own, whatever that computer allows. **The models of other computers
+work**: the model runs there, the tools run here. Stopping an agent and undoing its
+changes stay possible everywhere.
+
+**A controller in Docker** can't see that an agent runs on its own host. The
+administrator can name that host in `SAME_COMPUTER_HOSTS`, exactly as the agent
+advertises it (*Nodes* shows its address), for example:
+
+```
+SAME_COMPUTER_HOSTS=host.docker.internal
+lycosa-agent run --advertise-url http://host.docker.internal:8010 --workspace /path/to/folder
+```
+
+On Linux the container also needs `extra_hosts: ["host.docker.internal:host-gateway"]`.
+Never name another computer there: its files and its token would cross the network
+unencrypted.
 
 ## The four modes
 
@@ -59,8 +80,9 @@ You choose a mode for each session or workflow agent.
 - Commands and MCP tools **can't be undone**. File changes can.
 - On Windows, a program that swaps a folder for a link at exactly the wrong moment
   could still win against the check. Linux and macOS are safe from this.
-- Between two computers, Lycosa talks over plain HTTP. Allow folders or commands only
-  on the computer that runs the Lycosa app, until that connection is encrypted.
+- Between two computers, Lycosa talks over plain HTTP: prompts, answers and what an
+  agent reads for a model on another computer can be read on that network. Use a
+  network you trust.
 
 ## MCP servers
 

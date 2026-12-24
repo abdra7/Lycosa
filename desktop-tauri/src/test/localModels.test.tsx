@@ -170,6 +170,17 @@ describe("an agent in Workflows on a computer's own model", () => {
     expect(screen.getByTitle("small:1b on Laptop")).toBeInTheDocument(); // on its card
   });
 
+  it("says before the choice which computer's files can't be used yet, and still offers its models", async () => {
+    const fake = withAgent();
+    fake.route("GET /api/v1/nodes", [{ ...LAPTOP, tools_refused: "Lycosa can't work on Laptop's files yet." }, DESK]);
+    const { user, dialog } = await agentSettings("Workflows");
+    const tools = dialog.getByLabelText("Computer (runs the tools)");
+    expect(within(tools).getByRole("option", { name: "Laptop (not encrypted yet: only its models)" })).toBeDisabled();
+    expect(tools).toHaveValue("n1"); // the first one that can
+    await user.selectOptions(dialog.getByLabelText("Computer (runs the model)"), "n2");
+    expect(dialog.getByLabelText("Computer (runs the model)")).toHaveValue("n2");
+  });
+
   it("asks before files go to a model that can answer elsewhere", async () => {
     const fake = withAgent({}, "n2");
     const { user, dialog } = await agentSettings("Workflows");

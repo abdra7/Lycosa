@@ -32,6 +32,8 @@ export interface NodeInfo {
   /** Why this online computer can't receive tasks; null or missing: it can, or
    * it isn't known. */
   unreachable?: string | null;
+  /** Why agents can't use files and commands there; its models they can. */
+  tools_refused?: string | null;
   agent_version?: string | null;
   /** The controller is newer than the lycosa-agent there. */
   agent_outdated?: boolean;

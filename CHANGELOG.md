@@ -39,6 +39,27 @@ adheres to [Semantic Versioning](https://semver.org/).
   they wait for your yes and never count as local.
 - A new model, or a program started later, shows up without a restart or *Rescan*.
 - `lycosa-agent models` lists what Lycosa can use on a computer.
+- **You see what each computer's models can do and what fits** (ADR-064): the page of a
+  computer lists them by program, with a default you choose. Where a program tells only
+  a name, you say what the model can do. A computer without a model gets advice for its
+  hardware and for the program it has.
+- **The owner of a computer limits what Lycosa may use there:** `lycosa-agent run
+  --only-model NAME` and `--only-program NAME`. The agent refuses everything else.
+- **Workflow agents can use the model of any of your computers** (ADR-065), with the
+  files and tools on the computer that runs Lycosa.
+- **Tokens of every local model** (ADR-066). Where a program gives no count, Lycosa
+  estimates it from the text, in any script, and marks it with ≈. An estimate never
+  becomes a cost. A session also says how many turns have no count.
+- **Adding a computer:** *Add node* offers to turn on *Network* before it makes a key,
+  never shows an address that others can't reach, and gives one command that the agent
+  remembers. On Windows, one button allows Lycosa in the firewall, for its own port and
+  the local network only.
+- **The agent installers fit the controller:** they set up their own version, another one
+  (`LYCOSA_AGENT_VERSION`) or a local file (`LYCOSA_AGENT_FILE`). Every release holds the
+  agent package with its checksum.
+- **A computer that is online but gets no tasks says why**, in the list and on its page,
+  which also shows the version of its agent.
+- A short tour of the app at the top of the README.
 - Guides: what an agent may do, which models work, and how to back up, update and go
   back.
 - **Answers are formatted** in CLI sessions, Chat and Workflows: bold text, headings,
@@ -46,8 +67,21 @@ adheres to [Semantic Versioning](https://semver.org/).
   that is meant to be copied, stays as written and has a *Copy* button. Pictures in an
   answer are not loaded, and a link shows its address.
 
+### Security
+
+- **Agents use files and commands only on the computer that runs Lycosa** (ADR-067).
+  Between two computers they would travel over plain HTTP, together with the token that
+  allows them. Until that is encrypted, the controller refuses them on every other
+  computer. Its models still work, and stopping or undoing earlier work does too. With a
+  controller in Docker, name the host in `SAME_COMPUTER_HOSTS`.
+- **LiteLLM and ClawRouter accounts no longer count as local**, because they hand prompts
+  on to other servers: they aren't used for a private request, and an agent asks first.
+
 ### Fixed
 
+- A computer sometimes needed several tries to join, because the agent sent its request
+  on a connection that the controller was just closing.
+- The agent reported 0 tokens for a chat whose program gave no count.
 - **A local model could do only one approved action.** Ollama gives its tool calls no
   names, and Lycosa refused the second one with "this approval was already used". The
   same could happen with other servers in a second session.

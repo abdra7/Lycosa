@@ -166,12 +166,16 @@ controller's accounts with real calls.
 
 The agent lives in your **CLI** sessions; there is no separate screen.
 
-1. Allow a folder on the computer that runs the tools:
+1. Allow a folder on the computer that runs Lycosa. Agents use files and commands
+   only there; on other computers they use the models, until the connection between
+   two computers is encrypted (ADR-067):
    - in the desktop app: **This computer → Local node → Agent workspace
      folders → Add folder**, and tick **Let the agent run terminal commands
      in these folders** if you want commands too;
-   - on any other node: `LYCOSA_WORKSPACE_ROOTS='["/path/to/folder"]'` and,
-     for commands, `LYCOSA_AGENT_COMMANDS=true`.
+   - for a controller without the desktop app: on an agent of the same computer,
+     `lycosa-agent run --workspace /path/to/folder` and, for commands,
+     `LYCOSA_AGENT_COMMANDS=true`. A controller in Docker needs one more setting; see
+     [What a Lycosa agent may do](docs/AGENT_PERMISSIONS.md).
 2. In a CLI session's settings, pick the model (any connected account or a
    route), the computer, the folder and a mode:
    - **Chat:** no tools;

@@ -34,7 +34,8 @@ def _slug(name: str) -> str:
 
 
 async def _ask(db: AsyncSession, agent: AgentSession, action: str, **fields: Any) -> dict[str, Any]:
-    node = await runtime._node_target(db, agent.node_id)
+    # looking at a copy and removing it stay possible on every computer (ADR-067)
+    node = await runtime._node_target(db, agent.node_id, ending=action in ("status", "remove"))
     copy_of = str(agent.cli_session_id)
     body: dict[str, Any] = {
         "call_id": f"worktree-{uuid.uuid4().hex}",

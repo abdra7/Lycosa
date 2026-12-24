@@ -240,6 +240,9 @@ class NodeOut(BaseModel):
     reachability: dict[str, Any] | None = None
     # why an online computer can't receive tasks; null: it can, or it isn't known
     unreachable: str | None = None
+    # why agents can't use files and commands there (its models they can); null:
+    # they can, once a folder is allowed
+    tools_refused: str | None = None
     # the version of its lycosa-agent, and whether the controller is newer
     agent_version: str | None = None
     agent_outdated: bool = False

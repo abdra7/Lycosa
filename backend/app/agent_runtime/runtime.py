@@ -60,6 +60,7 @@ from app.models.node import NodeStatus
 from app.services import node_link
 from app.services.audit import audit
 from app.services.node_link import AgentTarget, NodeLinkError
+from app.services.same_computer import tools_refusal
 
 logger = logging.getLogger("lycosa.agent")
 
@@ -211,10 +212,18 @@ def risk_of(tool: dict[str, Any], arguments: dict[str, Any]) -> str:
 # --- node agent -------------------------------------------------------------------
 
 
-async def _node_target(db: AsyncSession, node_id: uuid.UUID | None) -> AgentTarget:
+async def _node_target(
+    db: AsyncSession, node_id: uuid.UUID | None, *, ending: bool = False
+) -> AgentTarget:
+    """The computer whose files and commands a session uses. Everything an agent
+    does there goes through here, so this is where another computer than the
+    controller's own is refused (ADR-067). `ending`: only stops or takes back what
+    an agent did there before, which must always work."""
     node = await db.get(Node, node_id) if node_id else None
     if node is None:
         raise RuntimeError_(409, "The session's computer no longer exists")
+    if not ending and (why := tools_refusal(node.name, node.agent_url)) is not None:
+        raise RuntimeError_(409, why)
     if node.status != NodeStatus.ONLINE or not node.agent_url or not node.agent_token:
         raise RuntimeError_(409, f"{node.name} is offline; start its agent and try again")
     try:
@@ -232,8 +241,9 @@ async def node_tools(db: AsyncSession, node_id: uuid.UUID | None) -> dict[str, A
     if response.status_code == 404:
         raise RuntimeError_(
             409,
-            f"Workspace tools are off on {node.name}. Its owner must allow a folder "
-            "(LYCOSA_WORKSPACE_ROOTS) and restart the agent.",
+            f"No folder is allowed on {node.name} yet. In the Lycosa app: This computer → Agent "
+            "workspace folders. For an agent you started yourself: `lycosa-agent run --workspace "
+            "FOLDER`.",
         )
     if not response.is_success:
         raise RuntimeError_(502, f"{node.name}'s agent refused the tool list")
@@ -249,8 +259,10 @@ async def _node_post(
     path: str,
     body: dict,
     answer_seconds: float = TOOL_ANSWER_SECONDS,
+    *,
+    ending: bool = False,
 ) -> Any:
-    node = await _node_target(db, node_id)
+    node = await _node_target(db, node_id, ending=ending)
     try:
         return await node_link.call(node, "POST", path, json=body, answer_seconds=answer_seconds)
     except NodeLinkError as exc:
@@ -1259,7 +1271,7 @@ async def background_commands(db: AsyncSession, session: AgentSession) -> list[d
     if not known:
         return []
     answer = await _node_post(
-        db, session.node_id, "/tools/background", {"workspace": folder_of(session)}
+        db, session.node_id, "/tools/background", {"workspace": folder_of(session)}, ending=True
     )
     live = {t["task_id"]: t for t in answer.get("tasks", [])}
     return [
@@ -1283,6 +1295,7 @@ async def stop_background(
             "arguments": {"task_id": task_id},
             "workspace": folder_of(session),
         },
+        ending=True,
     )
     value = result.get("result") or {}
     await emit(db, session, "command_stopped", task_id=task_id, status=value.get("status"))
@@ -1386,6 +1399,7 @@ async def rollback(db: AsyncSession, session: AgentSession, actor: Actor, checkp
         session.node_id,
         "/tools/rollback",
         {"workspace": folder_of(session), "checkpoint_id": checkpoint_id},
+        ending=True,
     )
     await emit(db, session, "rollback", checkpoint_id=checkpoint_id, outcome=outcome)
     await audit(

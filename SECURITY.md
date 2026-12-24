@@ -33,6 +33,10 @@ What the design already provides:
   What asks first, and what is never allowed, is in
   [What a Lycosa agent may do](docs/AGENT_PERMISSIONS.md). Deletes, overwrites,
   commands and MCP calls carry a signature for exactly that call, valid once.
+- Agents use files and commands **only on the controller's own computer** (ADR-067). The
+  controller refuses them on every other one, because that connection isn't encrypted
+  and mutually authenticated yet. `SAME_COMPUTER_HOSTS` is for a controller in Docker
+  whose agent runs on the same host; another computer named there loses this protection.
 - File tools stay in the allowed folder and never follow links. Every change can be
   undone; every action is in the audit log.
 - Commands and MCP servers get an environment without Lycosa's keys or anything that
@@ -50,8 +54,8 @@ Known trade-offs of agents with tools:
 - On Windows, the check for links and the use of a path are two steps. A program that
   swaps a folder for a junction in between could win. Linux and macOS open each step
   without following links.
-- Tools on **another** computer than the controller's own travel over plain HTTP. Don't
-  allow folders or commands there until that connection is encrypted.
+- A model on **another** computer gets its prompts, and what the agent read for it,
+  over plain HTTP.
 
 Known LAN-scope trade-offs (see ADR-011 and the backlog):
 
