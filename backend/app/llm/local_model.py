@@ -66,6 +66,10 @@ class NodeModel:
     def is_local(self) -> bool:
         return not self.remote
 
+    @property
+    def label(self) -> str:
+        return f"{self.program} on {self.node_name}"
+
 
 def _provider(program: dict) -> str:
     """The catalog's provider for a program: the kind it says it is, unless it

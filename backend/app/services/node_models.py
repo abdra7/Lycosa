@@ -4,6 +4,7 @@ What a model can do comes from the program that runs it. Unknown stays
 unknown: older agents report only names, and nothing is guessed from a name.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -125,7 +126,7 @@ def has_model(node: Node) -> bool | None:
     return chosen is not None and chosen.answering is not False
 
 
-def set_abilities(node: Node, runtime: str, name: str, abilities: list[str] | None) -> None:
+def set_abilities(node: Node, runtime: str, name: str, abilities: Sequence[str] | None) -> None:
     """Remember what the user says that model can do; None forgets it."""
     kept = [a for a in node.model_abilities or [] if (a["runtime"], a["name"]) != (runtime, name)]
     if abilities is not None:

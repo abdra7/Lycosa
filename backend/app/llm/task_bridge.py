@@ -82,20 +82,20 @@ async def complete_task(
         return {"error": "The provider withheld the answer (content filter)"}
     if not response.content.strip():
         return {"error": "The provider returned no text"}
-    account = result.target.account
-    local = routing.is_local_target(account)
-    on_node = account.node_id is not None  # node-run provider (ADR-032)
+    used = result.target.account
+    local = routing.is_local_target(used)
+    on_node = used.node_id is not None  # node-run provider (ADR-032)
     return {
         "output": response.content,
-        "model": f"{account.provider}:{result.target.model}",
-        "node": str(account.node_id) if on_node else None,
+        "model": f"{used.provider}:{result.target.model}",
+        "node": str(used.node_id) if on_node else None,
         "usage": response.usage.model_dump(exclude_none=True, exclude={"reported_cost"}),
         "estimated_cost": result.estimated_cost,
         "cost_source": result.cost_source,
         "routing": {
-            "provider": account.provider,
-            "account_id": str(account.id),
-            "account_label": account.label,
+            "provider": used.provider,
+            "account_id": str(used.id),
+            "account_label": used.label,
             "model": result.target.model,
             "execution_mode": "local" if local else "cloud",
             "executor": "node" if on_node else "controller",
