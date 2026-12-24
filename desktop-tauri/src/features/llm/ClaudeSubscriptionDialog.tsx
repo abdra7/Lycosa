@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
@@ -6,8 +6,14 @@ import { capitalize } from "../../api/format";
 import { claudeNodeReady, planWindowLabel, type ClaudeNode, type LlmProvider } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { Button, Dialog, IconButton, LinearProgress, Spinner, StatusDot, TextField, useCopy } from "../../components/ui";
+import { transport } from "../../ipc/transport";
+import { activeProfile, usePrincipal, useSession } from "../../state/session";
+import { useStandalone } from "../../state/standalone";
 
 export const CLAUDE_SIGN_IN_COMMAND = "claude auth login";
+const CLAUDE_INSTALL_PAGE = "https://code.claude.com/docs/en/setup";
+/** How long the local node may take to come back with Claude on. */
+const RESTART_WAIT_MS = 45_000;
 
 /** Connect your Claude plan through a node's own Claude Code (ADR-032).
  * Lycosa never signs in to Claude and never sees a Claude credential: you
@@ -21,6 +27,20 @@ export function ClaudeSubscriptionDialog({ provider, onClose }: { provider: LlmP
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const node = nodes?.find((n) => n.node_id === selected) ?? null;
+  const session = useSession();
+  const me = usePrincipal().email;
+  const { status: local } = useStandalone();
+  // the switch belongs to the controller this app runs, and to its signed-in user
+  const canUseThisComputer =
+    !!me && local?.phase === "running" && activeProfile(session.status)?.kind === "local" && local.claudeOwner?.toLowerCase() !== me.toLowerCase();
+  const [turningOn, setTurningOn] = useState(false);
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
 
   /** Ask every capable node, live, whether Claude Code is ready for you. */
   const fetchNodes = useCallback(
@@ -47,6 +67,34 @@ export function ClaudeSubscriptionDialog({ provider, onClose }: { provider: LlmP
   useEffect(() => {
     void fetchNodes();
   }, [fetchNodes]);
+
+  /** The local node restarts to pick the switch up, so ask until it answers. */
+  const turnOnHere = async () => {
+    setTurningOn(true);
+    setError(null);
+    try {
+      await transport().invoke("standalone_set_claude_owner", { owner: me });
+      const until = Date.now() + RESTART_WAIT_MS;
+      while (open.current) {
+        const list = await api.listClaudeSubscriptionNodes().catch(() => []);
+        const mine = list.find((n) => n.reachable && n.owner_matches);
+        if (mine) {
+          setNodes(list);
+          setSelected(mine.node_id);
+          return;
+        }
+        if (Date.now() > until) {
+          setError("This computer's node didn't come back in time. Press Re-check in a moment.");
+          return;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+      }
+    } catch (e) {
+      setError(friendly(e));
+    } finally {
+      setTurningOn(false);
+    }
+  };
 
   const connect = async () => {
     if (!node) return;
@@ -83,8 +131,22 @@ export function ClaudeSubscriptionDialog({ provider, onClose }: { provider: LlmP
           A node runs Claude Code, signed in with your own Claude plan. Lycosa never sees your Claude sign-in, and only you
           can use this connection. Calls count toward your plan's usage limits.
         </p>
+        {(canUseThisComputer || turningOn) && (
+          <div className="card surface-2 stack-8">
+            <h3>Use this computer</h3>
+            <p>
+              Lycosa runs the Claude Code that is installed here, signed in by you, for {me} only.
+              {local?.localNode ? "" : " This also turns on the Lycosa node on this computer."} You can turn it off again under This computer.
+            </p>
+            <div>
+              <Button icon="computer" busy={turningOn} onClick={() => void turnOnHere()}>
+                Use this computer
+              </Button>
+            </div>
+          </div>
+        )}
         <div className="row">
-          <h3>Nodes offering Claude</h3>
+          <h3>Computers that offer Claude</h3>
           <span className="spacer" />
           <Button variant="text" icon="refresh" disabled={loading} onClick={load}>
             Re-check
@@ -95,12 +157,13 @@ export function ClaudeSubscriptionDialog({ provider, onClose }: { provider: LlmP
             <Spinner />
           </div>
         ) : nodes && nodes.length === 0 ? (
-          <EnableHelp />
+          <EnableHelp thisComputer={canUseThisComputer || turningOn} />
         ) : (
           (nodes ?? []).map((n) => <NodeTile key={n.node_id} node={n} selected={n.node_id === selected} onSelect={() => setSelected(n.node_id)} />)
         )}
         {loading && nodes !== null && <LinearProgress />}
-        {node && node.reachable && !node.signed_in && <SignInHelp nodeName={node.node_name} />}
+        {node && node.reachable && !node.installed && <InstallHelp nodeName={node.node_name} />}
+        {node && node.reachable && node.installed !== false && !node.signed_in && <SignInHelp nodeName={node.node_name} />}
         <TextField label="Name" value={label} onChange={setLabel} />
         <p className="small muted">Personal connection: it cannot be shared or used in deployment routes.</p>
         {error && <p className="error-text">{error}</p>}
@@ -160,10 +223,24 @@ function SignInHelp({ nodeName }: { nodeName: string }) {
   );
 }
 
-function EnableHelp() {
+function InstallHelp({ nodeName }: { nodeName: string }) {
+  return (
+    <div className="card surface-2 stack-8">
+      <h3>Install Claude Code on {nodeName}</h3>
+      <p>Lycosa doesn't install it for you. Follow Anthropic's own page on that computer, then press Re-check.</p>
+      <div>
+        <Button variant="outlined" icon="link" onClick={() => void transport().invoke("open_provider_page", { url: CLAUDE_INSTALL_PAGE }).catch(() => {})}>
+          Open the install page
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function EnableHelp({ thisComputer }: { thisComputer: boolean }) {
   return (
     <div className="stack-8">
-      <p>No node offers Claude yet. On the machine that should run it:</p>
+      <p>{thisComputer ? "None yet. To use another computer instead of this one, on that computer:" : "No computer offers Claude yet. On the one that should run it:"}</p>
       <p>1. Install Claude Code and sign in:</p>
       <CopyableCommand command={CLAUDE_SIGN_IN_COMMAND} />
       <p>2. Set these for its Lycosa agent, then restart the agent:</p>

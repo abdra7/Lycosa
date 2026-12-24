@@ -133,6 +133,8 @@ export function activeProfile(status: SessionStatus): ProfileView | null {
   return profiles.find((p) => p.id === activeId) ?? profiles[0] ?? null;
 }
 
+export const principalOf = (status: SessionStatus): Principal | null => (status.phase === "ready" ? status.principal : null);
+
 /** The signed-in principal; screens inside the shell can rely on it. */
 export function usePrincipal(): Principal {
   const { status } = useSession();

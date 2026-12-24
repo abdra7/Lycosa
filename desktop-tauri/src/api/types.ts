@@ -387,6 +387,9 @@ export function planWindowLabel(name: string): string {
 
 export interface LlmProbeResult {
   status: string; // ready | offline | unauthorized | error | unknown
+  /** False: "unauthorized" is about the plan, the balance or a permission,
+   * not the key or sign-in itself. Missing from an older controller. */
+  credential_rejected?: boolean;
   detail?: string;
   api_access: string;
   latency_ms?: number | null;

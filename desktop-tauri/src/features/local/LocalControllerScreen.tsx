@@ -4,7 +4,7 @@ import { friendly } from "../../api/errors";
 import { displayPath } from "../../api/format";
 import { Banner, Button, Card, Chip, LinearProgress, StatusDot, useConfirm } from "../../components/ui";
 import { transport } from "../../ipc/transport";
-import { activeProfile, useSession } from "../../state/session";
+import { activeProfile, principalOf, useSession } from "../../state/session";
 import { SERVICE_STATE_COLOR, useStandalone, type StandaloneStatus } from "../../state/standalone";
 import { useToast } from "../../state/toast";
 import { FirewallNote } from "../nodes/FirewallNote";
@@ -140,7 +140,7 @@ export function LocalControllerScreen() {
       <div className="two-col">
         {/* a saved change re-mounts the card with the new values */}
         <NetworkCard key={`${status.exposeOnLan}-${status.lanPort}`} status={status} />
-        <NodeCard status={status} />
+        <NodeCard status={status} me={onLocal ? (principalOf(session.status)?.email ?? null) : null} />
       </div>
       <DataCard status={status} />
       <LogsCard />
@@ -211,7 +211,7 @@ function NetworkCard({ status }: { status: StandaloneStatus }) {
   );
 }
 
-function NodeCard({ status }: { status: StandaloneStatus }) {
+function NodeCard({ status, me }: { status: StandaloneStatus; me: string | null }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const stopped = status.services.find((s) => s.name === "agent")?.detail;
@@ -240,9 +240,41 @@ function NodeCard({ status }: { status: StandaloneStatus }) {
           computer only.
         </p>
         <WorkspaceFolders status={status} />
+        <ClaudePlan status={status} me={me} />
         {busy && <LinearProgress />}
       </div>
     </Card>
+  );
+}
+
+/** The owner's own Claude Code on this computer, for one Lycosa user (ADR-032,
+ * ADR-068). Off by default. Only that user's controller sign-in can name them. */
+function ClaudePlan({ status, me }: { status: StandaloneStatus; me: string | null }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const owner = status.claudeOwner ?? null;
+  const set = async (next: boolean) => {
+    setBusy(true);
+    try {
+      await transport().invoke("standalone_set_claude_owner", { owner: next ? me : null });
+    } catch (e) {
+      toast.show(friendly(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="stack-8">
+      <strong className="small">Claude plan</strong>
+      <label className="row small">
+        <input type="checkbox" checked={!!owner} disabled={busy || (!owner && !me)} onChange={(e) => void set(e.target.checked)} />
+        Use the Claude plan of this computer{owner ? ` for ${owner}` : ""}
+      </label>
+      <p className="small muted">
+        The node runs the Claude Code that you installed and signed in to here, for that one Lycosa user only. Lycosa never
+        sees your Claude sign-in. Then connect it under Providers → Claude subscription.
+      </p>
+    </div>
   );
 }
 

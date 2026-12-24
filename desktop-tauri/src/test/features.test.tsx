@@ -476,6 +476,7 @@ describe("providers", () => {
       .route("GET /api/v1/llm/providers", [CHATGPT])
       .route("POST /api/v1/llm/oauth/chatgpt/start", { authorization_url: authorize, flow: "sealed-flow", expires_in: 600 })
       .route("POST /api/v1/llm/oauth/chatgpt/complete", { ...ACCOUNT, id: "g1", provider: "chatgpt" })
+      .route("POST /api/v1/llm/accounts/:id/test", { status: "ready", api_access: "available", models_available: 4 })
       .on("oauth_loopback_start", { id: "L1", callbackUrl: "http://127.0.0.1:1455/auth/callback" })
       .on("open_sign_in_page", true)
       .on("oauth_loopback_wait", { code: "the-code", state: "the-state", clientId: "oaiapp_1" });
@@ -493,6 +494,65 @@ describe("providers", () => {
     const complete = fake.apiCall("POST", "/api/v1/llm/oauth/chatgpt/complete")[0]!;
     expect(complete.secret).toBe(true);
     expect(complete.body).toEqual({ flow: "sealed-flow", code: "the-code", state: "the-state", client_id: "oaiapp_1", label: "ChatGPT plan" });
+    // the plan is asked for its models before the window says it is connected
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(fake.apiCall("POST", "/api/v1/llm/accounts/g1/test")).toHaveLength(1);
+  });
+
+  const CHATGPT_PLAN = { id: "chatgpt", display_name: "ChatGPT plan", kind: "cloud", auth_methods: ["oauth_subscription"], credential_required: true, base_url_mode: "fixed", default_base_url: "https://api.openai.com/v1", capabilities: {}, docs_url: "" };
+  const chatGptSignIn = () =>
+    signedIn()
+      .route("GET /api/v1/llm/providers", [CHATGPT_PLAN])
+      .route("POST /api/v1/llm/oauth/chatgpt/start", { authorization_url: "https://auth.openai.com/api/accounts/authorize", flow: "f", expires_in: 600 })
+      .route("POST /api/v1/llm/oauth/chatgpt/complete", { ...ACCOUNT, id: "g1", provider: "chatgpt" })
+      .on("oauth_loopback_start", { id: "L1", callbackUrl: "http://127.0.0.1:1455/auth/callback" })
+      .on("open_sign_in_page", true)
+      .on("oauth_loopback_wait", { code: "c", state: "s", clientId: "oaiapp_1" });
+
+  it("doesn't call a ChatGPT sign-in connected when the plan can't be used", async () => {
+    const detail = "OpenAI doesn't let this ChatGPT account use its plan in other apps.";
+    const fake = chatGptSignIn().route("POST /api/v1/llm/accounts/:id/test", { status: "unauthorized", api_access: "unavailable", credential_rejected: false, detail });
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect ChatGPT plan" });
+    await user.click(within(dialog).getByRole("button", { name: "Continue with ChatGPT" }));
+    expect(await within(dialog).findByText(`You are signed in, but Lycosa can't use the plan yet. ${detail}`)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Continue with ChatGPT" })).toBeNull();
+    await user.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("can cancel while it waits for the browser", async () => {
+    const fake = chatGptSignIn().on("oauth_loopback_wait", () => new Promise(() => {}));
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect ChatGPT plan" });
+    await user.click(within(dialog).getByRole("button", { name: "Continue with ChatGPT" }));
+    expect(await within(dialog).findByText(/If the page shows an error, press Cancel/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(fake.called("oauth_loopback_cancel")[0]!.args).toEqual({ id: "L1" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(fake.apiCall("POST", "/api/v1/llm/oauth/chatgpt/complete")).toHaveLength(0);
+  });
+
+  it("tells a plan that may not be used from a refused sign-in", async () => {
+    const PLAN = { ...ACCOUNT, id: "c1", provider: "chatgpt", provider_name: "ChatGPT plan", label: "Plus", auth_method: "oauth_subscription", credential_fix: "sign_in_again" };
+    const fake = signedIn()
+      .route("GET /api/v1/llm/providers", [CHATGPT_PLAN])
+      .route("GET /api/v1/llm/accounts", [PLAN])
+      .route("POST /api/v1/llm/accounts/:id/test", { status: "unauthorized", api_access: "unavailable", credential_rejected: false, detail: "The ChatGPT plan's usage limit is reached" });
+    renderApp(fake);
+    await go("Providers");
+    expect(await screen.findByText(/Plan: not tested yet/)).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Test" }));
+    const dialog = await screen.findByRole("dialog", { name: "Test · Plus" });
+    expect(dialog).toHaveTextContent("The ChatGPT plan's usage limit is reached");
+    expect(dialog).not.toHaveTextContent(/no longer accepts/);
   });
 
   it("reports a cancelled ChatGPT sign-in without completing it", async () => {
@@ -561,6 +621,76 @@ describe("providers", () => {
     await user.click(within(dialog).getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/llm/accounts")).toHaveLength(1));
     expect(fake.apiCall("POST", "/api/v1/llm/accounts")[0]!.body).toEqual({ provider: "alibaba_coding_plan", label: "Personal", scope: "personal", base_url: "https://coding.dashscope.aliyuncs.com/v1", api_key: "sk-sp-test" });
+  });
+
+  const LOCAL = session({ principal: OPERATOR, profiles: [{ id: "p0", name: "This computer", baseUrl: "http://127.0.0.1:8000", kind: "local", signedIn: true }] });
+  const onThisComputer = (status: object) =>
+    signedIn(OPERATOR)
+      .on("session_restore", LOCAL)
+      .on("session_state", LOCAL.session)
+      .on("standalone_status", { ...STANDALONE_OFF, phase: "running", enabled: true, localNode: true, claudeOwner: null, ...status })
+      .route("GET /api/v1/llm/providers", [CLAUDE])
+      .route("GET /api/v1/llm/claude-subscription/nodes", []);
+
+  it("turns the Claude plan on for this computer from the connect window", async () => {
+    const fake = onThisComputer({});
+    // the local node restarts, so it takes a moment until it offers Claude
+    let asked = 0;
+    fake.on("standalone_set_claude_owner", () => {
+      fake.route("GET /api/v1/llm/claude-subscription/nodes", () =>
+        ++asked < 2 ? [] : [{ node_id: "n1", node_name: "desk", reachable: true, installed: true, signed_in: true, owner_matches: true, plan: "pro", version: "2.1.358" }],
+      );
+      fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "running", enabled: true, localNode: true, claudeOwner: "op@lycosa.local" });
+      return STANDALONE_OFF;
+    });
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect your Claude plan" });
+    await user.click(await within(dialog).findByRole("button", { name: "Use this computer" }));
+    expect(fake.called("standalone_set_claude_owner")[0]!.args).toEqual({ owner: "op@lycosa.local" });
+    expect(await within(dialog).findByText(/Signed in · Pro plan/, {}, { timeout: 8000 })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Use this computer" })).toBeNull();
+    expect(within(dialog).getByRole("button", { name: "Connect" })).toBeEnabled();
+  }, 15_000);
+
+  it("shows Anthropic's own page when Claude Code isn't installed on the computer", async () => {
+    const fake = onThisComputer({ claudeOwner: "op@lycosa.local" })
+      .route("GET /api/v1/llm/claude-subscription/nodes", [{ node_id: "n1", node_name: "desk", reachable: true, installed: false, signed_in: false, owner_matches: true }])
+      .on("open_provider_page", true);
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect your Claude plan" });
+    await user.click(await within(dialog).findByRole("button", { name: "Open the install page" }));
+    expect(fake.called("open_provider_page")[0]!.args).toEqual({ url: "https://code.claude.com/docs/en/setup" });
+    expect(within(dialog).getByRole("button", { name: "Connect" })).toBeDisabled();
+  });
+
+  it("offers this computer only when its own controller is the connected one", async () => {
+    const fake = signedIn()
+      .on("standalone_status", { ...STANDALONE_OFF, phase: "running", localNode: true, claudeOwner: null })
+      .route("GET /api/v1/llm/providers", [CLAUDE])
+      .route("GET /api/v1/llm/claude-subscription/nodes", []);
+    renderApp(fake);
+    await go("Providers");
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Connect" }));
+    const dialog = await screen.findByRole("dialog", { name: "Connect your Claude plan" });
+    expect(await within(dialog).findByText(/LYCOSA_CLAUDE_SUBSCRIPTION=true/)).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Use this computer" })).toBeNull();
+  });
+
+  it("turns the Claude plan off again on This computer", async () => {
+    const fake = onThisComputer({ claudeOwner: "op@lycosa.local" }).on("standalone_set_claude_owner", STANDALONE_OFF);
+    renderApp(fake);
+    await go("This computer");
+    const toggle = await screen.findByRole("checkbox", { name: /Use the Claude plan of this computer/ });
+    expect(toggle).toBeChecked();
+    await userEvent.setup().click(toggle);
+    await waitFor(() => expect(fake.called("standalone_set_claude_owner")[0]!.args).toEqual({ owner: null }));
   });
 
   it("connects a Claude plan only through a ready node", async () => {
