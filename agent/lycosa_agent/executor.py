@@ -62,6 +62,8 @@ class ExecuteResponse(BaseModel):
 class ClaudeCompleteRequest(BaseModel):
     # an alias (sonnet, opus, haiku, default) or a full model id; never a flag
     model: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9.\-]{0,63}$")
+    # how much it thinks; None leaves it to Claude Code
+    effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
     messages: list[ChatMessage] = Field(min_length=1, max_length=200)
 
 
@@ -223,21 +225,32 @@ def create_app(
             "owner_matches": owner_matches(claude_owner, x_lycosa_owner),
         }
 
+    def claude_for(owner: str | None) -> ClaudeCodeRuntime:
+        if claude is None:
+            raise HTTPException(404, "The Claude subscription runtime is not enabled on this node")
+        if not owner_matches(claude_owner, owner):
+            raise HTTPException(403, "This node's Claude subscription serves a different user")
+        return claude
+
+    @app.get("/claude/models", dependencies=[Depends(check_token)])
+    async def claude_models(
+        x_lycosa_owner: Annotated[str | None, Header()] = None,
+    ) -> dict[str, Any]:
+        """The models and effort levels that Claude Code offers here."""
+        return await claude_for(x_lycosa_owner).models()
+
     @app.post("/claude/complete", dependencies=[Depends(check_token)])
     async def claude_complete(
         body: ClaudeCompleteRequest,
         x_lycosa_owner: Annotated[str | None, Header()] = None,
     ) -> StreamingResponse:
         """Run one call on this machine's Claude Code; NDJSON events."""
-        if claude is None:
-            raise HTTPException(404, "The Claude subscription runtime is not enabled on this node")
-        if not owner_matches(claude_owner, x_lycosa_owner):
-            raise HTTPException(403, "This node's Claude subscription serves a different user")
+        claude = claude_for(x_lycosa_owner)
 
         async def events() -> AsyncIterator[bytes]:
             app.state.running_tasks += 1
             try:
-                async for event in claude.stream(body.messages, body.model):
+                async for event in claude.stream(body.messages, body.model, body.effort):
                     yield (json.dumps(event) + "\n").encode()
             finally:
                 app.state.running_tasks -= 1

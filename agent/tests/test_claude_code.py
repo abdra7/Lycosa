@@ -83,6 +83,42 @@ async def test_default_model_passes_no_model_flag(record) -> None:
     assert "--model" not in json.loads(record.read_text(encoding="utf-8"))["argv"]
 
 
+async def test_effort_is_passed_on(record, monkeypatch) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_EFFORT_LEVEL", "low")  # would win over the flag
+    events = [e async for e in runtime().stream(user("x"), "opus", "max")]
+    assert events[-1]["type"] == "finish"
+    seen = json.loads(record.read_text(encoding="utf-8"))
+    assert seen["argv"][seen["argv"].index("--effort") + 1] == "max"
+    assert seen["effort_in_env"] is False
+    await collect(runtime(), user("x"))
+    assert "--effort" not in json.loads(record.read_text(encoding="utf-8"))["argv"]
+
+
+async def test_models_are_claude_codes_own_list_without_identity(record) -> None:
+    answer = await runtime().models()
+    assert answer["plan"] == "pro"
+    levels = ["low", "medium", "high", "xhigh", "max"]
+    assert answer["models"] == [
+        {"id": "default", "resolved": "claude-opus-5-6", "efforts": levels, "credits": False},
+        {"id": "opus", "resolved": "claude-opus-5-6", "efforts": levels, "credits": False},
+        {"id": "fable", "resolved": "claude-fable-5-2", "efforts": levels, "credits": True},
+        {"id": "haiku", "resolved": "claude-haiku-4-5", "efforts": [], "credits": False},
+    ]
+    assert "owner@example.com" not in json.dumps(answer) and "org-secret" not in json.dumps(answer)
+    seen = json.loads(record.read_text(encoding="utf-8"))
+    # only the question itself: no prompt, so nothing of the plan is used
+    assert seen["request"]["request"] == {"subtype": "initialize"}
+    for flag in ("-p", "--safe-mode", "--strict-mcp-config", "--no-session-persistence"):
+        assert flag in seen["argv"]
+
+
+@pytest.mark.parametrize("mode", ["no_result", "hang"])
+async def test_no_model_list_is_an_empty_one(record, monkeypatch, mode) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
+    monkeypatch.setattr("lycosa_agent.runtimes.claude_code.STATUS_TIMEOUT_SECONDS", 1.0)
+    assert (await runtime().models())["models"] == []
+
+
 async def test_plan_usage_is_kept_without_identity(record) -> None:
     rt = runtime()
     await collect(rt, user("x"))
@@ -109,6 +145,14 @@ async def test_timeout_kills_the_cli(record, monkeypatch) -> None:
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "hang")
     events = await collect(runtime(timeout_seconds=1), user("x"))
     assert events[-1]["code"] == "timeout"
+
+
+async def test_a_hard_thinking_call_gets_more_time(record, monkeypatch) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "slow")
+    claude = runtime(timeout_seconds=1)
+    for effort, last in (("high", "finish"), ("low", "error")):
+        events = [e async for e in claude.stream(user("x"), "opus", effort)]
+        assert events[-1]["type"] == last, events
 
 
 async def test_output_cap(record, monkeypatch) -> None:
@@ -262,6 +306,25 @@ async def test_complete_rejects_flag_like_model(record) -> None:
             headers=headers(),
         )
     assert response.status_code == 422
+
+
+async def test_models_and_effort_are_for_the_owner(record) -> None:
+    async with client_for(runtime()) as client:
+        mine = await client.get("/claude/models", headers=headers())
+        other = await client.get("/claude/models", headers=headers("x@example.com"))
+        said = {"messages": [{"role": "user", "content": "x"}], "model": "claude-opus-5-5"}
+        good = await client.post(
+            "/claude/complete", headers=headers(), json={**said, "effort": "xhigh"}
+        )
+        bad = await client.post(
+            "/claude/complete", headers=headers(), json={**said, "effort": "--model"}
+        )
+    assert mine.status_code == 200 and mine.json()["models"][0]["id"] == "default"
+    assert other.status_code == 403
+    assert good.status_code == 200 and bad.status_code == 422
+    argv = json.loads(record.read_text(encoding="utf-8"))["argv"]
+    assert argv[argv.index("--effort") + 1] == "xhigh"
+    assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
 
 
 async def test_disabled_runtime(record) -> None:

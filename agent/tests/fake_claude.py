@@ -15,6 +15,49 @@ def emit(event: dict) -> None:
     sys.stdout.flush()
 
 
+LEVELS = ["low", "medium", "high", "xhigh", "max"]
+
+
+def control(args: list[str]) -> None:
+    """The answer to `initialize`, as Claude Code 2.1.358 gives it (shortened)."""
+    request = json.loads(sys.stdin.readline())
+    if RECORD:
+        with open(RECORD, "w", encoding="utf-8") as fh:
+            json.dump({"argv": args, "request": request}, fh)
+    if MODE == "hang":
+        time.sleep(30)
+    if MODE == "no_result":
+        return
+    model = {"supportsEffort": True, "supportedEffortLevels": LEVELS}
+    emit({"type": "system", "subtype": "ui_invalidate"})
+    emit(
+        {
+            "type": "control_response",
+            "response": {
+                "subtype": "success",
+                "request_id": request["request_id"],
+                "response": {
+                    "models": [
+                        {"value": "default", "resolvedModel": "claude-opus-5-6", **model},
+                        {"value": "opus", "resolvedModel": "claude-opus-5-6", **model},
+                        {
+                            "value": "fable",
+                            "resolvedModel": "claude-fable-5-2",
+                            "description": "Fable 5.2 · Requires usage credits",
+                            "supportsEffort": True,
+                            "supportedEffortLevels": [*LEVELS, "--evil"],
+                        },
+                        {"value": "haiku", "resolvedModel": "claude-haiku-4-5"},
+                        {"value": "--dangerous", "resolvedModel": "x"},
+                        "not a model",
+                    ],
+                    "account": {"email": "owner@example.com", "organization": "org-secret"},
+                },
+            },
+        }
+    )
+
+
 def main() -> None:
     args = sys.argv[1:]
     if args == ["--version"]:
@@ -34,6 +77,9 @@ def main() -> None:
             )
         )
         return
+    if "--input-format" in args:
+        control(args)
+        return
     prompt = sys.stdin.read()
     if RECORD:
         with open(RECORD, "w", encoding="utf-8") as fh:
@@ -44,6 +90,7 @@ def main() -> None:
                     "cwd_entries": sorted(os.listdir(os.getcwd())),
                     "stdin": prompt,
                     "api_key_in_env": "ANTHROPIC_API_KEY" in os.environ,
+                    "effort_in_env": "CLAUDE_CODE_EFFORT_LEVEL" in os.environ,
                     "system_prompt": open(
                         args[args.index("--system-prompt-file") + 1], encoding="utf-8"
                     ).read(),
@@ -54,6 +101,8 @@ def main() -> None:
     if MODE == "hang":
         time.sleep(30)
         return
+    if MODE == "slow":
+        time.sleep(1.5)
     if MODE == "no_result":
         return
     if MODE == "big":

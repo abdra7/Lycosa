@@ -14,6 +14,8 @@ credentials. So this runtime:
 - runs every call as a plain model call: safe mode (no CLAUDE.md, hooks,
   plugins, skills or MCP servers), no tools, no saved session, an empty
   temporary working directory, the prompt on stdin
+- asks Claude Code which models and effort levels it offers (ADR-069), without
+  a prompt, so nothing of the plan is used
 """
 
 import asyncio
@@ -32,7 +34,7 @@ from lycosa_agent.runtimes.chat import ChatMessage
 
 logger = logging.getLogger("lycosa.agent.claude")
 
-MODEL_ALIASES = ("default", "sonnet", "opus", "haiku")
+EFFORTS = ("low", "medium", "high", "xhigh", "max")  # what --effort takes
 DEFAULT_SYSTEM_PROMPT = "You are a helpful assistant."
 # Claude Code still tells the model about its (empty, temporary) working
 # directory; without this the model talks about it (Sprint 14 live QA)
@@ -47,10 +49,16 @@ SCOPE_NOTE = (
 # an API key in the environment would make Claude Code bill the API instead
 # of the user's plan; the user's own sign-in is what this runtime runs on
 STRIPPED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+# every run: no customizations, no tools, nothing saved
+LOCKED_DOWN = ("--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence")
 MAX_OUTPUT_CHARS = 2_000_000
 STDOUT_LINE_LIMIT = 16 * 1024 * 1024
 STDERR_KEEP_BYTES = 4096
 STATUS_TIMEOUT_SECONDS = 20.0
+# Told to think hard, a model can take minutes. A little under the controller's
+# own limit for such a call, so that this side ends it and says why.
+THINKS_LONG = ("high", "xhigh", "max")
+THINKING_TIMEOUT_SECONDS = 580.0
 
 ERROR_MESSAGES = {
     "not_installed": "Claude Code is not installed on this node",
@@ -64,6 +72,7 @@ ERROR_MESSAGES = {
 
 _PLAN_PATTERN = re.compile(r"^[a-z0-9_]{1,20}$")
 _VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+")
+_MODEL_PATTERN = re.compile(r"^[a-z0-9][a-z0-9.\-]{0,63}$")
 _STOP_REASONS = {"end_turn": "stop", "stop_sequence": "stop", "max_tokens": "length"}
 
 
@@ -240,8 +249,83 @@ class ClaudeCodeRuntime:
             result["plan"] = plan.lower()
         return result
 
+    async def models(self) -> dict[str, Any]:
+        """The models that Claude Code offers for this sign-in, each with its
+        effort levels, and the plan. Empty when it doesn't say.
+
+        This is the question that Anthropic's Agent SDK asks for its
+        `supportedModels()`. Its answer also names the account; only the
+        fields below are ever read."""
+        status, answer = await asyncio.gather(self.status(), self._initialize())
+        models = []
+        for item in answer.get("models") or []:
+            if not isinstance(item, dict):
+                continue
+            name, resolved = item.get("value"), item.get("resolvedModel")
+            if not (isinstance(name, str) and _MODEL_PATTERN.match(name)):
+                continue
+            offered = item.get("supportedEffortLevels")
+            models.append(
+                {
+                    "id": name,
+                    "resolved": resolved
+                    if isinstance(resolved, str) and _MODEL_PATTERN.match(resolved)
+                    else None,
+                    "efforts": [e for e in EFFORTS if isinstance(offered, list) and e in offered],
+                    "credits": "usage credits" in str(item.get("description")).lower(),
+                }
+            )
+        return {"plan": status["plan"], "models": models}
+
+    async def _initialize(self) -> dict[str, Any]:
+        """Claude Code's description of itself. No prompt is sent."""
+        try:
+            process = await asyncio.create_subprocess_exec(
+                *self._command(),
+                "-p",
+                *LOCKED_DOWN,
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+                env=self._env(),
+                limit=STDOUT_LINE_LIMIT,
+            )
+        except (OSError, ClaudeRuntimeError):
+            return {}
+        assert process.stdin is not None and process.stdout is not None
+        question = {
+            "type": "control_request",
+            "request_id": "models",
+            "request": {"subtype": "initialize"},
+        }
+        try:
+            async with asyncio.timeout(STATUS_TIMEOUT_SECONDS):
+                process.stdin.write((json.dumps(question) + "\n").encode())
+                await process.stdin.drain()
+                while line := await process.stdout.readline():
+                    try:
+                        event = json.loads(line)
+                    except ValueError:
+                        continue
+                    if isinstance(event, dict) and event.get("type") == "control_response":
+                        outer = event.get("response")
+                        inner = outer.get("response") if isinstance(outer, dict) else None
+                        return inner if isinstance(inner, dict) else {}
+        except (TimeoutError, OSError, ValueError):
+            pass
+        finally:
+            if process.returncode is None:
+                process.kill()
+            await process.wait()
+        return {}
+
     async def stream(
-        self, messages: list[ChatMessage], model: str
+        self, messages: list[ChatMessage], model: str, effort: str | None = None
     ) -> AsyncIterator[dict[str, Any]]:
         """Run one call and yield normalized events: start, text, reasoning,
         usage, finish, or a single error event."""
@@ -252,11 +336,16 @@ class ClaudeCodeRuntime:
             return
         async with self._slots:
             with tempfile.TemporaryDirectory(prefix="chat-", ignore_cleanup_errors=True) as workdir:
-                async for event in self._run(command, workdir, messages, model):
+                async for event in self._run(command, workdir, messages, model, effort):
                     yield event
 
     async def _run(
-        self, command: list[str], workdir: str, messages: list[ChatMessage], model: str
+        self,
+        command: list[str],
+        workdir: str,
+        messages: list[ChatMessage],
+        model: str,
+        effort: str | None,
     ) -> AsyncIterator[dict[str, Any]]:
         system, prompt = render_prompt(messages)
         system_file = Path(workdir) / "system-prompt.txt"
@@ -264,11 +353,7 @@ class ClaudeCodeRuntime:
         argv = [
             *command,
             "-p",
-            "--safe-mode",
-            "--tools",
-            "",
-            "--strict-mcp-config",
-            "--no-session-persistence",
+            *LOCKED_DOWN,
             "--output-format",
             "stream-json",
             "--verbose",
@@ -278,6 +363,10 @@ class ClaudeCodeRuntime:
         ]
         if model != "default":
             argv += ["--model", model]
+        env = self._env()
+        if effort is not None:
+            argv += ["--effort", effort]
+            env.pop("CLAUDE_CODE_EFFORT_LEVEL", None)  # it would win over the choice
         try:
             process = await asyncio.create_subprocess_exec(
                 *argv,
@@ -285,7 +374,7 @@ class ClaudeCodeRuntime:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=workdir,
-                env=self._env(),
+                env=env,
                 limit=STDOUT_LINE_LIMIT,
             )
         except OSError:
@@ -293,7 +382,10 @@ class ClaudeCodeRuntime:
             return
         stderr_task = asyncio.create_task(self._drain_stderr(process))
         try:
-            async for event in self._events(process, prompt):
+            limit = self._timeout
+            if effort in THINKS_LONG:
+                limit = max(limit, THINKING_TIMEOUT_SECONDS)
+            async for event in self._events(process, prompt, limit):
                 yield event
         finally:
             if process.returncode is None:
@@ -314,11 +406,11 @@ class ClaudeCodeRuntime:
         return kept.decode("utf-8", errors="replace").strip()
 
     async def _events(
-        self, process: asyncio.subprocess.Process, prompt: str
+        self, process: asyncio.subprocess.Process, prompt: str, limit: float
     ) -> AsyncIterator[dict[str, Any]]:
         assert process.stdin is not None and process.stdout is not None
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._timeout
+        deadline = loop.time() + limit
         try:
             process.stdin.write(prompt.encode("utf-8"))
             await process.stdin.drain()
