@@ -407,7 +407,11 @@ export interface LlmModel {
   display_name?: string | null;
   context_window?: number | null;
   max_output_tokens?: number | null;
+  /** How much it can be told to think; empty when the provider doesn't say. */
+  effort_levels?: Effort[];
 }
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface RouteEntry {
   account_id: string;

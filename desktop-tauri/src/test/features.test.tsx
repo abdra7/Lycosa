@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { displayPath } from "../api/format";
 import { OPERATOR, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
 import { HARDWARE, recommendations } from "./hwFixtures";
-import { renderApp } from "./render";
+import { ChatScreen } from "../features/chat/ChatScreen";
+import { renderApp, renderScreen } from "./render";
 
 const NODE = {
   id: "n1",
@@ -734,6 +735,15 @@ describe("providers", () => {
   });
 });
 
+describe("the Chat icon", () => {
+  it("is hidden for now; chatting works on the CLI page", async () => {
+    renderApp(signedIn());
+    const sections = within(await screen.findByRole("navigation", { name: "Sections" }));
+    expect(sections.getByRole("button", { name: "CLI" })).toBeInTheDocument();
+    expect(sections.queryByRole("button", { name: "Chat" })).toBeNull();
+  });
+});
+
 describe("chat screen", () => {
   it("streams an answer into the conversation", async () => {
     const fake = signedIn();
@@ -741,8 +751,7 @@ describe("chat screen", () => {
       onEvent({ event: "text", data: { text: "Hi there" } });
       onEvent({ event: "done", data: {} });
     };
-    renderApp(fake);
-    await go("Chat");
+    renderScreen(fake, <ChatScreen />);
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Message"), "hello{Enter}");
     expect(await screen.findByText("Hi there")).toBeInTheDocument();
@@ -754,8 +763,7 @@ describe("chat: the model it starts with", () => {
   const OPENROUTER = { id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Mine", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "", is_local: false, status: "active", api_access: "unknown", credential_configured: true };
   const model = (id: string) => ({ ref: `openrouter:${id}`, id, provider: "openrouter", account_id: "o1", account_label: "Mine" });
   const open = async (models: string[], routing = { purposes: ["default"], personal: [] as unknown[], deployment: [] as unknown[] }) => {
-    renderApp(signedIn().route("GET /api/v1/llm/accounts", [OPENROUTER]).route("GET /api/v1/llm/accounts/:id/models", { models: models.map(model) }).route("GET /api/v1/llm/routing", routing));
-    await go("Chat");
+    renderScreen(signedIn().route("GET /api/v1/llm/accounts", [OPENROUTER]).route("GET /api/v1/llm/accounts/:id/models", { models: models.map(model) }).route("GET /api/v1/llm/routing", routing), <ChatScreen />);
   };
 
   it("is a free one, not the first of the list, which can cost money", async () => {
@@ -789,8 +797,7 @@ describe("chat: a rejected key", () => {
   it("offers Update key under the error", async () => {
     const fake = signedIn().route("GET /api/v1/llm/accounts", [ACCOUNT]).route("GET /api/v1/llm/providers", []).route("GET /api/v1/llm/accounts/:id/models", MODELS);
     rejected(fake);
-    renderApp(fake);
-    await go("Chat");
+    renderScreen(fake, <ChatScreen />);
     const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Message"), "hello{Enter}");
     expect(await screen.findByText(/rejected the credential/)).toBeInTheDocument();
@@ -804,8 +811,7 @@ describe("chat: a rejected key", () => {
       .route("GET /api/v1/llm/accounts/:id/models", () => {
         throw { ...apiError(502, "The provider rejected the credential; check or replace the API key", "provider_auth_failed"), account_id: "a1", fix: "update_key" };
       });
-    renderApp(fake);
-    await go("Chat");
+    renderScreen(fake, <ChatScreen />);
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Could not list this account's models: The provider rejected the credential");
     await userEvent.setup().click(within(alert).getByRole("button", { name: "Update key" }));
@@ -814,16 +820,14 @@ describe("chat: a rejected key", () => {
 
   it("does not start on an account whose key is known to be rejected", async () => {
     const fake = signedIn().route("GET /api/v1/llm/accounts", [{ ...ACCOUNT, id: "bad", label: "Broken", credential_status: "invalid" }, ACCOUNT]).route("GET /api/v1/llm/accounts/:id/models", MODELS);
-    renderApp(fake);
-    await go("Chat");
+    renderScreen(fake, <ChatScreen />);
     await waitFor(() => expect(screen.getByLabelText("Chat target")).toHaveValue("a1"));
   });
 
   it("tells an operator who can fix a shared account", async () => {
     const fake = signedIn(OPERATOR).route("GET /api/v1/llm/accounts", [{ ...ACCOUNT, scope: "deployment", mine: false, manageable: false, label: "Team" }]).route("GET /api/v1/llm/accounts/:id/models", MODELS);
     rejected(fake);
-    renderApp(fake);
-    await go("Chat");
+    renderScreen(fake, <ChatScreen />);
     await userEvent.setup().type(await screen.findByLabelText("Message"), "hello{Enter}");
     expect(await screen.findByText(/“Team” is shared: ask an admin to update its key/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update key" })).toBeNull();

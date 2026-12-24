@@ -23,10 +23,11 @@ import { TasksScreen } from "../tasks/TasksScreen";
 import { RunView } from "../workflows/RunView";
 import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
 
+// Chat (the screen is still there) has no icon until something new takes its
+// place; a CLI session in Chat mode does the same
 const SECTIONS: { id: Section; label: string; icon: string }[] = [
   { id: "nodes", label: "Nodes", icon: "nodes" },
   { id: "tasks", label: "CLI", icon: "terminal" },
-  { id: "chat", label: "Chat", icon: "chat" },
   { id: "workflows", label: "Workflows", icon: "workflows" },
   { id: "knowledge", label: "Knowledge", icon: "knowledge" },
   { id: "providers", label: "Providers", icon: "providers" },

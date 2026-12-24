@@ -108,7 +108,7 @@ export const agentWorkflowApi = {
   newWebhookAddress: (id: string) => request<BlockState>("POST", `/sessions/${enc(id)}/webhook`),
   removeAgent: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}`),
   /** A chat answer can take minutes; a tool-mode prompt returns at once. */
-  ask: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, { timeoutMs: 7 * 60_000 }),
+  ask: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, { timeoutMs: 11 * 60_000 }),
   askWithTools: (id: string, prompt: string) => request<WorkflowAgent>("POST", `/sessions/${enc(id)}/agent/messages`, { prompt }),
   copy: (id: string) => request<AgentCopy>("GET", `/sessions/${enc(id)}/copy`, undefined, { timeoutMs: 3 * 60_000 }),
   mergeCopy: (id: string) => request<{ merged: boolean; into: string; files: number }>("POST", `/sessions/${enc(id)}/copy/merge`, undefined, { timeoutMs: 3 * 60_000 }),

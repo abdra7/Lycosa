@@ -99,7 +99,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
     // a block has no model: look at what comes before it
     let after = before;
     while (after?.block) after = byId.get(after.depends_on[0] ?? "") ?? null;
-    if (after) return { settings: { ...DEFAULT_CLI_SETTINGS, provider: after.settings.provider, route: after.settings.route, llm_account_id: after.settings.llm_account_id, model: after.settings.model, model_runtime: after.settings.model_runtime ?? null }, node_id: after.node_id };
+    if (after) return { settings: { ...DEFAULT_CLI_SETTINGS, provider: after.settings.provider, route: after.settings.route, llm_account_id: after.settings.llm_account_id, model: after.settings.model, model_runtime: after.settings.model_runtime ?? null, reasoning_effort: after.settings.reasoning_effort ?? null }, node_id: after.node_id };
     const current = routing.isSuccess ? routing.data : (await routing.refetch({ throwOnError: true })).data;
     const set = [routeFor(current, "default", "personal"), routeFor(current, "default", "deployment")].some((r) => r && r.chain.length > 0);
     return { settings: { ...DEFAULT_CLI_SETTINGS, route: set ? "default" : null }, node_id: null };
