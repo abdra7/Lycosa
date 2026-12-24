@@ -159,7 +159,7 @@
 .wf-answer .wf-avatar { width: 28px; height: 28px; border-radius: 8px; }
 .wf-text { white-space: pre-wrap; margin: 3px 0; }
 /* each line reads in the direction of its own script: Arabic from the right */
-.wf-you, .wf-text, .wf-purpose, .wf-problem p { unicode-bidi: plaintext; text-align: start; }
+.wf-you, .wf-text, .wf-purpose, .wf-problem p, .wf-log .cli-prompt, .wf-log .cli-output { unicode-bidi: plaintext; text-align: start; }
 .wf-working { display: flex; align-items: center; gap: 7px; color: var(--text-2); font-size: 12.5px; }
 .wf-problem { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); background: color-mix(in srgb, var(--warning) 9%, var(--bg)); font-size: 13px; }
 .wf-composer { border-top: 1px solid var(--border); background: var(--bg); padding: 10px 10px 10px 12px; }
