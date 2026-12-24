@@ -6,6 +6,7 @@ import { useSyncExternalStore } from "react";
 import { api } from "../../api/client";
 import { credentialProblem, credentialProblemOf, friendly, type CredentialProblem } from "../../api/errors";
 import type { ChatMessage } from "../../api/types";
+import type { TokenTotals } from "../../components/tokens";
 import type { SseEvent } from "../../ipc/transport";
 
 export interface ChatTurn {
@@ -17,7 +18,7 @@ export interface ChatTurn {
   problem?: CredentialProblem | null;
   provider: string | null;
   model: string | null;
-  totalTokens: number | null;
+  tokens: TokenTotals | null;
 }
 
 export interface ChatState {
@@ -110,7 +111,7 @@ export class ChatStore {
     const prompt = text.trim();
     if (!prompt || isSending(this.state) || !isReady(this.state)) return;
     const history = [...answeredHistory(this.state.turns), { role: "user" as const, content: prompt }];
-    const blank = { error: null, provider: null, model: null, totalTokens: null };
+    const blank = { error: null, provider: null, model: null, tokens: null };
     this.set({
       turns: [
         ...this.state.turns,
@@ -157,8 +158,10 @@ export class ChatStore {
       }
       case "usage": {
         const usage = (data["usage"] ?? {}) as Record<string, unknown>;
-        const total = typeof usage["total_tokens"] === "number" ? (usage["total_tokens"] as number) : null;
-        this.updateLast((t) => ({ ...t, totalTokens: total }));
+        const count = (key: string) => (typeof usage[key] === "number" ? (usage[key] as number) : 0);
+        const total = count("total_tokens");
+        const tokens = total > 0 ? { prompt: count("prompt_tokens"), completion: count("completion_tokens"), total, estimated: usage["estimated"] === true, uncounted_turns: 0 } : null;
+        this.updateLast((t) => ({ ...t, tokens }));
         break;
       }
       case "error":

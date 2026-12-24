@@ -1,7 +1,8 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 
 import { agentProblem, modelLabel, type AgentRun, type AgentState, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
-import { sessionIsRunning, sessionTokens, usesTools } from "../../../api/cli";
+import { sessionIsRunning, usesTools } from "../../../api/cli";
+import { tokenCount, tokenDetails } from "../../../components/tokens";
 import { Icon } from "../../../components/icons";
 import { Spinner } from "../../../components/ui";
 import { blockNews, BLOCKS, blockSummary } from "./blocks";
@@ -85,7 +86,7 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
   const [draft, setDraft] = useState("");
   const { ask, pending } = useAsk(agent, refresh);
   const busy = pending || sessionIsRunning(agent);
-  const tokens = sessionTokens(agent);
+  const tokens = agent.tokens;
   const problem = pending ? null : agentProblem(agent, run);
   const done = run ? next.filter((id) => run.steps[id]?.status === "succeeded").length : 0;
   const counted = !!run && next.some((id) => run.steps[id]);
@@ -102,7 +103,7 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
       {problem?.again ? <RunAgain onAgain={onAgain} /> : <p className="wf-meta">
         {next.length > 0 && <span title={counted ? `${done} of ${next.length} sub-agents finished in the last run` : `${next.length} agents work after this one`}><Icon name="agents" size={14} />{counted ? `${done}/${next.length}` : next.length}</span>}
         <span className="wf-model" title={`${modelLabel(agent.settings)}${computer ? ` on ${computer}` : ""}`}><Icon name={usesTools(agent) ? "folder" : "memory"} size={14} /><span className="ellipsis">{modelLabel(agent.settings)}{computer ? ` · ${computer}` : ""}</span></span>
-        {tokens !== null && <span title="Tokens used by this agent">{tokens.toLocaleString()} tok</span>}
+        {tokens && tokens.total > 0 && <span title={tokenDetails(tokens)}>{tokenCount(tokens.total, tokens.estimated)} tok</span>}
       </p>}
       <form className="wf-prompt" onSubmit={submit}>
         <input aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Working…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} maxLength={10000} autoComplete="off" disabled={busy} onChange={(e) => setDraft(e.target.value)} />

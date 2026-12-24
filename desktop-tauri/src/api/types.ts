@@ -427,7 +427,7 @@ export interface LlmAnswer {
   finish_reason: string;
   latency_ms: number;
   fallback_index: number;
-  usage?: { total_tokens?: number | null } | null;
+  usage?: { total_tokens?: number | null; estimated?: boolean } | null;
   estimated_cost?: number | null;
 }
 

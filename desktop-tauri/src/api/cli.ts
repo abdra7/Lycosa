@@ -1,3 +1,4 @@
+import type { TokenTotals } from "../components/tokens";
 import { transport, type ApiCall } from "../ipc/transport";
 import type { AgentMode, TaskInfo } from "./types";
 
@@ -17,8 +18,8 @@ export interface CliAgentStatus {
   mode: AgentMode;
   status: "idle" | "running" | "awaiting_approval" | "stopped" | "failed";
   last_error: string | null;
-  /** Tokens the agent's model calls reported in this session. */
-  tokens?: { prompt: number; completion: number; total: number } | null;
+  /** Tokens of the agent's model calls in this session. */
+  tokens?: Partial<TokenTotals> & { total: number } | null;
   /** Its own copy of the project, once it has worked in one. */
   worktree?: { path: string; branch: string } | null;
 }
@@ -46,6 +47,8 @@ export interface CliSession {
   settings: CliSettings;
   tasks: TaskInfo[];
   agent: CliAgentStatus | null;
+  /** Every turn of the session together; null until a model has answered. */
+  tokens?: TokenTotals | null;
   created_at: string;
 }
 
@@ -78,14 +81,15 @@ export const agentIsBusy = (session: CliSession) => !!session.agent && ["running
 export const sessionIsRunning = (session: CliSession) => session.tasks.some(taskIsRunning) || agentIsBusy(session);
 export const usesTools = (session: CliSession) => (session.settings.agent?.mode ?? "chat") !== "chat";
 
-/** Usage comes from the provider; model size is never presented as token usage. */
+/** What the providers reported in this session: no estimates, which the CLI page
+ * has no mark for. The board shows `session.tokens` instead. */
 export function sessionTokens(session: CliSession): number | null {
   const totals = session.tasks.flatMap((task) => {
-    const usage = task.result?.["usage"];
-    const total = usage && typeof usage === "object" ? (usage as Record<string, unknown>)["total_tokens"] : undefined;
+    const usage = (task.result?.["usage"] ?? {}) as Record<string, unknown>;
+    const total = usage["estimated"] === true ? null : usage["total_tokens"];
     return typeof total === "number" && Number.isFinite(total) ? [total] : [];
   });
-  const agent = session.agent?.tokens?.total;
+  const agent = session.agent?.tokens?.estimated ? null : session.agent?.tokens?.total;
   if (typeof agent === "number" && Number.isFinite(agent) && agent > 0) totals.push(agent);
   return totals.length ? totals.reduce((sum, n) => sum + n, 0) : null;
 }

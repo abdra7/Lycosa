@@ -5,6 +5,7 @@ import { useAccountModels, useLlmAccounts, useLlmRouting } from "../../api/queri
 import { accountIsActive, accountIsNodeRun, routeFor, type LlmAccount, type LlmModel } from "../../api/types";
 import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
+import { tokenCount, tokenDetails } from "../../components/tokens";
 import { Button, IconButton, Spinner, useCopy } from "../../components/ui";
 import { activeProfile, useSession } from "../../state/session";
 import { chatStore, isReady, isSending, useChat, type ChatState, type ChatTurn } from "./chatStore";
@@ -198,7 +199,7 @@ function TargetPicker({ usable, chat }: { usable: LlmAccount[]; chat: ChatState 
 function Bubble({ turn }: { turn: ChatTurn }) {
   const copy = useCopy();
   const mine = turn.role === "user";
-  const meta = [turn.model, turn.totalTokens != null ? `${turn.totalTokens} tokens` : null].filter(Boolean).join(" · ");
+  const { model, tokens } = turn;
   return (
     <div className={`bubble ${turn.error ? "failed" : mine ? "user" : "assistant"}`}>
       {mine ? <div className="own-direction">{turn.text}</div> : (turn.text || turn.streaming) && <Answer text={turn.text} streaming={turn.streaming} />}
@@ -215,7 +216,7 @@ function Bubble({ turn }: { turn: ChatTurn }) {
       )}
       {!mine && !turn.streaming && !turn.error && (
         <div className="row small muted">
-          {meta && <span>{meta}</span>}
+          {(model || tokens) && <span title={tokens ? tokenDetails(tokens) : undefined}>{[model, tokens && `${tokenCount(tokens.total, tokens.estimated)} tokens`].filter(Boolean).join(" · ")}</span>}
           <IconButton icon="copy" label="Copy" onClick={() => copy(turn.text)} />
         </div>
       )}

@@ -150,14 +150,14 @@ describe("the board of agents", () => {
     const { fake, state } = controller([LEAD, BACK]);
     fake.route("POST /api/v1/cli/sessions/:id/tasks", () => {
       const done = task("t1", "Use Postgres", "One table for users.");
-      state.agents = [LEAD, { ...BACK, tasks: [done] }];
+      state.agents = [LEAD, { ...BACK, tasks: [done], tokens: { prompt: 28, completion: 6, total: 34, estimated: true, uncounted_turns: 0 } }];
       return done;
     });
     const user = await openBoard(fake);
     await user.type(await screen.findByLabelText("Prompt for Backend"), "Use Postgres{Enter}");
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/cli/sessions/back/tasks")[0]!.body).toEqual({ prompt: "Use Postgres" }));
     expect(await within(await card("Backend")).findByText("Done")).toBeInTheDocument();
-    expect(await card("Backend")).toHaveTextContent("34 tok");
+    expect(within(await card("Backend")).getByText("≈ 34 tok")).toHaveAttribute("title", expect.stringContaining("28 in, 6 out"));
     await user.click(within(await card("Backend")).getByText("Backend"));
     const panel = await screen.findByRole("complementary", { name: "Agent: Backend" });
     expect(within(panel).getByText("One table for users.")).toBeInTheDocument();

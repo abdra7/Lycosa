@@ -293,6 +293,14 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(sessionTokens({ ...agentSession("idle"), agent: { ...agentSession("idle").agent!, tokens: { prompt: 10, completion: 5, total: 15 } } })).toBe(15);
   });
 
+  it("shows no estimate in the session badge, which says reported usage", () => {
+    const guessed = answer("t1", "one");
+    guessed.result = { ...guessed.result, usage: { total_tokens: 50, estimated: true } };
+    expect(sessionTokens({ ...makeSession(), tasks: [guessed] })).toBeNull();
+    expect(sessionTokens({ ...makeSession(), tasks: [guessed, answer("t2", "two")] })).toBe(124);
+    expect(sessionTokens({ ...agentSession("idle"), agent: { ...agentSession("idle").agent!, tokens: { total: 15, estimated: true } } })).toBeNull();
+  });
+
   it("offers Approve only while the agent waits, shows file content readably, and hides Undo once used", async () => {
     const { fake } = setupCli([agentSession("stopped")]);
     fake.route("GET /api/v1/agent/sessions/:id/events", [
