@@ -20,8 +20,11 @@ const ROUTES = [
   ...["auto", "default", "coding", "reasoning", "vision", "cheap", "private", "offline"].map((r) => ({ value: r, label: `LLM route: ${r}` })),
 ];
 
-export function SessionSettings({ session, onClose, onSave }: {
+export function SessionSettings({ session, ownModels = false, onClose, onSave }: {
   session: CliSession;
+  /** An agent may use a computer's own model (Workflows). The CLI page keeps
+   * the choice it has. */
+  ownModels?: boolean;
   onClose: () => void;
   onSave: (changes: { name: string; settings: CliSettings; node_id: string | null }) => Promise<void>;
 }) {
@@ -80,6 +83,10 @@ export function SessionSettings({ session, onClose, onSave }: {
     ...(savedModel && !savedOption ? [{ value: savedModel, label: `${savedModel} (not on ${nodeId ? "this computer" : "an online computer"})` }] : []),
     ...installed,
   ];
+  // an agent on a computer's own model: the model there, the tools maybe elsewhere
+  const ownModel = ownModels && toolMode && onNode && settings.provider === "ollama";
+  const nameOf = (id: string | null) => nodes.data?.find((n) => n.id === id)?.name ?? "that computer";
+  const leaves = ownModel && !!nodeModels.data?.runtimes.some((r) => (!settings.model_runtime || r.name === settings.model_runtime) && r.models.some((m) => m.name === savedModel && m.remote));
   const model = savedModel ?? (pickModel && account && !accountIsNodeRun(account) ? modelList[0]!.id : null);
   const chooseLocal = (value: string) => {
     const chosen = installed ? installed.find((m) => m.value === value) : undefined;
@@ -89,8 +96,11 @@ export function SessionSettings({ session, onClose, onSave }: {
   const save = useMutation({ mutationFn: async () => {
     if (route.startsWith("account:") && !account) throw new Error("This account is unavailable. Choose another route or account.");
     if (account && !accountIsNodeRun(account) && !model) throw new Error(`Enter the model to use with ${account.label}.`);
-    if (toolMode && route === "node") throw new Error("Agent modes need an account or an LLM route. The provider/node option is chat only.");
+    if (toolMode && route === "node" && !ownModels) throw new Error("Agent modes need an account or an LLM route. The provider/node option is chat only.");
+    if (toolMode && route === "node" && !ownModel) throw new Error("Agent modes need an account, an LLM route, or a computer's own model. Choose the provider Ollama (local) for that.");
+    if (ownModel && !nodeId) throw new Error("Choose the computer that runs the model.");
     if (toolMode && (!agentNode || !folder)) throw new Error("Choose the computer and the folder the agent may work in.");
+    if (leaves && !agent.cloud_consent) throw new Error("This model can answer on somebody else's servers: confirm that files the agent reads may be sent there.");
     if (toolMode && cloud && !agent.cloud_consent) throw new Error("This model runs in the cloud: confirm that files the agent reads may be sent to the provider.");
     const next: CliSettings = {
       ...settings,
@@ -117,15 +127,16 @@ export function SessionSettings({ session, onClose, onSave }: {
       {accountsQuery.isError && <p className="error-text small">Could not load accounts: {friendly(accountsQuery.error)}</p>}
       <SelectField label="Mode" value={agent.mode} onChange={(mode) => setAgent((previous) => ({ ...previous, mode: mode as AgentMode }))} disabled={save.isPending} options={AGENT_MODES.map((m) => ({ value: m.value, label: `${m.label}: ${m.help}` }))} />
       {toolMode && <div className="stack-12 cli-agent-settings">
-        {route === "node" && <p className="error-text small">Agent modes need an account or an LLM route. Choose one above.</p>}
+        {route === "node" && !ownModels && <p className="error-text small">Agent modes need an account or an LLM route. Choose one above.</p>}
         {account && accountIsNodeRun(account) && <p className="small muted">Your Claude plan works through JSON tool calls: Lycosa checks each one, asks you where the mode requires it, and runs it on the computer below. Claude Code's own tools stay off. Each step is one Claude Code run on your plan (at most 12 per prompt).</p>}
         <SelectField label="Computer (runs the tools)" value={agentNode ?? ""} onChange={(id) => setAgent((previous) => ({ ...previous, node_id: id || null, workspace: null }))} disabled={save.isPending} options={online.length ? online.map((n) => ({ value: n.id, label: n.name })) : [{ value: "", label: nodes.isPending ? "Loading computers…" : "No computer is online" }]} />
         {agentNode && (folders.isPending ? <Spinner small /> : folders.isError ? <p className="error-text small">{friendly(folders.error)}</p> : allowed.length ? <SelectField label="Workspace folder" value={folder ?? ""} onChange={(workspace) => setAgent((previous) => ({ ...previous, workspace }))} disabled={save.isPending} options={allowed.map((w) => ({ value: w, label: displayPath(w) }))} /> : <p className="small muted">No folder is allowed on this computer yet. Add one under This computer → Agent workspace folders.</p>)}
         {cloud && <label className="row small"><input type="checkbox" checked={agent.cloud_consent} onChange={(e) => setAgent((previous) => ({ ...previous, cloud_consent: e.target.checked }))} />This model runs in the cloud. Files the agent reads may be sent to the provider.</label>}
+        {leaves && <label className="row small"><input type="checkbox" checked={agent.cloud_consent} onChange={(e) => setAgent((previous) => ({ ...previous, cloud_consent: e.target.checked }))} />This model can answer on somebody else's servers. Files the agent reads may be sent there.</label>}
       </div>}
       <SelectField label="Provider" value={settings.provider} onChange={(provider) => setSettings((previous) => ({ ...previous, provider, model: null }))} disabled={route !== "node" || save.isPending} options={providers.map((p) => ({ value: p, label: PROVIDER_LABELS[p] ?? p }))} />
-      {onNode && <SelectField label="Computer" value={nodeId ?? ""} onChange={(id) => setNodeId(id || null)} disabled={save.isPending} options={nodeOptions} />}
-      {account ? <p className="small muted">{accountIsNodeRun(account) ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan. Model: sonnet, opus, haiku, or blank for the plan default.` : pickModel ? "Runs on this account only. Pick the model to use." : "Runs on this account only. Enter the model to use."}</p> : route !== "node" ? <p className="small muted">The route picks the account and model configured under Providers.</p> : settings.provider !== "ollama" ? <p className="small muted">This external provider receives your prompt and retrieved context. Configure its key in Admin → Legacy provider keys.{settings.provider === "openrouter" ? " Enter any OpenRouter model id (for example anthropic/claude-sonnet-5), or leave Model blank to let OpenRouter Auto choose. Usage is billed to your OpenRouter account." : ""}</p> : <p className="small muted">Your selected node runs the model. Auto-select lets Lycosa choose an available node.</p>}
+      {onNode && <SelectField label={ownModel ? "Computer (runs the model)" : "Computer"} value={nodeId ?? ""} onChange={(id) => setNodeId(id || null)} disabled={save.isPending} options={nodeOptions} />}
+      {account ? <p className="small muted">{accountIsNodeRun(account) ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan. Model: sonnet, opus, haiku, or blank for the plan default.` : pickModel ? "Runs on this account only. Pick the model to use." : "Runs on this account only. Enter the model to use."}</p> : route !== "node" ? <p className="small muted">The route picks the account and model configured under Providers.</p> : settings.provider !== "ollama" ? <p className="small muted">This external provider receives your prompt and retrieved context. Configure its key in Admin → Legacy provider keys.{settings.provider === "openrouter" ? " Enter any OpenRouter model id (for example anthropic/claude-sonnet-5), or leave Model blank to let OpenRouter Auto choose. Usage is billed to your OpenRouter account." : ""}</p> : ownModel ? <WhereItRuns model={nodeId && nameOf(nodeId)} tools={agentNode && nameOf(agentNode)} /> : <p className="small muted">Your selected node runs the model. Auto-select lets Lycosa choose an available node.</p>}
       <div className="cli-settings-row"><SelectField label="Type" value={settings.type ?? "auto"} onChange={(value) => update("type", value === "auto" ? null : value)} options={["auto", "coding", "retrieval", "tool", "vision", "general"].map((value) => ({ value, label: value }))} />{!account && onNode && settings.provider === "ollama" && localOptions ? <SelectField label="Model" value={savedOption ? savedOption.value : settings.model ?? ""} onChange={chooseLocal} disabled={save.isPending} options={localOptions} /> : !account && onNode && (nodeModels.isLoading || nodes.isPending) ? <Spinner small /> : !account ? <TextField label="Model (optional)" value={settings.model ?? ""} onChange={(value) => update("model", value)} /> : accountModels.isPending ? <Spinner small /> : pickModel ? <SelectField label="Model" value={model ?? ""} onChange={(value) => update("model", value || null)} disabled={save.isPending} options={modelOptions} /> : <TextField label="Model" value={settings.model ?? ""} onChange={(value) => update("model", value)} />}</div>
       {account && accountModels.isError && <div className="row small" role="status"><span className="error-text grow">Could not list this account's models: {friendly(accountModels.error)}</span>{modelsProblem && <CredentialAction problem={modelsProblem} />}</div>}
       <SelectField label="Knowledge" value={settings.knowledge_collection ?? ""} onChange={(value) => update("knowledge_collection", value || null)} disabled={save.isPending} options={knowledgeOptions} />
@@ -133,4 +144,11 @@ export function SessionSettings({ session, onClose, onSave }: {
       {save.isError && <p className="error-text" role="alert">{friendly(save.error)}</p>}
     </form>
   </Dialog>;
+}
+
+/** The model's computer and the tools' computer, and what travels between them. */
+function WhereItRuns({ model, tools }: { model: string | null; tools: string | null }) {
+  if (!model) return <p className="small muted">Choose the computer whose own model the agent uses. The tools run on the computer you chose above.</p>;
+  if (!tools || model === tools) return <p className="small muted">The model and the tools run on {model}. Nothing leaves it.</p>;
+  return <p className="small muted">The model runs on {model}. The tools run on {tools}, and only there. Your prompts and the files the agent reads travel to {model} over your network without encryption, so use this only on a network you trust.</p>;
 }

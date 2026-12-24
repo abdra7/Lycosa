@@ -1,4 +1,4 @@
-import { nodeModelNames, type NodeInfo, type NodeModel, type NodeModels, type NodeProgram } from "../../api/types";
+import { nodeModelNames, type FitVerdict, type NodeInfo, type NodeModel, type NodeModels, type NodeProgram } from "../../api/types";
 
 export interface ModelOption {
   /** The model's name, or with its program when two programs hold that name. */
@@ -9,6 +9,14 @@ export interface ModelOption {
   /** Set only when the name alone doesn't say which program runs it. */
   runtime: string | null;
 }
+
+/** Whether a model fits the memory of its computer. */
+export const FIT_LABEL: Record<FitVerdict, string> = {
+  gpu: "Fits on the GPU",
+  partial: "Partly on the GPU",
+  cpu: "CPU only",
+  no: "Doesn't fit",
+};
 
 export const programLabel = (p: NodeProgram) => p.label ?? p.name;
 

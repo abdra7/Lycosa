@@ -12,6 +12,7 @@ import { useNav } from "../../state/nav";
 import { useIsAdmin } from "../../state/session";
 import { AddNodeDialog } from "./AddNodeDialog";
 import { NodesGraph } from "./NodesGraph";
+import { NoModelNotice } from "./NoModelNotice";
 
 export function StatusChip({ status }: { status: string }) {
   return (
@@ -26,6 +27,7 @@ export function NodesScreen() {
   const nodes = useNodes();
   const queries = useQueryClient();
   const isAdmin = useIsAdmin();
+  const nav = useNav();
   const [view, setView] = useState<"list" | "graph">("list");
   const [adding, setAdding] = useState(false);
   const list = nodes.data ?? [];
@@ -50,6 +52,9 @@ export function NodesScreen() {
           </Button>
         )}
       </div>
+      {list.filter((n) => n.has_model === false).map((n) => (
+        <NoModelNotice key={n.id} node={n} onOpen={() => nav.push({ kind: "node", nodeId: n.id })} />
+      ))}
       <div className="grow" style={{ minHeight: 0, overflow: "auto" }}>
         {nodes.isPending ? (
           <div className="fill-center">

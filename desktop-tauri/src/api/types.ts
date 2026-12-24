@@ -29,6 +29,8 @@ export interface NodeInfo {
   last_heartbeat_at?: string | null;
   metrics?: Record<string, unknown> | null;
   agent_url?: string | null;
+  /** Whether a local model can answer there now; null or missing: not known. */
+  has_model?: boolean | null;
 }
 
 /** Two programs can hold a model of the same name, so both identify it. */
@@ -50,7 +52,13 @@ export interface NodeModel {
   context_length: number | null;
   parameters: string | null;
   quantization: string | null;
+  /** Its program doesn't say what it can do; the user did. */
+  set_by_you?: boolean;
+  /** Whether it fits that computer's memory; null or missing: not known. */
+  fit?: FitVerdict | null;
 }
+
+export type ModelAbility = "completion" | "tools" | "vision" | "thinking";
 
 export interface NodeModels {
   default_model: ModelChoice | null;
@@ -58,6 +66,8 @@ export interface NodeModels {
   /** What runs when a task names no model. */
   used_when_blank: ModelChoice | null;
   runtimes: NodeProgram[];
+  /** Its owner lets Lycosa use only some of its models. */
+  limited?: boolean;
 }
 
 /** A program that runs models on a computer: Ollama, LM Studio, llama.cpp, …
@@ -614,6 +624,14 @@ export interface ModelRecommendationV2 {
   checked: string;
 }
 
+/** A program a computer has, and where its models come from: Ollama's
+ * library, a GGUF file, or nothing in Lycosa's list. */
+export interface ProgramAdvice {
+  id: string;
+  label: string;
+  takes: "ollama" | "gguf" | "none";
+}
+
 export interface RecommendationsV2 {
   node_id: string;
   context: number;
@@ -633,6 +651,8 @@ export interface RecommendationsV2 {
   top_picks: Partial<Record<UseCase, string>>;
   models: ModelRecommendationV2[];
   ollama_installed: boolean;
+  /** Missing with an older controller. */
+  programs?: ProgramAdvice[];
   runtime_downloads: Record<string, string>;
   notes: string[];
   catalog_checked: string;

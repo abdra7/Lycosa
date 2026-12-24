@@ -175,7 +175,7 @@ describe("best models for this computer", () => {
     });
   });
 
-  it("offers the official Ollama download when it is missing", async () => {
+  it("offers the official programs when the computer has none", async () => {
     const fake = machine((f) =>
       f.route(
         "GET /api/v1/nodes/:id/recommendations",
@@ -186,6 +186,8 @@ describe("best models for this computer", () => {
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Get Ollama" }));
     await waitFor(() => expect(fake.called("open_official_link")[0]!.args).toEqual({ url: "https://ollama.com/download" }));
-    expect(screen.getByText(/Ollama is not installed on this computer/)).toBeInTheDocument();
+    expect(screen.getByText(/This computer has no program that runs models/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Get llama.cpp" }));
+    await waitFor(() => expect(fake.called("open_official_link")[1]!.args).toEqual({ url: "https://github.com/ggml-org/llama.cpp/releases" }));
   });
 });

@@ -14,6 +14,7 @@ import { useToast } from "../../state/toast";
 import { BestModelsCard } from "./BestModelsCard";
 import { HardwareCard } from "./HardwareCard";
 import { InstalledModelsCard } from "./InstalledModelsCard";
+import { NoModelNotice } from "./NoModelNotice";
 import { StatusChip } from "./NodesScreen";
 
 export function NodeDetail({ nodeId }: { nodeId: string }) {
@@ -34,6 +35,7 @@ export function NodeDetail({ nodeId }: { nodeId: string }) {
       ) : (
         <div className="stack-12" style={{ maxWidth: 1200 }}>
           <IdentityCard node={node.data} />
+          <NoModelNotice node={node.data} />
           {/* two balanced columns on wide windows, one stack on narrow ones */}
           <div className="two-col">
             <div className="stack-12">

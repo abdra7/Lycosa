@@ -31,11 +31,14 @@ const TABS: { value: PanelTab; label: string }[] = [
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** Everything about one agent, beside the board. */
-export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, refresh }: {
+export function AgentPanel({ agent, agents, run, computer, modelOn, tab, onTab, onClose, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, refresh }: {
   agent: WorkflowAgent;
   agents: WorkflowAgent[];
   run: AgentRun | null;
   computer: string | null;
+  /** The computer that runs its model, when it is a computer's own model and
+   * `computer` runs the tools. */
+  modelOn: string | null;
   tab: PanelTab;
   onTab: (tab: PanelTab) => void;
   onClose: () => void;
@@ -79,10 +82,10 @@ export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, 
         {TABS.map((t) => <button key={t.value} type="button" role="tab" id={`wf-tab-${t.value}`} aria-selected={tab === t.value} aria-controls="wf-tab-body" onClick={() => onTab(t.value)}>{t.label}</button>)}
       </div>
       <div className="wf-tab-body" role="tabpanel" id="wf-tab-body" aria-labelledby={`wf-tab-${tab}`}>
-        {tab === "chat" && <ChatTab {...{ agent, agents, run, computer, events, acting, act, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onModel, refresh }} />}
+        {tab === "chat" && <ChatTab {...{ agent, agents, run, computer, modelOn, events, acting, act, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onModel, refresh }} />}
         {tab === "context" && <ContextTab key={agent.id} {...{ agent, agents, working, onUpdate, onSelect }} />}
         {tab === "files" && (agent.agent?.worktree ? <CopyFiles key={agent.id} {...{ agent, agents, refresh }} /> : <FilesTab {...{ agent, events, acting, act, onModel }} />)}
-        {tab === "settings" && <SettingsTab key={agent.id} {...{ agent, computer, working, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, alone: agents.length < 2 }} others={agents.filter((a) => a.id !== agent.id && usesTools(a) && !a.settings.agent.worktree).length} />}
+        {tab === "settings" && <SettingsTab key={agent.id} {...{ agent, computer, modelOn, working, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, alone: agents.length < 2 }} others={agents.filter((a) => a.id !== agent.id && usesTools(a) && !a.settings.agent.worktree).length} />}
       </div>
     </aside>
   );
@@ -91,8 +94,8 @@ export function AgentPanel({ agent, agents, run, computer, tab, onTab, onClose, 
 type Events = ReturnType<typeof useAgentEvents>;
 type Act = (fn: () => Promise<unknown>) => Promise<void>;
 
-function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onModel, refresh }: {
-  agent: WorkflowAgent; agents: WorkflowAgent[]; run: AgentRun | null; computer: string | null; events: Events; acting: boolean; act: Act;
+function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onModel, refresh }: {
+  agent: WorkflowAgent; agents: WorkflowAgent[]; run: AgentRun | null; computer: string | null; modelOn: string | null; events: Events; acting: boolean; act: Act;
   onSelect: (id: string) => void; onAddNext: () => void; onAgain: () => void; onConnect: (from: string, to: string, side?: Side) => void; onDisconnect: (from: string, to: string) => void; onModel: () => void; refresh: () => Promise<void>;
 }) {
   const [draft, setDraft] = useState("");
@@ -152,8 +155,8 @@ function ChatTab({ agent, agents, run, computer, events, acting, act, onSelect, 
       <section>
         <h3>Works with</h3>
         <div className="wf-place">
-          <p className="row"><Icon name="memory" size={16} /><span className="grow wf-path">{modelLabel(agent.settings)}</span></p>
-          <p className="row"><Icon name="computer" size={16} /><span className="grow ellipsis">{computer ?? "Lycosa chooses the computer"}</span></p>
+          <p className="row"><Icon name="memory" size={16} /><span className="grow wf-path">{modelLabel(agent.settings)}{modelOn ? ` on ${modelOn}` : ""}</span></p>
+          <p className="row"><Icon name="computer" size={16} /><span className="grow ellipsis">{modelOn ? `Tools run on ${computer ?? "no computer"}` : computer ?? "Lycosa chooses the computer"}</span></p>
           {usesTools(agent) && agent.settings.agent.workspace && <p className="row"><Icon name="folder" size={16} /><span className="grow wf-path">{agent.settings.agent.worktree ? "Its own copy of " : ""}{displayPath(agent.settings.agent.workspace)}</span></p>}
           <Button variant="outlined" icon="settings" disabled={sessionIsRunning(agent)} onClick={onModel}>Change</Button>
         </div>
@@ -302,7 +305,7 @@ function Rules({ sessionId }: { sessionId: string }) {
   );
 }
 
-function SettingsTab({ agent, computer, working, alone, others, onUpdate, onModel, onSameModel, onCopyForAll, onDelete }: { agent: WorkflowAgent; computer: string | null; working: boolean; alone: boolean; others: number; onCopyForAll: () => void; onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>; onModel: () => void; onSameModel: () => void; onDelete: () => void }) {
+function SettingsTab({ agent, computer, modelOn, working, alone, others, onUpdate, onModel, onSameModel, onCopyForAll, onDelete }: { agent: WorkflowAgent; computer: string | null; modelOn: string | null; working: boolean; alone: boolean; others: number; onCopyForAll: () => void; onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>; onModel: () => void; onSameModel: () => void; onDelete: () => void }) {
   const [name, setName] = useState(agent.name);
   const mode = AGENT_MODES.find((m) => m.value === agent.settings.agent.mode);
   return (
@@ -317,7 +320,7 @@ function SettingsTab({ agent, computer, working, alone, others, onUpdate, onMode
       </section>
       <section className="stack-8">
         <h3>Model and tools</h3>
-        <dl className="wf-facts"><dt>Model</dt><dd>{modelLabel(agent.settings)}</dd><dt>Computer</dt><dd>{computer ?? "Lycosa chooses"}</dd><dt>Mode</dt><dd>{mode?.label}: {mode?.help}</dd></dl>
+        <dl className="wf-facts"><dt>Model</dt><dd>{modelLabel(agent.settings)}</dd>{modelOn && <><dt>Runs on</dt><dd>{modelOn}</dd></>}<dt>{modelOn ? "Tools on" : "Computer"}</dt><dd>{computer ?? "Lycosa chooses"}</dd><dt>Mode</dt><dd>{mode?.label}: {mode?.help}</dd></dl>
         <Button variant="outlined" icon="settings" className="wf-wide" disabled={working} onClick={onModel}>Change model, computer or tools</Button>
         {!alone && <Button variant="outlined" icon="copy" className="wf-wide" onClick={onSameModel}>Use this model for all agents</Button>}
         {working && <p className="small muted">You can change these when the agent has finished.</p>}

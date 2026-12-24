@@ -83,6 +83,8 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
     const id = a.settings.agent.mode !== "chat" ? a.settings.agent.node_id : a.node_id;
     return id ? nodes.data?.find((n) => n.id === id)?.name ?? "Unavailable computer" : null;
   };
+  /** The computer whose own model an agent with tools uses, when it isn't an account's. */
+  const modelOn = (a: WorkflowAgent) => usesTools(a) && a.node_id && !a.settings.route && !a.settings.llm_account_id ? nodes.data?.find((n) => n.id === a.node_id)?.name ?? "Unavailable computer" : null;
 
   const choose = (id: string) => { setFlowId(id); remember(`lycosa-workflow:${scope}`, id); setSelectedId(null); setFolded(new Set()); setMenu(null); setMenuFor(null); };
   const select = (id: string | null, to: PanelTab = "chat") => { setSelectedId(id); setTab(to); setMenuFor(null); };
@@ -142,7 +144,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   };
   const disconnect = (from: string, to: string) => void update(to, { depends_on: byId.get(to)!.depends_on.filter((d) => d !== from) });
   const sameModel = async (agent: WorkflowAgent) => {
-    const where = computerOf(agent);
+    const where = modelOn(agent) ?? computerOf(agent);
     if (!(await confirm({ title: "Use this model for all agents?", message: `The other agents will use ${modelLabel(agent.settings)}${where ? ` on ${where}` : ""}. Agents that work right now or use tools keep their own model.`, confirmLabel: "Use it" }))) return;
     await attempt(async () => {
       const { changed, kept } = await agentWorkflowApi.useModelForAll(flow!.id, agent.id);
@@ -200,7 +202,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
     {modal?.kind === "agent" && flow && <AgentDialog agents={agents} after={modal.after} side={modal.side ?? null} onClose={() => setModal(null)} onSave={(made) => addAgent(made, modal.at)} />}
     {modal?.kind === "run" && flow && <RunDialog count={(modal.from ? bots.filter((a) => following(agents, modal.from!).has(a.id)) : bots).length} from={modal.from ? byId.get(modal.from)?.name ?? null : null} text={triggerText(modal.from ? [byId.get(modal.from)] : agents)} onClose={() => setModal(null)} onRun={async (input) => { await agentWorkflowApi.run(flow.id, input, modal.from); setModal(null); await refresh(); }} />}
     {modal?.kind === "runs" && <RunsDialog queryKey={keys.runs(scope, flow!.id)} workflowId={flow!.id} onClose={() => setModal(null)} onOpen={(id) => { setModal(null); if (byId.has(id)) select(id); }} />}
-    {modal?.kind === "model" && byId.get(modal.id) && <SessionSettings session={byId.get(modal.id)!} onClose={() => setModal(null)} onSave={async (changes) => { await agentWorkflowApi.updateAgent(modal.id, changes as Partial<AgentFields>); await refresh(); setModal(null); }} />}
+    {modal?.kind === "model" && byId.get(modal.id) && <SessionSettings ownModels session={byId.get(modal.id)!} onClose={() => setModal(null)} onSave={async (changes) => { await agentWorkflowApi.updateAgent(modal.id, changes as Partial<AgentFields>); await refresh(); setModal(null); }} />}
     {element}
   </>;
 
@@ -294,7 +296,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
           </div>}
         </div>
         {selected?.block && <BlockPanel key={selected.id} agent={selected} agents={agents} run={run} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onDelete={() => void remove(selected)} refresh={refresh} />}
-        {selected && !selected.block && <AgentPanel agent={selected} agents={agents} run={run} computer={computerOf(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => void sameModel(selected)} onCopyForAll={() => void copyForAll()} onDelete={() => void remove(selected)} refresh={refresh} />}
+        {selected && !selected.block && <AgentPanel agent={selected} agents={agents} run={run} computer={computerOf(selected)} modelOn={modelOn(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => void sameModel(selected)} onCopyForAll={() => void copyForAll()} onDelete={() => void remove(selected)} refresh={refresh} />}
       </div>
       {dialogs}
     </div>

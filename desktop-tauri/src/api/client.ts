@@ -26,6 +26,7 @@ import type {
   LlmRoute,
   LlmRouting,
   MintedApiKey,
+  ModelAbility,
   ModelChoice,
   NodeHardware,
   NodeInfo,
@@ -88,6 +89,9 @@ export const api = {
   /** null: Lycosa picks the first model that can answer. */
   setDefaultModel: (id: string, choice: ModelChoice | null) =>
     patch<NodeInfo>(`/api/v1/nodes/${enc(id)}`, { default_model: choice }),
+  /** What a model can do, for a program that doesn't say; null forgets it. */
+  setModelAbilities: (id: string, choice: ModelChoice, abilities: ModelAbility[] | null) =>
+    put<NodeModels>(`/api/v1/nodes/${enc(id)}/models/abilities`, { ...choice, abilities }),
   deleteNode: (id: string) => del(`/api/v1/nodes/${enc(id)}`),
   getLlmRecommendations: (id: string) => get<LlmRecommendation[]>(`/api/v1/nodes/${enc(id)}/llm-recommendations`),
   /** Every device with its memory, backend and how sure Lycosa is (Sprint 17 Phase B). */
