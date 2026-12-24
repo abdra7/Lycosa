@@ -3,6 +3,7 @@ rollback and the agent API. Everything runs in a temporary folder."""
 
 import os
 import sys
+import threading
 import time
 
 import pytest
@@ -381,3 +382,93 @@ def test_git_status_and_diff_never_run_repository_programs(runner, root, tmp_pat
     assert diff.status == "succeeded", diff.error
     assert "changed" in diff.result["diff"]
     assert not marker.exists()  # the repository's own programs never ran
+
+
+# --- something else changes the folder meanwhile (races) -------------------------------
+
+
+@posix_only
+def test_a_folder_swapped_after_the_check_is_not_listed(root, tmp_path, monkeypatch):
+    """The check says "a folder"; before it is opened, it becomes a link to a
+    place outside the workspace."""
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "salary.txt").write_text("x")
+    ws = Workspace(root)
+    check = Workspace.kind
+
+    def swap_after(self, relative):
+        found = check(self, relative)
+        if relative == "src" and not (root / "src").is_symlink():
+            (root / "src").rename(root / "was-src")
+            (root / "src").symlink_to(private)
+        return found
+
+    monkeypatch.setattr(Workspace, "kind", swap_after)
+    with pytest.raises(PathRefused):
+        ws.iter_dir("src")
+
+
+@posix_only
+def test_nothing_escapes_while_a_folder_is_swapped_again_and_again(runner, root, tmp_path):
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "app.py").write_text("TOP SECRET")
+    before = sorted(p.name for p in private.iterdir())
+    stop = threading.Event()
+
+    def swap():
+        while not stop.is_set():
+            (root / "src").rename(root / "real")
+            (root / "src").symlink_to(private)
+            (root / "src").unlink()
+            (root / "real").rename(root / "src")
+
+    swapper = threading.Thread(target=swap)
+    swapper.start()
+    try:
+        seen, until = [], time.monotonic() + 2
+        number = 0
+        while time.monotonic() < until:
+            number += 1
+            seen.append(call(runner, root, "read_file", path="src/app.py"))
+            seen.append(call(runner, root, "search_content", query="SECRET"))
+            call(runner, root, "create_file", path=f"src/new{number}.txt", content="x")
+            call(runner, root, "delete_file", path=f"src/new{number}.txt", approve=True)
+            call(runner, root, "delete_file", path="src/app.py", approve=True)
+            call(runner, root, "create_file", path="src/app.py", content="print('hello')\n")
+    finally:
+        stop.set()
+        swapper.join()
+    assert number > 20 and any(r.status == "succeeded" for r in seen)
+    assert "SECRET" not in repr([r.result for r in seen if r.status == "succeeded"])
+    assert sorted(p.name for p in private.iterdir()) == before
+    assert (private / "app.py").read_text() == "TOP SECRET"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="junctions exist on Windows only")
+def test_a_junction_out_of_the_workspace_is_never_followed(runner, root, tmp_path):
+    """A junction needs no special rights, unlike a symlink on Windows."""
+    import _winapi
+
+    private = tmp_path / "private"
+    private.mkdir()
+    (private / "salary.txt").write_text("TOP SECRET")
+    _winapi.CreateJunction(str(private), str(root / "out"))
+    for tool, arguments in (
+        ("read_file", {"path": "out/salary.txt"}),
+        ("list_directory", {"path": "out"}),
+        ("create_file", {"path": "out/new.txt", "content": "x"}),
+        ("edit_file", {"path": "out/salary.txt", "old_text": "TOP", "new_text": "x"}),
+        ("create_directory", {"path": "out/new"}),
+        ("move_file", {"source": "README.md", "destination": "out/README.md"}),
+        ("copy_file", {"source": "out/salary.txt", "destination": "copy.txt"}),
+        ("delete_file", {"path": "out/salary.txt"}),
+        ("delete_directory", {"path": "out", "recursive": True}),
+    ):
+        result = call(runner, root, tool, approve=True, **arguments)
+        assert result.status == "failed", (tool, result)
+    found = call(runner, root, "search_content", query="SECRET")
+    assert found.result["matches"] == []
+    assert [p.name for p in private.iterdir()] == ["salary.txt"]
+    assert (private / "salary.txt").read_text() == "TOP SECRET"
