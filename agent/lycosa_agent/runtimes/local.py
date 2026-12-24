@@ -249,6 +249,8 @@ class LocalServer:
             "name": self.id,
             "models": self.models,
             "kind": self.kind,
+            # how its models are called: Ollama's own API, or OpenAI's
+            "api": "openai" if isinstance(self.adapter, OpenAICompatibleAdapter) else "ollama",
             "label": self.label,
             "state": self.state,
             "message": self.message,

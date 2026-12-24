@@ -11,8 +11,8 @@ import shutil
 from collections.abc import AsyncIterator, Callable
 from typing import Annotated, Any, Literal
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
-from fastapi.responses import StreamingResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, status
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from lycosa_agent.knowledge import GroundedRequest, GroundedResponse, answer, capabilities
@@ -22,6 +22,7 @@ from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.local import LocalModels
 from lycosa_agent.runtimes.ollama import token_usage
 from lycosa_agent.runtimes.openai_compat import ServerError
+from lycosa_agent.runtimes.passthrough import MAX_BODY_BYTES, pass_on, read_body
 from lycosa_agent.runtimes.registry import provider_registry, with_model_details
 from lycosa_agent.workspace.fs import FsError, PathRefused
 from lycosa_agent.workspace.tools import ApprovalError, ToolRunner
@@ -29,6 +30,9 @@ from lycosa_agent.workspace.tools import ApprovalError, ToolRunner
 AGENT_TOKEN_HEADER = "X-Agent-Token"
 # the Lycosa user a Claude subscription call is made for (ADR-032)
 OWNER_HEADER = "X-Lycosa-Owner"
+# why this agent itself refused a chat call, to tell it from the program's answer
+REFUSED_HEADER = "X-Lycosa-Refused"
+_REFUSED = {"bad_request": 400, "too_large": 413, "not_allowed": 403, "leaves_computer": 403}
 
 
 class ExecuteRequest(BaseModel):
@@ -328,6 +332,59 @@ def create_app(
             return PullResponse(status="succeeded", models=await local.list_models())
         except Exception as exc:  # noqa: BLE001 — report, don't crash the agent
             return PullResponse(status="failed", error=str(exc))
+
+    async def chat(runtime: str, api: str, request: Request, local_only: bool) -> Response:
+        """The controller's chat call, passed on to that program (phase 3d)."""
+        app.state.running_tasks += 1
+        try:
+            raw = bytearray()
+            async for chunk in request.stream():
+                raw += chunk
+                if len(raw) > MAX_BODY_BYTES:
+                    break
+            passed = await pass_on(
+                local,
+                runtime,
+                api,
+                read_body(bytes(raw)),
+                local_only=local_only,
+                gone=request.is_disconnected,
+            )
+        except ServerError as exc:
+            app.state.running_tasks -= 1
+            return JSONResponse(
+                {"error": {"code": exc.code, "message": str(exc)}},
+                _REFUSED.get(exc.code, status.HTTP_503_SERVICE_UNAVAILABLE),
+                headers={REFUSED_HEADER: exc.code},
+            )
+        except BaseException:
+            app.state.running_tasks -= 1
+            raise
+        if passed is None:
+            app.state.running_tasks -= 1
+            return Response(status_code=499)  # nobody is there to read it
+
+        class Answer(StreamingResponse):
+            async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+                try:
+                    await super().__call__(scope, receive, send)
+                finally:
+                    app.state.running_tasks -= 1
+                    await passed.close()
+
+        return Answer(passed.chunks(), passed.status, media_type=passed.media_type)
+
+    @app.post("/local/{runtime}/api/chat", dependencies=[Depends(check_token)])
+    async def ollama_chat(
+        runtime: str, request: Request, x_lycosa_local_only: Annotated[str, Header()] = ""
+    ) -> Response:
+        return await chat(runtime, "ollama", request, x_lycosa_local_only == "1")
+
+    @app.post("/local/{runtime}/chat/completions", dependencies=[Depends(check_token)])
+    async def openai_chat(
+        runtime: str, request: Request, x_lycosa_local_only: Annotated[str, Header()] = ""
+    ) -> Response:
+        return await chat(runtime, "openai", request, x_lycosa_local_only == "1")
 
     @app.post("/execute", response_model=ExecuteResponse, dependencies=[Depends(check_token)])
     async def execute(

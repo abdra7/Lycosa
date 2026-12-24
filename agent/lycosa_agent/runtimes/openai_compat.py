@@ -191,14 +191,14 @@ class OpenAICompatibleAdapter:
         self.label = label or "The model program"
         self.key = key
         self.remote = remote  # nothing it runs counts as local
-        self._client = httpx.AsyncClient(
+        self.client = httpx.AsyncClient(
             timeout=timeout, mounts=direct_mounts(self.url), limits=fresh_connections()
         )
 
     async def _get(self, url: str) -> Any:
         """The JSON of an answer, or why there is none."""
         try:
-            response = await fetch(self._client, url, key=self.key)
+            response = await fetch(self.client, url, key=self.key)
         except httpx.HTTPError:
             raise self._not_answering() from None
         self._check(response)
@@ -299,7 +299,7 @@ class OpenAICompatibleAdapter:
     async def _chat(self, body: dict[str, Any]) -> tuple[str, dict[str, int]]:
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
         try:
-            response = await self._client.post(
+            response = await self.client.post(
                 f"{self.url}/chat/completions", json={**body, "stream": False}, headers=headers
             )
         except httpx.ConnectError:
@@ -350,4 +350,4 @@ class OpenAICompatibleAdapter:
         return RuntimeResponse(output=output, provider=self.name, model=request.model, usage=usage)
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        await self.client.aclose()

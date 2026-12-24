@@ -142,6 +142,8 @@ class FakeModelServer:
         self.chats: list[dict[str, Any]] = []
         self.usage: dict[str, Any] | None = {"prompt_tokens": 12, "completion_tokens": 3}
         self.chat: tuple[int, Any] | None = None  # another answer to a chat
+        self.wait: threading.Event | None = None  # answer only after this
+        self.hung_up = threading.Event()  # the caller left before the answer
         self._open: list[socket.socket] = []
 
     @property
@@ -187,11 +189,34 @@ class FakeModelServer:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 if not allowed:
                     return self._send(401, UNAUTHORIZED.get(fake.program, {"detail": "no key"}))
-                if self.path != "/v1/chat/completions":
+                native = self.path == "/api/chat" and fake.program == "ollama"
+                if self.path != "/v1/chat/completions" and not native:
                     return self._send(404, {"detail": "Not Found"})
                 fake.chats.append(body)
+                if fake.wait is not None:
+                    self.connection.settimeout(0.02)
+                    while not fake.wait.is_set():
+                        with contextlib.suppress(TimeoutError):
+                            if self.connection.recv(1) == b"":
+                                fake.hung_up.set()
+                                return None
                 if fake.chat is not None:
                     return self._send(*fake.chat)
+                if native:
+                    said = f"native: {body['messages'][-1]['content']}"
+                    return self._send(
+                        200,
+                        {
+                            "model": body["model"],
+                            "message": {"role": "assistant", "content": said},
+                            "done": True,
+                            "done_reason": "stop",
+                            "prompt_eval_count": 12,
+                            "eval_count": 3,
+                        },
+                    )
+                if body.get("stream"):
+                    return self._stream(body)
                 said = f"{fake.program}: {body['messages'][-1]['content']}"
                 answer: dict[str, Any] = {
                     "object": "chat.completion",
@@ -203,6 +228,18 @@ class FakeModelServer:
                 if fake.usage is not None:
                     answer["usage"] = fake.usage
                 self._send(200, answer)
+
+            def _stream(self, body: dict[str, Any]) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                for word in ("one ", "two"):
+                    event = {"choices": [{"index": 0, "delta": {"content": word}}]}
+                    data = f"data: {json.dumps(event)}\n\n".encode()
+                    self.wfile.write(b"%x\r\n%s\r\n" % (len(data), data))
+                end = b"data: [DONE]\n\n"
+                self.wfile.write(b"%x\r\n%s\r\n0\r\n\r\n" % (len(end), end))
 
         class Server(ThreadingHTTPServer):
             daemon_threads = True

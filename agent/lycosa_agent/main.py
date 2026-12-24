@@ -63,6 +63,8 @@ def _with_capabilities(profile: dict, settings: AgentSettings) -> dict:
         "claude_subscription": settings.claude_subscription,
         # whether this computer's owner allowed workspace folders (ADR-042)
         "workspace_tools": files,
+        # its models can be used by agents too, not only for one answer (phase 3d)
+        "local_chat": True,
         # whether its owner lets Lycosa use only some of its models
         "models_limited": bool(settings.allowed_programs or settings.allowed_models),
     }

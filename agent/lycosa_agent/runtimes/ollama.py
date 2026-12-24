@@ -36,12 +36,12 @@ class OllamaAdapter:
         base_url = base_url.rstrip("/")
         self.url = base_url
         # never through the system proxy when Ollama runs on this computer
-        self._client = httpx.AsyncClient(
+        self.client = httpx.AsyncClient(
             base_url=base_url, timeout=timeout, mounts=direct_mounts(base_url)
         )
 
     async def list_models(self) -> list[str]:
-        response = await self._client.get("/api/tags")
+        response = await self.client.get("/api/tags")
         response.raise_for_status()
         return [m["name"] for m in response.json().get("models", [])]
 
@@ -49,7 +49,7 @@ class OllamaAdapter:
         """Its version and models, with what Ollama says about each one. What
         it doesn't say stays None (docs.ollama.com/api: /api/tags, /api/show)."""
         tags, version = await asyncio.gather(
-            self._client.get("/api/tags", timeout=_SHOW_SECONDS), self._version()
+            self.client.get("/api/tags", timeout=_SHOW_SECONDS), self._version()
         )
         tags.raise_for_status()
         entries = [m for m in tags.json().get("models", []) if m.get("name")]
@@ -63,7 +63,7 @@ class OllamaAdapter:
 
     async def _version(self) -> str | None:
         try:
-            response = await self._client.get("/api/version", timeout=_SHOW_SECONDS)
+            response = await self.client.get("/api/version", timeout=_SHOW_SECONDS)
             return _text(response.json().get("version"))
         except (httpx.HTTPError, ValueError, AttributeError):
             return None
@@ -73,7 +73,7 @@ class OllamaAdapter:
         shown: dict[str, Any] = {}
         async with slots:
             try:
-                response = await self._client.post(
+                response = await self.client.post(
                     "/api/show", json={"model": entry["name"]}, timeout=_SHOW_SECONDS
                 )
                 if response.is_success and isinstance(response.json(), dict):
@@ -98,7 +98,7 @@ class OllamaAdapter:
 
     async def pull_model(self, model: str) -> None:
         # weights are multi-GB downloads; don't inherit the short default timeout
-        response = await self._client.post(
+        response = await self.client.post(
             "/api/pull", json={"name": model, "stream": False}, timeout=3600
         )
         response.raise_for_status()
@@ -110,7 +110,7 @@ class OllamaAdapter:
         self, model: str, prompt: str, options: dict[str, Any] | None = None
     ) -> tuple[str, dict[str, int]]:
         """The reply and Ollama's own token counts (empty when it reports none)."""
-        response = await self._client.post(
+        response = await self.client.post(
             "/api/generate",
             json={"model": model, "prompt": prompt, "stream": False, "options": options or {}},
         )
@@ -119,12 +119,12 @@ class OllamaAdapter:
         return data["response"], token_usage(data.get("prompt_eval_count"), data.get("eval_count"))
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        await self.client.aclose()
 
     async def complete(
         self, request: RuntimeRequest, credential: str | None = None
     ) -> RuntimeResponse:
-        response = await self._client.post(
+        response = await self.client.post(
             "/api/chat",
             json={
                 "model": request.model.removeprefix("ollama/"),
