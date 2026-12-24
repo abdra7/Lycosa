@@ -289,7 +289,9 @@ in Lycosa. Sign in first with `claude auth login` on this machine; the agent
 only reads `claude auth status` and never handles a Claude credential. Each
 call runs `claude -p` in safe mode with no tools, no MCP servers and no
 saved session, in an empty temporary directory, with `ANTHROPIC_API_KEY`
-removed so the plan is used. The agent refuses requests for any other
+removed so the plan is used. A call that asks for an effort of `high` or more
+has up to 580 seconds. The model list comes from Claude Code itself, without
+sending it a prompt. The agent refuses requests for any other
 Lycosa user. For the node that the desktop app runs itself, use the app's
 switch instead: **This computer → Local node → Claude plan**.
 

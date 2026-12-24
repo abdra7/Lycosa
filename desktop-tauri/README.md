@@ -129,7 +129,7 @@ UI code is under `src/`, Rust code under `src-tauri/src/`.
 | LAN discovery (mDNS) incl. Windows virtual-adapter handling | `discovery.rs` (`mdns-sd`, per-interface) | |
 | CLI: persistent workspaces, concurrent sessions, node selection, transcripts, archive/restore | `TasksScreen.tsx` | Session settings retain provider, LLM routes, accounts, models and knowledge retrieval; previous tasks remain in task history. |
 | Phantom (HTTPS/loopback only, no history, 60 s clear) | `PhantomDialog.tsx` (+ Rust transport check) | |
-| Chat (SSE streaming, stop, target picker) | `features/chat`, `controller/http.rs` | |
+| Chat (SSE streaming, stop, target picker) | `features/chat`, `controller/http.rs` | No icon for now: `SECTIONS` in `Shell.tsx` |
 | Workflows: create (templates), view, run, approve/reject, delete | `WorkflowsScreen.tsx`, `RunView.tsx` | |
 | Knowledge: collections, upload, retrieval playground | `KnowledgeScreen.tsx` (file picker in Rust) | |
 | Providers: accounts, capabilities, test, models, routing & fallback, prompt test | `features/llm` | |

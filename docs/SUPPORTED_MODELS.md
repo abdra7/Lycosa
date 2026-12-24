@@ -7,6 +7,12 @@ subscription where the provider allows it, or a program on your own computer.
 
 Any chat model of the providers below. You pick it from the list the provider gives.
 
+## How much a model thinks
+
+A session's settings offer *Effort* where the provider says which levels its models
+have: the Claude plan, a ChatGPT plan, OpenCode Go and Zen, and Z.ai. The other providers
+use their own default.
+
 ## Agents with tools
 
 An agent has to ask for tools in a form Lycosa can check. There are three ways, and

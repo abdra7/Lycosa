@@ -69,6 +69,12 @@ them, also for the agents of a workflow. It says exactly why something doesn't c
   plan* → *Use this computer*. Lycosa's node then runs the Claude Code that you installed
   and signed in to, for your Lycosa user only. *This computer* turns it off again. The
   window also helps when Claude Code isn't installed or not signed in.
+- **The models of your plan, by their real names, and how much they think** (ADR-069).
+  The Claude plan lists what your own Claude Code offers, then the earlier versions, and
+  says which model can need usage credits. *Effort* in a session's settings goes from
+  *Low* to *Max*, with the levels of the chosen model. It works for the Claude plan, a
+  ChatGPT plan, OpenCode Go and Z.ai. Alibaba and Command Code don't document one for
+  their plans. With *High* or more, an answer has up to 10 minutes.
 - A short tour of the app at the top of the README.
 - Guides: what an agent may do, which models work, and how to back up, update and go
   back.
@@ -76,6 +82,11 @@ them, also for the agents of a workflow. It says exactly why something doesn't c
   lists, tables and formulas instead of their marks (`**`, `##`, `\[`). Code, and text
   that is meant to be copied, stays as written and has a *Copy* button. Pictures in an
   answer are not loaded, and a link shows its address.
+
+### Changed
+
+- **The Chat icon is hidden** until something new takes its place. A CLI session in *Chat*
+  mode does the same.
 
 ### Security
 

@@ -242,8 +242,12 @@ Claude Code:
    On another computer, start its agent with
    `LYCOSA_CLAUDE_SUBSCRIPTION=true` and
    `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER=<your Lycosa email>` instead.
-3. Pick the computer and connect. Then use it from **Chat**, CLI sessions,
-   workflows or a personal route.
+3. Pick the computer and connect. Then use it from CLI sessions, workflows
+   or a personal route.
+4. In a session's settings, choose the **Model** and the **Effort**: how much
+   it thinks, from *Low* to *Max*. The list is what your own Claude Code
+   offers, then the earlier versions. More effort uses more of your plan, and
+   a Fable model can need usage credits (ADR-069).
 
 Lycosa never sees your Claude credentials; the node runs the unmodified
 Claude Code and serves only the user named on it. The connection is personal

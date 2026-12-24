@@ -93,6 +93,10 @@ flowchart LR
 - **Routing.** Per-purpose chains (`default`, `coding`, `reasoning`, `vision`,
   `cheap`, `private`, `offline`) with fallbacks; `private` and `offline`
   resolve to local runtimes only.
+- **Effort** (ADR-069). A model says in `effort_levels` how much it can be told
+  to think; a level it lacks is refused before the call. A call with `high` or
+  more has `LLM_THINKING_TIMEOUT_SECONDS` (600) instead of
+  `LLM_REQUEST_TIMEOUT_SECONDS` (120), and isn't started again when it is up.
 
 ## The agent loop
 
