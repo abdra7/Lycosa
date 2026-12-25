@@ -21,6 +21,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - The database gets one new table, `bots` (migration 0024). Nothing that was there changes.
+- A new README with pictures of each part and a 52-second film. The detailed text moved to
+  the new [user guide](docs/GUIDE.md).
 
 ### Fixed
 

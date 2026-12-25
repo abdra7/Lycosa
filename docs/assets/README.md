@@ -6,10 +6,19 @@ These assets use the spider artwork supplied by the project owner.
 - `lycosa-logo.png`: 512 px transparent logo for the repository README.
 - `lycosa-avatar.png`: 512 px version with the supplied dark background for GitHub avatars.
 - `lycosa-wordmark.jpg`: supplied artwork with the Lycosa name.
-- `lycosa-tour.gif`: the short tour at the top of the repository README (960 x 540,
-  about 39 seconds). It shows the real app pages with example computers and a
-  stand-in model. Its icons are from the app's icon set (see
-  `THIRD_PARTY_NOTICES.md`).
+
+The pictures of the repository README are in `readme/`:
+
+- `hero.svg`, `features.svg`, `bots.svg`, `workflows.svg`, `computers.svg`: drawings of the
+  app, not screenshots. Their texts are shapes (IBM Plex Sans and Mono, SIL Open Font
+  License), so they look the same everywhere. The names in them are examples.
+- `showreel.gif` (960 x 540, 52 seconds, no sound): the real app pages with example
+  computers, example documents and a stand-in model.
+  The logos at its start belong to their companies and only show which providers Lycosa
+  works with.
+- `screen-*.webp`: the real app pages in the dark theme, with the same example data.
+
+The icons in them are from the app's icon set (see `THIRD_PARTY_NOTICES.md`).
 
 The desktop setup and sign-in screens use the same logo at
 `desktop-tauri/public/lycosa_logo.png`. The app, installer, and taskbar icons live in
