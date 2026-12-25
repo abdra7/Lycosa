@@ -34,9 +34,7 @@ from app.llm.types import LLMRequest, Message
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "provider_specs_v1_snapshot.json"
 LINKS_RS = Path(__file__).parents[2] / "desktop-tauri" / "src-tauri" / "src" / "links.rs"
-AGENT_SERVERS = (
-    Path(__file__).parents[2] / "agent" / "lycosa_agent" / "runtimes" / "servers.json"
-)
+AGENT_SERVERS = Path(__file__).parents[2] / "agent" / "lycosa_agent" / "runtimes" / "servers.json"
 LAN = local_policy(parse_networks("127.0.0.0/8"))
 KEY = "sk-test-not-real"
 
