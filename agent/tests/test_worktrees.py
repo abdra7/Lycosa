@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 import uuid
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -134,6 +135,23 @@ def test_two_agents_change_the_same_file_and_the_folder_stays_as_it_is(agent, pr
     assert again["path"] == a["path"] and not again["created"]
     assert again["branch"] == "lycosa/flow/backend"
     assert read(a["path"], "app.py").startswith("ONE")
+
+
+def test_a_change_of_the_same_size_in_the_same_second_is_listed(agent, project):
+    """Git compares time and size, and looks at the text only when its index is
+    as old as the file. Our copy of the index has to keep that time."""
+    git(project, "config", "core.trustctime", "false")  # as if it was the same second
+    a = agent.open()
+    file = Path(a["path"], "app.py")
+    index = Path(git(a["path"], "rev-parse", "--absolute-git-dir").strip(), "index")
+    then = time.time() - 60
+    os.utime(file, (then, then))
+    git(a["path"], "update-index", "--refresh")
+    file.write_bytes(file.read_bytes().replace(b"one", b"ONE"))
+    for path in (file, index):
+        os.utime(path, (then, then))
+    assert [f["path"] for f in agent("status")["files"]] == ["app.py"]
+    assert agent("merge")["merged"] and read(project, "app.py").startswith("ONE")
 
 
 def test_merge_brings_the_work_into_the_folder(agent, project):

@@ -257,7 +257,16 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(ended, None);
-        assert!(tokio::net::TcpStream::connect(address).await.is_err());
+        // a program that another test starts right now holds a copy of the port
+        // until it runs, so give it a moment
+        let closed = async {
+            while tokio::net::TcpStream::connect(address).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(2), closed)
+            .await
+            .expect("the port stayed open after cancel");
     }
 
     #[tokio::test]

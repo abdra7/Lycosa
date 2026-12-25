@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- The list of an agent's changed files could miss a file, when the agent changed it in the
+  same second as its copy was made and the text kept its length. Saving and merging had it.
+
 ## [0.8.0] - 2026-12-25
 
 **Your other computers, with the models they already have.** Install the agent on any
