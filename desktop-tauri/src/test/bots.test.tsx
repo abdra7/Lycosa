@@ -356,8 +356,9 @@ describe("web search", () => {
     await user.click(box);
     expect(fake.called("standalone_set_web_search")[0]!.args).toEqual({ web: { engines: "exa,parallel", searxngUrl: null } });
     expect(await screen.findByText(/The search words go to Exa/)).toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Search engine"), "duckduckgo");
-    expect(await screen.findByText(/can stop working or be blocked/)).toBeInTheDocument();
+    expect(within(screen.getByLabelText("Search engine")).getAllByRole("option").map((o) => o.textContent)).toEqual(["Exa, then Parallel", "Parallel, then Exa", "Your own SearXNG"]);
+    await user.selectOptions(screen.getByLabelText("Search engine"), "parallel,exa");
+    expect(await screen.findByText(/The search words go to Parallel/)).toBeInTheDocument();
     // a SearXNG counts once its address is saved
     await user.selectOptions(screen.getByLabelText("Search engine"), "searxng");
     expect(fake.called("standalone_set_web_search")).toHaveLength(2);

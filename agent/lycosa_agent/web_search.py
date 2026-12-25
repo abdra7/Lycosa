@@ -30,7 +30,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from typing import Any
-from urllib.parse import parse_qs, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpcore
 import httpx
@@ -40,11 +40,10 @@ from lycosa_agent.workspace.mcp_client import HttpLink, McpError
 
 EXA = "https://mcp.exa.ai/mcp"
 PARALLEL = "https://search.parallel.ai/mcp"
-DUCKDUCKGO = "https://html.duckduckgo.com/html/"
 USER_AGENT = f"Lycosa/{__version__} (+https://github.com/abdra7/Lycosa)"
 
 SERVER = "lycosa_web"  # its name among the MCP servers; the user's file can't take it
-NAMES = {"exa": "Exa", "parallel": "Parallel", "duckduckgo": "DuckDuckGo", "searxng": "SearXNG"}
+NAMES = {"exa": "Exa", "parallel": "Parallel", "searxng": "SearXNG"}
 DEFAULT_ENGINES = "exa,parallel"
 
 MAX_RESULTS = 10
@@ -88,7 +87,7 @@ def engines_of(setting: str) -> list[str]:
     """The engines in the order they are asked; none: web search is off."""
     names = list(dict.fromkeys(n.strip().lower() for n in setting.split(",") if n.strip()))
     if any(n not in NAMES for n in names):
-        raise ValueError("web search knows the engines exa, parallel, duckduckgo or searxng")
+        raise ValueError("web search knows the engines exa, parallel or searxng")
     if "searxng" in names and len(names) > 1:
         raise ValueError("searxng is asked alone, so that its words go nowhere else")
     return names
@@ -197,58 +196,15 @@ class _McpEngine:
             self._link = None
 
 
-class _DuckPage(HTMLParser):
-    """The result page that DuckDuckGo makes for browsers without scripts."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.hits: list[Hit] = []
-        self._into: str | None = None
-
-    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        given = dict(attrs)
-        kinds = (given.get("class") or "").split()
-        if tag == "a" and "result__a" in kinds:
-            self.hits.append(Hit("", _behind(given.get("href") or "")))
-            self._into = "title"
-        elif "result__snippet" in kinds and self.hits:
-            self._into = "text"
-
-    def handle_endtag(self, tag: str) -> None:
-        if tag in ("a", "td", "div"):
-            self._into = None
-
-    def handle_data(self, data: str) -> None:
-        if self._into and self.hits:
-            setattr(self.hits[-1], self._into, getattr(self.hits[-1], self._into) + data)
-
-
-def _behind(href: str) -> str:
-    """The page behind DuckDuckGo's own link; nothing for an advertisement."""
-    parts = urlsplit(href if "//" in href else "")
-    if (parts.hostname or "").endswith("duckduckgo.com"):
-        return (parse_qs(parts.query).get("uddg") or [""])[0]
-    return href
-
-
-def _plain(method: str, url: str, **kwargs: Any) -> httpx.Response:
+def _plain(url: str, params: dict[str, str]) -> httpx.Response:
     """One request without cookies, as Lycosa."""
     try:
         with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=SEARCH_SECONDS / 2) as web:
-            return web.request(method, url, **kwargs)
+            return web.get(url, params=params)
     except httpx.TimeoutException:
         raise EngineFailed("didn't answer in time") from None
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise EngineFailed(f"can't be reached: {type(exc).__name__}") from None
-
-
-def _duckduckgo(words: str, count: int) -> list[Hit]:
-    answer = _plain("POST", DUCKDUCKGO, data={"q": words})
-    if answer.status_code != 200 or "challenge-form" in answer.text:
-        raise EngineFailed("blocked this request. It offers no official way to search", limit=True)
-    page = _DuckPage()
-    page.feed(answer.text)
-    return page.hits
 
 
 class _Searxng:
@@ -256,7 +212,7 @@ class _Searxng:
         self._url = f"{address.strip().rstrip('/')}/search"
 
     def __call__(self, words: str, count: int) -> list[Hit]:
-        answer = _plain("GET", self._url, params={"q": words, "format": "json"})
+        answer = _plain(self._url, {"q": words, "format": "json"})
         if answer.status_code == 403:
             raise EngineFailed("doesn't give JSON. Add json to search.formats in its settings.yml")
         if answer.status_code != 200:
@@ -290,7 +246,6 @@ class Search:
                 _parallel_hits,
                 direct=False,
             ),
-            "duckduckgo": lambda: _duckduckgo,
             "searxng": lambda: _Searxng(searxng),
         }
         self._engines = [(NAMES[e], make[e]()) for e in engines]
@@ -711,8 +666,7 @@ def add_arguments(parser: argparse.ArgumentParser) -> None:
         "--engines",
         default=DEFAULT_ENGINES,
         metavar="NAMES",
-        help="exa, parallel, duckduckgo (not official) in the order to ask them, or searxng "
-        f"(default: {DEFAULT_ENGINES})",
+        help=f"exa and parallel in the order to ask them, or searxng (default: {DEFAULT_ENGINES})",
     )
     parser.add_argument("--searxng", default="", metavar="URL", help="the address of your SearXNG")
 

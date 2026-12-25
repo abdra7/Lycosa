@@ -46,12 +46,6 @@ PARALLEL = {
         {"url": "ftp://files.example.com/x", "title": "Not a page", "excerpts": []},
     ],
 }
-DUCK = """<html><body><div class="result results_links result--ad"><h2><a class="result__a"
- href="https://duckduckgo.com/y.js?ad_domain=shop.example">An ad</a></h2></div>
-<div class="result results_links"><h2 class="result__title"><a rel="nofollow" class="result__a"
- href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.python.org%2F&amp;rut=abc">Welcome to
- <b>Python</b>.org</a></h2><a class="result__snippet" href="x">The official home of &amp;
- <b>Python</b>.</a></div></body></html>"""
 SEARX = {"results": [{"url": "https://python.org/", "title": "Python", "content": "Home."}]}
 
 
@@ -62,6 +56,8 @@ class Mcp:
         self.said, self.status, self.failed, self.calls = said, status, failed, []
 
     def __call__(self, request):
+        assert request.headers["user-agent"].startswith("Lycosa/")  # openly, as Lycosa
+        assert "cookie" not in request.headers and "authorization" not in request.headers
         message = json.loads(request.content)
         self.calls.append(message)
         if message["method"] == "server/discover":
@@ -94,11 +90,8 @@ def web():
 
         def engine(name, answer):
             mock.web[name] = answer
-            if name == "duckduckgo":
-                mock.post(web_search.DUCKDUCKGO).mock(side_effect=answer)
-            else:
-                url = {"exa": web_search.EXA, "parallel": web_search.PARALLEL}[name]
-                mock.post(url).mock(side_effect=answer)
+            url = {"exa": web_search.EXA, "parallel": web_search.PARALLEL}[name]
+            mock.post(url).mock(side_effect=answer)
             return answer
 
         mock.engine = engine
@@ -159,42 +152,14 @@ def test_an_engine_that_is_down_is_said(web):
     assert "Exa" in str(failed.value) and "can't be reached" in str(failed.value)
 
 
-def test_duckduckgo_is_asked_openly_as_lycosa(web):
-    seen = []
-
-    def answer(request):
-        seen.append(request)
-        return httpx.Response(200, text=DUCK, headers={"content-type": "text/html"})
-
-    web.engine("duckduckgo", answer)
-    said = Search(["duckduckgo"]).run("python", 5)
-    assert "1. Welcome to Python.org (DuckDuckGo)" in said and "https://www.python.org/" in said
-    assert "The official home of & Python." in said and "An ad" not in said
-    assert seen[0].headers["user-agent"].startswith("Lycosa/") and "cookie" not in seen[0].headers
-
-
-@pytest.mark.parametrize(
-    "answer",
-    [
-        httpx.Response(202, text="<html>"),
-        httpx.Response(403),
-        httpx.Response(200, text='<form id="challenge-form">Select all squares</form>'),
-    ],
-)
-def test_a_blocked_duckduckgo_is_not_asked_twice(web, answer):
-    asked = []
-    web.engine("duckduckgo", lambda request: asked.append(1) or answer)
-    with pytest.raises(EngineFailed, match="blocked"):
-        Search(["duckduckgo"]).run("python", 5)
-    assert len(asked) == 1
-
-
 def test_a_searxng_of_ones_own_gets_the_words_alone(web):
     route = web.get("http://127.0.0.1:8888/search").mock(
         return_value=httpx.Response(200, json=SEARX)
     )
     said = Search(["searxng"], searxng="http://127.0.0.1:8888/").run("python", 5)
-    assert dict(route.calls.last.request.url.params) == {"q": "python", "format": "json"}
+    asked = route.calls.last.request
+    assert dict(asked.url.params) == {"q": "python", "format": "json"}
+    assert asked.headers["user-agent"].startswith("Lycosa/") and "cookie" not in asked.headers
     assert "1. Python (SearXNG)" in said
     route.mock(return_value=httpx.Response(403))
     with pytest.raises(EngineFailed, match="JSON"):
@@ -204,8 +169,9 @@ def test_a_searxng_of_ones_own_gets_the_words_alone(web):
 def test_the_setting_names_engines_in_their_order():
     assert engines_of("") == []
     assert engines_of(" Parallel, exa,exa ") == ["parallel", "exa"]
-    for wrong in ("google", "exa;parallel"):
-        with pytest.raises(ValueError, match="exa, parallel, duckduckgo or searxng"):
+    # DuckDuckGo blocks programs that say who they are, so it is no choice (ADR-071)
+    for wrong in ("google", "exa;parallel", "duckduckgo"):
+        with pytest.raises(ValueError, match="exa, parallel or searxng"):
             engines_of(wrong)
     # a private engine is never mixed with public ones
     with pytest.raises(ValueError, match="alone"):
@@ -440,7 +406,7 @@ def test_the_users_own_servers_stay_and_cannot_take_its_name(tmp_path):
 
 
 def test_a_wrong_setting_is_said_at_the_start():
-    with pytest.raises(ValueError, match="exa, parallel, duckduckgo or searxng"):
+    with pytest.raises(ValueError, match="exa, parallel or searxng"):
         AgentSettings(web_search="google")
     with pytest.raises(ValueError, match="LYCOSA_SEARXNG_URL"):
         AgentSettings(web_search="searxng")

@@ -15,7 +15,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   Bots are personal. [What a bot may do](docs/BOTS.md).
 - **Web search for bots and agents** (ADR-071), off until you turn it on under *This
   computer → Local node → Web search*. Every search and every page asks first. Exa and
-  Parallel need no key; DuckDuckGo (not official) and your own SearXNG are a choice.
+  Parallel need no key; your own SearXNG is a choice.
   Pages on this computer and in your network are never read.
 
 ### Changed

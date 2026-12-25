@@ -99,8 +99,7 @@ class AgentSettings(BaseSettings):
     mcp_file: str = ""
     # Web search for agents with tools (ADR-071): the engines in the order they are
     # asked, e.g. "exa,parallel". Empty (default) = off. The search words go to
-    # these engines. "duckduckgo" is not official; "searxng" is one of your own
-    # and needs its address.
+    # these engines. "searxng" is one of your own and needs its address.
     web_search: str = ""
     searxng_url: str = ""
     # where checkpoints (copies taken before a change, for rollback) are kept;

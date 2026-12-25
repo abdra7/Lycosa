@@ -11,8 +11,6 @@ const OWN = "searxng";
 const ENGINES: { value: string; label: string; where: string }[] = [
   { value: PUBLIC, label: "Exa, then Parallel", where: "The search words go to Exa. When Exa can't answer, they go to Parallel. Both are free and offer this officially." },
   { value: "parallel,exa", label: "Parallel, then Exa", where: "The search words go to Parallel. When Parallel can't answer, they go to Exa. Both are free and offer this officially." },
-  { value: "exa,parallel,duckduckgo", label: "Exa, Parallel, then DuckDuckGo (not official)", where: "The search words go to Exa, then to Parallel, then to DuckDuckGo, until one answers. DuckDuckGo offers no official way for programs: it can stop working or be blocked at any time." },
-  { value: "duckduckgo", label: "Only DuckDuckGo (not official)", where: "The search words go to DuckDuckGo. It offers no official way for programs: it can stop working or be blocked at any time." },
   { value: OWN, label: "Your own SearXNG", where: "The search words go only to the SearXNG at this address. It must give JSON (search.formats in its settings.yml)." },
 ];
 

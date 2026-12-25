@@ -62,8 +62,6 @@ this computer in the modes Agent and Autonomous, with an allowed folder.
 - **Who gets the words:** the search engine you chose. Exa and Parallel offer free search
   for programs; if the first can't answer, the second gets the same words. A website that
   is read sees your internet address, as with a browser.
-- **DuckDuckGo** has no official way for programs, so it is used only if you choose it. It
-  can stop working or be blocked at any time.
 - **Your own SearXNG** keeps the words with you: choose it and give its address
   (`LYCOSA_WEB_SEARCH=searxng` and `LYCOSA_SEARXNG_URL`). It must give JSON: add `json` to
   `search.formats` in its `settings.yml`.

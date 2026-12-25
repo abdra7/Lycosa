@@ -1526,7 +1526,7 @@ fn validate_web_search(web: WebSearch) -> Result<WebSearch, String> {
             searxng_url: Some(url.to_string()),
         });
     }
-    let known = |e: &&str| matches!(*e, "exa" | "parallel" | "duckduckgo");
+    let known = |e: &&str| matches!(*e, "exa" | "parallel");
     if engines.is_empty() || !engines.iter().all(known) {
         return Err("choose a search engine from the list".into());
     }
@@ -1872,6 +1872,7 @@ mod tests {
         for bad in [
             web("", None),
             web("google", None),
+            web("duckduckgo", None),
             web("exa\nLYCOSA_API_KEY=x", None),
             web("searxng,exa", Some("http://127.0.0.1:8888")),
             web("searxng", None),
