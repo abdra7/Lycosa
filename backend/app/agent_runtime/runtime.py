@@ -609,8 +609,11 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         iterations += 1
         _set_state(session, iterations=iterations)
         system = f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}"
+        bot = session.state.get("bot")  # a bot's name; the title is its chat's (ADR-070)
         if purpose := session.state.get("purpose"):
-            system += f"\nYou are {session.title}. Your job: {purpose}"
+            system += f"\nYou are {bot or session.title}. Your job: {purpose}"
+        elif bot:
+            system += f"\nYou are {bot}."
         if copy := session.state.get("worktree"):
             system += "\n" + COPY_NOTE.format(branch=copy["branch"])
         if specs and tool_strategy(session, target.account) == PROMPT_JSON:
@@ -824,7 +827,8 @@ async def _prompt_json_step(
         messages = [*messages, prompt_tools.repair_message(parsed.reason, bound=bound)]
     failures = int(session.state.get("protocol_failures", 0)) + 1
     _set_state(session, protocol_failures=failures)
-    if failures >= MAX_PROTOCOL_FAILURES:
+    # a bot's mode belongs to the bot, not to one of its chats
+    if failures >= MAX_PROTOCOL_FAILURES and not session.state.get("bot"):
         await _downgrade(db, session)
         await db.commit()
         raise RuntimeError_(

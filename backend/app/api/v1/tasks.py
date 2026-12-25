@@ -4,11 +4,11 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, exists, or_, select
 
 from app.api.deps import DbDep, Principal, require_roles
 from app.db.session import get_runtime_sessionmaker
-from app.models import Task, TaskStatus
+from app.models import CliSession, CliWorkspace, Task, TaskStatus
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
 from app.schemas.task import TaskCreate, TaskOut
 from app.services.orchestrator import submit_task
@@ -35,6 +35,15 @@ def _visible_to(principal: Principal):
         Task.cli_session_id.is_(None), Task.payload["cli_session_id"].as_string().is_(None)
     )
     return or_(legacy, owner)
+
+
+def _in_a_bots_chat():
+    """A bot's chats are on its own page, not in the task history (ADR-070)."""
+    return exists().where(
+        CliSession.id == Task.cli_session_id,
+        CliWorkspace.id == CliSession.workspace_id,
+        CliWorkspace.kind == "bot",
+    )
 
 
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
@@ -76,7 +85,12 @@ async def list_tasks(
     status_filter: Annotated[TaskStatus | None, Query(alias="status")] = None,
     limit: Annotated[int, Query(ge=1, le=200)] = 50,
 ) -> list[TaskOut]:
-    query = select(Task).where(_visible_to(principal)).order_by(Task.queued_at.desc()).limit(limit)
+    query = (
+        select(Task)
+        .where(_visible_to(principal), ~_in_a_bots_chat())
+        .order_by(Task.queued_at.desc())
+        .limit(limit)
+    )
     if status_filter is not None:
         query = query.where(Task.status == status_filter)
     tasks = (await db.execute(query)).scalars().all()
