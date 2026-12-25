@@ -13,6 +13,7 @@ folder there are no tools at all.
 | Files in a folder | *This computer → Local node → Agent workspace folders* | `lycosa-agent run --workspace FOLDER`, or `LYCOSA_WORKSPACE_ROOTS` |
 | Terminal commands in those folders | *Let the agent run terminal commands in these folders* | `LYCOSA_AGENT_COMMANDS=true` |
 | Tools of your MCP servers | the file `.lycosa-agent/mcp.json` in your user folder | the same file, or `LYCOSA_MCP_FILE` |
+| Web search | *This computer → Local node → Web search* | `LYCOSA_WEB_SEARCH=exa,parallel` |
 
 A Lycosa user or administrator can't turn these on from the controller.
 
@@ -48,7 +49,7 @@ You choose a mode for each session or workflow agent.
 | Delete, overwrite | – | – | **asks** | **asks** |
 | Read-only commands (`ls`, `cat`, `git log` …) | – | runs | runs | runs |
 | Other commands | – | – | **asks** | **asks** |
-| MCP tools | – | – | **asks** | **asks** |
+| MCP tools, web search, reading a web page | – | – | **asks** | **asks** |
 
 - "Asks" shows you the exact action. Your *yes* is signed for that action only: the
   same tool with other arguments, another folder or a second run needs a new one.
@@ -83,6 +84,11 @@ You choose a mode for each session or workflow agent.
 - Between two computers, Lycosa talks over plain HTTP: prompts, answers and what an
   agent reads for a model on another computer can be read on that network. Use a
   network you trust.
+
+## Web search
+
+The search words go to the engine you chose, and only public pages are read. More:
+[Bots, and what they may do](BOTS.md#web-search).
 
 ## MCP servers
 

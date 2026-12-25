@@ -6,6 +6,22 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Bots** (ADR-070): a new page, *Bot*, for assistants that you make once and talk to in
+  many chats. A bot has a name, instructions, a model, an icon and a color, and starts
+  without any tool. Make one from nothing or from five templates; start, stop, copy and
+  delete it. With a folder it works like an agent: the same modes, questions and Undo.
+  Bots are personal. [What a bot may do](docs/BOTS.md).
+- **Web search for bots and agents** (ADR-071), off until you turn it on under *This
+  computer → Local node → Web search*. Every search and every page asks first. Exa and
+  Parallel need no key; DuckDuckGo (not official) and your own SearXNG are a choice.
+  Pages on this computer and in your network are never read.
+
+### Changed
+
+- The database gets one new table, `bots` (migration 0024). Nothing that was there changes.
+
 ### Fixed
 
 - The list of an agent's changed files could miss a file, when the agent changed it in the

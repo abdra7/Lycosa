@@ -54,6 +54,11 @@ history. Both cloud adapters and Phantom execution require explicit setup.
   commands in a folder you allow, with Claude Code-style permissions,
   approvals, Stop and Undo. Works with any connected account, including your
   ChatGPT or Claude plan.
+- **Bots** — assistants you make once, from nothing or from a template, and talk to
+  in many chats. Each has its own instructions, model and permissions, and starts
+  without any tool. See [Bots](docs/BOTS.md).
+- **Web search, off by default** — bots and agents can search the web and read public
+  pages, and ask you before each one. No key needed.
 - **Best models for this computer** — vendor-neutral hardware detection
   (NVIDIA, AMD, Intel, Apple, APUs, containers/WSL) and a memory-fit estimate
   pick the models that fit each machine, each with its official download
@@ -206,6 +211,7 @@ keys. Not a sandbox: an approved command runs with your account's rights.
 first, like a command.
 
 More: [what an agent may do](docs/AGENT_PERMISSIONS.md),
+[bots and web search](docs/BOTS.md),
 [which models work](docs/SUPPORTED_MODELS.md),
 [back up, update, go back](docs/OPERATIONS.md).
 
