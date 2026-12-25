@@ -286,7 +286,7 @@ function FilesTab({ agent, events, acting, act, onModel }: { agent: WorkflowAgen
 }
 
 /** What was answered with "don't ask again", and how to take it back. */
-function Rules({ sessionId }: { sessionId: string }) {
+export function Rules({ sessionId }: { sessionId: string }) {
   const toast = useToast();
   const rules = useQuery({ queryKey: ["agent", "rules", sessionId], queryFn: () => api.listAgentRules(sessionId) });
   const remove = useMutation({ mutationFn: (id: string) => api.removeAgentRule(sessionId, id), onError: (e) => toast.show(friendly(e), "error"), onSettled: () => rules.refetch() });

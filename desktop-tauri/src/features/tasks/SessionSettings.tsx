@@ -15,18 +15,20 @@ import { PROVIDER_LABELS } from "./providerLabels";
 
 const LOCAL_ROUTES = ["private", "offline"];
 
-const EFFORT_LABELS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra", max: "Max" };
+export const EFFORT_LABELS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra", max: "Max" };
 
 const ROUTES = [
   { value: "node", label: "Selected provider / node" },
   ...["auto", "default", "coding", "reasoning", "vision", "cheap", "private", "offline"].map((r) => ({ value: r, label: `LLM route: ${r}` })),
 ];
 
-export function SessionSettings({ session, ownModels = false, onClose, onSave }: {
+export function SessionSettings({ session, ownModels = false, bot = false, onClose, onSave }: {
   session: CliSession;
   /** An agent may use a computer's own model (Workflows). The CLI page keeps
    * the choice it has. */
   ownModels?: boolean;
+  /** A bot's settings (ADR-070), which has its name on its own page. */
+  bot?: boolean;
   onClose: () => void;
   onSave: (changes: { name: string; settings: CliSettings; node_id: string | null }) => Promise<void>;
 }) {
@@ -130,7 +132,7 @@ export function SessionSettings({ session, ownModels = false, onClose, onSave }:
 
   return <Dialog title={`Settings · ${session.name}`} width={590} onClose={onClose} dismissable={!save.isPending} actions={<><Button variant="text" disabled={save.isPending} onClick={onClose}>Cancel</Button><Button busy={save.isPending} disabled={!name.trim()} onClick={() => save.mutate()}>Save settings</Button></>}>
     <form className="stack-12" onSubmit={(e) => { e.preventDefault(); if (name.trim() && !save.isPending) save.mutate(); }}>
-      <TextField label="Session name" value={name} onChange={setName} maxLength={60} autoFocus />
+      {!bot && <TextField label="Session name" value={name} onChange={setName} maxLength={60} autoFocus />}
       <SelectField label="Route" value={route} onChange={(value) => { setRoute(value); setSettings((previous) => ({ ...previous, model: null, reasoning_effort: null })); }} disabled={save.isPending} options={[
         ...ROUTES,
         ...(route.startsWith("account:") && !account ? [{ value: route, label: "Unavailable account — choose another" }] : []),
