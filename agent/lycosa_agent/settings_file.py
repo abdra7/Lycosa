@@ -87,14 +87,14 @@ def _only_this_user(path: Path) -> None:
         # the account's SID: names can be localized or hold special characters
         who = subprocess.run([str(system / "whoami.exe"), "/user", "/fo", "csv", "/nh"], **options)
         sid = next(csv.reader([who.stdout.strip()]))[1]
-        done = subprocess.run(
-            [str(system / "icacls.exe"), str(path), "/inheritance:r", "/grant:r", f"*{sid}:F"],
-            **options,
-        )
+        # Windows can give a new file entries of its own, for SYSTEM and the
+        # administrators; without the reset only inherited ones would go
+        for change in (["/reset"], ["/inheritance:r", "/grant:r", f"*{sid}:F"]):
+            done = subprocess.run([str(system / "icacls.exe"), str(path), *change], **options)
+            if done.returncode != 0:
+                raise OSError("icacls refused")
     except (OSError, subprocess.SubprocessError, StopIteration, IndexError) as exc:
         raise OSError("the file's permissions couldn't be limited to this user") from exc
-    if done.returncode != 0:
-        raise OSError("the file's permissions couldn't be limited to this user")
 
 
 def describe() -> str:

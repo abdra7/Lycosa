@@ -65,7 +65,8 @@ def test_the_file_is_readable_by_this_user_only(tmp_path):
         return
     listed = subprocess.run(["icacls", str(path)], capture_output=True, text=True).stdout
     entries = [line for line in listed.replace(str(path), "").splitlines() if ":(" in line]
-    assert len(entries) == 1 and "(I)" not in entries[0]  # one account, nothing inherited
+    # one account, nothing inherited
+    assert len(entries) == 1 and "(I)" not in entries[0], listed
     assert path.read_text()  # and that account is this one
 
 
