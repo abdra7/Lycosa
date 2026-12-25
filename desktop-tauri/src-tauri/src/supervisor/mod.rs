@@ -158,6 +158,9 @@ pub struct Status {
     pub admin_email: String,
 }
 
+/// How many ports PostgreSQL may be refused before the start gives up.
+const PORT_TRIES: usize = 5;
+
 #[derive(Debug, Default, Clone, Copy)]
 struct RunPorts {
     postgres: u16,
@@ -538,7 +541,7 @@ impl Supervisor {
         self.kill_leftovers();
         postgres.stop_leftover().await;
 
-        let ports = self.choose_ports(&config)?;
+        let mut ports = self.choose_ports(&config)?;
         let bind = if config.expose_on_lan {
             Bind::AllInterfaces
         } else {
@@ -564,8 +567,13 @@ impl Supervisor {
             .postgres_major()
             .ok_or("the bundled runtime reports no PostgreSQL version")?;
         let fresh = postgres.ensure_cluster(major).await?;
+        if fresh {
+            // making the database took a while: the ports may be taken by now
+            ports = self.choose_ports(&config)?;
+            inner.live.lock().await.ports = ports;
+        }
         self.set_stage("Starting PostgreSQL");
-        postgres.start(ports.postgres).await?;
+        ports = self.start_postgres(&postgres, ports).await?;
         inner.live.lock().await.postgres_up = true;
         postgres
             .wait_ready(ports.postgres, Duration::from_secs(90))
@@ -666,6 +674,45 @@ impl Supervisor {
             }
         }
         Ok(())
+    }
+
+    /// Start PostgreSQL, on another port when the system refuses the chosen one:
+    /// a program can take a port right after it was found free, and Windows can
+    /// refuse one that looks free. Returns the ports that are really used.
+    async fn start_postgres(
+        &self,
+        postgres: &Postgres,
+        mut ports: RunPorts,
+    ) -> Result<RunPorts, String> {
+        let mut taken = vec![ports.qdrant_http, ports.qdrant_grpc, ports.api, ports.agent];
+        for _ in 0..PORT_TRIES {
+            match postgres.start(ports.postgres).await {
+                Err(e) if postgres::port_was_refused(&e) => {
+                    self.inner.logs.append(
+                        "supervisor",
+                        &format!("PostgreSQL could not have port {}: {e}", ports.postgres),
+                    );
+                    taken.push(ports.postgres);
+                    ports.postgres = ports::pick(None, &taken)
+                        .map_err(|e| format!("no free local port: {e}"))?;
+                    self.inner.live.lock().await.ports = ports;
+                    self.set_service(
+                        ServiceName::Postgres,
+                        ServiceState::Starting,
+                        None,
+                        Some(ports.postgres),
+                        None,
+                    );
+                }
+                other => return other.map(|()| ports),
+            }
+        }
+        Err(format!(
+            "This computer refused {PORT_TRIES} ports for Lycosa's database. A security \
+             program can do that: allow {} in it, then start again. The supervisor log \
+             has the details.",
+            self.inner.runtime.postgres_bin("postgres").display()
+        ))
     }
 
     fn choose_ports(&self, config: &StandaloneConfig) -> Result<RunPorts, String> {
@@ -1471,6 +1518,71 @@ mod tests {
     }
 
     use super::*;
+
+    /// A stand-in for `pg_ctl start` that fails `times` times with this line in
+    /// its log, and writes down the port of each try.
+    #[cfg(unix)]
+    async fn start_with(times: usize, line: &str) -> (Result<RunPorts, String>, Vec<u16>) {
+        use std::os::unix::fs::PermissionsExt;
+        let rt = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let sup = Supervisor::new(rt.path().into(), data.path().into(), "0.5.0");
+        sup.inner.data.create_dirs().unwrap();
+        std::fs::create_dir_all(sup.inner.data.pgdata()).unwrap();
+        let tool = sup.inner.runtime.postgres_bin("pg_ctl");
+        std::fs::create_dir_all(tool.parent().unwrap()).unwrap();
+        let tries = data.path().join("tries");
+        let script = format!(
+            "#!/bin/sh\n\
+             sed -n 's/^port = //p' \"$3/lycosa.conf\" >> '{0}'\n\
+             [ $(wc -l < '{0}') -gt {times} ] && exit 0\n\
+             echo 'LOG:  could not bind IPv4 address \"127.0.0.1\": Permission denied' >> \"$5\"\n\
+             echo 'FATAL:  {line}' >> \"$5\"\n\
+             exit 1\n",
+            tries.display()
+        );
+        std::fs::write(&tool, script).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let postgres = Postgres::new(
+            sup.inner.runtime.clone(),
+            sup.inner.data.clone(),
+            "secret".into(),
+            sup.inner.logs.clone(),
+        );
+        let ports = sup.choose_ports(&StandaloneConfig::default()).unwrap();
+        let result = sup.start_postgres(&postgres, ports).await;
+        let asked = std::fs::read_to_string(&tries).unwrap();
+        (result, asked.lines().map(|p| p.parse().unwrap()).collect())
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_refused_port_is_replaced() {
+        let refused = "could not create any TCP/IP sockets";
+        let (result, asked) = start_with(2, refused).await;
+        assert_eq!(result.unwrap().postgres, asked[2]);
+        assert_eq!(asked.len(), 3);
+        assert!(asked[0] != asked[1] && asked[1] != asked[2] && asked[0] != asked[2]);
+
+        let (result, asked) = start_with(99, refused).await;
+        let message = result.unwrap_err();
+        assert!(message.contains("refused 5 ports") && message.contains("security program"));
+        assert_eq!(asked.len(), PORT_TRIES);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn another_failure_of_postgres_is_not_repeated() {
+        let (result, asked) = start_with(99, "data directory has wrong ownership").await;
+        assert!(result.unwrap_err().contains("wrong ownership"));
+        assert_eq!(asked.len(), 1);
+
+        // nor when an older refusal is still in the log
+        assert!(!postgres::port_was_refused(
+            "PostgreSQL did not start: FATAL:  could not create any TCP/IP sockets \
+             | LOG:  database system is shut down | FATAL:  data directory has wrong ownership"
+        ));
+    }
 
     #[test]
     fn without_a_runtime_the_supervisor_is_unavailable() {

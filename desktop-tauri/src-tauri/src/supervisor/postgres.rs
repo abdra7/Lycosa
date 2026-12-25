@@ -12,7 +12,19 @@ use super::process::{self, Env};
 
 pub const DB_USER: &str = "lycosa";
 pub const DB_NAME: &str = "lycosa";
+/// How PostgreSQL's log ends when the system gave it no port. It is always in
+/// English: the cluster is made with `--no-locale`.
+const NO_PORT: &str = "could not create any TCP/IP sockets";
 const CONF_INCLUDE: &str = "include_if_exists = 'lycosa.conf'";
+
+/// Whether PostgreSQL failed to start only because it couldn't have its port.
+/// `start` gives the end of the log, where an older failure can still be.
+pub fn port_was_refused(error: &str) -> bool {
+    error
+        .rsplit(" | ")
+        .find(|line| line.contains("FATAL:"))
+        .is_some_and(|line| line.contains(NO_PORT))
+}
 
 pub struct Postgres {
     runtime: RuntimeLayout,

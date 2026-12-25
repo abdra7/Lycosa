@@ -10,6 +10,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 - The list of an agent's changed files could miss a file, when the agent changed it in the
   same second as its copy was made and the text kept its length. Saving and merging had it.
+- The first start of the desktop app could end with "PostgreSQL did not start: … Permission
+  denied", when the port that Lycosa had chosen was taken or refused meanwhile. It now
+  tries other ports, and says what to do when all are refused.
 
 ## [0.8.0] - 2026-12-25
 
