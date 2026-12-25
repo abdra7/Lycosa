@@ -70,6 +70,9 @@ async def test_metrics_expose_task_and_node_series(
 
 
 def _ws_client() -> TestClient:
+    """Never use it with `with`: that also runs the app's background tasks. When
+    the test ends while one of them reads the tests' SQLite database, closing
+    that connection can wait for ever."""
     return TestClient(app)
 
 
@@ -77,11 +80,11 @@ async def test_websocket_rejects_unauthenticated(client: AsyncClient, roles: dic
     import pytest
     from starlette.websockets import WebSocketDisconnect
 
-    with _ws_client() as tc:
-        with pytest.raises(WebSocketDisconnect) as exc_info:
-            with tc.websocket_connect("/api/v1/events"):
-                pass
-        assert exc_info.value.code == 4401
+    tc = _ws_client()
+    with pytest.raises(WebSocketDisconnect) as exc_info:
+        with tc.websocket_connect("/api/v1/events"):
+            pass
+    assert exc_info.value.code == 4401
 
 
 async def test_websocket_streams_node_and_alert_events(
@@ -103,44 +106,42 @@ async def test_websocket_streams_node_and_alert_events(
         )
     ).json()
 
-    with _ws_client() as tc:
-        with tc.websocket_connect(f"/api/v1/events?token={token}") as ws:
-            # heartbeat -> node.connected + node.metrics.updated
-            await client.post(
-                "/api/v1/nodes/heartbeat",
-                json={"metrics": METRICS},
-                headers={API_KEY_HEADER: full_key},
-            )
-            first = ws.receive_json()
-            second = ws.receive_json()
-            assert first["type"] == "node.connected"
-            assert first["data"]["name"] == "workstation-01"
-            assert second["type"] == "node.metrics.updated"
-            assert second["data"]["metrics"]["cpu_percent"] == 21.0
+    tc = _ws_client()
+    with tc.websocket_connect(f"/api/v1/events?token={token}") as ws:
+        # heartbeat -> node.connected + node.metrics.updated
+        await client.post(
+            "/api/v1/nodes/heartbeat",
+            json={"metrics": METRICS},
+            headers={API_KEY_HEADER: full_key},
+        )
+        first = ws.receive_json()
+        second = ws.receive_json()
+        assert first["type"] == "node.connected"
+        assert first["data"]["name"] == "workstation-01"
+        assert second["type"] == "node.metrics.updated"
+        assert second["data"]["metrics"]["cpu_percent"] == 21.0
 
-            # its models changed: an open page asks for them again
-            await client.post(
-                "/api/v1/nodes/register", json=payload(), headers={API_KEY_HEADER: full_key}
-            )
-            again = ws.receive_json()
-            assert again["type"] == "node.registered"
-            assert again["data"] == {"node_id": registered["id"], "name": "workstation-01"}
+        # its models changed: an open page asks for them again
+        await client.post(
+            "/api/v1/nodes/register", json=payload(), headers={API_KEY_HEADER: full_key}
+        )
+        again = ws.receive_json()
+        assert again["type"] == "node.registered"
+        assert again["data"] == {"node_id": registered["id"], "name": "workstation-01"}
 
-            # stale heartbeat + sweep -> node.disconnected + alert.created
-            record = (
-                await db_session.execute(
-                    select(Node).where(Node.id == uuid_mod.UUID(registered["id"]))
-                )
-            ).scalar_one()
-            record.last_heartbeat_at = datetime.now(UTC) - timedelta(seconds=600)
-            await db_session.commit()
-            await sweep_offline_nodes(db_session)
+        # stale heartbeat + sweep -> node.disconnected + alert.created
+        record = (
+            await db_session.execute(select(Node).where(Node.id == uuid_mod.UUID(registered["id"])))
+        ).scalar_one()
+        record.last_heartbeat_at = datetime.now(UTC) - timedelta(seconds=600)
+        await db_session.commit()
+        await sweep_offline_nodes(db_session)
 
-            third = ws.receive_json()
-            fourth = ws.receive_json()
-            assert third["type"] == "node.disconnected"
-            assert fourth["type"] == "alert.created"
-            assert "went offline" in fourth["data"]["message"]
+        third = ws.receive_json()
+        fourth = ws.receive_json()
+        assert third["type"] == "node.disconnected"
+        assert fourth["type"] == "alert.created"
+        assert "went offline" in fourth["data"]["message"]
 
 
 @respx.mock(assert_all_mocked=False)
@@ -161,16 +162,16 @@ async def test_websocket_streams_workflow_events(
         headers=bearer(token),
     )
 
-    with _ws_client() as tc:
-        with tc.websocket_connect(f"/api/v1/events?token={token}") as ws:
-            await client.post(
-                f"/api/v1/workflows/{created.json()['id']}/run",
-                json={"input": "hello"},
-                headers=bearer(token),
-            )
-            types = [ws.receive_json()["type"] for _ in range(4)]
-            assert types[0] == "workflow.started"
-            assert "task.started" in types
-            assert "workflow.step.completed" in types
-            # the last event of a successful run
-            assert "workflow.finished" in types or ws.receive_json()["type"] == "workflow.finished"
+    tc = _ws_client()
+    with tc.websocket_connect(f"/api/v1/events?token={token}") as ws:
+        await client.post(
+            f"/api/v1/workflows/{created.json()['id']}/run",
+            json={"input": "hello"},
+            headers=bearer(token),
+        )
+        types = [ws.receive_json()["type"] for _ in range(4)]
+        assert types[0] == "workflow.started"
+        assert "task.started" in types
+        assert "workflow.step.completed" in types
+        # the last event of a successful run
+        assert "workflow.finished" in types or ws.receive_json()["type"] == "workflow.finished"

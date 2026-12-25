@@ -114,7 +114,7 @@ async def test_event_stream_closes_after_logout(
     client: AsyncClient, users: dict, node_api_key: tuple
 ) -> None:
     token, full_key = await _register_and_connect(client, node_api_key)
-    with TestClient(app) as tc, tc.websocket_connect(f"/api/v1/events?token={token}") as ws:
+    with TestClient(app).websocket_connect(f"/api/v1/events?token={token}") as ws:
         assert (await client.post("/api/v1/auth/logout", headers=bearer(token))).status_code == 204
         await client.post(
             "/api/v1/nodes/heartbeat", json={"metrics": METRICS}, headers={API_KEY_HEADER: full_key}
@@ -128,7 +128,7 @@ async def test_event_stream_closes_after_session_expiry(
     client: AsyncClient, users: dict, node_api_key: tuple, db_session: AsyncSession
 ) -> None:
     token, full_key = await _register_and_connect(client, node_api_key)
-    with TestClient(app) as tc, tc.websocket_connect(f"/api/v1/events?token={token}") as ws:
+    with TestClient(app).websocket_connect(f"/api/v1/events?token={token}") as ws:
         session = (
             await db_session.execute(select(Session).where(Session.user_id == users["admin"].id))
         ).scalar_one()
