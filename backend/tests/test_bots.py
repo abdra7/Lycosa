@@ -276,6 +276,44 @@ async def test_a_bot_with_tools_asks_and_can_be_undone(worker, monkeypatch):
     assert "You are Order." in system and "Keep files tidy" not in system
 
 
+def with_tools(*more):
+    names = [{"id": n, "risk": "external", "description": "", "parameters": {}} for n in more]
+    return {**TOOLS, "tools": [*TOOLS["tools"], *names]}
+
+
+@pytest.mark.parametrize(
+    ("mode", "more", "told"),
+    [
+        ("agent", (), "Web search is off on this computer now."),
+        ("plan", (), "Web search is off on this computer now."),
+        ("agent", ("mcp__lycosa_web__web_search",), None),
+        ("plan", ("mcp__lycosa_web__web_search",), "Web search doesn't work in the mode Plan."),
+        # a server of the user's own may search the web: nothing is claimed
+        ("agent", ("mcp__brave__search",), None),
+    ],
+)
+async def test_a_bot_is_told_when_it_has_no_web_search(worker, monkeypatch, mode, more, told):
+    # found by the owner, 2026-12-26: a small model that had to find out by itself
+    # tried curl instead of saying that it can't search
+    model = ScriptedModel(monkeypatch, reply("ok"))
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{AGENT}/tools").mock(return_value=httpx.Response(200, json=with_tools(*more)))
+        agent = {**worker.bots.settings["agent"], "mode": mode}
+        bot = await worker.bots.make(settings={**worker.bots.settings, "agent": agent})
+        await tell(worker, await worker.bots.chat(bot))
+    system = model.requests[0].system
+    assert (told in system) if told else ("Web search" not in system)
+
+
+async def test_a_cli_session_is_told_nothing_about_web_search(worker, monkeypatch):
+    model = ScriptedModel(monkeypatch, reply("ok"))
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{AGENT}/tools").mock(return_value=httpx.Response(200, json=TOOLS))
+        own = await worker.bots.call("POST", f"{CLI}/workspaces", 201, name="Not a bot")
+        await tell(worker, await worker.bots.chat(own, settings=worker.bots.settings))
+    assert "Web search" not in model.requests[0].system
+
+
 async def test_stopping_ends_a_turn_that_waits(worker, monkeypatch, db_session):
     ScriptedModel(monkeypatch, reply("", [("c1", "create_file", {"path": "a", "content": ""})]))
     with respx.mock(assert_all_called=False) as mock:

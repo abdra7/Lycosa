@@ -57,6 +57,8 @@ this computer in the modes Agent and Autonomous, with an allowed folder.
 
 - **It asks first.** You see the exact words of each search and the exact address of each
   page. *Yes, and don't ask again* works as for other tools.
+- **When it is off, a bot is told so,** and answers that it can't search. A small model may still
+  ask for a command such as `curl`; it runs only after your *yes*.
 - **Who gets the words:** the search engine you chose. Exa and Parallel offer free search
   for programs; if the first can't answer, the second gets the same words. A website that
   is read sees your internet address, as with a browser.
