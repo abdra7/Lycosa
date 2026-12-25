@@ -33,6 +33,8 @@ export interface StandaloneStatus {
   agentCommands?: boolean;
   /** The Lycosa user the local node runs this computer's Claude Code for. */
   claudeOwner?: string | null;
+  /** Web search on this computer (ADR-071); null is off. */
+  webSearch?: { engines: string; searxngUrl: string | null } | null;
   dataDir: string;
   runtime: { target: string; python: string; postgres: string; qdrant: string; backend: string } | null;
   adminEmail: string;

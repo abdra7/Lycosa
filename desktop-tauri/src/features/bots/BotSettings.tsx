@@ -13,6 +13,7 @@ import { Rules } from "../workflows/board/AgentPanel";
 import { ColorPicker } from "../workflows/board/color";
 import { asSession, BOT_ICONS, botIcon, mayDo, modelText } from "./look";
 import { MAX_DESCRIPTION, MAX_INSTRUCTIONS, tooLong } from "./text";
+import { useWebSearch, WHERE } from "./useWebSearch";
 
 /** Everything here counts from the next message on, in open chats too. */
 export function BotSettings({ bot, busy, refresh, onDuplicate, onDelete }: { bot: Bot; busy: boolean; refresh: () => Promise<void>; onDuplicate: () => Promise<void>; onDelete: () => Promise<void> }) {
@@ -27,6 +28,7 @@ export function BotSettings({ bot, busy, refresh, onDuplicate, onDelete }: { bot
   const wrong = !text.name.trim() || !!tooLong(text.description, MAX_DESCRIPTION) || !!tooLong(text.instructions, MAX_INSTRUCTIONS);
   const save = () => { if (Object.keys(changed).length && !wrong) change.mutate(changed, { onSuccess: () => toast.show("Saved. It counts from the next message on.") }); };
   const { settings } = bot;
+  const web = useWebSearch(settings.agent.node_id);
   const saved = settings.knowledge_collection;
   const mode = AGENT_MODES.find((m) => m.value === settings.agent.mode);
   const agentId = bot.last_chat?.agent?.session_id;
@@ -51,8 +53,14 @@ export function BotSettings({ bot, busy, refresh, onDuplicate, onDelete }: { bot
         </Card>
         <Card title="Tools and permissions" icon="shield">
           <p><strong>{mode?.label}</strong></p>
-          <ul className="bots-may">{mayDo(settings).map((line) => <li key={line}>{line}</li>)}</ul>
+          <ul className="bots-may">{mayDo(settings, web.on).map((line) => <li key={line}>{line}</li>)}</ul>
           <Button variant="outlined" icon="settings" onClick={() => setChoosing(true)}>Change folder and permissions</Button>
+          {!web.loading && (
+            <div className="bots-web">
+              <p className="small"><strong>Web search:</strong> {web.on ? "on for this computer" : "off"}{web.on && !["agent", "autonomous"].includes(settings.agent.mode) ? `, but not in the mode ${mode?.label}` : ""}</p>
+              {!web.on && (web.turnOn ? <button type="button" className="link-button small" onClick={web.turnOn}>Turn it on under {WHERE}</button> : <p className="small muted">Turn it on in the app on that computer, under {WHERE}.</p>)}
+            </div>
+          )}
           {agentId && settings.agent.mode !== "chat" && <div className="bots-rules"><Rules sessionId={agentId} /></div>}
         </Card>
         <Card title="Knowledge" icon="knowledge">

@@ -31,6 +31,11 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const [acting, setActing] = useState(false);
   const agentId = chat?.agent?.session_id;
   const waiting = chat?.agent?.status === "awaiting_approval";
+  // the timeline is asked every second and the page less often: when it shows an
+  // end or a question, the page's state follows at once
+  const latest = events.data?.[events.data.length - 1];
+  const turned = !!latest && ["finish", "stopped", "error", "approval_requested"].includes(latest.kind) && chat?.agent?.status === "running" ? latest.seq : null;
+  useEffect(() => { if (turned !== null) void refresh(); }, [turned, refresh]);
   const act = async (what: () => Promise<unknown>) => {
     setActing(true);
     try { await what(); } catch (e) { toast.show(friendly(e), "error"); } finally {

@@ -152,6 +152,7 @@ pub fn run() {
             commands::standalone_set_workspace_folders,
             commands::standalone_set_agent_commands,
             commands::standalone_set_claude_owner,
+            commands::standalone_set_web_search,
             commands::pick_folder,
             commands::standalone_status,
             commands::standalone_enable,

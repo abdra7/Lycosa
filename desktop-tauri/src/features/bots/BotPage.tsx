@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { botApi, botState } from "../../api/bots";
@@ -37,7 +37,7 @@ export function BotPage({ botId, first }: { botId: string; first: BotTab }) {
     // with tools takes 60 of them (useAgentEvents)
     refetchInterval: ({ state: { data } }) => (data?.chat && agentIsBusy(data.chat) ? 4_000 : sending.any || data?.chats.some((c) => c.working || c.waiting) ? 2_000 : 6_000),
   });
-  const refresh = () => queries.invalidateQueries({ queryKey: BOTS });
+  const refresh = useCallback(() => queries.invalidateQueries({ queryKey: BOTS }), [queries]);
   const back = <IconButton icon="back" label="All bots" onClick={nav.back} />;
 
   if (!page.data) return <div className="bots-page"><header className="bots-page-head">{back}<h1>Bot</h1></header>{page.isError ? <div className="banner error" role="alert"><span className="grow">Could not open this bot: {friendly(page.error)}</span><Button variant="text" onClick={() => void page.refetch()}>Retry</Button></div> : <Spinner />}</div>;

@@ -8,6 +8,7 @@ import { activeProfile, principalOf, useSession } from "../../state/session";
 import { SERVICE_STATE_COLOR, useStandalone, type StandaloneStatus } from "../../state/standalone";
 import { useToast } from "../../state/toast";
 import { FirewallNote } from "../nodes/FirewallNote";
+import { WebSearch } from "./WebSearch";
 
 const LOG_SOURCES = [
   ["supervisor", "Supervisor"],
@@ -241,6 +242,7 @@ function NodeCard({ status, me }: { status: StandaloneStatus; me: string | null 
         </p>
         <WorkspaceFolders status={status} />
         <ClaudePlan status={status} me={me} />
+        <WebSearch status={status} />
         {busy && <LinearProgress />}
       </div>
     </Card>

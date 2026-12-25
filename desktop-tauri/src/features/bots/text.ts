@@ -8,7 +8,8 @@ export const tooLong = (text: string, max: number) => (text.trim().length > max 
 /** A chat is named after its first message. */
 export function chatName(message: string): string {
   const line = message.trim().split("\n")[0]!.replace(/\s+/g, " ").trim();
-  return line.length > 60 ? `${line.slice(0, 57).trimEnd()}…` : line;
+  const letters = [...line]; // whole characters, or an emoji could be cut in two
+  return letters.length > 60 ? `${letters.slice(0, 57).join("").trimEnd()}…` : line;
 }
 
 /** The chat that doesn't exist yet: its first message makes it. */

@@ -23,7 +23,7 @@ use serde::Serialize;
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 
-use config::{Secrets, StandaloneConfig};
+use config::{Secrets, StandaloneConfig, WebSearch};
 use logs::{LogBook, LogLine};
 use paths::{DataLayout, RuntimeInfo, RuntimeLayout};
 use postgres::Postgres;
@@ -153,6 +153,8 @@ pub struct Status {
     pub agent_commands: bool,
     /// Who the local node runs this computer's Claude Code for, if anyone.
     pub claude_owner: Option<String>,
+    /// Web search on this computer; None is off.
+    pub web_search: Option<WebSearch>,
     pub data_dir: String,
     pub runtime: Option<RuntimeInfo>,
     pub admin_email: String,
@@ -233,6 +235,7 @@ impl Supervisor {
             workspace_folders: config.workspace_folders.clone(),
             agent_commands: config.agent_commands,
             claude_owner: config.claude_owner.clone(),
+            web_search: config.web_search.clone(),
             data_dir: data.root.to_string_lossy().into_owned(),
             runtime: runtime_info.as_ref().ok().cloned(),
             admin_email: config::ADMIN_EMAIL.to_string(),
@@ -331,6 +334,7 @@ impl Supervisor {
             s.workspace_folders = config.workspace_folders.clone();
             s.agent_commands = config.agent_commands;
             s.claude_owner = config.claude_owner.clone();
+            s.web_search = config.web_search.clone();
         });
     }
 
@@ -432,6 +436,27 @@ impl Supervisor {
         let mut config = self.config();
         config.local_node = config.local_node || owner.is_some();
         config.claude_owner = owner;
+        config
+            .save(&self.inner.data.config_file())
+            .map_err(|e| format!("cannot save settings: {e}"))?;
+        self.sync_config_flags(&config);
+        if self.status().phase == Phase::Running && config.local_node {
+            let _guard = self.inner.ops.lock().await;
+            self.stop_service(ServiceName::Agent).await;
+            self.start_agent().await?;
+        }
+        Ok(self.status())
+    }
+
+    /// Let agents and bots search the web from this computer (ADR-071), or not.
+    /// Turning it on also turns the local node on, which does the searching; a
+    /// running one restarts to pick the change up.
+    pub async fn set_web_search(&self, web: Option<WebSearch>) -> Result<Status, String> {
+        let web = web.map(validate_web_search).transpose()?;
+        std::fs::create_dir_all(&self.inner.data.root).map_err(|e| e.to_string())?;
+        let mut config = self.config();
+        config.local_node = config.local_node || web.is_some();
+        config.web_search = web;
         config
             .save(&self.inner.data.config_file())
             .map_err(|e| format!("cannot save settings: {e}"))?;
@@ -925,7 +950,7 @@ impl Supervisor {
             }
         };
         let config = self.config();
-        let cmd = services::agent_command(
+        let mut cmd = services::agent_command(
             &inner.runtime,
             &inner.data,
             ports.api,
@@ -938,6 +963,7 @@ impl Supervisor {
                 claude_owner: config.claude_owner.as_deref(),
             },
         );
+        services::with_web_search(&mut cmd, config.web_search.as_ref());
         let proc = process::spawn_service(cmd, "agent", &inner.logs)
             .map_err(|e| format!("the local node could not start: {e}"))?;
         let pid = proc.pid;
@@ -1481,6 +1507,35 @@ fn validate_owner(owner: &str) -> Result<String, String> {
     }
 }
 
+/// The engines the agent knows (agent/lycosa_agent/web_search.py). A wrong value
+/// would keep the local node from starting, so it is refused here.
+fn validate_web_search(web: WebSearch) -> Result<WebSearch, String> {
+    let engines: Vec<&str> = web.engines.split(',').map(str::trim).collect();
+    if engines == ["searxng"] {
+        let url = web.searxng_url.as_deref().unwrap_or_default().trim();
+        let plain = url.len() <= 300 && !url.chars().any(|c| c.is_whitespace() || c.is_control());
+        let host = url
+            .strip_prefix("http://")
+            .or_else(|| url.strip_prefix("https://"))
+            .is_some_and(|rest| !rest.is_empty() && !rest.starts_with('/'));
+        if !plain || !host {
+            return Err("give the full address of your SearXNG, with http:// or https://".into());
+        }
+        return Ok(WebSearch {
+            engines: "searxng".into(),
+            searxng_url: Some(url.to_string()),
+        });
+    }
+    let known = |e: &&str| matches!(*e, "exa" | "parallel" | "duckduckgo");
+    if engines.is_empty() || !engines.iter().all(known) {
+        return Err("choose a search engine from the list".into());
+    }
+    Ok(WebSearch {
+        engines: engines.join(","),
+        searxng_url: None,
+    })
+}
+
 fn dirs_home() -> Option<std::path::PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(std::path::PathBuf::from)
@@ -1802,5 +1857,45 @@ mod tests {
         let off = sup.set_claude_owner(None).await.unwrap();
         assert_eq!(off.claude_owner, None);
         assert!(off.local_node, "the node itself stays on");
+    }
+
+    #[tokio::test]
+    async fn web_search_takes_known_engines_and_turns_the_local_node_on() {
+        let rt = tempfile::tempdir().unwrap();
+        let data = tempfile::tempdir().unwrap();
+        let sup = Supervisor::new(rt.path().into(), data.path().into(), "0.5.0");
+        assert_eq!(sup.status().web_search, None);
+        let web = |engines: &str, url: Option<&str>| WebSearch {
+            engines: engines.into(),
+            searxng_url: url.map(Into::into),
+        };
+        for bad in [
+            web("", None),
+            web("google", None),
+            web("exa\nLYCOSA_API_KEY=x", None),
+            web("searxng,exa", Some("http://127.0.0.1:8888")),
+            web("searxng", None),
+            web("searxng", Some("ftp://x")),
+            web("searxng", Some("http://")),
+            web("searxng", Some("http://a b")),
+        ] {
+            assert!(
+                sup.set_web_search(Some(bad.clone())).await.is_err(),
+                "{bad:?}"
+            );
+        }
+        assert!(!sup.config().local_node);
+        let on = sup
+            .set_web_search(Some(web(" exa, parallel ", Some("http://ignored"))))
+            .await
+            .unwrap();
+        assert_eq!(on.web_search, Some(web("exa,parallel", None)));
+        assert!(on.local_node);
+        let own = web("searxng", Some("http://127.0.0.1:8888"));
+        let on = sup.set_web_search(Some(own.clone())).await.unwrap();
+        assert_eq!(on.web_search, Some(own));
+        let off = sup.set_web_search(None).await.unwrap();
+        assert_eq!((off.web_search, off.local_node), (None, true));
+        assert_eq!(sup.config().web_search, None);
     }
 }

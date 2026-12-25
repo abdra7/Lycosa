@@ -21,6 +21,16 @@ pub struct Ports {
     pub agent: Option<u16>,
 }
 
+/// Web search for agents and bots on this computer (ADR-071): the engines in
+/// the order they are asked, and the address of the user's own SearXNG.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WebSearch {
+    pub engines: String,
+    #[serde(default)]
+    pub searxng_url: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StandaloneConfig {
@@ -43,6 +53,8 @@ pub struct StandaloneConfig {
     /// The Lycosa user (e-mail) for whom the local node runs this computer's
     /// own, signed-in Claude Code (ADR-032). None, the default, keeps it off.
     pub claude_owner: Option<String>,
+    /// None, the default, keeps web search off.
+    pub web_search: Option<WebSearch>,
     pub ports: Ports,
     /// App version that last started these services; a change triggers a
     /// database backup before migrations run.
@@ -59,6 +71,7 @@ impl Default for StandaloneConfig {
             workspace_folders: Vec::new(),
             agent_commands: false,
             claude_owner: None,
+            web_search: None,
             ports: Ports::default(),
             last_app_version: None,
         }
@@ -216,6 +229,20 @@ mod tests {
             "terminal commands stay off unless chosen"
         );
         assert_eq!(partial.claude_owner, None, "Claude stays off unless chosen");
+    }
+
+    #[test]
+    fn web_search_stays_off_until_it_is_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("standalone.json");
+        std::fs::write(&path, r#"{"enabled": true}"#).unwrap();
+        assert_eq!(StandaloneConfig::load(&path).web_search, None);
+        std::fs::write(&path, r#"{"webSearch": {"engines": "exa,parallel"}}"#).unwrap();
+        let web = StandaloneConfig::load(&path).web_search.unwrap();
+        assert_eq!(
+            (web.engines.as_str(), web.searxng_url),
+            ("exa,parallel", None)
+        );
     }
 
     #[test]

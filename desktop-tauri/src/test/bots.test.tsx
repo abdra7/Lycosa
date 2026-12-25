@@ -6,7 +6,7 @@ import { botState, type Bot } from "../api/bots";
 import { DEFAULT_CLI_SETTINGS, type CliSession } from "../api/cli";
 import { ICONS } from "../components/solarIcons";
 import { TEMPLATES } from "../features/bots/templates";
-import { apiError, signedIn, type FakeTransport } from "./fakeTransport";
+import { apiError, signedIn, STANDALONE_OFF, type FakeTransport } from "./fakeTransport";
 import { renderApp } from "./render";
 
 const NOW = "2026-12-25T06:00:00Z";
@@ -317,5 +317,54 @@ describe("a bot's own page", () => {
     await waitFor(() => expect(within(dialog).getByLabelText("Model")).toHaveValue("qwen"));
     await user.click(within(dialog).getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/bots/b1")[1]!.body).toMatchObject({ settings: { llm_account_id: "a1", model: "qwen" } }));
+  });
+});
+
+describe("web search", () => {
+  const PC = { id: "n1", name: "PC1", status: "online" };
+  const tools = (...ids: string[]) => ({ workspaces: [FOLDER], tools: ids.map((id) => ({ id, risk: "external" })), commands: {} });
+
+  it("is said to be off by the Research Bot, with the way to the switch", async () => {
+    const user = await openBots(withBots(bot()).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", tools("read_file")));
+    await user.click(within(await card("Research Bot")).getByRole("button", { name: "Use Template: Research Bot" }));
+    const dialog = await screen.findByRole("dialog", { name: "New Bot" });
+    expect(await within(dialog).findByText(/Until you turn it on/)).toHaveTextContent("This computer → Local node → Web search");
+    await user.click(within(dialog).getByRole("button", { name: "Turn on web search" }));
+    expect(await screen.findByRole("heading", { name: "This computer" })).toBeInTheDocument();
+  });
+
+  it("is on when the computer's agent offers it, and only then in what a bot may do", async () => {
+    const fake = withBots(bot({ settings: AGENT })).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", tools("mcp__lycosa_web__web_search"));
+    const user = await openBots(fake);
+    await user.click(within(await card("Support")).getByRole("button", { name: "Settings of Support" }));
+    expect(await screen.findByText(/on for this computer/)).toBeInTheDocument();
+    expect(screen.getByText(/asks you before each search and each page/)).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Overview" }));
+    expect(screen.getByRole("tabpanel")).toHaveTextContent("Web searchOn");
+  });
+
+  it("has a switch that names where the words go, off at first", async () => {
+    const running = { ...STANDALONE_OFF, phase: "running", enabled: true, localNode: true };
+    const fake = signedIn().on("standalone_status", running);
+    fake.on("standalone_set_web_search", (args: { web?: { engines: string; searxngUrl: string | null } | null }) => fake.emit("lycosa://standalone", { ...running, webSearch: args.web }));
+    renderApp(fake);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "This computer" }));
+    const box = await screen.findByRole("checkbox", { name: /search the web from this computer/ });
+    expect(box).not.toBeChecked();
+    expect(screen.queryByLabelText("Search engine")).toBeNull();
+    await user.click(box);
+    expect(fake.called("standalone_set_web_search")[0]!.args).toEqual({ web: { engines: "exa,parallel", searxngUrl: null } });
+    expect(await screen.findByText(/The search words go to Exa/)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Search engine"), "duckduckgo");
+    expect(await screen.findByText(/can stop working or be blocked/)).toBeInTheDocument();
+    // a SearXNG counts once its address is saved
+    await user.selectOptions(screen.getByLabelText("Search engine"), "searxng");
+    expect(fake.called("standalone_set_web_search")).toHaveLength(2);
+    await user.type(screen.getByLabelText("Address of your SearXNG"), "http://127.0.0.1:8888");
+    await user.click(screen.getByRole("button", { name: "Save address" }));
+    expect(fake.called("standalone_set_web_search")[2]!.args).toEqual({ web: { engines: "searxng", searxngUrl: "http://127.0.0.1:8888" } });
+    await user.click(screen.getByRole("checkbox", { name: /search the web from this computer/ }));
+    expect(fake.called("standalone_set_web_search")[3]!.args).toEqual({ web: null });
   });
 });

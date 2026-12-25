@@ -14,6 +14,7 @@ import { asSession, mayDo, modelText, nameOf, usualModel, type ModelChoice } fro
 import { MAX_INSTRUCTIONS, tooLong } from "./text";
 import type { BotTemplate } from "./templates";
 import { BOTS } from "./useBots";
+import { useWebSearch, WHERE } from "./useWebSearch";
 
 /** A new bot, from nothing or from a template: a name, what it should do and a
  * model. It starts without tools, until the user gives it some. */
@@ -31,6 +32,7 @@ export function NewBotDialog({ template, bots, onClose, onCreated }: { template:
   const model = chosen ?? usualModel(routing.data, bots, nodes.data ?? []);
   const settings = model && { ...model.settings, knowledge_collection: collection ?? model.settings.knowledge_collection };
   const wantsFolder = !!template?.needs.includes("folder");
+  const web = useWebSearch(model?.settings.agent.node_id ?? null);
 
   const create = useMutation({
     mutationFn: () => botApi.create({ name: name.trim(), instructions: instructions.trim(), description: template?.description ?? "", icon: template?.icon ?? "bot", color: template?.color ?? null, settings: settings!, node_id: model!.node_id }),
@@ -71,12 +73,20 @@ export function NewBotDialog({ template, bots, onClose, onCreated }: { template:
             <Button variant="outlined" disabled={loading} aria-label={folder ? "Change the folder" : "Choose a folder"} onClick={() => setChoosing(true)}>{folder ? "Change" : "Choose"}</Button>
           </div>
         )}
-        {template?.needs.includes("web") && <div className="bots-row"><Icon name="globe" size={18} /><div className="grow"><p className="small muted">Web search</p><p>Lycosa has no web search yet</p><p className="small muted">The bot uses only your files and its model, and says so.</p></div></div>}
+        {template?.needs.includes("web") && !web.loading && (
+          <div className="bots-row">
+            <Icon name="globe" size={18} />
+            <div className="grow"><p className="small muted">Web search</p>
+              {web.on ? <p>On. The bot asks you before each search.</p> : <><p>Off</p><p className="small muted">Until you turn it on, the bot uses only your files and its model, and says so. You find it under {WHERE}.</p></>}
+            </div>
+            {!web.on && web.turnOn && <Button variant="outlined" aria-label="Turn on web search" onClick={web.turnOn}>Turn on</Button>}
+          </div>
+        )}
         {template?.note && <p className="small muted">{template.note}</p>}
         <details className="expander">
           <summary><Icon name="shield" size={18} /><span className="grow">Tools and permissions</span><span className="small muted">{AGENT_MODES.find((m) => m.value === mode)?.label}</span></summary>
           <div className="expander-body stack-8">
-            {mayDo(settings ?? DEFAULT_CLI_SETTINGS).map((line) => <p key={line} className="small">{line}</p>)}
+            {mayDo(settings ?? DEFAULT_CLI_SETTINGS, web.on).map((line) => <p key={line} className="small">{line}</p>)}
             <Button variant="outlined" icon="settings" disabled={loading} onClick={() => setChoosing(true)}>Change tools and permissions</Button>
           </div>
         </details>

@@ -31,6 +31,7 @@ const COMMANDS: &[&str] = &[
     "standalone_set_workspace_folders",
     "standalone_set_agent_commands",
     "standalone_set_claude_owner",
+    "standalone_set_web_search",
     "pick_folder",
     "standalone_status",
     "standalone_enable",
