@@ -185,7 +185,7 @@ class LocalServer:
         self.message: str | None = None
         self.models: list[str] = []
         self.said: dict[str, Any] = {}
-        self._late = 0
+        self.late = 0
 
     @property
     def seen(self) -> bool:
@@ -216,11 +216,11 @@ class LocalServer:
                     names = list(self.said["models"] or [])
             self.models = names or []
             self.state, self.message = ("ready", None) if names else self._empty()
-            self._late = 0
+            self.late = 0
         except TimeoutError:
             # a program at work can be slow to answer: believe it the second time
-            self._late += 1
-            if self._late > 1 or not self.answering:
+            self.late += 1
+            if self.late > 1 or not self.answering:
                 self._stopped()
         except ServerError as exc:
             self.state = {"runtime_not_answering": "not_answering"}.get(exc.code, exc.code)
@@ -333,12 +333,14 @@ class LocalModels:
         return (await self.look() if due else False) or any(changed)
 
     async def _check(self, server: LocalServer, seconds: float) -> bool:
-        was_down = server.state == "not_answering"
+        was_down, was_late = server.state == "not_answering", server.late > 0
         changed = await server.ask(seconds)
-        if was_down and server.answering and not server.fixed:
-            # another program may have taken the same address since
+        if (was_down or was_late) and server.answering and not server.fixed:
+            # another program may have taken the same address since. One that was
+            # only late is probably busy: it stays when it can't say who it is
             again = await self._who(origin_of(server.adapter.url))
-            if again is None or again[0] != server.kind:
+            another = was_down if again is None else again[0] != server.kind
+            if another:
                 self.servers.remove(server)
                 await server.adapter.aclose()
                 self._searched = None

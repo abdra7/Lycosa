@@ -218,6 +218,12 @@ async def test_two_programs_with_a_model_of_the_same_name():
                 server.private["/v1/models"]["data"][0]["id"] = server.program
 
 
+async def notices_the_stop(models: LocalModels) -> bool:
+    """Windows takes two seconds to say that nothing listens at an address, so
+    the first look can end before that, and only the second one counts."""
+    return await models.check() or await models.check()
+
+
 async def test_one_stopped_program_doesnt_hide_the_models_of_another():
     with FakeModelServer("lmstudio") as stays:
         with FakeModelServer("llamacpp") as stops:
@@ -225,7 +231,7 @@ async def test_one_stopped_program_doesnt_hide_the_models_of_another():
             await models.refresh()
             assert await models.check() is False
             assert set(models.health().values()) == {True}
-        assert await models.check() is True
+        assert await notices_the_stop(models) is True
         found = by_name(models.runtimes())
         stopped = found[f"llamacpp-{stops.port}"]
         assert stopped["state"] == "not_answering" and stopped["models"] == ["qwen3-8b"]
@@ -254,6 +260,35 @@ async def test_another_program_at_the_same_address_is_not_taken_for_the_first():
         assert [(r["kind"], r["models"]) for r in models.runtimes()] == [
             ("localai", ["phi-4", "whisper-1"])
         ]
+    await models.aclose()
+
+
+async def test_nor_when_the_first_one_was_only_late():
+    """One look without an answer isn't "stopped" yet, but it can have been."""
+    with FakeModelServer("llamacpp") as first:
+        models = searching(first.origin)
+        await models.refresh()
+    with socket.create_server(("127.0.0.1", first.port)):  # takes the call, says nothing
+        assert await models.check(0.2) is False
+    with FakeModelServer("localai", port=first.port):
+        assert await models.check() is True
+        assert [(r["kind"], r["models"]) for r in models.runtimes()] == [
+            ("localai", ["phi-4", "whisper-1"])
+        ]
+    await models.aclose()
+
+
+async def test_a_late_program_stays_when_it_cant_say_who_it_is(monkeypatch):
+    async def says_nothing(origin):
+        return None
+
+    with FakeModelServer("llamacpp") as server:
+        models = searching(server.origin)
+        await models.refresh()
+        models.servers[-1].late = 1
+        monkeypatch.setattr(local, "identify", says_nothing)
+        await models.check()
+        assert by_name(models.runtimes())[f"llamacpp-{server.port}"]["state"] == "ready"
     await models.aclose()
 
 
