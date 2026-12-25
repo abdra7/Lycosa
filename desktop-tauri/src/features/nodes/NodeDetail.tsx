@@ -13,7 +13,9 @@ import { useIsAdmin } from "../../state/session";
 import { useToast } from "../../state/toast";
 import { BestModelsCard } from "./BestModelsCard";
 import { HardwareCard } from "./HardwareCard";
-import { StatusChip } from "./NodesScreen";
+import { InstalledModelsCard } from "./InstalledModelsCard";
+import { NoModelNotice } from "./NoModelNotice";
+import { StatusChip, UnreachableNotice } from "./NodesScreen";
 
 export function NodeDetail({ nodeId }: { nodeId: string }) {
   const nav = useNav();
@@ -33,6 +35,8 @@ export function NodeDetail({ nodeId }: { nodeId: string }) {
       ) : (
         <div className="stack-12" style={{ maxWidth: 1200 }}>
           <IdentityCard node={node.data} />
+          {node.data.unreachable && <UnreachableNotice node={node.data} />}
+          <NoModelNotice node={node.data} />
           {/* two balanced columns on wide windows, one stack on narrow ones */}
           <div className="two-col">
             <div className="stack-12">
@@ -41,6 +45,7 @@ export function NodeDetail({ nodeId }: { nodeId: string }) {
             </div>
             <div className="stack-12">
               <RoleCard node={node.data} />
+              <InstalledModelsCard node={node.data} />
               <BestModelsCard node={node.data} />
             </div>
           </div>
@@ -62,7 +67,7 @@ function IdentityCard({ node }: { node: NodeInfo }) {
     const ok = await confirm({
       title: `Delete ${node.name}?`,
       message:
-        "This removes the node, its metrics, and its task history from the controller. The agent keeps running on the device, and its API key is unbound so it can register again later.",
+        "This removes the node, its metrics, and its task history from the controller. The agent on that computer stops and doesn't come back by itself. To add the computer back, run the agent there again, or turn the local node on again if it is the computer running Lycosa.",
       confirmLabel: "Delete",
       danger: true,
     });
@@ -91,10 +96,16 @@ function IdentityCard({ node }: { node: NodeInfo }) {
           <p className="small muted ellipsis">
             {node.id}
             {node.agent_url ? `  ·  ${node.agent_url}` : ""}
+            {node.agent_version ? `  ·  lycosa-agent ${node.agent_version}` : ""}
           </p>
+          {node.agent_outdated && (
+            <p className="small warning-text">
+              The agent there is older than this controller. Install it again on {node.name} to get what is new.
+            </p>
+          )}
         </div>
         <div className="col" style={{ alignItems: "flex-end", gap: 6 }}>
-          <StatusChip status={node.status} />
+          <StatusChip status={node.status} warning={node.unreachable ? "no tasks" : null} />
           <span className="small muted">Usage updated {heartbeatAge(node.last_heartbeat_at)}</span>
         </div>
         {isAdmin && <IconButton icon="delete" label="Delete node" danger busy={deleting} onClick={() => void remove()} />}
@@ -135,7 +146,7 @@ function UsageCard({ node }: { node: NodeInfo }) {
  * field aliases. */
 export function GpuUsage({ metrics }: { metrics: Record<string, unknown> }) {
   const gpus = Array.isArray(metrics["gpus"]) ? (metrics["gpus"] as Record<string, unknown>[]) : [];
-  if (gpus.length === 0) return <p>GPU: Not Available</p>;
+  if (gpus.length === 0) return <p>GPU usage: not reported</p>;
   return (
     <div className="stack-8">
       {gpus.map((gpu, index) => {

@@ -11,7 +11,7 @@ const turn = (role: "user" | "assistant", text: string, error: string | null = n
   error,
   provider: null,
   model: null,
-  totalTokens: null,
+  tokens: null,
 });
 
 describe("chat store", () => {
@@ -29,13 +29,13 @@ describe("chat store", () => {
       onEvent({ event: "start", data: { metadata: { provider: "anthropic", model: "sonnet" } } });
       onEvent({ event: "text", data: { text: "Hel" } });
       onEvent({ event: "text", data: { text: "lo" } });
-      onEvent({ event: "usage", data: { usage: { total_tokens: 12 } } });
+      onEvent({ event: "usage", data: { usage: { prompt_tokens: 9, completion_tokens: 3, total_tokens: 12, estimated: true } } });
       onEvent({ event: "done", data: {} });
     };
     await store.send("  hi  ");
     const [q, a] = store.getState().turns;
     expect(q).toMatchObject({ role: "user", text: "hi" });
-    expect(a).toMatchObject({ role: "assistant", text: "Hello", streaming: false, model: "sonnet", totalTokens: 12, error: null });
+    expect(a).toMatchObject({ role: "assistant", text: "Hello", streaming: false, model: "sonnet", tokens: { prompt: 9, completion: 3, total: 12, estimated: true }, error: null });
     const call = fake.called("api_stream")[0]!.args["call"] as { body: Record<string, unknown> };
     expect(call.body).toMatchObject({ messages: [{ role: "user", content: "hi" }], purpose: "default", stream: true });
   });

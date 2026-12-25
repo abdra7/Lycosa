@@ -5,6 +5,7 @@ import { api } from "../../api/client";
 import { agentIsBusy, type CliSession } from "../../api/cli";
 import { credentialProblem } from "../../api/errors";
 import type { AgentBackgroundCommand, AgentEvent } from "../../api/types";
+import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
@@ -74,7 +75,7 @@ function CommandOutput({ text }: { text: string }) {
 function CommandResult({ p }: { p: Record<string, unknown> }) {
   const c = (p["command"] ?? {}) as Record<string, unknown>;
   const ok = p["status"] === "succeeded";
-  if (!ok) return <p className="cli-agent-result small" style={{ color: "var(--error)" }}><Icon name="warning" size={12} /> {String(p["tool"])}: {String(p["error"] ?? p["status"])}</p>;
+  if (!ok) return <p className="cli-agent-result small" style={{ color: "var(--error-text)" }}><Icon name="warning" size={12} /> {String(p["tool"])}: {String(p["error"] ?? p["status"])}</p>;
   const exit = c["exit_code"];
   const notes: string[] = [];
   if (c["timed_out"]) notes.push("timed out; stopped");
@@ -141,7 +142,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     case "user":
       return <p className="cli-prompt">› {String(p["text"])}</p>;
     case "assistant":
-      return <p className="cli-output">{String(p["text"])}</p>;
+      return <Answer className="cli-output" text={String(p["text"])} />;
     case "tool_mode":
       return <p className="cli-agent-note small muted"><Icon name="info" size={12} /> {String(p["message"])}</p>;
     case "tool_repair":
@@ -156,7 +157,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
       if (p["command"] || ["run_command", "read_command_output", "stop_command"].includes(String(p["tool"]))) return <CommandResult p={p} />;
       const paths = (p["affected_paths"] as { path: string; change: string }[] | undefined) ?? [];
       const ok = p["status"] === "succeeded";
-      return <p className="cli-agent-result small" style={{ color: ok ? "var(--success)" : "var(--error)" }}>
+      return <p className="cli-agent-result small" style={{ color: ok ? "var(--success-text)" : "var(--error-text)" }}>
         <Icon name={ok ? "check" : "warning"} size={12} /> {String(p["tool"])}: {ok ? "done" : String(p["error"] ?? p["status"])}
         {paths.length > 0 && <span className="muted"> · {paths.map((x) => `${x.change} ${x.path}`).join(", ")}</span>}
         {ok && typeof p["checkpoint_id"] === "string" && onUndo && !undone && <Button variant="text" onClick={() => onUndo(String(p["checkpoint_id"]))}>Undo</Button>}
@@ -192,6 +193,22 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     }
     case "stopped":
       return <p className="small muted">Stopped.</p>;
+    case "worktree": { // only agents of a workflow have a copy (ADR-061)
+      const conflicts = Array.isArray(p["conflicts"]) ? p["conflicts"].map(String) : [];
+      const took = Array.isArray(p["took"]) ? p["took"].map(String) : [];
+      const branch = p["kept_branch"] ? ` The work that wasn't merged is on the Git branch ${String(p["kept_branch"])}.` : "";
+      const text = {
+        opened: `Works in its own copy of the project, on the Git branch ${String(p["branch"])}.`,
+        updated: `Its copy got what is new from ${took.join(", ") || "the others"}.`,
+        merged: `Merged into ${String(p["into"])}: ${String(p["files"])} file${p["files"] === 1 ? "" : "s"}.`,
+        removed: `Its own copy was removed.${branch}`,
+        discarded: "The work in its own copy was thrown away.",
+        not_saved: `Its work isn't saved to its branch yet: ${String(p["error"])}`,
+      }[String(p["action"])];
+      if (!text) return null;
+      const warn = conflicts.length > 0 || p["action"] === "not_saved";
+      return <p className="cli-agent-note small" style={{ color: warn ? "var(--warning-text)" : "var(--text-2)" }}><Icon name={warn ? "warning" : "route"} size={12} /> {text}{conflicts.length > 0 && ` Changed on both sides, for the agent to solve: ${conflicts.join(", ")}.`}</p>;
+    }
     case "knowledge": {
       const sources = Array.isArray(p["sources"]) ? (p["sources"] as { collection?: string; file?: string }[]) : [];
       const files = [...new Set(sources.map((x) => `${x.collection}/${x.file}`))];

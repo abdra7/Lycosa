@@ -17,6 +17,7 @@ use crate::controller::http::{self, ApiCall, SseEvent, Streams};
 use crate::controller::profiles::{normalize_base_url, ProfileKind, ProfileStore, ProfileView};
 use crate::discovery::{self, DiscoveredAgent};
 use crate::error::{AppError, AppResult};
+use crate::firewall;
 use crate::links;
 use crate::oauth::{self, Receivers};
 use crate::supervisor::logs::LogLine;
@@ -397,6 +398,25 @@ pub fn lan_ipv4() -> Option<String> {
     crate::netinfo::detect_lan_ipv4()
 }
 
+/// Whether Windows Firewall has Lycosa's rule for the controller's port; null
+/// where there is nothing to allow.
+#[tauri::command]
+pub async fn firewall_allowed(state: State<'_, AppState>) -> AppResult<Option<bool>> {
+    let config = state.supervisor.config();
+    if !config.expose_on_lan {
+        return Ok(None);
+    }
+    Ok(firewall::allowed(config.lan_port).await)
+}
+
+#[tauri::command]
+pub async fn firewall_allow(state: State<'_, AppState>) -> AppResult<()> {
+    let port = state.supervisor.config().lan_port;
+    firewall::allow(&state.supervisor.python(), port)
+        .await
+        .map_err(AppError::supervisor)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OAuthStart {
@@ -421,7 +441,9 @@ pub async fn oauth_loopback_wait(
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<Option<oauth::Callback>> {
-    state.oauth.wait(&id, Duration::from_secs(300)).await
+    // as long as the controller keeps a sign-in open: a first sign-in can
+    // include a code by e-mail and a second factor
+    state.oauth.wait(&id, Duration::from_secs(600)).await
 }
 
 #[tauri::command]
@@ -545,6 +567,20 @@ pub async fn standalone_set_agent_commands(
     state
         .supervisor
         .set_agent_commands(enabled)
+        .await
+        .map_err(AppError::supervisor)
+}
+
+/// Let the local node run this computer's own Claude Code for the Lycosa
+/// user `owner`, and only for them (ADR-032, ADR-068); None turns it off.
+#[tauri::command]
+pub async fn standalone_set_claude_owner(
+    state: State<'_, AppState>,
+    owner: Option<String>,
+) -> AppResult<Status> {
+    state
+        .supervisor
+        .set_claude_owner(owner)
         .await
         .map_err(AppError::supervisor)
 }

@@ -20,7 +20,7 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from app.llm.types import MAX_TEXT_CHARS, Message, Role, ToolCall, ToolSpec
+from app.llm.types import MAX_TEXT_CHARS, Message, ResponseFormat, Role, ToolCall, ToolSpec
 
 MAX_REPAIRS = 2
 MAX_SCHEMA_CHARS = 4_000
@@ -35,6 +35,18 @@ tool, reply with ONLY one JSON object, with no other text and no code fence:
 Use one tool per reply. The next message will give you the tool's result. Never \
 claim a result you did not receive. When you are finished, or need no tool, \
 reply in plain text with no JSON object.
+
+Available tools:"""
+
+# the same, where the provider binds every reply to `answer_format`
+NO_TOOL = "none"
+BOUND_PROTOCOL = """\
+Tools: you act in the workspace only through the tools listed below. Every \
+reply is one JSON object:
+{"tool": "<tool name>", "arguments": {<arguments matching the tool's parameters>}, "answer": ""}
+Use one tool per reply. The next message will give you the tool's result. Never \
+claim a result you did not receive. When you are finished, or need no tool, reply:
+{"tool": "none", "arguments": {}, "answer": "<your answer to the user>"}
 
 Available tools:"""
 
@@ -57,8 +69,28 @@ class Invalid:
 Parsed = Final | Call | Invalid
 
 
-def system_prompt(base: str, specs: list[ToolSpec]) -> str:
-    lines = [base, "", PROTOCOL]
+def answer_format(specs: list[ToolSpec]) -> ResponseFormat:
+    """Holds the model to one well-formed call or answer. The arguments stay
+    open: each tool has its own schema, checked in `parse` and by the agent."""
+    return ResponseFormat(
+        type="json_schema",
+        name="lycosa_step",
+        strict=False,
+        json_schema={
+            "type": "object",
+            "properties": {
+                "tool": {"type": "string", "enum": [*(s.name for s in specs), NO_TOOL]},
+                "arguments": {"type": "object"},
+                "answer": {"type": "string"},
+            },
+            "required": ["tool", "arguments", "answer"],
+            "additionalProperties": False,
+        },
+    )
+
+
+def system_prompt(base: str, specs: list[ToolSpec], *, bound: bool = False) -> str:
+    lines = [base, "", BOUND_PROTOCOL if bound else PROTOCOL]
     for spec in specs:
         schema = json.dumps(spec.parameters, separators=(",", ":"), ensure_ascii=False)
         lines.append(f"- {spec.name}: {spec.description}".rstrip())
@@ -66,21 +98,30 @@ def system_prompt(base: str, specs: list[ToolSpec]) -> str:
     return "\n".join(lines)
 
 
-def repair_message(reason: str) -> Message:
+def repair_message(reason: str, *, bound: bool = False) -> Message:
+    finish = (
+        f'or {{"tool": "{NO_TOOL}", "arguments": {{}}, "answer": "..."}} to finish.'
+        if bound
+        else "or plain text with no JSON to finish."
+    )
     return Message(
         role=Role.USER,
         content=(
             f"Your last reply was not a valid tool call: {reason}. Nothing was run. "
             'Reply with ONLY one JSON object {"tool": "<tool name>", "arguments": {...}} '
-            "to use a tool, or plain text with no JSON to finish."
+            f"to use a tool, {finish}"
         ),
     )
 
 
-def parse(text: str, specs: dict[str, ToolSpec]) -> Parsed:
+def parse(text: str, specs: dict[str, ToolSpec], *, bound: bool = False) -> Parsed:
     stripped = (text or "").strip()
     if not stripped:
         return Invalid("the reply was empty")
+    if bound and (answer := _bound_answer(stripped)) is not None:
+        if isinstance(answer, str):
+            return Final(answer) if answer.strip() else Invalid('"answer" is empty')
+        stripped = json.dumps(answer)
     if not (stripped.startswith("{") and stripped.endswith("}")):
         if _ATTEMPT.search(stripped):
             return Invalid("the reply must be only the JSON object, with no other text or fence")
@@ -104,10 +145,121 @@ def parse(text: str, specs: dict[str, ToolSpec]) -> Parsed:
     if spec is None:
         # like a native call to an unknown tool: the runtime denies it and says so
         return Call(call)
-    problem = schema_error(spec.parameters, arguments, "arguments")
+    call.arguments = fit(own_arguments(name, arguments, spec.parameters), spec.parameters)
+    problem = schema_error(spec.parameters, call.arguments, "arguments")
     if problem:
         return Invalid(f"{name}: {problem}")
     return Call(call)
+
+
+def spoken_call(text: str, specs: dict[str, ToolSpec]) -> ToolCall | None:
+    """A call that a model with native tools wrote as its answer instead, which
+    small local models do. Only when the whole answer is that one JSON object, it
+    names a tool of this session and its arguments fit; the user is asked as for
+    any other call."""
+    stripped = text.strip()
+    if not (stripped.startswith("{") and stripped.endswith("}")):
+        return None
+    try:
+        data = json.loads(stripped)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    if data.get("type") == "function" and isinstance(data.get("function"), dict):
+        data = data["function"]
+    name = data.get("name") or data.get("tool")
+    arguments = data.get("parameters", data.get("arguments"))
+    rest = set(data) - {"type", "id", "name", "tool", "parameters", "arguments"}
+    spec = specs.get(name) if isinstance(name, str) else None
+    if spec is None or rest or not isinstance(arguments, dict):
+        return None
+    arguments = fit(own_arguments(spec.name, arguments, spec.parameters), spec.parameters)
+    if schema_error(spec.parameters, arguments, "arguments"):
+        return None
+    return ToolCall(id=f"sc-{uuid.uuid4().hex[:24]}", name=name, arguments=arguments)
+
+
+def _bound_answer(text: str) -> str | dict[str, Any] | None:
+    """The answer, or the call without its empty "answer", of a reply bound to
+    `answer_format`; None when it isn't one, which `parse` judges as usual."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("answer", ""), str):
+        return None
+    if data.get("tool") == NO_TOOL:
+        return str(data.get("answer", ""))
+    return {k: v for k, v in data.items() if k != "answer"}
+
+
+# --- calls whose meaning is plain, but that aren't quite right --------------------
+
+
+def own_arguments(name: str, arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
+    """The arguments without a second copy of the call around or among them:
+    `{"tool": "create_file", "arguments": {"tool": "create_file", "path": ...}}`.
+    Only where the tool would refuse the extra key anyway, and never when the
+    copy names another tool: then nobody knows which one was meant."""
+    if not isinstance(schema, dict) or schema.get("additionalProperties") is not False:
+        return arguments
+    declared = schema.get("properties") or {}
+
+    def says_nothing_new(key: str, value: Any) -> bool:
+        if key in declared:
+            return False
+        return (key in ("tool", "name") and value == name) or (key == "answer" and value == "")
+
+    left = {k: v for k, v in arguments.items() if not says_nothing_new(k, v)}
+    inner = left.get("arguments")
+    if set(left) == {"arguments"} and "arguments" not in declared and isinstance(inner, dict):
+        return inner
+    return left
+
+
+def _fitted(value: Any, kind: str) -> Any:
+    """The value as that type when it can only mean one thing, else unchanged. A
+    number for a text isn't one of them: 1.10 has already lost its zero."""
+    if isinstance(value, float) and kind == "integer" and value.is_integer():
+        return int(value)
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if kind == "boolean":
+        return {"true": True, "false": False}.get(text.lower(), value)
+    if kind == "integer":
+        return int(text) if re.fullmatch(r"-?\d{1,15}", text, re.A) else value
+    if kind == "number":
+        return float(text) if re.fullmatch(r"-?\d{1,15}(\.\d{1,15})?", text, re.A) else value
+    if kind in ("object", "array"):
+        try:
+            read = json.loads(text)
+        except ValueError:
+            return value
+        return read if _is_type(read, kind) else value
+    return value
+
+
+def fit(arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
+    """Small models write `"false"` for false, or name an optional argument and
+    leave it empty. Such a call was refused although its meaning is plain. This
+    runs before the user is asked, so they approve exactly what will run."""
+    properties = (schema or {}).get("properties") if isinstance(schema, dict) else None
+    if not isinstance(properties, dict):
+        return arguments
+    required = set(schema.get("required") or [])
+    out: dict[str, Any] = {}
+    for name, value in arguments.items():
+        kind = (properties.get(name) or {}).get("type")
+        if not isinstance(kind, str):
+            out[name] = value
+            continue
+        empty = value is None or (kind != "string" and value == "")
+        if empty and name not in required and kind != "null":
+            continue
+        out[name] = _fitted(value, kind)
+    return out
 
 
 # --- a strict subset of JSON Schema: what the Local Agent's tool schemas use -----
@@ -166,7 +318,8 @@ def schema_error(schema: Any, value: Any, where: str) -> str | None:
                 if problem := schema_error(properties[key], item, f"{where}.{key}"):
                     return problem
             elif schema.get("additionalProperties") is False:
-                return f"{where}.{key} is not a parameter of this tool"
+                takes = ", ".join(properties)[:200] or "nothing"
+                return f"{where}.{key} is not a parameter of this tool, which takes: {takes}"
     return None
 
 

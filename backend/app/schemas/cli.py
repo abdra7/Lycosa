@@ -2,9 +2,18 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
+from app.llm.types import Effort, TokenTotals
 from app.models.task import TaskType
+from app.schemas.blocks import Block, BlockOut, Side
 from app.schemas.task import LLM_ROUTE_PATTERN, NonBlankText, TaskCreate, TaskOut
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
@@ -25,6 +34,8 @@ class CliAgentSettings(BaseModel):
     workspace: str | None = Field(default=None, min_length=1, max_length=1024)
     # sending workspace content to a cloud model needs the user's explicit yes
     cloud_consent: bool = False
+    # work in a copy of its own, a Git worktree, instead of the folder (ADR-061)
+    worktree: bool = False
 
     @model_validator(mode="after")
     def target_for_tools(self) -> "CliAgentSettings":
@@ -40,6 +51,8 @@ class CliSettings(BaseModel):
     route: str | None = Field(default=None, pattern=LLM_ROUTE_PATTERN)
     llm_account_id: uuid.UUID | None = None
     model: str | None = Field(default=None, max_length=255)
+    model_runtime: str | None = Field(default=None, max_length=50)  # see TaskCreate
+    reasoning_effort: Effort | None = None  # with an account (ADR-069)
     type: TaskType | None = None
     knowledge_query: str | None = Field(default=None, max_length=10000)
     knowledge_collection: str | None = Field(default=None, max_length=100)
@@ -55,7 +68,17 @@ class CliSettings(BaseModel):
         return self
 
 
+# the CLI's workspaces, or the Workflows page's agent workflows (ADR-058)
+WorkspaceKind = Literal["cli", "workflow"]
+
+
 class WorkspaceCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Name
+    kind: WorkspaceKind = "cli"
+
+
+class WorkspacePatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Name
 
@@ -67,9 +90,35 @@ class WorkspaceOut(BaseModel):
     created_at: datetime
 
 
+def _once(ids: list[uuid.UUID]) -> list[uuid.UUID]:
+    return list(dict.fromkeys(ids))
+
+
+Purpose = Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
+Color = Annotated[str, StringConstraints(pattern=r"^#[0-9a-fA-F]{6}$", to_lower=True)]
+DependsOn = Annotated[list[uuid.UUID], Field(max_length=10), AfterValidator(_once)]
+
+
+class Position(BaseModel):
+    """Where the card is on the board, in its own pixels."""
+
+    model_config = ConfigDict(extra="forbid")
+    x: int = Field(ge=-100_000, le=100_000)
+    y: int = Field(ge=-100_000, le=100_000)
+
+
 class SessionCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: Name
+    # an agent of a workflow (ADR-058)
+    purpose: Purpose | None = None
+    color: Color | None = None
+    depends_on: DependsOn = Field(default_factory=list)
+    # which side of an If block before it leads here; "yes" when it isn't named
+    branches: dict[uuid.UUID, Side] = Field(default_factory=dict, max_length=10)
+    position: Position | None = None
+    # makes the card a block instead of an agent (ADR-062)
+    block: Block | None = None
     node_id: uuid.UUID | None = None
     settings: CliSettings = Field(default_factory=CliSettings)
 
@@ -80,13 +129,26 @@ class SessionPatch(BaseModel):
     archived: bool | None = None
     node_id: uuid.UUID | None = None
     settings: CliSettings | None = None
+    purpose: Purpose | None = None
+    color: Color | None = None
+    depends_on: DependsOn | None = None
+    branches: Annotated[dict[uuid.UUID, Side], Field(max_length=10)] | None = None
+    position: Position | None = None
+    block: Block | None = None
 
     @model_validator(mode="after")
     def non_null_fields(self) -> "SessionPatch":
-        for field in ("name", "archived", "settings"):
+        for field in ("name", "archived", "settings", "depends_on", "branches", "block"):
             if field in self.model_fields_set and getattr(self, field) is None:
                 raise ValueError(f"{field} cannot be null")
         return self
+
+
+class AgentCopy(BaseModel):
+    """Where an agent with its own copy of the project works (ADR-061)."""
+
+    path: str
+    branch: str
 
 
 class AgentStatusOut(BaseModel):
@@ -97,8 +159,9 @@ class AgentStatusOut(BaseModel):
     mode: str
     status: str
     last_error: str | None
-    # tokens the agent's model calls reported in this session
-    tokens: dict[str, int] | None = None
+    # tokens of the agent's model calls in this session
+    tokens: TokenTotals | None = None
+    worktree: AgentCopy | None = None
 
 
 class SessionOut(BaseModel):
@@ -110,9 +173,98 @@ class SessionOut(BaseModel):
     settings: CliSettings
     tasks: list[TaskOut]
     agent: AgentStatusOut | None = None
+    # every turn of the session, the plain ones and the agent's; null: no model
+    # has answered yet
+    tokens: TokenTotals | None = None
+    purpose: str | None
+    color: str | None
+    depends_on: list[uuid.UUID]
+    branches: dict[uuid.UUID, Side] = Field(default_factory=dict)
+    position: Position | None
+    block: BlockOut | None = None
     created_at: datetime
 
 
 class SessionPrompt(BaseModel):
     model_config = ConfigDict(extra="forbid")
     prompt: NonBlankText = Field(max_length=10000)
+
+
+class CopyFile(BaseModel):
+    path: str
+    change: str  # created | modified | deleted | renamed
+    added: int = 0
+    removed: int = 0
+    diff: str = ""  # empty for a file that isn't text
+
+
+class CopyOut(AgentCopy):
+    """What an agent changed in its own copy, and hasn't merged yet."""
+
+    into: str | None  # the branch that is open in the user's folder
+    files: list[CopyFile]
+    file_count: int
+    conflicts: list[str]  # files with conflict marks still in them
+    uncommitted: int  # changes in the user's folder that the copy doesn't have
+
+
+class CopyMerged(BaseModel):
+    merged: bool  # False: there was nothing new
+    into: str
+    files: int
+
+
+class RunStart(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    input: NonBlankText = Field(max_length=10000)
+    # only this agent and the ones after it
+    start_at: uuid.UUID | None = None
+
+
+class RunStep(BaseModel):
+    name: str
+    status: Literal["waiting", "running", "succeeded", "failed", "skipped", "stopped"]
+    error: str | None = None
+    # a waiting agent whose model had too many requests (`error`) is asked again then
+    retry_at: datetime | None = None
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    took: Side | None = None  # the side an If block took
+    off: bool = False  # skipped, because the run took the other side
+
+
+class AgentRunOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    workspace_id: uuid.UUID
+    input: str
+    status: Literal["running", "succeeded", "failed", "stopped"]
+    steps: dict[uuid.UUID, RunStep]
+    error: str | None
+    started_by: str | None = None  # the schedule or webhook that started it
+    started_at: datetime
+    finished_at: datetime | None
+
+
+class BoardOut(BaseModel):
+    """All the page shows, in one request: it asks every two seconds, and a
+    client has 120 requests a minute (ADR-008)."""
+
+    agents: list[SessionOut]
+    run: AgentRunOut | None  # the latest
+
+
+class PositionsPut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # null gives a card's place back to the page
+    positions: dict[uuid.UUID, Position | None] = Field(min_length=1, max_length=500)
+
+
+class ModelForAll(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    agent_id: uuid.UUID
+
+
+class ModelForAllOut(BaseModel):
+    changed: list[uuid.UUID]
+    kept: list[uuid.UUID]

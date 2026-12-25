@@ -29,6 +29,66 @@ export interface NodeInfo {
   last_heartbeat_at?: string | null;
   metrics?: Record<string, unknown> | null;
   agent_url?: string | null;
+  /** Why this online computer can't receive tasks; null or missing: it can, or
+   * it isn't known. */
+  unreachable?: string | null;
+  /** Why agents can't use files and commands there; its models they can. */
+  tools_refused?: string | null;
+  agent_version?: string | null;
+  /** The controller is newer than the lycosa-agent there. */
+  agent_outdated?: boolean;
+  /** Whether a local model can answer there now; null or missing: not known. */
+  has_model?: boolean | null;
+}
+
+/** Two programs can hold a model of the same name, so both identify it. */
+export interface ModelChoice {
+  runtime: string;
+  name: string;
+}
+
+/** An installed model, as the program that runs it describes it; null = unknown. */
+export interface NodeModel {
+  name: string;
+  can_chat: boolean | null;
+  tools: boolean | null;
+  vision: boolean | null;
+  thinking: boolean | null;
+  /** Answers on its maker's servers, not on this computer. */
+  remote: boolean;
+  size_gb: number | null;
+  context_length: number | null;
+  parameters: string | null;
+  quantization: string | null;
+  /** Its program doesn't say what it can do; the user did. */
+  set_by_you?: boolean;
+  /** Whether it fits that computer's memory; null or missing: not known. */
+  fit?: FitVerdict | null;
+}
+
+export type ModelAbility = "completion" | "tools" | "vision" | "thinking";
+
+export interface NodeModels {
+  default_model: ModelChoice | null;
+  default_installed: boolean;
+  /** What runs when a task names no model. */
+  used_when_blank: ModelChoice | null;
+  runtimes: NodeProgram[];
+  /** Its owner lets Lycosa use only some of its models. */
+  limited?: boolean;
+}
+
+/** A program that runs models on a computer: Ollama, LM Studio, llama.cpp, …
+ * An older controller sends only its name, version and models. */
+export interface NodeProgram {
+  name: string;
+  version: string | null;
+  models: NodeModel[];
+  /** Its name for people; `name` tells two of a kind apart. */
+  label?: string;
+  answering?: boolean | null;
+  /** Why its models can't be used now, and what to do. */
+  message?: string | null;
 }
 
 export const NODE_ROLES = ["ai_compute", "hybrid", "knowledge", "tool", "vision", "storage"] as const;
@@ -37,6 +97,10 @@ function runtimes(node: NodeInfo): Record<string, unknown>[] {
   const list = node.hardware_profile?.["runtimes"];
   return Array.isArray(list) ? list.filter((r): r is Record<string, unknown> => !!r && typeof r === "object") : [];
 }
+
+/** The names alone, as every agent reports them. */
+export const nodeModelNames = (node: NodeInfo): string[] =>
+  runtimes(node).flatMap((r) => (Array.isArray(r["models"]) ? r["models"].filter((m): m is string => typeof m === "string") : []));
 
 /** A local model runtime (Ollama) answered when the agent registered. */
 export const nodeHasOllama = (node: NodeInfo) => runtimes(node).some((r) => r["name"] === "ollama");
@@ -51,7 +115,7 @@ export function nodeOffersClaude(node: NodeInfo): boolean {
 export function nodeRuntimesLabel(node: NodeInfo): string {
   const parts = runtimes(node).map((r) => {
     const models = Array.isArray(r["models"]) ? (r["models"] as unknown[]).length : 0;
-    return `${String(r["name"])}${models > 0 ? ` (${models} models)` : ""}`;
+    return `${String(r["label"] ?? r["name"])}${models > 0 ? ` (${models} models)` : ""}`;
   });
   if (nodeOffersClaude(node)) parts.push("Claude Code (owner's plan)");
   return parts.length ? parts.join(", ") : "none detected";
@@ -323,6 +387,9 @@ export function planWindowLabel(name: string): string {
 
 export interface LlmProbeResult {
   status: string; // ready | offline | unauthorized | error | unknown
+  /** False: "unauthorized" is about the plan, the balance or a permission,
+   * not the key or sign-in itself. Missing from an older controller. */
+  credential_rejected?: boolean;
   detail?: string;
   api_access: string;
   latency_ms?: number | null;
@@ -340,7 +407,11 @@ export interface LlmModel {
   display_name?: string | null;
   context_window?: number | null;
   max_output_tokens?: number | null;
+  /** How much it can be told to think; empty when the provider doesn't say. */
+  effort_levels?: Effort[];
 }
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface RouteEntry {
   account_id: string;
@@ -371,7 +442,7 @@ export interface LlmAnswer {
   finish_reason: string;
   latency_ms: number;
   fallback_index: number;
-  usage?: { total_tokens?: number | null } | null;
+  usage?: { total_tokens?: number | null; estimated?: boolean } | null;
   estimated_cost?: number | null;
 }
 
@@ -397,6 +468,8 @@ export function eventSummary(e: LycosaEvent): string {
   switch (e.type) {
     case "node.connected":
       return `Node ${s("name")} connected`;
+    case "node.registered":
+      return `Node ${s("name")} sent its hardware and models`;
     case "node.disconnected":
       return `Node ${s("name")} disconnected`;
     case "node.metrics.updated":
@@ -431,6 +504,8 @@ export interface AgentBackgroundCommand {
   status: "running" | "exited" | "killed" | "timed_out" | "gone";
   exit_code?: number | null;
 }
+
+export interface AgentRule { id: string; kind: "allow" | "deny"; pattern: string; created_at: string }
 
 export interface AgentSession {
   id: string;
@@ -566,6 +641,14 @@ export interface ModelRecommendationV2 {
   checked: string;
 }
 
+/** A program a computer has, and where its models come from: Ollama's
+ * library, a GGUF file, or nothing in Lycosa's list. */
+export interface ProgramAdvice {
+  id: string;
+  label: string;
+  takes: "ollama" | "gguf" | "none";
+}
+
 export interface RecommendationsV2 {
   node_id: string;
   context: number;
@@ -585,6 +668,8 @@ export interface RecommendationsV2 {
   top_picks: Partial<Record<UseCase, string>>;
   models: ModelRecommendationV2[];
   ollama_installed: boolean;
+  /** Missing with an older controller. */
+  programs?: ProgramAdvice[];
   runtime_downloads: Record<string, string>;
   notes: string[];
   catalog_checked: string;

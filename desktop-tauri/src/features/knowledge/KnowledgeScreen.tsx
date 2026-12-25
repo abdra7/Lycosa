@@ -61,6 +61,12 @@ export function KnowledgeScreen() {
                   tabIndex={0}
                   aria-pressed={selected?.id === c.id}
                   onClick={() => setSelected({ id: c.id, name: c.name })}
+                  onKeyDown={(e) => {
+                    // not a key pressed on the delete button inside
+                    if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
+                    e.preventDefault();
+                    setSelected({ id: c.id, name: c.name });
+                  }}
                 >
                   <Icon name="folder" />
                   <div className="grow" style={{ minWidth: 0 }}>

@@ -12,6 +12,8 @@ import {
   type LlmModel,
   type LlmRouting,
 } from "../../api/types";
+import { Answer } from "../../components/Answer";
+import { tokenCount } from "../../components/tokens";
 import { Button, Chip, Dialog, IconButton, LinearProgress, TextField } from "../../components/ui";
 
 /** ✓ supported, ✗ not supported, ? unknown (never guessed). */
@@ -352,15 +354,13 @@ export function PromptTestDialog({ account, onClose }: { account?: LlmAccount; o
         {error && <p className="error-text">{error}</p>}
         {answer && (
           <>
-            <p className="pre-wrap" style={{ userSelect: "text" }}>
-              {answer.content}
-            </p>
-            <p className="small" style={{ color: answer.fallback_index > 0 ? "var(--warning)" : "var(--text-2)" }}>
+            <Answer text={answer.content} />
+            <p className="small" style={{ color: answer.fallback_index > 0 ? "var(--warning-text)" : "var(--text-2)" }}>
               {[
                 `${answer.provider}:${answer.model}`,
                 answer.fallback_index > 0 ? `fallback #${answer.fallback_index}` : null,
                 `${answer.latency_ms} ms`,
-                answer.usage?.total_tokens != null ? `${answer.usage.total_tokens} tokens` : null,
+                answer.usage?.total_tokens != null ? `${tokenCount(answer.usage.total_tokens, !!answer.usage.estimated)} tokens` : null,
                 answer.estimated_cost != null ? `cost ${answer.estimated_cost}` : "cost unknown",
               ]
                 .filter(Boolean)

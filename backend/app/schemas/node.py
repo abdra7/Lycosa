@@ -1,8 +1,8 @@
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, ValidationError, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, ValidationError, field_validator
 
 from app.core.agenturl import normalize_agent_url
 from app.models.node import NodeRole, NodeStatus
@@ -21,10 +21,50 @@ class OsInfo(BaseModel):
     arch: str | None = Field(default=None, max_length=20)
 
 
+class ModelDetails(BaseModel):
+    """One model, as the program that runs it describes it; None = it didn't say."""
+
+    name: str = Field(min_length=1, max_length=255)
+    size_bytes: int | None = Field(default=None, ge=0)
+    family: str | None = Field(default=None, max_length=100)
+    parameters: str | None = Field(default=None, max_length=50)
+    quantization: str | None = Field(default=None, max_length=50)
+    context_length: int | None = Field(default=None, ge=0)
+    capabilities: list[str] | None = Field(default=None, max_length=50)
+    remote: bool = False  # answers on somebody else's servers
+
+
+def _clipped(length: int) -> BeforeValidator:
+    """Text for a person: a long one is cut, never a reason to refuse the node."""
+    return BeforeValidator(lambda v: v[:length] if isinstance(v, str) else None)
+
+
 class RuntimeInfo(BaseModel):
-    name: str = Field(min_length=1, max_length=50)  # "ollama", "llama.cpp", ...
+    """A program that runs models on this computer. `name` tells two of them
+    apart, also two of the same kind."""
+
+    name: str = Field(min_length=1, max_length=50)  # "ollama", "lmstudio", "llamacpp-8081"
     version: str | None = Field(default=None, max_length=50)
     models: list[str] = []
+    # additive (Sprint 18, phase 3a). What it is, how to call it, its state
+    # (ready, no_models, not_answering, needs_key, wrong_key, not_allowed, ...)
+    # and what to do about it, in the agent's words
+    kind: Annotated[str | None, _clipped(50)] = None
+    api: Annotated[str | None, _clipped(20)] = None  # how it is called: ollama or openai
+    label: Annotated[str | None, _clipped(100)] = None
+    state: Annotated[str | None, _clipped(30)] = None
+    message: Annotated[str | None, _clipped(1000)] = None
+    # additive (Sprint 18); unreadable details are dropped rather than failing
+    # the registration
+    details: list[ModelDetails] = []
+
+    @field_validator("details", mode="wrap")
+    @classmethod
+    def _lenient_details(cls, value: Any, handler: Any) -> list[ModelDetails]:
+        try:
+            return handler(value)
+        except ValidationError:
+            return []
 
 
 class HardwareProfile(BaseModel):
@@ -101,9 +141,65 @@ class HeartbeatResponse(BaseModel):
     heartbeat_interval_seconds: int
 
 
+class ModelChoice(BaseModel):
+    """Two programs can hold a model of the same name, so both identify it."""
+
+    model_config = {"extra": "forbid"}
+
+    runtime: str = Field(min_length=1, max_length=50)
+    name: str = Field(min_length=1, max_length=255)
+
+
 class NodePatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     role: NodeRole | None = None
+    # sent as null: no default, so Lycosa picks the first model that can chat
+    default_model: ModelChoice | None = None
+
+
+ModelAbility = Literal["completion", "tools", "vision", "thinking"]
+
+
+class ModelAbilitiesPut(ModelChoice):
+    """What the user says a model can do; null forgets it."""
+
+    abilities: list[ModelAbility] | None = Field(max_length=4)
+
+
+class NodeModelOut(BaseModel):
+    """What the program that runs it said, or else the user; None = unknown."""
+
+    name: str
+    can_chat: bool | None
+    tools: bool | None
+    vision: bool | None
+    thinking: bool | None
+    remote: bool
+    size_gb: float | None
+    context_length: int | None
+    parameters: str | None
+    quantization: str | None
+    set_by_you: bool = False  # the program doesn't say what it can do, the user did
+    # whether it fits this computer's memory: gpu, partial, cpu or no; None = unknown
+    fit: str | None = None
+
+
+class NodeRuntimeOut(BaseModel):
+    name: str
+    version: str | None
+    models: list[NodeModelOut]
+    label: str  # its name for people
+    answering: bool | None  # None: nobody asked it yet
+    message: str | None  # why its models can't be used now, and what to do
+
+
+class NodeModelsOut(BaseModel):
+    default_model: ModelChoice | None  # chosen by the user
+    default_installed: bool
+    used_when_blank: ModelChoice | None  # what runs when a task names no model
+    runtimes: list[NodeRuntimeOut]
+    # its owner lets Lycosa use only some of its models
+    limited: bool = False
 
 
 class ModelInstallRequest(BaseModel):
@@ -111,7 +207,8 @@ class ModelInstallRequest(BaseModel):
 
 
 class ModelRescanResponse(BaseModel):
-    models: list[str]  # models the node's runtime reports as installed
+    models: list[str]  # models the node's programs report as installed
+    problems: list[str] = []  # programs whose models can't be used now, and why
 
 
 class ModelInstallResponse(BaseModel):
@@ -139,5 +236,19 @@ class NodeOut(BaseModel):
     last_heartbeat_at: datetime | None
     metrics: dict[str, Any] | None
     agent_url: str | None  # agent_token is deliberately never exposed
+    # {ok, code, message, checked_at}: whether tasks can reach this computer
+    reachability: dict[str, Any] | None = None
+    # why an online computer can't receive tasks; null: it can, or it isn't known
+    unreachable: str | None = None
+    # why agents can't use files and commands there (its models they can); null:
+    # they can, once a folder is allowed
+    tools_refused: str | None = None
+    # the version of its lycosa-agent, and whether the controller is newer
+    agent_version: str | None = None
+    agent_outdated: bool = False
+    default_model: ModelChoice | None = None
+    # whether it has a local model that can answer now; None = it can't have one
+    # (it runs no agent) or isn't online
+    has_model: bool | None = None
     created_at: datetime
     updated_at: datetime

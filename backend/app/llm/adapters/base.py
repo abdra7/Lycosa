@@ -23,6 +23,7 @@ from app.llm.errors import (
 from app.llm.http import Connection
 from app.llm.spec import ProviderSpec
 from app.llm.types import (
+    Effort,
     FinishReason,
     HealthStatus,
     LLMCapabilities,
@@ -198,6 +199,8 @@ class LLMAdapter(ABC):
     # --- shared checks ------------------------------------------------------------
 
     reasoning_effort_param = False  # adapter knows how to send a reasoning effort
+    # the levels its API takes when nothing is known about the model
+    effort_values: tuple[Effort, ...] = ("low", "medium", "high")
 
     def check_request(self, request: LLMRequest, model: ModelInfo | None = None) -> None:
         """Refuse features the provider/model is known not to support. Unknown
@@ -225,6 +228,9 @@ class LLMAdapter(ABC):
             caps.reasoning is False or not self.reasoning_effort_param
         ):
             refuse("a reasoning effort setting")
+        levels = (model.effort_levels if model else None) or self.effort_values
+        if request.reasoning_effort and request.reasoning_effort not in levels:
+            refuse(f"the effort {request.reasoning_effort} (it has: {', '.join(levels)})")
 
     def require_credential(self, conn: Connection) -> None:
         if self.spec.credential_required and not conn.credential:

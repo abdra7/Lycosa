@@ -1,13 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { credentialProblemOf, friendly } from "../../api/errors";
-import { useAccountModels, useLlmAccounts } from "../../api/queries";
-import { accountIsActive, accountIsNodeRun, type LlmAccount } from "../../api/types";
+import { useAccountModels, useLlmAccounts, useLlmRouting } from "../../api/queries";
+import { accountIsActive, accountIsNodeRun, routeFor, type LlmAccount, type LlmModel } from "../../api/types";
+import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
+import { tokenCount, tokenDetails } from "../../components/tokens";
 import { Button, IconButton, Spinner, useCopy } from "../../components/ui";
 import { activeProfile, useSession } from "../../state/session";
 import { chatStore, isReady, isSending, useChat, type ChatState, type ChatTurn } from "./chatStore";
 import { CredentialAction } from "../llm/UpdateKey";
+
+/** The model a chat starts with when nobody chose one. An account's first model
+ * can be a paid one, so a free one comes first: a message must not cost money
+ * by accident. */
+export const startModel = (models: LlmModel[]) =>
+  (models.find((m) => m.id === "openrouter/free") ?? models.find((m) => m.id.endsWith(":free")) ?? models[0])!.id;
 
 /** Chat with any connected model, including a Claude plan through a node's
  * Claude Code (ADR-032). Answers stream in through Lycosa's LLM layer; the
@@ -19,21 +27,24 @@ export function ChatScreen() {
 
   const chat = useChat();
   const accounts = useLlmAccounts();
+  const routing = useLlmRouting();
+  const ownDefault = ["personal", "deployment"].some((scope) => !!routeFor(routing.data, "default", scope)?.chain.length);
   const usable = (accounts.data ?? []).filter((a) => a.usable && accountIsActive(a));
   const account = usable.find((a) => a.id === chat.accountId);
   const [input, setInput] = useState("");
   const scroller = useRef<HTMLDivElement>(null);
   const sending = isSending(chat);
 
-  // a sensible target once accounts load: your Claude plan if connected,
-  // else your first usable account whose key wasn't rejected, else the
-  // default route
+  // a sensible target once accounts load: the default route when you set one,
+  // else your Claude plan if connected, else your first usable account whose
+  // key wasn't rejected
   useEffect(() => {
-    if (!accounts.isSuccess || chat.targetChosen) return;
+    if (!accounts.isSuccess || routing.isPending || chat.targetChosen) return;
+    if (ownDefault) return void (chat.accountId && chatStore.selectTarget(null, null, true));
     if (chat.accountId && usable.some((a) => a.id === chat.accountId)) return;
     const preferred = usable.find(accountIsNodeRun) ?? usable.find((a) => a.credential_status !== "invalid" && a.credential_status !== "missing");
     if (preferred) chatStore.selectTarget(preferred.id, null, true);
-  }, [accounts.isSuccess, usable, chat.targetChosen, chat.accountId]);
+  }, [accounts.isSuccess, routing.isPending, ownDefault, usable, chat.targetChosen, chat.accountId]);
 
   useEffect(() => {
     const el = scroller.current;
@@ -135,10 +146,10 @@ function TargetPicker({ usable, chat }: { usable: LlmAccount[]; chat: ChatState 
   const list = useMemo(() => models.data ?? [], [models.data]);
   const sending = isSending(chat);
 
-  // an account's first model is preselected once its models load
+  // a model is preselected once the account's models load
   useEffect(() => {
     if (accountId && list.length > 0 && !list.some((m) => m.id === chat.model)) {
-      chatStore.selectTarget(accountId, list[0]!.id, !chat.targetChosen);
+      chatStore.selectTarget(accountId, startModel(list), !chat.targetChosen);
     }
   }, [accountId, list, chat.model, chat.targetChosen]);
 
@@ -188,10 +199,10 @@ function TargetPicker({ usable, chat }: { usable: LlmAccount[]; chat: ChatState 
 function Bubble({ turn }: { turn: ChatTurn }) {
   const copy = useCopy();
   const mine = turn.role === "user";
-  const meta = [turn.model, turn.totalTokens != null ? `${turn.totalTokens} tokens` : null].filter(Boolean).join(" · ");
+  const { model, tokens } = turn;
   return (
     <div className={`bubble ${turn.error ? "failed" : mine ? "user" : "assistant"}`}>
-      {(turn.text || turn.streaming) && <div>{turn.streaming ? `${turn.text}▍` : turn.text}</div>}
+      {mine ? <div className="own-direction">{turn.text}</div> : (turn.text || turn.streaming) && <Answer text={turn.text} streaming={turn.streaming} />}
       {turn.error && (
         <div className="row">
           <Icon name="warning" size={16} />
@@ -205,7 +216,7 @@ function Bubble({ turn }: { turn: ChatTurn }) {
       )}
       {!mine && !turn.streaming && !turn.error && (
         <div className="row small muted">
-          {meta && <span>{meta}</span>}
+          {(model || tokens) && <span title={tokens ? tokenDetails(tokens) : undefined}>{[model, tokens && `${tokenCount(tokens.total, tokens.estimated)} tokens`].filter(Boolean).join(" · ")}</span>}
           <IconButton icon="copy" label="Copy" onClick={() => copy(turn.text)} />
         </div>
       )}

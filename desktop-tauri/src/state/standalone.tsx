@@ -31,6 +31,8 @@ export interface StandaloneStatus {
   workspaceFolders: string[];
   /** The local node's agent may run terminal commands (ADR-049). */
   agentCommands?: boolean;
+  /** The Lycosa user the local node runs this computer's Claude Code for. */
+  claudeOwner?: string | null;
   dataDir: string;
   runtime: { target: string; python: string; postgres: string; qdrant: string; backend: string } | null;
   adminEmail: string;

@@ -10,7 +10,7 @@ import time
 from datetime import UTC
 from typing import Any
 
-MAX_RETRY_AFTER_SECONDS = 60.0
+MAX_RETRY_AFTER_SECONDS = 86400.0
 
 
 class LLMError(Exception):
@@ -31,6 +31,10 @@ class LLMError(Exception):
         self.provider = provider
         self.status = status
         self.retry_after = retry_after
+        # the provider's own error code, only when it is one of _KNOWN_CODES
+        self.provider_code: str | None = None
+        # why a Lycosa agent refused to pass the call on to a local model
+        self.refused_code: str | None = None
         # set when an account's credential failed: which account, and the one
         # action that fixes it ("update_key" or "sign_in_again"; Phase E)
         self.account_id: str | None = None
@@ -41,6 +45,11 @@ class LLMError(Exception):
         if self.account_id is None or self.fix is None:
             return {}
         return {"account_id": self.account_id, "fix": self.fix}
+
+    @property
+    def wait_reason(self) -> str | None:
+        """Why the same request can work later; None when waiting doesn't help."""
+        return self.public_message if self.retry_after is not None else None
 
 
 class AuthenticationError(LLMError):
@@ -63,6 +72,7 @@ class RateLimitError(LLMError):
     message = "The provider rate-limited the request"
     retryable = True
     http_status = 429
+    wait_reason = "Too many requests to this model"
 
 
 class LLMTimeoutError(LLMError):
@@ -177,6 +187,49 @@ _QUOTA_HINTS = (
 )
 
 
+# Codes that a provider documents, for a message or a log line that says what
+# happened. Nothing else of an error body is ever kept: only these exact words.
+_KNOWN_CODES = frozenset(
+    {
+        # OAuth token endpoint (RFC 6749, OpenAI's "Errors and recovery")
+        "invalid_client",
+        "invalid_grant",
+        "invalid_refresh_token",
+        "invalid_request",
+        "invalid_scope",
+        "refresh_token_expired",
+        "refresh_token_invalidated",
+        "refresh_token_reused",
+        "token_expired",
+        "unauthorized_client",
+        "unsupported_grant_type",
+        # a ChatGPT plan in another app
+        "chatpass_v2_invalid_authorization_context",
+        "chatpass_v2_scope_not_authorized",
+        "insufficient_quota",
+        "subscription_sharing_invalid_user",
+        "subscription_sharing_route_not_supported",
+        "subscription_sharing_unsupported_capability",
+        "subscription_sharing_usage_limit_exceeded",
+        "subscription_sharing_usage_unavailable",
+        "subscription_sharing_user_not_eligible",
+        "subscription_sharing_user_unavailable",
+    }
+)
+
+
+def known_code(body: Any) -> str | None:
+    """The documented code in an error body, or None."""
+    if not isinstance(body, dict):
+        return None
+    err = body.get("error")
+    named = [err.get("code"), err.get("type")] if isinstance(err, dict) else [err]
+    for value in (*named, body.get("code")):
+        if isinstance(value, str) and value in _KNOWN_CODES:
+            return value
+    return None
+
+
 def parse_retry_after(value: str | None) -> float | None:
     """Retry-After as delta-seconds or an HTTP date, clamped to a sane bound."""
     if not value:
@@ -195,6 +248,46 @@ def parse_retry_after(value: str | None) -> float | None:
     if seconds != seconds:  # NaN
         return None
     return max(0.0, min(seconds, MAX_RETRY_AFTER_SECONDS))
+
+
+def _reset_in(body: Any, headers: dict[str, str]) -> float | None:
+    """Seconds until X-RateLimit-Reset, for a provider that sends no Retry-After.
+    OpenRouter puts that moment (Unix time in ms) in the headers and in the
+    error's metadata. Counted from the provider's own clock when it is given:
+    this computer's can be minutes off."""
+    value: Any = headers.get("x-ratelimit-reset")
+    if value is None:
+        try:
+            named = body["error"]["metadata"]["headers"]
+            value = next(v for k, v in named.items() if k.lower() == "x-ratelimit-reset")
+        except (KeyError, TypeError, AttributeError, StopIteration):
+            return None
+    try:
+        moment = float(value)
+    except (TypeError, ValueError):
+        return None
+    if moment >= 1e11:
+        moment /= 1000
+    if not 1e9 <= moment < 1e11:  # no Unix time: its unit isn't known
+        return None
+    try:
+        now = email.utils.parsedate_to_datetime(headers["date"]).timestamp()
+    except (KeyError, TypeError, ValueError):
+        now = time.time()
+    return max(0.0, min(moment - now, MAX_RETRY_AFTER_SECONDS))
+
+
+def retry_hint(error: LLMError) -> dict[str, Any]:
+    """{"retry": {"reason", "after"}} when a model of the route can answer later.
+    `after` is the seconds its provider asks for, None when it names no time."""
+    later: list[LLMError] = getattr(error, "later", None) or [error]
+    later = [e for e in later if e.wait_reason is not None]
+    if not later:
+        return {}
+    times = [e.retry_after for e in later]
+    known = [t for t in times if t is not None]
+    after = min(known) if len(known) == len(times) else None
+    return {"retry": {"reason": later[0].wait_reason, "after": after}}
 
 
 def _error_signals(body: Any) -> tuple[str, str]:
@@ -218,6 +311,14 @@ def from_http(
     status: int, body: Any, *, provider: str, headers: dict[str, str] | None = None
 ) -> LLMError:
     """Classify an HTTP error response into a normalized error."""
+    error = _classify_http(status, body, provider=provider, headers=headers)
+    error.provider_code = known_code(body)
+    return error
+
+
+def _classify_http(
+    status: int, body: Any, *, provider: str, headers: dict[str, str] | None
+) -> LLMError:
     code, message = _error_signals(body)
     signals = f"{code} {message}"
     retry_after = parse_retry_after((headers or {}).get("retry-after"))
@@ -236,6 +337,8 @@ def from_http(
     if status == 408:
         return LLMTimeoutError(**kw)
     if status == 429:
+        if retry_after is None:
+            retry_after = _reset_in(body, headers or {})
         return RateLimitError(retry_after=retry_after, **kw)
     if status in (400, 409, 413, 415, 422):
         return InvalidRequestError(**kw)

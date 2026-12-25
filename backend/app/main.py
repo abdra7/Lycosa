@@ -9,6 +9,7 @@ from fastapi import FastAPI, Request, Response
 from app.agent_runtime import runtime as agent_runtime
 from app.api.v1 import events
 from app.api.v1.router import api_v1_router
+from app.api.v1.triggers import run_due_schedules
 from app.core.config import get_settings
 from app.core.errors import register_error_handlers
 from app.core.leader import get_leader_gate
@@ -19,6 +20,7 @@ from app.core.ratelimit import RateLimitMiddleware
 from app.db.session import get_runtime_sessionmaker, get_sessionmaker
 from app.llm.provider_catalog import load_catalog as load_provider_catalog
 from app.llm.vault import get_cipher
+from app.services.agent_workflow import heartbeat_live_agent_runs, reap_stale_agent_runs
 from app.services.knowledge.ingestion import (
     heartbeat_live_ingestions,
     reap_stale_ingestions,
@@ -26,6 +28,7 @@ from app.services.knowledge.ingestion import (
 )
 from app.services.llm_recommendation import load_catalog_v2
 from app.services.node import sweep_offline_nodes
+from app.services.node_link import check_due_nodes
 from app.services.orchestrator import heartbeat_live_tasks, reap_stale_tasks
 from app.services.provider_registry import registry
 from app.services.workflow import heartbeat_live_runs, reap_stale_runs
@@ -61,6 +64,20 @@ async def _offline_sweeper() -> None:
             logger.exception("offline sweep failed; will retry next interval")
 
 
+async def _reachability_loop() -> None:
+    """Background loop: test the way back to each online node (Sprint 18),
+    by the leader only. A node can be online and still get no tasks."""
+    while True:
+        interval = get_settings().offline_sweep_interval_seconds
+        await asyncio.sleep(interval)
+        try:
+            # the lock outlives a slow round of checks
+            if await get_leader_gate().try_lead("node-reachability", ttl_seconds=60):
+                await check_due_nodes(get_runtime_sessionmaker())
+        except Exception:
+            logger.exception("checking the nodes' connections failed; will retry")
+
+
 async def _lease_tick() -> None:
     """Every worker renews the lease on the workflow runs, tasks and agent
     turns it is executing; only the leader reaps the ones whose lease lapsed
@@ -70,6 +87,7 @@ async def _lease_tick() -> None:
         await heartbeat_live_runs(db)
         await heartbeat_live_tasks(db)
         await agent_runtime.heartbeat_live_sessions(db)
+        await heartbeat_live_agent_runs(db)
     if not await get_leader_gate().try_lead("lease-reaper", ttl_seconds=max(15, interval * 3)):
         return
     async with get_runtime_sessionmaker()() as db:
@@ -84,6 +102,10 @@ async def _lease_tick() -> None:
         reaped = await agent_runtime.reap_stale_sessions(db)
         if reaped:
             logger.warning("marked %d orphaned agent turn(s) failed", reaped)
+    async with get_runtime_sessionmaker()() as db:
+        reaped = await reap_stale_agent_runs(db)
+        if reaped:
+            logger.warning("marked %d orphaned agent workflow run(s) failed", reaped)
 
 
 async def _lease_loop() -> None:
@@ -93,6 +115,18 @@ async def _lease_loop() -> None:
             await _lease_tick()
         except Exception:
             logger.exception("lease tick failed; will retry next interval")
+
+
+async def _schedule_loop() -> None:
+    """Background loop: start the workflows whose schedule is due (ADR-062), by
+    the leader only."""
+    while True:
+        await asyncio.sleep(15)
+        try:
+            if await get_leader_gate().try_lead("workflow-schedules", ttl_seconds=60):
+                await run_due_schedules()
+        except Exception:
+            logger.exception("looking at the schedules failed; will retry")
 
 
 async def _ingest_lease_tick() -> None:
@@ -142,7 +176,9 @@ async def _reindex_knowledge() -> None:
 async def lifespan(app: FastAPI):
     tasks = [
         asyncio.create_task(_offline_sweeper()),
+        asyncio.create_task(_reachability_loop()),
         asyncio.create_task(_lease_loop()),
+        asyncio.create_task(_schedule_loop()),
         asyncio.create_task(_ingest_lease_loop()),
         asyncio.create_task(_reindex_knowledge()),
     ]

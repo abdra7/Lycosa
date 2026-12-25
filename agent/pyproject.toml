@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lycosa-agent"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Lycosa Local Agent — turns a device into a node in the Lycosa fabric"
 authors = [{ name = "abdra7" }]
 requires-python = ">=3.11"
@@ -29,8 +29,12 @@ dev = [
     "pytest>=8.2",
     "pytest-asyncio>=0.23",
     "respx>=0.21",
+    "trustme>=1.1",
     "ruff>=0.5",
 ]
+
+[tool.hatch.version]
+path = "lycosa_agent/__init__.py"  # kept equal to the backend and desktop by a test
 
 [tool.hatch.build.targets.wheel]
 packages = ["lycosa_agent"]

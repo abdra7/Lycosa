@@ -26,6 +26,7 @@ from app.llm.accounts import (
     is_deployment,
 )
 from app.llm.errors import NoRouteError
+from app.llm.local_model import NodeModel
 from app.llm.spec import ProviderKind
 from app.models.llm import LLMProviderAccount, LLMRoutingPolicy
 from app.models.task import TaskType
@@ -44,13 +45,17 @@ def purpose_for_task(task_type: TaskType) -> str:
 
 @dataclass(frozen=True)
 class Target:
-    account: LLMProviderAccount
+    account: LLMProviderAccount | NodeModel
     model: str
 
 
-def is_local_target(account: LLMProviderAccount) -> bool:
-    kind = catalog.spec(account.provider).kind
-    return account.is_local and kind in (ProviderKind.LOCAL, ProviderKind.COMPATIBLE)
+def is_local_target(account: LLMProviderAccount | NodeModel) -> bool:
+    if isinstance(account, NodeModel):
+        return account.is_local
+    spec = catalog.spec(account.provider)
+    if spec.forwards:
+        return False  # it runs here, but hands prompts on to other servers
+    return account.is_local and spec.kind in (ProviderKind.LOCAL, ProviderKind.COMPATIBLE)
 
 
 async def get_policy(

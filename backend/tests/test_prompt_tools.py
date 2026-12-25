@@ -134,3 +134,150 @@ def test_render_turns_tool_roles_into_text_and_merges_turns():
 def test_repair_message_explains_nothing_ran():
     message = pt.repair_message("the JSON object could not be parsed")
     assert message.role == "user" and "Nothing was run" in message.text()
+
+
+def test_a_bound_reply_is_a_call_or_an_answer():
+    def parsed(**reply):
+        return pt.parse(json.dumps(reply), SPECS, bound=True)
+
+    call = parsed(tool="edit_file", arguments={"path": "a"}, answer="")
+    assert isinstance(call, pt.Call) and call.call.arguments == {"path": "a"}
+    assert parsed(tool="none", arguments={}, answer="It says hi.") == pt.Final("It says hi.")
+    # what the schema can't promise is still checked, and repaired
+    assert isinstance(parsed(tool="none", arguments={}, answer=" "), pt.Invalid)
+    wrong = parsed(tool="edit_file", arguments={"path": 5}, answer="")
+    assert isinstance(wrong, pt.Invalid) and "path" in wrong.reason
+    # without the schema the same text is no call: "answer" is not part of it
+    text = json.dumps({"tool": "edit_file", "arguments": {"path": "a"}, "answer": ""})
+    assert isinstance(pt.parse(text, SPECS), pt.Invalid)
+
+
+# --- what small local models do (Sprint 18, test 8) ---------------------------------
+
+WRITE = {
+    "type": "object",
+    "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "content": {"type": "string"},
+        "overwrite": {"type": "boolean"},
+        "mode": {"type": "integer"},
+        "ratio": {"type": "number"},
+        "tags": {"type": "array"},
+    },
+    "required": ["path", "content"],
+    "additionalProperties": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("sent", "meant"),
+    [
+        ({"overwrite": "false"}, {"overwrite": False}),
+        ({"overwrite": " True "}, {"overwrite": True}),
+        ({"overwrite": ""}, {}),
+        ({"overwrite": None}, {}),
+        ({"mode": "644"}, {"mode": 644}),
+        ({"mode": 644.0}, {"mode": 644}),
+        ({"ratio": "0.5"}, {"ratio": 0.5}),
+        ({"tags": '["a"]'}, {"tags": ["a"]}),
+        ({"content": ""}, {"content": ""}),  # an empty file is a real wish
+    ],
+)
+def test_a_value_that_can_only_mean_one_thing_is_understood(sent, meant):
+    assert pt.fit(sent, WRITE) == meant
+
+
+@pytest.mark.parametrize(
+    "unclear",
+    [
+        {"overwrite": "maybe"},
+        {"overwrite": 1},
+        {"mode": "6x"},
+        {"tags": "a"},
+        {"path": None},
+        {"content": 1.1},
+    ],
+)
+def test_a_value_that_could_mean_anything_stays_and_is_refused(unclear):
+    assert pt.fit(unclear, WRITE) == unclear
+    whole = {"path": "a", "content": "b", **unclear}
+    assert pt.schema_error(WRITE, pt.fit(whole, WRITE), "arguments")
+
+
+def test_a_call_written_as_the_answer_is_a_call_only_when_it_is_nothing_else():
+    specs = {"create_file": ToolSpec(name="create_file", parameters=WRITE)}
+    good = (
+        '{"name": "create_file", "parameters": {"path": "a", "content": "b", "overwrite": "false"}}'
+    )
+    call = pt.spoken_call(good, specs)
+    assert call is not None and call.name == "create_file"
+    assert call.arguments == {"path": "a", "content": "b", "overwrite": False}
+    inner = '{"name": "create_file", "arguments": {"path": "a", "content": "b"}}'
+    wrapped = f'{{"type": "function", "function": {inner}}}'
+    assert pt.spoken_call(wrapped, specs) is not None
+    for text in (
+        f"Here is what I would do: {good}",
+        f"```json\n{good}\n```",
+        good.replace("create_file", "format_disk"),
+        good.replace('"path": "a", ', ""),
+        '{"name": "create_file"}',
+        '{"name": "create_file", "parameters": {"path": "a", "content": "b"}, "note": "example"}',
+        '{"path": "a", "content": "b"}',
+        "[1, 2]",
+        "",
+    ):
+        assert pt.spoken_call(text, specs) is None, text
+
+
+FILE = {"path": "a.txt", "content": "Hello"}
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        # DeepSeek-R1 14B on the owner's second computer, 2026-12-24
+        {"tool": "create_file", **FILE},
+        {"name": "create_file", **FILE},
+        {"tool": "create_file", **FILE, "answer": ""},
+        {"tool": "create_file", "arguments": FILE},
+        {"arguments": FILE},
+    ],
+)
+def test_a_second_copy_of_the_call_says_nothing_new(arguments):
+    sent = json.dumps({"tool": "create_file", "arguments": arguments, "answer": ""})
+    parsed = pt.parse(sent, SPECS, bound=True)
+    assert isinstance(parsed, pt.Call), parsed
+    assert parsed.call.name == "create_file" and parsed.call.arguments == FILE
+    spoken = json.dumps({"name": "create_file", "arguments": arguments})
+    call = pt.spoken_call(spoken, SPECS)
+    assert call is not None and call.arguments == FILE
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"tool": "edit_file", **FILE},  # which of the two was meant?
+        {"tool": "edit_file", "arguments": FILE},
+        {"tool": "none", **FILE},
+        {**FILE, "answer": "I made it"},
+        {**FILE, "force": True},
+        {"path": "a.txt", "arguments": FILE},
+    ],
+)
+def test_a_copy_that_says_something_else_is_refused(arguments):
+    parsed = pt.parse(json.dumps({"tool": "create_file", "arguments": arguments}), SPECS)
+    assert isinstance(parsed, pt.Invalid), parsed
+    assert "which takes: path, content, overwrite" in parsed.reason or "required" in parsed.reason
+
+
+def test_a_tools_own_parameters_are_never_taken_for_a_copy():
+    schema = {
+        "type": "object",
+        "properties": {"tool": {"type": "string"}, "arguments": {"type": "object"}},
+        "additionalProperties": False,
+    }
+    whole = {"tool": "run", "arguments": {"a": 1}}
+    assert pt.own_arguments("run", whole, schema) == whole
+    assert pt.own_arguments("run", {"arguments": {"a": 1}}, schema) == {"arguments": {"a": 1}}
+    # a tool that takes any key gets what the model sent
+    assert pt.own_arguments("run", {"tool": "run"}, {"type": "object"}) == {"tool": "run"}

@@ -16,6 +16,10 @@ computer, no Docker or terminal needed.
 [![Release](https://img.shields.io/github/v/release/abdra7/Lycosa?color=A8C7FA)](https://github.com/abdra7/Lycosa/releases/latest)
 [![CI](https://github.com/abdra7/Lycosa/actions/workflows/ci.yml/badge.svg)](https://github.com/abdra7/Lycosa/actions/workflows/ci.yml)
 
+<img src="docs/assets/lycosa-tour.gif" width="960" alt="Lycosa in 40 seconds: three computers connect, the app shows which models each one can run, four agents work together on a board, and an agent asks before it writes a file." />
+
+<sub>The real app, with example data.</sub>
+
 </div>
 
 ---
@@ -77,6 +81,12 @@ history. Both cloud adapters and Phantom execution require explicit setup.
   Excel, PowerPoint, OpenDocument, EPUB, HTML, RTF, CSV, JSON, Markdown and
   more), index them locally, search them in any language, and use them in CLI
   sessions and tasks; a built-in playground shows what a question retrieves.
+- **Agent workflows on a board** — put agents on the Workflows page, connect
+  them, pick a color for each card and run them with one button. Every agent
+  gets the answers of the agents before it, and keeps its own chat, model,
+  computer and approvals. In a Git project, each one can work in its own copy
+  (a worktree), and you merge what you like. Blocks between the agents choose a way
+  (If), call a web address, or start the workflow by a schedule or a webhook.
 - **Workflows with approval gates** — multi-step runs that pause for a
   human decision before continuing.
 - **LAN discovery** — running agents announce themselves over mDNS; the
@@ -156,12 +166,16 @@ controller's accounts with real calls.
 
 The agent lives in your **CLI** sessions; there is no separate screen.
 
-1. Allow a folder on the computer that runs the tools:
+1. Allow a folder on the computer that runs Lycosa. Agents use files and commands
+   only there; on other computers they use the models, until the connection between
+   two computers is encrypted (ADR-067):
    - in the desktop app: **This computer → Local node → Agent workspace
      folders → Add folder**, and tick **Let the agent run terminal commands
      in these folders** if you want commands too;
-   - on any other node: `LYCOSA_WORKSPACE_ROOTS='["/path/to/folder"]'` and,
-     for commands, `LYCOSA_AGENT_COMMANDS=true`.
+   - for a controller without the desktop app: on an agent of the same computer,
+     `lycosa-agent run --workspace /path/to/folder` and, for commands,
+     `LYCOSA_AGENT_COMMANDS=true`. A controller in Docker needs one more setting; see
+     [What a Lycosa agent may do](docs/AGENT_PERMISSIONS.md).
 2. In a CLI session's settings, pick the model (any connected account or a
    route), the computer, the folder and a mode:
    - **Chat:** no tools;
@@ -186,6 +200,14 @@ asking; others ask **Yes**, **Yes, and don't ask again** (saves a rule for
 that folder) or **No** with a note to the model. Commands can run in the
 background and be stopped. The environment carries no Lycosa tokens or API
 keys. Not a sandbox: an approved command runs with your account's rights.
+
+**Tools of your own MCP servers** (ADR-059): list them in
+`~/.lycosa-agent/mcp.json` on the computer where the agent works. Each call asks
+first, like a command.
+
+More: [what an agent may do](docs/AGENT_PERMISSIONS.md),
+[which models work](docs/SUPPORTED_MODELS.md),
+[back up, update, go back](docs/OPERATIONS.md).
 
 **Models without native tool calling** (the Claude plan, some local models)
 use a strict prompt-JSON protocol with the same approvals (ADR-048). **Stop**
@@ -214,11 +236,18 @@ Claude Code:
 
 1. On that machine, install Claude Code and sign in with `claude auth login`
    (Anthropic's own sign-in; Lycosa is not involved).
-2. Start its agent with `LYCOSA_CLAUDE_SUBSCRIPTION=true` and
-   `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER=<your Lycosa email>`.
-3. In the desktop app, open **Providers → Claude subscription → Connect**,
-   pick the node and connect. Then use it from **Chat**, CLI sessions, workflows or
-   a personal route.
+2. In the desktop app, open **Providers → Claude subscription → Connect**.
+   On the computer that runs Lycosa, press **Use this computer**. It is off
+   until you do, and **This computer → Local node** turns it off again.
+   On another computer, start its agent with
+   `LYCOSA_CLAUDE_SUBSCRIPTION=true` and
+   `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER=<your Lycosa email>` instead.
+3. Pick the computer and connect. Then use it from CLI sessions, workflows
+   or a personal route.
+4. In a session's settings, choose the **Model** and the **Effort**: how much
+   it thinks, from *Low* to *Max*. The list is what your own Claude Code
+   offers, then the earlier versions. More effort uses more of your plan, and
+   a Fable model can need usage credits (ADR-069).
 
 Lycosa never sees your Claude credentials; the node runs the unmodified
 Claude Code and serves only the user named on it. The connection is personal
@@ -437,22 +466,35 @@ starts local services for a remote controller.
 
 ### 3. Add nodes (each participating device)
 
-In the desktop app, **Nodes → Add node** mints a one-time node API key and
-shows the exact commands to run on the new machine:
+1. In the desktop app, open **Nodes → Add node**. If other computers can't reach
+   this one yet, it offers to turn **Network** on (and, on Windows, to allow the
+   port in the firewall). Then it makes a key and shows the two lines to run.
+2. On the new computer (Python 3.11+), install the agent:
 
-```bash
-# install the agent (Python 3.11+; installs pipx if needed)
-curl -fsSL https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.sh | bash
+   ```bash
+   # macOS / Linux
+   curl -fsSL https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.sh | bash
+   ```
+   ```powershell
+   # Windows
+   irm https://raw.githubusercontent.com/abdra7/Lycosa/main/scripts/install-agent.ps1 | iex
+   ```
+3. Open a new terminal there and connect it. It remembers this, so the next time
+   `lycosa-agent run` is enough:
 
-# join the fabric
-LYCOSA_CONTROLLER_URL=http://<controller-host>:8000 \
-LYCOSA_API_KEY=lyc_... \
-lycosa-agent run
-```
+   ```
+   lycosa-agent run --controller-url http://<controller-host>:8000 --api-key lyc_...
+   ```
+4. Choose a model: open the computer under **Nodes**. It lists the models of every
+   program there (Ollama, LM Studio, llama.cpp and others), which ones fit its
+   memory, and the best ones to add. `lycosa-agent models` shows the same on the
+   computer itself, and its owner can limit what Lycosa may use.
 
-On Windows, use `scripts/install-agent.ps1` instead — it also opens the
-firewall ports discovery needs (see below), so LAN scan works without any
-manual Windows Firewall or network-profile steps.
+The installer sets up the agent of its own version, so it fits the controller; the
+Windows one also opens the firewall ports of the agent. For a computer without
+internet, take `lycosa_agent-<version>-py3-none-any.whl` from the
+[release](https://github.com/abdra7/Lycosa/releases/latest) and set
+`LYCOSA_AGENT_FILE` to it before you run the installer.
 
 The node registers itself, gets a recommended role, and starts heartbeating.
 See [agent/README.md](agent/README.md) for configuration and running the
@@ -468,7 +510,8 @@ minted-key flow above. Set `LYCOSA_DISCOVERY_ENABLED=false` on an agent to
 opt out.
 
 The Windows installers (`install.ps1`, `install-agent.ps1`) open the ports
-below automatically. If you installed another way, or devices still don't
+below automatically, and the desktop app opens its own with one button under
+**This computer → Network**. If you installed another way, or devices still don't
 appear, check firewalls on both ends:
 
 | Port | Protocol | Machine | Used for |
@@ -507,7 +550,18 @@ controller can actually reach.
 
 ## Roadmap
 
-**Sprint 17 — universal agent runtime** (in progress):
+**Sprint 18 — other computers and their local models** (v0.8.0):
+
+- ✅ `lycosa-agent` connects, or says exactly why not; the controller tests the way
+  back and shows a computer that can't receive tasks.
+- ✅ Every local model program, the best models for each computer, an owner's limit,
+  and workflow agents on the model of any computer.
+- ✅ Token counts for every local model, estimated and marked where a program gives none.
+- ✅ A board of agents with blocks, and each agent's own copy of a Git project.
+- ✅ Files and commands only on the computer that runs Lycosa, until the connection
+  between two computers is encrypted.
+
+**Sprint 17 — universal agent runtime** (v0.6.0 and v0.7.0):
 
 - ✅ Agent inside CLI sessions with workspace tools, approvals, checkpoints and
   Undo; prompt-JSON tool calls for models without native tools.
@@ -593,4 +647,5 @@ report vulnerabilities.
 
 ## License
 
-Lycosa is released under the [MIT License](LICENSE).
+Lycosa is released under the [MIT License](LICENSE). The desktop app's icons
+are by others: see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

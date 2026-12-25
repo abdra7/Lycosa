@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
 import { ADMIN, FakeTransport, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
+import { recommendations } from "./hwFixtures";
 import { renderApp } from "./render";
 
 const firstRun = () =>
@@ -156,6 +157,24 @@ describe("shell", () => {
     await waitFor(() => expect(fake.apiCall("GET", "/api/v1/nodes").length).toBeGreaterThan(before));
     act(() => fake.emit("lycosa://events", { type: "event", event: { type: "alert.created", ts: "", data: { message: "Node gpu-box offline" } } }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Node gpu-box offline");
+  });
+
+  it("a heartbeat asks for the readings only, a registration for everything", async () => {
+    const node = { id: "n1", name: "gpu-box", status: "online", has_model: false };
+    const fake = signedIn().route("GET /api/v1/nodes", [node]).route("GET /api/v1/nodes/:id/recommendations", recommendations());
+    renderApp(fake);
+    await screen.findByText(/gpu-box has no local model/);
+    const lists = () => fake.apiCall("GET", "/api/v1/nodes").length;
+    const advice = () => fake.apiCall("GET", "/api/v1/nodes/n1/recommendations").length;
+    await waitFor(() => expect(advice()).toBe(1));
+    const say = (type: string) => act(() => fake.emit("lycosa://events", { type: "event", event: { type, ts: "", data: { node_id: "n1", name: "gpu-box" } } }));
+    const before = lists();
+    say("node.metrics.updated");
+    await waitFor(() => expect(lists()).toBeGreaterThan(before));
+    expect(advice()).toBe(1);
+    say("node.registered");
+    await waitFor(() => expect(advice()).toBe(2));
+    expect(screen.getByText("Node gpu-box sent its hardware and models")).toBeInTheDocument();
   });
 
   it("a 401 from any screen re-validates the session", async () => {

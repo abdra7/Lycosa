@@ -308,6 +308,7 @@ async def test_connection(
         detail=outcome.detail,
         latency_ms=outcome.latency_ms,
         models_available=outcome.models_available,
+        credential_rejected=outcome.credential_rejected,
         api_access=account.api_access,
         subscription_note=spec.subscription_note if outcome.status == "unauthorized" else None,
     )
@@ -365,6 +366,7 @@ def _model_out(account: LLMProviderAccount, model) -> ModelOut:
         context_window=model.context_window,
         max_output_tokens=model.max_output_tokens,
         capabilities=adapter.capabilities(model),
+        effort_levels=model.effort_levels,
     )
 
 

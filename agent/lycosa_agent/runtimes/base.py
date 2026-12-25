@@ -17,7 +17,11 @@ class RuntimeAdapter(Protocol):
 
 @runtime_checkable
 class LocalRuntimeAdapter(RuntimeAdapter, Protocol):
+    url: str
+
     async def list_models(self) -> list[str]: ...
+
+    async def describe(self) -> dict[str, Any]: ...
 
     async def pull_model(self, model: str) -> None: ...
 

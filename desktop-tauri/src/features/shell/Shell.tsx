@@ -23,10 +23,11 @@ import { TasksScreen } from "../tasks/TasksScreen";
 import { RunView } from "../workflows/RunView";
 import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
 
+// Chat (the screen is still there) has no icon until something new takes its
+// place; a CLI session in Chat mode does the same
 const SECTIONS: { id: Section; label: string; icon: string }[] = [
   { id: "nodes", label: "Nodes", icon: "nodes" },
   { id: "tasks", label: "CLI", icon: "terminal" },
-  { id: "chat", label: "Chat", icon: "chat" },
   { id: "workflows", label: "Workflows", icon: "workflows" },
   { id: "knowledge", label: "Knowledge", icon: "knowledge" },
   { id: "providers", label: "Providers", icon: "providers" },
@@ -43,8 +44,13 @@ export function Shell() {
   useSessionExpiry();
 
   const { connected, last } = useLiveEvents((event) => {
-    // push beats polling: refresh the node list right away
-    if (event.type.startsWith("node.")) void queries.invalidateQueries({ queryKey: ["nodes"] });
+    // push beats polling: refresh the node list right away. A heartbeat brings new
+    // readings and nothing else, so what follows from the hardware and the models
+    // is not asked for again: that comes with `node.registered`.
+    if (event.type === "node.metrics.updated") {
+      void queries.invalidateQueries({ queryKey: ["nodes"], exact: true });
+      void queries.invalidateQueries({ queryKey: ["nodes", event.data["node_id"]], exact: true });
+    } else if (event.type.startsWith("node.")) void queries.invalidateQueries({ queryKey: ["nodes"] });
     if (event.type === "alert.created") toast.show(eventSummary(event), "error");
   });
 

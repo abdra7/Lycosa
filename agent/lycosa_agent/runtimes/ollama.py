@@ -1,14 +1,17 @@
 """Ollama runtime adapter over its local HTTP API."""
 
+import asyncio
 from typing import Any
 
 import httpx
 
+from lycosa_agent.netcheck import direct_mounts
 from lycosa_agent.runtimes.chat import RuntimeRequest, RuntimeResponse
 
 
 def token_usage(prompt: Any, completion: Any) -> dict[str, int]:
-    """OpenAI-style usage from counts a runtime reported; nothing is estimated."""
+    """OpenAI-style usage from the counts a runtime reported. One it left out stays
+    out: the controller estimates it, and marks it as an estimate."""
     counts = {
         key: value
         for key, value in (("prompt_tokens", prompt), ("completion_tokens", completion))
@@ -19,20 +22,84 @@ def token_usage(prompt: Any, completion: Any) -> dict[str, int]:
     return counts
 
 
+_SHOW_AT_ONCE = 4
+_SHOW_SECONDS = 5
+
+
+def _text(value: Any) -> str | None:
+    return str(value)[:50] if value else None
+
+
 class OllamaAdapter:
     name = "ollama"
 
     def __init__(self, base_url: str = "http://localhost:11434", timeout: float = 300) -> None:
-        self._client = httpx.AsyncClient(base_url=base_url.rstrip("/"), timeout=timeout)
+        base_url = base_url.rstrip("/")
+        self.url = base_url
+        # never through the system proxy when Ollama runs on this computer
+        self.client = httpx.AsyncClient(
+            base_url=base_url, timeout=timeout, mounts=direct_mounts(base_url)
+        )
 
     async def list_models(self) -> list[str]:
-        response = await self._client.get("/api/tags")
+        response = await self.client.get("/api/tags")
         response.raise_for_status()
         return [m["name"] for m in response.json().get("models", [])]
 
+    async def describe(self) -> dict[str, Any]:
+        """Its version and models, with what Ollama says about each one. What
+        it doesn't say stays None (docs.ollama.com/api: /api/tags, /api/show)."""
+        tags, version = await asyncio.gather(
+            self.client.get("/api/tags", timeout=_SHOW_SECONDS), self._version()
+        )
+        tags.raise_for_status()
+        entries = [m for m in tags.json().get("models", []) if m.get("name")]
+        slots = asyncio.Semaphore(_SHOW_AT_ONCE)
+        return {
+            "name": self.name,
+            "version": version,
+            "models": [m["name"] for m in entries],
+            "details": await asyncio.gather(*(self._details(m, slots) for m in entries)),
+        }
+
+    async def _version(self) -> str | None:
+        try:
+            response = await self.client.get("/api/version", timeout=_SHOW_SECONDS)
+            return _text(response.json().get("version"))
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return None
+
+    async def _details(self, entry: dict[str, Any], slots: asyncio.Semaphore) -> dict[str, Any]:
+        known = entry.get("details") or {}
+        shown: dict[str, Any] = {}
+        async with slots:
+            try:
+                response = await self.client.post(
+                    "/api/show", json={"model": entry["name"]}, timeout=_SHOW_SECONDS
+                )
+                if response.is_success and isinstance(response.json(), dict):
+                    shown = response.json()
+            except (httpx.HTTPError, ValueError):
+                pass
+        facts = shown.get("model_info") or {}
+        capabilities = shown.get("capabilities")
+        return {
+            "name": entry["name"],
+            "size_bytes": entry.get("size"),
+            "family": _text(known.get("family")),
+            "parameters": _text(known.get("parameter_size")),
+            "quantization": _text(known.get("quantization_level")),
+            "context_length": next(
+                (v for k, v in facts.items() if k.endswith(".context_length")), None
+            ),
+            "capabilities": [str(c) for c in capabilities] if capabilities else None,
+            # Ollama lists models that run on another server beside the local ones
+            "remote": bool(entry.get("remote_host") or shown.get("remote_host")),
+        }
+
     async def pull_model(self, model: str) -> None:
         # weights are multi-GB downloads; don't inherit the short default timeout
-        response = await self._client.post(
+        response = await self.client.post(
             "/api/pull", json={"name": model, "stream": False}, timeout=3600
         )
         response.raise_for_status()
@@ -44,7 +111,7 @@ class OllamaAdapter:
         self, model: str, prompt: str, options: dict[str, Any] | None = None
     ) -> tuple[str, dict[str, int]]:
         """The reply and Ollama's own token counts (empty when it reports none)."""
-        response = await self._client.post(
+        response = await self.client.post(
             "/api/generate",
             json={"model": model, "prompt": prompt, "stream": False, "options": options or {}},
         )
@@ -53,12 +120,12 @@ class OllamaAdapter:
         return data["response"], token_usage(data.get("prompt_eval_count"), data.get("eval_count"))
 
     async def aclose(self) -> None:
-        await self._client.aclose()
+        await self.client.aclose()
 
     async def complete(
         self, request: RuntimeRequest, credential: str | None = None
     ) -> RuntimeResponse:
-        response = await self._client.post(
+        response = await self.client.post(
             "/api/chat",
             json={
                 "model": request.model.removeprefix("ollama/"),
@@ -73,8 +140,5 @@ class OllamaAdapter:
             output=data["message"]["content"],
             provider=self.name,
             model=request.model,
-            usage={
-                "input_tokens": data.get("prompt_eval_count", 0),
-                "output_tokens": data.get("eval_count", 0),
-            },
+            usage=token_usage(data.get("prompt_eval_count"), data.get("eval_count")),
         )

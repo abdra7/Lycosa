@@ -150,6 +150,14 @@ class Workspace:
                     raise PathRefused(f"{name!r} is not a folder (links are not followed)")
             yield None, current
 
+    @contextmanager
+    def _folder(self, parts: tuple[str, ...]) -> Iterator[int | Path]:
+        """What `os.scandir` takes to list exactly this folder: on POSIX an open
+        descriptor, reached without following a link that replaced it."""
+        # as if there were one more part: its parent is the folder itself
+        with self._parent((*parts, ".")) as (fd, path):
+            yield fd if fd is not None else path
+
     def _lstat(self, dir_fd: int | None, parent: Path, name: str) -> os.stat_result | None:
         try:
             if dir_fd is not None:
@@ -205,9 +213,8 @@ class Workspace:
         parts = self._target(relative, allow_root=True)
         if self.kind(relative) != "dir":
             raise FsError("not_a_folder", f"not a folder: {display(parts)}")
-        path = self.root.joinpath(*parts)
         out: list[tuple[str, str, int | None]] = []
-        with os.scandir(path) as it:
+        with self._folder(parts) as folder, os.scandir(folder) as it:
             for entry in it:
                 st = entry.stat(follow_symlinks=False)
                 if _is_link(st):

@@ -55,6 +55,8 @@ def estimate_cost(
     rates = table["models"].get(f"{provider}:{model}")
     if rates is None or usage.prompt_tokens is None or usage.completion_tokens is None:
         return None, None, None
+    if usage.estimated:
+        return None, None, None  # a guess never becomes a cost
     cost = (usage.prompt_tokens * rates[0] + usage.completion_tokens * rates[1]) / 1_000_000
     return round(cost, 8), "configured", table["currency"]
 
@@ -102,6 +104,7 @@ async def record(
             prompt_tokens=usage.prompt_tokens,
             completion_tokens=usage.completion_tokens,
             total_tokens=usage.total_tokens,
+            tokens_estimated=usage.estimated,
             latency_ms=latency_ms,
             estimated_cost=cost,
             cost_source=source,
@@ -112,9 +115,10 @@ async def record(
 
     LLM_REQUESTS.labels(provider, status).inc()
     LLM_LATENCY.labels(provider).observe(latency_ms / 1000)
-    if usage.prompt_tokens:
+    # the metric counts what the providers reported
+    if usage.prompt_tokens and not usage.estimated:
         LLM_TOKENS.labels(provider, "prompt").inc(usage.prompt_tokens)
-    if usage.completion_tokens:
+    if usage.completion_tokens and not usage.estimated:
         LLM_TOKENS.labels(provider, "completion").inc(usage.completion_tokens)
     logger.info(
         "llm request %s",
@@ -134,6 +138,7 @@ async def record(
             "latency_ms": latency_ms,
             "prompt_tokens": usage.prompt_tokens,
             "completion_tokens": usage.completion_tokens,
+            "tokens_estimated": usage.estimated,
         },
     )
     return cost, source

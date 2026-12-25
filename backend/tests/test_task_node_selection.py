@@ -68,7 +68,7 @@ async def test_selected_node_failure_does_not_fail_over(
     assert task["status"] == "failed"
     assert len(task["executions"]) == 1
     assert task["executions"][0]["node_id"] == str(chosen.id)
-    assert target.call_count == 1
+    assert target.call_count == 2  # no connection was made, so it was tried once more
     assert other.call_count == 0
 
 

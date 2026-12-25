@@ -4,9 +4,10 @@ import { friendly } from "../../api/errors";
 import { displayPath } from "../../api/format";
 import { Banner, Button, Card, Chip, LinearProgress, StatusDot, useConfirm } from "../../components/ui";
 import { transport } from "../../ipc/transport";
-import { activeProfile, useSession } from "../../state/session";
+import { activeProfile, principalOf, useSession } from "../../state/session";
 import { SERVICE_STATE_COLOR, useStandalone, type StandaloneStatus } from "../../state/standalone";
 import { useToast } from "../../state/toast";
+import { FirewallNote } from "../nodes/FirewallNote";
 
 const LOG_SOURCES = [
   ["supervisor", "Supervisor"],
@@ -139,7 +140,7 @@ export function LocalControllerScreen() {
       <div className="two-col">
         {/* a saved change re-mounts the card with the new values */}
         <NetworkCard key={`${status.exposeOnLan}-${status.lanPort}`} status={status} />
-        <NodeCard status={status} />
+        <NodeCard status={status} me={onLocal ? (principalOf(session.status)?.email ?? null) : null} />
       </div>
       <DataCard status={status} />
       <LogsCard />
@@ -187,8 +188,8 @@ function NetworkCard({ status }: { status: StandaloneStatus }) {
         </label>
         <p className="small muted">
           Off: the API answers only this computer, on a private port. On: it listens on every interface at the port below so
-          agents and other desktop apps can connect; every request still needs a sign-in or an API key. Allow the port in your
-          firewall, and only turn this on for networks you trust.
+          agents and other desktop apps can connect; every request still needs a sign-in or an API key. Only turn this on for
+          networks you trust.
         </p>
         <label className="field" style={{ maxWidth: 180 }}>
           <span className="small muted">Port</span>
@@ -199,6 +200,7 @@ function NetworkCard({ status }: { status: StandaloneStatus }) {
             Other devices use <span className="mono">http://{lanIp ?? "<this computer's IP>"}:{status.lanPort}</span>
           </p>
         )}
+        {status.exposeOnLan && <FirewallNote port={status.lanPort} />}
         <div>
           <Button variant="outlined" busy={busy} disabled={!dirty} onClick={() => void apply()}>
             Apply{status.phase === "running" ? " and restart" : ""}
@@ -209,9 +211,10 @@ function NetworkCard({ status }: { status: StandaloneStatus }) {
   );
 }
 
-function NodeCard({ status }: { status: StandaloneStatus }) {
+function NodeCard({ status, me }: { status: StandaloneStatus; me: string | null }) {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
+  const stopped = status.services.find((s) => s.name === "agent")?.detail;
   const toggle = async (enabled: boolean) => {
     setBusy(true);
     try {
@@ -229,15 +232,49 @@ function NodeCard({ status }: { status: StandaloneStatus }) {
           <input type="checkbox" checked={status.localNode} disabled={busy} onChange={(e) => void toggle(e.target.checked)} />
           Also run a Lycosa node on this computer
         </label>
+        {/* why the node switched itself off: removed from Lycosa, or its key was revoked */}
+        {!status.localNode && stopped && <Banner>{stopped}</Banner>}
         <p className="small muted">
           The node (the Lycosa agent) registers with this controller using a node key the app mints for it, reports this
           computer's hardware, and runs tasks with a local runtime such as Ollama if one is installed. It listens on this
           computer only.
         </p>
         <WorkspaceFolders status={status} />
+        <ClaudePlan status={status} me={me} />
         {busy && <LinearProgress />}
       </div>
     </Card>
+  );
+}
+
+/** The owner's own Claude Code on this computer, for one Lycosa user (ADR-032,
+ * ADR-068). Off by default. Only that user's controller sign-in can name them. */
+function ClaudePlan({ status, me }: { status: StandaloneStatus; me: string | null }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const owner = status.claudeOwner ?? null;
+  const set = async (next: boolean) => {
+    setBusy(true);
+    try {
+      await transport().invoke("standalone_set_claude_owner", { owner: next ? me : null });
+    } catch (e) {
+      toast.show(friendly(e), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="stack-8">
+      <strong className="small">Claude plan</strong>
+      <label className="row small">
+        <input type="checkbox" checked={!!owner} disabled={busy || (!owner && !me)} onChange={(e) => void set(e.target.checked)} />
+        Use the Claude plan of this computer{owner ? ` for ${owner}` : ""}
+      </label>
+      <p className="small muted">
+        The node runs the Claude Code that you installed and signed in to here, for that one Lycosa user only. Lycosa never
+        sees your Claude sign-in. Then connect it under Providers → Claude subscription.
+      </p>
+    </div>
   );
 }
 
@@ -365,6 +402,7 @@ function DataCard({ status }: { status: StandaloneStatus }) {
             Back up now
           </Button>
         </div>
+        <p className="small muted">Icons: Solar Linear Icons by Solar Icons (480 Design), from svgrepo.com, CC BY 4.0. Only their color was changed.</p>
         <p className="small muted">Sign-in for the local admin: {status.adminEmail} (the app signs you in; the password stays in the data folder).</p>
       </div>
     </Card>

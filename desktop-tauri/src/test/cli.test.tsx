@@ -275,6 +275,69 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({ settings: { llm_account_id: "o1", model: "deepseek/deepseek-v4.1-flash-1214", agent: { mode: "plan" } } }));
   });
 
+  describe("the models of a plan and their effort (ADR-069)", () => {
+    const EVERY = ["low", "medium", "high", "xhigh", "max"];
+    const plan = (id: string, display_name: string, effort_levels: string[]) => ({ ref: `c1:${id}`, id, provider: "claude_subscription", account_id: "c1", account_label: "My Claude", display_name, capabilities: { tool_calling: false }, effort_levels });
+    const MODELS = [plan("default", "Plan default (Claude Opus 5.6)", EVERY), plan("opus", "Claude Opus 5.6 (latest)", EVERY), plan("claude-opus-4-6", "Claude Opus 4.6", ["low", "medium", "high", "max"]), plan("old", "An old one", [])];
+    const open = async (settings: Partial<CliSettings>, models: unknown = { models: MODELS }) => {
+      const { fake } = setupCli([{ ...makeSession(), settings: { ...DEFAULT_CLI_SETTINGS, ...settings } }]);
+      fake.route("GET /api/v1/llm/accounts", [CLAUDE])
+        .route("GET /api/v1/llm/accounts/:id/models", typeof models === "function" ? (models as () => never) : models)
+        .route("GET /api/v1/nodes", [{ id: "n1", name: "Desk", status: "online" }])
+        .route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: [LAB], tools: [], commands: {} });
+      renderApp(fake); await openCli(); const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
+      const save = async () => {
+        await user.click(screen.getByRole("button", { name: "Save settings" }));
+        await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")).toHaveLength(1));
+        return (fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body as { settings: CliSettings }).settings;
+      };
+      return { user, save };
+    };
+    const names = (label: string) => within(screen.getByRole("combobox", { name: label })).getAllByRole("option").map((o) => o.textContent);
+
+    it("shows each model once, by its real name, and saves the effort", async () => {
+      const { user, save } = await open(toolSettings());
+      expect(await screen.findByRole("combobox", { name: "Model" })).toHaveValue("default");
+      expect(names("Model")).toEqual(["Plan default (Claude Opus 5.6)", "Claude Opus 5.6 (latest)", "Claude Opus 4.6", "An old one"]);
+      expect(names("Effort")).toEqual(["Default", "Low", "Medium", "High", "Extra", "Max"]);
+      await user.selectOptions(screen.getByLabelText("Model"), "opus");
+      await user.selectOptions(screen.getByLabelText("Effort"), "Extra");
+      expect(await save()).toMatchObject({ llm_account_id: "c1", model: "opus", reasoning_effort: "xhigh" });
+    });
+
+    it("offers only the levels of the chosen model, and drops one it lacks", async () => {
+      const { user, save } = await open({ ...toolSettings(), model: "opus", reasoning_effort: "xhigh" });
+      expect(await screen.findByRole("combobox", { name: "Effort" })).toHaveValue("xhigh");
+      await user.selectOptions(screen.getByLabelText("Model"), "claude-opus-4-6");
+      expect(names("Effort")).toEqual(["Default", "Low", "Medium", "High", "Max"]);
+      expect(screen.getByLabelText("Effort")).toHaveValue("");
+      await user.selectOptions(screen.getByLabelText("Model"), "old");
+      expect(screen.queryByLabelText("Effort")).toBeNull();
+      expect(await save()).toMatchObject({ model: "old", reasoning_effort: null });
+    });
+
+    it("starts a fresh Claude session on the plan default", async () => {
+      const { user, save } = await open({});
+      await user.selectOptions(screen.getByLabelText("Route"), "account:c1");
+      expect(await screen.findByRole("combobox", { name: "Model" })).toHaveValue("default");
+      expect(await save()).toMatchObject({ model: "default", reasoning_effort: null });
+    });
+
+    it("forgets the effort without an account", async () => {
+      const { user, save } = await open({ llm_account_id: "c1", model: "opus", reasoning_effort: "low" });
+      await user.selectOptions(screen.getByLabelText("Route"), "auto");
+      expect(screen.queryByLabelText("Effort")).toBeNull();
+      expect(await save()).toMatchObject({ llm_account_id: null, route: "auto", reasoning_effort: null });
+    });
+
+    it("keeps the saved effort when the list can't be read", async () => {
+      const { save } = await open({ llm_account_id: "c1", model: "opus", reasoning_effort: "low" }, () => { throw apiError(503, "The computer is offline"); });
+      await screen.findByText(/Could not list this account's models/);
+      expect(await save()).toMatchObject({ model: "opus", reasoning_effort: "low" });
+    });
+  });
+
   it("preselects the account's first model when none is saved", async () => {
     const { fake } = setupCli();
     fake.route("GET /api/v1/llm/accounts", [{ id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Personal", usable: true, auth_method: "api_key", status: "active", is_local: false }])
@@ -291,6 +354,14 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     const session = { ...agentSession("idle"), tasks: [answer("t1", "one")], agent: { ...agentSession("idle").agent!, tokens: { prompt: 250, completion: 50, total: 300 } } };
     expect(sessionTokens(session)).toBe(124 + 300);
     expect(sessionTokens({ ...agentSession("idle"), agent: { ...agentSession("idle").agent!, tokens: { prompt: 10, completion: 5, total: 15 } } })).toBe(15);
+  });
+
+  it("shows no estimate in the session badge, which says reported usage", () => {
+    const guessed = answer("t1", "one");
+    guessed.result = { ...guessed.result, usage: { total_tokens: 50, estimated: true } };
+    expect(sessionTokens({ ...makeSession(), tasks: [guessed] })).toBeNull();
+    expect(sessionTokens({ ...makeSession(), tasks: [guessed, answer("t2", "two")] })).toBe(124);
+    expect(sessionTokens({ ...agentSession("idle"), agent: { ...agentSession("idle").agent!, tokens: { total: 15, estimated: true } } })).toBeNull();
   });
 
   it("offers Approve only while the agent waits, shows file content readably, and hides Undo once used", async () => {

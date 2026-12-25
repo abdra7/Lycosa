@@ -7,6 +7,7 @@ pub mod commands;
 pub mod controller;
 pub mod discovery;
 pub mod error;
+pub mod firewall;
 pub mod links;
 pub mod netinfo;
 pub mod oauth;
@@ -140,6 +141,8 @@ pub fn run() {
             commands::events_stop,
             commands::lan_scan,
             commands::lan_ipv4,
+            commands::firewall_allowed,
+            commands::firewall_allow,
             commands::oauth_loopback_start,
             commands::oauth_loopback_wait,
             commands::oauth_loopback_cancel,
@@ -148,6 +151,7 @@ pub fn run() {
             commands::open_provider_page,
             commands::standalone_set_workspace_folders,
             commands::standalone_set_agent_commands,
+            commands::standalone_set_claude_owner,
             commands::pick_folder,
             commands::standalone_status,
             commands::standalone_enable,

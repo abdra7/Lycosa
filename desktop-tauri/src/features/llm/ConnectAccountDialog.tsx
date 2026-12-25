@@ -36,6 +36,9 @@ export function ConnectAccountDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [signIn, setSignIn] = useState<OpenRouterSignIn | null>(null);
+  // waiting for the browser: the one busy moment that Cancel must end
+  const [waiting, setWaiting] = useState(false);
+  const [connected, setConnected] = useState(false);
   const listener = useRef<string | null>(null);
   const choices = (p.official_base_urls ?? []).filter((u) => !u.includes("{"));
 
@@ -84,6 +87,20 @@ export function ConnectAccountDialog({
     }
   };
 
+  /** Open the provider's page, then wait for what it sends back to this
+   * computer. Null when that takes too long. */
+  const browserAnswer = async (id: string, url: string) => {
+    setWaiting(true);
+    try {
+      const opened = await transport().invoke<boolean>("open_sign_in_page", { url }).catch(() => false);
+      if (!opened) setError("Open the sign-in link below in your browser.");
+      return await transport().invoke<SignInCallback | null>("oauth_loopback_wait", { id });
+    } finally {
+      listener.current = null;
+      setWaiting(false);
+    }
+  };
+
   /** The controller keeps the PKCE verifier; the browser hands the code to a
    * one-shot 127.0.0.1 listener in Rust (or the user pastes it). */
   const startSignIn = async () => {
@@ -96,10 +113,7 @@ export function ConnectAccountDialog({
       listener.current = id;
       const flow = await api.startOpenRouterSignIn(started.callbackUrl);
       setSignIn(flow);
-      const opened = await transport().invoke<boolean>("open_sign_in_page", { url: flow.authorization_url }).catch(() => false);
-      if (!opened) setError("Open the sign-in link below in your browser.");
-      const received = await transport().invoke<SignInCallback | null>("oauth_loopback_wait", { id });
-      listener.current = null;
+      const received = await browserAnswer(id, flow.authorization_url);
       if (received?.code) await complete(flow.flow, received.code);
     } catch (e) {
       if (id) void transport().invoke("oauth_loopback_cancel", { id }).catch(() => {});
@@ -112,7 +126,8 @@ export function ConnectAccountDialog({
 
   /** Sign in with ChatGPT: OpenAI redirects to a one-shot 127.0.0.1
    * listener at /auth/callback; the controller verifies everything and keeps
-   * the tokens. */
+   * the tokens. A sign-in alone doesn't prove that the plan can be used, so
+   * the account is asked for its models before it counts as connected. */
   const startSubscriptionSignIn = async () => {
     setBusy(true);
     setError(null);
@@ -123,23 +138,23 @@ export function ConnectAccountDialog({
       listener.current = id;
       const flow = await api.startChatGptSignIn(started.callbackUrl);
       setSignIn(flow);
-      const opened = await transport().invoke<boolean>("open_sign_in_page", { url: flow.authorization_url }).catch(() => false);
-      if (!opened) setError("Open the sign-in link below in your browser.");
-      const received = await transport().invoke<SignInCallback | null>("oauth_loopback_wait", { id });
-      listener.current = null;
+      const received = await browserAnswer(id, flow.authorization_url);
       if (!received) {
-        setError("Sign-in timed out. Try again.");
+        setError("No answer came back from the browser. Try again.");
       } else if (received.error) {
         setError(received.error === "access_denied" ? "Sign-in was cancelled." : `Sign-in failed: ${received.error}`);
       } else if (received.code && received.state) {
-        await api.completeChatGptSignIn({
+        const account = await api.completeChatGptSignIn({
           flow: flow.flow,
           code: received.code,
           state: received.state,
           clientId: received.clientId ?? null,
           label: label.trim(),
         });
-        onClose(true);
+        setConnected(true);
+        const check = await api.testLlmAccount(account.id);
+        if (check.status === "ready") onClose(true);
+        else setError(`You are signed in, but Lycosa can't use the plan yet. ${check.detail ?? ""}`.trim());
       } else {
         setError("The sign-in response was incomplete. Try again.");
       }
@@ -156,11 +171,11 @@ export function ConnectAccountDialog({
     return (
       <Dialog
         title={`Connect ${p.display_name}`}
-        onClose={() => onClose(false)}
+        onClose={() => onClose(connected)}
         width={560}
         actions={
-          <Button variant="text" disabled={busy} onClick={() => onClose(false)}>
-            Cancel
+          <Button variant="text" disabled={busy && !waiting} onClick={() => onClose(connected)}>
+            {connected ? "Close" : "Cancel"}
           </Button>
         }
       >
@@ -171,12 +186,16 @@ export function ConnectAccountDialog({
             </p>
           ))}
           <TextField label="Account label" value={label} onChange={setLabel} disabled={busy} />
-          <Button icon="link" disabled={busy || !label.trim()} onClick={() => void startSubscriptionSignIn()}>
-            Continue with ChatGPT
-          </Button>
-          {signIn && (
+          {!connected && (
+            <Button icon="link" disabled={busy || !label.trim()} onClick={() => void startSubscriptionSignIn()}>
+              Continue with ChatGPT
+            </Button>
+          )}
+          {signIn && waiting && (
             <>
-              <p className="small muted">Waiting for ChatGPT… If the browser did not open, copy the link.</p>
+              <p className="small muted">
+                Waiting for ChatGPT… Sign in there and allow plan usage for Lycosa. If the browser did not open, copy the link. If the page shows an error, press Cancel.
+              </p>
               <div className="row">
                 <span className="small muted grow" style={{ wordBreak: "break-all", userSelect: "text" }}>
                   {signIn.authorization_url}
@@ -199,7 +218,7 @@ export function ConnectAccountDialog({
       width={580}
       actions={
         <>
-          <Button variant="text" disabled={busy} onClick={() => onClose(false)}>
+          <Button variant="text" disabled={busy && !waiting} onClick={() => onClose(false)}>
             Cancel
           </Button>
           <Button disabled={busy} onClick={() => void connect()}>

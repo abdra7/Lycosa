@@ -136,12 +136,14 @@ async def _raise_for_status(response: httpx.Response, provider: str) -> None:
         body: Any = json.loads(raw) if raw else None
     except (LLMError, ValueError):
         body = None
-    raise from_http(
+    error = from_http(
         status,
         body,
         provider=provider,
         headers={k.lower(): v for k, v in response.headers.items()},
     )
+    error.refused_code = response.headers.get("x-lycosa-refused")
+    raise error
 
 
 def _url(conn: Connection, path: str) -> str:

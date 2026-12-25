@@ -25,6 +25,7 @@ from app.llm.adapters.openai_compat import (
     QwenAdapter,
     VLLMAdapter,
     XAIAdapter,
+    ZaiAdapter,
 )
 from app.llm.adapters.responses import ChatGPTPlanAdapter
 from app.llm.provider_catalog import ADAPTERS, load_catalog
@@ -38,6 +39,7 @@ _ADAPTER_CLASSES: dict[str, type[LLMAdapter]] = {
         DeepSeekAdapter,
         QwenAdapter,
         XAIAdapter,
+        ZaiAdapter,
         MistralAdapter,
         OpenRouterAdapter,
         LMStudioAdapter,

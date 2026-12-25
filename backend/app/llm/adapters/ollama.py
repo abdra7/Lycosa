@@ -53,7 +53,7 @@ class OllamaAdapter(LLMAdapter):
     reasoning_effort_param = True  # `think` accepts low|medium|high on supporting models
 
     def headers(self, conn: Connection) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
+        headers = {**conn.headers, "Content-Type": "application/json"}
         if conn.credential:
             headers["Authorization"] = f"Bearer {conn.credential}"
         return headers

@@ -10,6 +10,7 @@
 
 import copy
 import dataclasses
+import importlib.util
 import json
 import re
 from pathlib import Path
@@ -23,7 +24,7 @@ from pydantic import ValidationError
 
 from app.llm import catalog
 from app.llm.accounts import resolve_base_url
-from app.llm.adapters.openai_compat import OpenAICompatibleAdapter
+from app.llm.adapters.openai_compat import OpenAICompatibleAdapter, ZaiAdapter
 from app.llm.errors import EndpointNotAllowedError
 from app.llm.http import Connection
 from app.llm.netpolicy import PUBLIC_ONLY, local_policy, parse_networks
@@ -33,6 +34,7 @@ from app.llm.types import LLMRequest, Message
 
 SNAPSHOT = Path(__file__).parent / "fixtures" / "provider_specs_v1_snapshot.json"
 LINKS_RS = Path(__file__).parents[2] / "desktop-tauri" / "src-tauri" / "src" / "links.rs"
+AGENT_SERVERS = Path(__file__).parents[2] / "agent" / "lycosa_agent" / "runtimes" / "servers.json"
 LAN = local_policy(parse_networks("127.0.0.0/8"))
 KEY = "sk-test-not-real"
 
@@ -103,7 +105,9 @@ def test_every_spec_builds_its_adapter_and_records_its_check():
 def test_new_providers_use_the_compatible_adapter_and_leave_capabilities_unknown():
     for provider in T1 | T1_LOCAL:
         spec = catalog.spec(provider)
-        assert type(catalog.get(provider)) is OpenAICompatibleAdapter
+        # Z.ai differs only in how much a model thinks (test_effort.py)
+        own = ZaiAdapter if provider.startswith("zai") else OpenAICompatibleAdapter
+        assert type(catalog.get(provider)) is own
         assert spec.verified_date == "2026-12-20"
         caps = spec.capabilities.model_dump()
         # only chat is claimed: streaming, tools and the rest stay unknown
@@ -124,6 +128,17 @@ def test_local_runtimes_default_to_this_computer_and_need_no_key():
         assert spec.kind == ProviderKind.LOCAL and spec.group == ProviderGroup.NETWORK
         assert urlsplit(spec.default_base_url).hostname == "localhost"
         assert not spec.credential_required and spec.allow_http
+
+
+def test_the_agent_ships_the_same_list_of_local_programs():
+    """The agent is installed without the controller, so it has a copy."""
+    if not AGENT_SERVERS.is_file():
+        pytest.skip("not in the repository")
+    specs = [s for s in catalog.specs() if s.kind == ProviderKind.LOCAL]
+    assert json.loads(AGENT_SERVERS.read_text(encoding="utf-8")) == [
+        {"id": s.id, "name": s.display_name, "url": s.default_base_url, "docs_url": s.docs_url}
+        for s in specs
+    ]
 
 
 def test_groups_follow_the_provider_kind():
@@ -333,3 +348,14 @@ async def test_each_hosted_provider_maps_a_bad_key_to_an_auth_error(provider):
     )
     with pytest.raises(AuthenticationError):
         await catalog.get(provider).list_models(_conn(provider))
+
+
+def test_the_public_list_of_providers_is_the_catalog():
+    """docs/SUPPORTED_MODELS.md: run scripts/provider_matrix.py after a change."""
+    path = Path(__file__).parents[1] / "scripts" / "provider_matrix.py"
+    spec = importlib.util.spec_from_file_location("provider_matrix", path)
+    matrix = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(matrix)
+    text = matrix.PAGE.read_text(encoding="utf-8")
+    assert matrix.page(text) == text
+    assert text.count("\n| ") - 3 == len(catalog.specs())

@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from lycosa_agent import __version__
+
 SCRIPTS = Path(__file__).resolve().parents[2] / "scripts"
 GIT_BASH = Path("C:/Program Files/Git/bin/bash.exe")
 BASH = str(GIT_BASH) if os.name == "nt" and GIT_BASH.exists() else shutil.which("bash")
@@ -58,11 +60,27 @@ esac
     ],
 )
 def test_bash_installer(tmp_path, case, success):
+    result, calls = run_bash(tmp_path, case)
+    output = result.stdout + result.stderr
+    assert (result.returncode == 0) is success, output
+    assert ("Done." in output) is success, output
+    if success:
+        assert "<--python><" + (tmp_path / "commands" / "python3.11").as_posix() + ">" in calls
+        # the agent of the version the script belongs to, not the newest code
+        assert f"/tags/v{__version__}.zip#subdirectory=agent" in calls
+        assert "<--help>" in calls
+        assert "NEW terminal" in output
+    if case in {"no_python", "venv_fail", "pip_fail"}:
+        assert "<--force>" not in calls
+    assert "<--user>" not in calls
+
+
+def run_bash(tmp_path, case, **chosen):
     bindir = tmp_path / "custom apps"
     bootstrap = tmp_path / "data" / "lycosa" / "installer" / "bin"
     commands = tmp_path / "commands"
     for folder in (bindir, bootstrap, commands):
-        folder.mkdir(parents=True)
+        folder.mkdir(parents=True, exist_ok=True)
     for script in (
         commands / "python3",
         commands / "python3.11",
@@ -85,6 +103,7 @@ def test_bash_installer(tmp_path, case, success):
         "FAKE_DEFAULT": (commands / "python3").as_posix(),
         "TEST_BIN": bindir.as_posix(),
         "XDG_DATA_HOME": (tmp_path / "data").as_posix(),
+        **chosen,
     }
     result = subprocess.run(
         [BASH, str(SCRIPTS / "install-agent.sh")],
@@ -93,18 +112,27 @@ def test_bash_installer(tmp_path, case, success):
         text=True,
         timeout=30,
     )
-    output = result.stdout + result.stderr
-    assert (result.returncode == 0) is success, output
-    assert ("Done." in output) is success, output
-    calls = log.read_text()
-    if success:
-        assert "<--python><" + env["FAKE_PYTHON"] + ">" in calls
-        assert "main.zip#subdirectory=agent" in calls
-        assert "<--help>" in calls
-        assert "NEW terminal" in output
-    if case in {"no_python", "venv_fail", "pip_fail"}:
-        assert "<--force>" not in calls
-    assert "<--user>" not in calls
+    return result, log.read_text() if log.exists() else ""
+
+
+@pytest.mark.skipif(not BASH, reason="Bash unavailable")
+def test_bash_installs_a_chosen_version_or_a_file(tmp_path):
+    for version, wanted in (("9.8.7", "/tags/v9.8.7.zip"), ("main", "/heads/main.zip")):
+        folder = tmp_path / version
+        result, calls = run_bash(folder, "existing", LYCOSA_AGENT_VERSION=version)
+        assert result.returncode == 0 and f"{wanted}#subdirectory=agent" in calls
+    wheel = tmp_path / "my files" / "lycosa_agent-1.2.3-py3-none-any.whl"
+    wheel.parent.mkdir()
+    wheel.write_bytes(b"x")
+    # `dirname` and `basename` are real programs: the test's PATH has none
+    if os.name != "nt":
+        folder = tmp_path / "file"
+        (folder / "commands").mkdir(parents=True)
+        for tool in ("dirname", "basename"):
+            (folder / "commands" / tool).symlink_to(shutil.which(tool))
+        result, calls = run_bash(folder, "existing", LYCOSA_AGENT_FILE=str(wheel))
+        assert result.returncode == 0, result.stderr
+        assert f"<{wheel}>" in calls and "github.com" not in calls
 
 
 PS_MOCK = r"""
@@ -194,6 +222,45 @@ try {
     ],
 )
 def test_powershell_installer(tmp_path, shell, case, success):
+    result, calls = run_powershell(tmp_path, shell, case)
+    output = result.stdout + result.stderr
+    assert (result.returncode == 0) is success, output
+    assert ("Done." in output) is success, output
+    if success:
+        assert "--python|FakePython" in calls
+        assert f"/tags/v{__version__}.zip#subdirectory=agent" in calls
+        assert "--help" in calls
+    if case in {"no_python", "venv_fail", "pip_fail"}:
+        assert "--force" not in calls
+    if case.startswith("firewall"):
+        assert "firewall:Hidden" in calls
+        assert ("firewall setup failed" in output) is (case == "firewall_fail")
+
+
+@pytest.mark.skipif(not POWERSHELLS, reason="PowerShell unavailable")
+@pytest.mark.parametrize("shell", POWERSHELLS)
+def test_powershell_installs_a_chosen_version_or_a_file(tmp_path, shell):
+    wheel = tmp_path / "my files" / "lycosa_agent-1.2.3-py3-none-any.whl"
+    wheel.parent.mkdir()
+    wheel.write_bytes(b"x")
+    chosen = (
+        ({"LYCOSA_AGENT_VERSION": "v9.8.7"}, "/tags/v9.8.7.zip#subdirectory=agent"),
+        ({"LYCOSA_AGENT_VERSION": "main"}, "/heads/main.zip#subdirectory=agent"),
+        ({"LYCOSA_AGENT_FILE": f'"{wheel}"'}, str(wheel)),
+        ({"LYCOSA_AGENT_VERSION": "1; rm"}, None),
+        ({"LYCOSA_AGENT_FILE": str(tmp_path / "none.whl")}, None),
+    )
+    for number, (setting, wanted) in enumerate(chosen):
+        folder = tmp_path / str(number)
+        folder.mkdir()
+        result, calls = run_powershell(folder, shell, "existing", **setting)
+        if wanted is None:
+            assert result.returncode == 1 and "--force" not in calls, setting
+        else:
+            assert result.returncode == 0 and wanted in calls, result.stdout + result.stderr
+
+
+def run_powershell(tmp_path, shell, case, **chosen):
     harness = tmp_path / "harness.ps1"
     harness.write_text(PS_MOCK, encoding="utf-8")
     log = tmp_path / "commands.log"
@@ -214,21 +281,10 @@ def test_powershell_installer(tmp_path, shell, case, success):
             "TEST_ROOT": str(tmp_path),
             "LOCALAPPDATA": str(tmp_path),
             "TEST_INSTALLER": str(SCRIPTS / "install-agent.ps1"),
+            **chosen,
         },
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=60,
     )
-    output = result.stdout + result.stderr
-    assert (result.returncode == 0) is success, output
-    assert ("Done." in output) is success, output
-    calls = log.read_text()
-    if success:
-        assert "--python|FakePython" in calls
-        assert "main.zip#subdirectory=agent" in calls
-        assert "--help" in calls
-    if case in {"no_python", "venv_fail", "pip_fail"}:
-        assert "--force" not in calls
-    if case.startswith("firewall"):
-        assert "firewall:Hidden" in calls
-        assert ("firewall setup failed" in output) is (case == "firewall_fail")
+    return result, log.read_text() if log.exists() else ""

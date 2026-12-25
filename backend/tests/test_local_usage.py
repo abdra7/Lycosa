@@ -1,7 +1,8 @@
 """Token counts for local models (owner report 2026-12-20: "if the LLM is local
 the tokens don't show"). A node's runtime reports its own counts and the task
 keeps them; local OpenAI-compatible servers that document streamed usage are
-asked for it. Nothing is ever estimated."""
+asked for it. What a local program leaves out is estimated and marked
+(ADR-066, tests in test_token_estimate.py)."""
 
 import json
 
@@ -48,7 +49,9 @@ async def test_a_node_runs_token_counts_reach_the_task(respx_mock, client, db_se
 
 
 @respx.mock(assert_all_mocked=False)
-async def test_an_older_node_without_counts_shows_none(respx_mock, client, db_session, users):
+async def test_an_older_node_without_counts_gets_a_marked_estimate(
+    respx_mock, client, db_session, users
+):
     headers = bearer(await login(client, ADMIN_EMAIL))
     await make_node(db_session, "old-box", role="hybrid")
     respx_mock.post("http://old-box:8010/execute").mock(
@@ -57,18 +60,23 @@ async def test_an_older_node_without_counts_shows_none(respx_mock, client, db_se
     task = await client.post(
         "/api/v1/tasks", headers=headers, json={"prompt": "say hello", "provider": "ollama"}
     )
-    assert "usage" not in task.json()["result"]
+    usage = task.json()["result"]["usage"]
+    assert usage["estimated"] is True
+    assert usage["total_tokens"] == usage["prompt_tokens"] + usage["completion_tokens"] > 0
 
 
 def test_node_usage_keeps_only_reported_counts():
-    assert node_usage({"usage": {"prompt_tokens": 3, "completion_tokens": 4}}) == {
+    def kept(outcome):
+        return node_usage(outcome).counts()
+
+    assert kept({"usage": {"prompt_tokens": 3, "completion_tokens": 4}}) == {
         "prompt_tokens": 3,
         "completion_tokens": 4,
         "total_tokens": 7,
     }
-    assert node_usage({"usage": {"completion_tokens": 4, "junk": "x"}}) == {"completion_tokens": 4}
-    assert node_usage({"usage": {"prompt_tokens": -1, "total_tokens": True}}) == {}
-    assert node_usage({"usage": "lots"}) == {} and node_usage({}) == {}
+    assert kept({"usage": {"completion_tokens": 4, "junk": "x"}}) == {"completion_tokens": 4}
+    assert kept({"usage": {"prompt_tokens": -1, "total_tokens": True}}) == {}
+    assert kept({"usage": "lots"}) == {} and kept({}) == {}
 
 
 def test_local_servers_that_document_streamed_usage_are_asked_for_it():

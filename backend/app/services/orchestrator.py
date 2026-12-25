@@ -17,30 +17,31 @@ from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-import httpx
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.agenturl import normalize_agent_url
 from app.core.config import get_settings
 from app.core.events import get_event_bus
 from app.core.logging import task_id_var
 from app.core.metrics import TASK_DURATION, TASK_FAILOVERS, TASKS_TOTAL
+from app.llm import token_estimate
 from app.llm.task_bridge import complete_task as complete_llm_task
+from app.llm.types import Usage
 from app.models import ExecutionStatus, Node, Task, TaskExecution, TaskStatus
+from app.models.node import NodeStatus
 from app.models.task import TaskType
 from app.schemas.task import TaskCreate
+from app.services import node_link, node_models
 from app.services.audit import audit
 from app.services.classifier import classify, preferred_roles
 from app.services.knowledge.router import UnknownCollectionError, retrieve
+from app.services.node_link import NodeLinkError
 from app.services.openrouter import complete as complete_openrouter
 from app.services.provider_adapters import complete as complete_provider
 from app.services.provider_secrets import SecretStoreUnavailable, provider_key
-from app.services.scheduler import route_candidates
+from app.services.scheduler import RoutingDecision, route_candidates
 
 logger = logging.getLogger("lycosa.orchestrator")
-
-AGENT_TOKEN_HEADER = "X-Agent-Token"
 
 # Grounding (ADR-019): the exact sentence a grounded task returns when the
 # retrieved knowledge does not contain the answer. Kept as a constant so the
@@ -96,20 +97,31 @@ def _executing(task_id: uuid.UUID) -> Iterator[None]:
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
 
 
-def node_usage(outcome: dict[str, Any]) -> dict[str, int]:
-    """The token counts a node's runtime reported, as the LLM layer stores them;
-    an older agent sends none, and nothing is ever estimated."""
+def node_usage(outcome: dict[str, Any]) -> Usage:
+    """The token counts a node's runtime reported; an older agent sends none."""
     raw = outcome.get("usage")
     if not isinstance(raw, dict):
-        return {}
-    usage = {
-        key: raw[key]
-        for key in _USAGE_KEYS
-        if isinstance(raw.get(key), int) and not isinstance(raw[key], bool) and raw[key] >= 0
-    }
-    if "total_tokens" not in usage and {"prompt_tokens", "completion_tokens"} <= usage.keys():
-        usage["total_tokens"] = usage["prompt_tokens"] + usage["completion_tokens"]
-    return usage
+        return Usage()
+    return Usage(
+        **{
+            key: raw[key]
+            for key in _USAGE_KEYS
+            if isinstance(raw.get(key), int) and not isinstance(raw[key], bool) and raw[key] >= 0
+        }
+    ).with_total()
+
+
+def _local_usage(
+    decision: RoutingDecision, outcome: dict[str, Any], prompt: str
+) -> dict[str, int | bool]:
+    """A node's own counts, and an estimate of the ones its program left out.
+    A cloud call sent through a node, or a model that answers on somebody else's
+    servers, keeps only what was reported (ADR-066)."""
+    usage = node_usage(outcome)
+    model = node_models.find(decision.node, decision.model, decision.runtime)
+    if decision.provider == "ollama" and not (model is not None and model.remote):
+        usage = token_estimate.for_text(usage, prompt, str(outcome.get("output") or ""))
+    return usage.counts()
 
 
 def knowledge_query_for(body: TaskCreate, task_type: TaskType, *, implicit: bool) -> str | None:
@@ -136,27 +148,47 @@ def _conversation_prompt(context_text: str, session_prompt: str) -> str:
     return f"{_CONVERSATION_INSTRUCTION}Passages:\n{context_text}\n\n---\n\n{session_prompt}"
 
 
-def _select_model(node: Node, requested: str | None) -> str | None:
-    if requested:
-        return requested
-    profile = node.hardware_profile or {}
-    for runtime in profile.get("runtimes", []):
-        if runtime.get("models"):
-            return runtime["models"][0]
-    return None
-
-
-async def _dispatch(node: Node, model: str, prompt: str, options: dict[str, Any]) -> dict[str, Any]:
-    """POST to the agent's exec API. Raises httpx errors on transport failure."""
-    timeout = get_settings().task_dispatch_timeout_seconds
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(
-            f"{normalize_agent_url(node.agent_url)}/execute",
-            json={"model": model, "prompt": prompt, "options": options},
-            headers={AGENT_TOKEN_HEADER: node.agent_token},
+def _why_not(
+    node_id: uuid.UUID, node: Node | None, task_type: TaskType, refused: dict[uuid.UUID, str]
+) -> str:
+    """Why a computer the user chose can't take this task."""
+    if node is None:
+        return "that computer is no longer in Lycosa."
+    if node.status != NodeStatus.ONLINE:
+        return f"{node.name} is offline. Start lycosa-agent on it."
+    reason = node_link.unreachable_reason(node)
+    if reason is not None:
+        return f"{node.name} is online, but can't receive tasks. {reason}"
+    if node.id in refused:
+        return refused[node.id]
+    role = node.role or node.recommended_role
+    if role not in preferred_roles(task_type):
+        return (
+            f"{node.name}'s role is {role or 'not set'}, which doesn't take {task_type.value} "
+            f"tasks. Give it one of these roles in Nodes: {', '.join(preferred_roles(task_type))}."
         )
-        response.raise_for_status()
-        return response.json()
+    return f"{node.name} can't take tasks now. Start lycosa-agent on it again."
+
+
+async def _dispatch(
+    node: Node, model: str, prompt: str, options: dict[str, Any], runtime: str | None = None
+) -> dict[str, Any]:
+    """POST to the agent's exec API. Raises NodeLinkError when it gives no
+    usable answer."""
+    outcome = await node_link.call(
+        node,
+        "POST",
+        "/execute",
+        json={
+            "model": model,
+            "prompt": prompt,
+            "options": options,
+            # an agent from before phase 3a has only Ollama, and ignores this
+            **({"runtime": runtime} if runtime else {}),
+        },
+        answer_seconds=get_settings().task_dispatch_timeout_seconds,
+    )
+    return outcome if isinstance(outcome, dict) else {}
 
 
 async def _dispatch_cloud(node: Node, body: TaskCreate, prompt: str) -> dict[str, Any]:
@@ -165,32 +197,36 @@ async def _dispatch_cloud(node: Node, body: TaskCreate, prompt: str) -> dict[str
         credential = provider_key(body.provider)
         if not credential:
             return {"status": "failed", "error": "Provider credential unavailable"}
-        async with httpx.AsyncClient(
-            timeout=get_settings().task_dispatch_timeout_seconds, follow_redirects=False
-        ) as client:
-            response = await client.post(
-                f"{normalize_agent_url(node.agent_url)}/execute",
-                json={
-                    "provider": body.provider,
-                    "model": body.model,
-                    "messages": [{"role": "user", "content": prompt}],
-                    "max_tokens": body.max_tokens,
-                    "temperature": body.temperature,
-                },
-                headers={AGENT_TOKEN_HEADER: node.agent_token, "X-Provider-Credential": credential},
-            )
-            if response.is_success:
-                result = response.json()
-                if (
-                    isinstance(result, dict)
-                    and result.get("status") == "succeeded"
-                    and isinstance(result.get("output"), str)
-                ):
-                    return {
-                        "status": "succeeded",
-                        "output": result["output"].replace(credential, "[REDACTED]"),
-                    }
-    except (httpx.HTTPError, SecretStoreUnavailable, ValueError, TypeError):
+        response = await node_link.request(
+            node,
+            "POST",
+            "/execute",
+            json={
+                "provider": body.provider,
+                "model": body.model,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": body.max_tokens,
+                "temperature": body.temperature,
+            },
+            headers={"X-Provider-Credential": credential},
+            answer_seconds=get_settings().task_dispatch_timeout_seconds,
+        )
+        if response.is_success:
+            result = response.json()
+            if (
+                isinstance(result, dict)
+                and result.get("status") == "succeeded"
+                and isinstance(result.get("output"), str)
+            ):
+                return {
+                    "status": "succeeded",
+                    "output": result["output"].replace(credential, "[REDACTED]"),
+                    "usage": result.get("usage"),
+                }
+    except NodeLinkError as exc:
+        # its text is Lycosa's own: never the credential or a response body
+        return {"status": "failed", "error": str(exc)}
+    except (SecretStoreUnavailable, ValueError, TypeError):
         pass
     finally:
         credential = None
@@ -216,6 +252,7 @@ async def submit_task(
         payload={
             "prompt": body.prompt,
             "model": body.model,
+            **({"model_runtime": body.model_runtime} if body.model_runtime else {}),
             "options": body.options,
             "knowledge_query": body.knowledge_query,
             "knowledge_collection": body.knowledge_collection,
@@ -398,8 +435,13 @@ async def _execute(
             credentials_available = bool(provider_key(body.provider))
         except SecretStoreUnavailable:
             pass
+    chosen = await db.get(Node, body.node_id) if body.node_id is not None else None
+    if chosen is not None and node_link.unreachable_reason(chosen) is not None:
+        # the user chose it, perhaps after fixing it: ask again before refusing
+        await node_link.check_node(db, chosen)
+    refused: dict[uuid.UUID, str] = {}
     decisions = await route_candidates(
-        db, task_type, body, credentials_available=credentials_available
+        db, task_type, body, credentials_available=credentials_available, refused=refused
     )
     if body.node_id is not None:
         decisions = [decision for decision in decisions if decision.node.id == body.node_id]
@@ -409,26 +451,24 @@ async def _execute(
     max_attempts = get_settings().task_max_attempts
 
     if not candidates:
-        roles = ", ".join(preferred_roles(task_type))
-        return await _finish(
-            db,
-            task,
-            TaskStatus.FAILED,
-            error=(
-                (
-                    f"Selected node {body.node_id} is unavailable or incompatible for "
-                    f"task type {task_type.value!r}; no other node was used. "
-                    if body.node_id is not None
-                    else f"No compatible online node for task type {task_type.value!r} "
-                )
-                + f"(needs an online node with role in [{roles}] and a reachable agent; "
+        if body.node_id is not None:
+            why = _why_not(body.node_id, chosen, task_type, refused)
+            error = f"Selected node can't run this: {why} No other node was used."
+        elif refused:
+            error = "No computer can run this. " + " ".join(list(refused.values())[:3])
+        else:
+            roles = ", ".join(preferred_roles(task_type))
+            error = (
+                f"No compatible online node for task type {task_type.value!r} "
+                f"(needs an online node with role in [{roles}] and a reachable agent; "
                 "check node status and role assignments)"
-            ),
-        )
+            )
+        return await _finish(db, task, TaskStatus.FAILED, error=error)
 
     last_error = "unknown"
     for attempt, node in enumerate(candidates[:max_attempts], start=1):
-        routing = decisions[attempt - 1].explain()
+        decision = decisions[attempt - 1]
+        routing = decision.explain()
         await audit(
             db,
             action="task.routing",
@@ -451,31 +491,24 @@ async def _execute(
             task.started_at = datetime.now(UTC)
         await db.commit()
 
-        model = _select_model(node, body.model)
-        if model is None:
-            await _finish_execution(
-                db, execution, ExecutionStatus.FAILED, error="node advertises no models"
-            )
-            last_error = f"node {node.name}: no models available"
-            continue
-
+        model = decision.model
         try:
             options = dict(body.options)
             if "max_tokens" in body.model_fields_set:
                 options["num_predict"] = body.max_tokens
             if "temperature" in body.model_fields_set:
                 options["temperature"] = body.temperature
-            if decisions[attempt - 1].cpu_only:
+            if decision.cpu_only:
                 options["num_gpu"] = 0
             outcome = (
                 await _dispatch_cloud(node, body, prompt)
                 if body.provider != "ollama"
-                else await _dispatch(node, model, prompt, options)
+                else await _dispatch(node, model, prompt, options, decision.runtime)
             )
-        except httpx.HTTPError as exc:
-            last_error = f"node {node.name}: {exc}"
+        except NodeLinkError as exc:
+            last_error = str(exc)
             logger.warning("dispatch attempt %d failed: %s", attempt, last_error)
-            await _finish_execution(db, execution, ExecutionStatus.FAILED, error=str(exc))
+            await _finish_execution(db, execution, ExecutionStatus.FAILED, error=last_error)
             continue
 
         if outcome.get("status") == "succeeded":
@@ -489,21 +522,25 @@ async def _execute(
                 result={
                     "output": outcome.get("output"),
                     "model": model,
+                    **({"model_runtime": runtime} if (runtime := decision.runtime) else {}),
                     "node": str(node.id),
+                    "node_name": node.name,
                     "routing": routing,
-                    **({"usage": usage} if (usage := node_usage(outcome)) else {}),
+                    **(
+                        {"usage": usage}
+                        if (usage := _local_usage(decision, outcome, prompt))
+                        else {}
+                    ),
                 },
             )
 
-        last_error = f"node {node.name}: {outcome.get('error', 'agent reported failure')}"
+        last_error = f"{node.name}: {outcome.get('error', 'agent reported failure')}"
         await _finish_execution(db, execution, ExecutionStatus.FAILED, error=outcome.get("error"))
 
-    return await _finish(
-        db,
-        task,
-        TaskStatus.FAILED,
-        error=f"all {min(len(candidates), max_attempts)} attempt(s) failed; last: {last_error}",
-    )
+    tries = min(len(candidates), max_attempts)
+    if tries > 1:
+        last_error = f"All {tries} attempts failed. The last one: {last_error}"
+    return await _finish(db, task, TaskStatus.FAILED, error=last_error)
 
 
 async def _finish_execution(

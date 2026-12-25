@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm import gateway, routing
 from app.llm.accounts import AccountError, Actor, require_account
-from app.llm.errors import LLMError
+from app.llm.errors import LLMError, retry_hint
 from app.llm.types import FinishReason, LLMRequest, Message
 from app.models.task import TaskType
 from app.models.user import ROLE_OPERATOR
@@ -56,6 +56,7 @@ async def complete_task(
         # only an explicitly chosen temperature is sent; several newer models
         # reject anything but their own default
         temperature=body.temperature if "temperature" in body.model_fields_set else None,
+        reasoning_effort=body.reasoning_effort,
     )
     ctx = gateway.CallContext(
         actor=actor,
@@ -68,11 +69,11 @@ async def complete_task(
         result = await gateway.generate(db, ctx, request, targets)
     except LLMError as exc:
         tried = len(getattr(exc, "skipped", []) or [1])
-        entries = "entry" if tried == 1 else "entries"
         return {
-            "error": f"{exc.public_message} ({tried} route {entries} tried)",
-            # which account's credential failed and how to fix it (Phase E)
-            "error_info": {"error_code": exc.code, **exc.credential_hint()},
+            "error": exc.public_message + (f" ({tried} models tried)" if tried > 1 else ""),
+            # which account's credential failed and how to fix it (Phase E), and
+            # whether the same prompt can work after a wait
+            "error_info": {"error_code": exc.code, **exc.credential_hint(), **retry_hint(exc)},
         }
 
     response = result.response
@@ -82,20 +83,20 @@ async def complete_task(
         return {"error": "The provider withheld the answer (content filter)"}
     if not response.content.strip():
         return {"error": "The provider returned no text"}
-    account = result.target.account
-    local = routing.is_local_target(account)
-    on_node = account.node_id is not None  # node-run provider (ADR-032)
+    used = result.target.account
+    local = routing.is_local_target(used)
+    on_node = used.node_id is not None  # node-run provider (ADR-032)
     return {
         "output": response.content,
-        "model": f"{account.provider}:{result.target.model}",
-        "node": str(account.node_id) if on_node else None,
-        "usage": response.usage.model_dump(exclude_none=True, exclude={"reported_cost"}),
+        "model": f"{used.provider}:{result.target.model}",
+        "node": str(used.node_id) if on_node else None,
+        "usage": response.usage.counts(),
         "estimated_cost": result.estimated_cost,
         "cost_source": result.cost_source,
         "routing": {
-            "provider": account.provider,
-            "account_id": str(account.id),
-            "account_label": account.label,
+            "provider": used.provider,
+            "account_id": str(used.id),
+            "account_label": used.label,
             "model": result.target.model,
             "execution_mode": "local" if local else "cloud",
             "executor": "node" if on_node else "controller",

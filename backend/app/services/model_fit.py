@@ -135,6 +135,21 @@ def machine_from(hw: NodeHardwareOut) -> Machine:
     )
 
 
+def fit_of_file(size_bytes: int, machine: Machine) -> Verdict | None:
+    """A rough verdict for a model the catalog doesn't know, from the size of its
+    file alone. None when this computer's memory isn't known."""
+    if machine.confidence == "low" and not machine.ram_gib:
+        return None
+    needs = size_bytes / 2**30 * 1.1 + 1.0  # context and runtime on top of the weights
+    pool = machine.pool
+    if pool and needs <= pool.usable_gib:
+        return "gpu"
+    beside = 0.0 if pool is None or pool.unified else pool.usable_gib
+    if needs <= machine.ram_usable_gib:
+        return "partial" if beside > 1.0 else "cpu"
+    return "partial" if beside > 1.0 and needs <= machine.ram_usable_gib + beside else "no"
+
+
 # --- the estimate ---------------------------------------------------------------
 
 

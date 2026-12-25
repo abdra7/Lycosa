@@ -329,6 +329,9 @@ function accessText(a: LlmAccount): string {
         ? "Claude plan: needs attention on the node"
         : "Claude plan: not tested yet";
   }
+  if (a.auth_method === "oauth_subscription") {
+    return a.api_access === "available" ? "Plan: ready" : a.api_access === "unavailable" ? "Plan: can't be used" : "Plan: not tested yet";
+  }
   return a.api_access === "available"
     ? "API access: available"
     : a.api_access === "unavailable"
@@ -350,6 +353,8 @@ export function probeMessage(a: LlmAccount, r: LlmProbeResult): string {
       return `Connected. ${r.models_available ?? 0} model(s) available${r.latency_ms != null ? ` (${r.latency_ms} ms)` : ""}.`;
     case "unauthorized":
       if (accountIsNodeRun(a)) return detail;
+      // the key or sign-in is fine: a used-up balance, a plan without this right
+      if (r.credential_rejected === false && detail) return detail;
       // the note says when a consumer plan is mistaken for API access
       return [rejectedMessage(a), r.subscription_note].filter(Boolean).join("\n\n");
     case "offline":
@@ -405,7 +410,9 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
       title: `Disconnect ${a.label}?`,
       message: accountIsNodeRun(a)
         ? "The connection is removed from every route. Claude Code on the node stays signed in; run `claude auth logout` there to sign it out."
-        : "The stored credential is deleted and the account is removed from every route. Revoke the key at the provider as well.",
+        : a.auth_method === "oauth_subscription"
+          ? "Lycosa signs out of the plan, deletes the stored sign-in and removes the account from every route."
+          : "The stored credential is deleted and the account is removed from every route. Revoke the key at the provider as well.",
       confirmLabel: "Disconnect",
       danger: true,
     });
@@ -440,7 +447,7 @@ function AccountRow({ account: a, provider, isAdmin, onChanged }: { account: Llm
           {[details.join(" · "), keyNote ? null : a.last_test_detail || null, providerTakesBaseUrl(provider) ? a.base_url : null].filter(Boolean).join("\n")}
         </div>
         {keyNote && (
-          <div className="small" style={{ color: "var(--error)" }} role="status">
+          <div className="small" style={{ color: "var(--error-text)" }} role="status">
             {keyNote}
           </div>
         )}

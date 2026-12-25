@@ -216,3 +216,99 @@ async fn a_second_supervisor_on_the_same_data_is_refused() {
     first.stop().await;
     assert!(err.contains("already running"), "{err}");
 }
+
+async fn admin_token(sup: &Supervisor, api: &str) -> String {
+    let (email, password) = sup.admin_credentials().await.unwrap();
+    let login: serde_json::Value = reqwest::Client::new()
+        .post(format!("{api}/api/v1/auth/login"))
+        .json(&serde_json::json!({"email": email, "password": password}))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    login["access_token"].as_str().unwrap().to_string()
+}
+
+async fn node_ids(api: &str, token: &str) -> Vec<String> {
+    let nodes: serde_json::Value = reqwest::Client::new()
+        .get(format!("{api}/api/v1/nodes"))
+        .bearer_auth(token)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    nodes
+        .as_array()
+        .unwrap_or_else(|| panic!("{nodes}"))
+        .iter()
+        .map(|n| n["id"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The ids of the registered nodes, once there is one.
+async fn first_node(api: &str, token: &str) -> String {
+    for _ in 0..60 {
+        if let Some(id) = node_ids(api, token).await.into_iter().next() {
+            return id;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
+    panic!("the local node did not register");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_deleted_local_node_comes_back_only_when_it_is_turned_on_again() {
+    let Some(rt) = runtime() else { return };
+    let data = tempfile::tempdir().unwrap();
+    let sup = supervisor(&rt, &data);
+    let api = sup.start().await.expect("start").api_url.unwrap();
+    sup.set_local_node(true).await.expect("local node");
+    let token = admin_token(&sup, &api).await;
+    let id = first_node(&api, &token).await;
+
+    let deleted = reqwest::Client::new()
+        .delete(format!("{api}/api/v1/nodes/{id}"))
+        .bearer_auth(&token)
+        .send()
+        .await
+        .unwrap();
+    assert!(deleted.status().is_success(), "{deleted:?}");
+
+    // the agent hears it at its next heartbeat and ends
+    let mut agent = service(&sup, ServiceName::Agent);
+    for _ in 0..60 {
+        if agent.state == ServiceState::Stopped {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        agent = service(&sup, ServiceName::Agent);
+    }
+    assert_eq!(agent.state, ServiceState::Stopped, "{agent:?}");
+    assert_eq!(agent.restarts, 0);
+    assert!(agent.detail.unwrap().contains("removed from Lycosa"));
+    assert_eq!(sup.status().phase, Phase::Running);
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(node_ids(&api, &token).await.is_empty(), "it came back");
+
+    // nor with the next start of the app
+    let api = sup.restart().await.expect("restart").api_url.unwrap();
+    let token = admin_token(&sup, &api).await;
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    assert!(
+        node_ids(&api, &token).await.is_empty(),
+        "it came back after a restart"
+    );
+
+    // the user can add it back
+    sup.set_local_node(true).await.expect("local node again");
+    first_node(&api, &token).await;
+    assert_eq!(
+        service(&sup, ServiceName::Agent).state,
+        ServiceState::Running
+    );
+    sup.stop().await;
+}

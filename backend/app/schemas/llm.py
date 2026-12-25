@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
 
 from app.llm.types import (
+    Effort,
     FinishReason,
     LLMCapabilities,
     Message,
@@ -137,6 +138,8 @@ class AccountProbeOut(BaseModel):
     detail: str
     latency_ms: int | None
     models_available: int | None
+    # False: "unauthorized" is about the plan, the balance or a permission
+    credential_rejected: bool = False
     api_access: Literal["available", "unavailable", "unknown"]
     subscription_note: str | None
 
@@ -151,6 +154,7 @@ class ModelOut(BaseModel):
     context_window: int | None
     max_output_tokens: int | None
     capabilities: LLMCapabilities
+    effort_levels: list[Effort] = []  # how much it can be told to think
 
 
 class ModelListOut(BaseModel):
@@ -224,7 +228,7 @@ class ChatRequest(LLMTarget):
     tool_choice: ToolChoice | None = None
     parallel_tool_calls: bool | None = None
     response_format: ResponseFormat | None = None
-    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    reasoning_effort: Effort | None = None
     stream: bool = False
 
 
@@ -269,6 +273,7 @@ class UsageOut(BaseModel):
     prompt_tokens: int | None
     completion_tokens: int | None
     total_tokens: int | None
+    tokens_estimated: bool
     latency_ms: int
     estimated_cost: float | None
     cost_source: str | None

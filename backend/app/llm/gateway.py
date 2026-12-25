@@ -15,7 +15,7 @@ import random
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.logging import request_id_var
 from app.core.metrics import LLM_FALLBACKS
-from app.llm import catalog, discovery, usage
+from app.llm import catalog, discovery, local_model, token_estimate, usage
 from app.llm.accounts import (
     Actor,
     annotate_credential_error,
@@ -31,12 +31,17 @@ from app.llm.accounts import (
     note_credential_outcome,
 )
 from app.llm.errors import LLMError, LLMTimeoutError, MalformedResponseError, NoRouteError
-from app.llm.routing import Target
+from app.llm.http import Connection
+from app.llm.local_model import NodeModel
+from app.llm.routing import Target, is_local_target
 from app.llm.types import (
+    THINKS_LONG,
     LLMRequest,
     LLMResponse,
+    ModelInfo,
     StreamEvent,
     StreamEventType,
+    ToolCall,
     Usage,
 )
 
@@ -83,6 +88,34 @@ def backoff_delay(attempt: int, retry_after: float | None) -> float:
     return min(delay, MAX_BACKOFF_SECONDS)
 
 
+def _too_early(error: LLMError, retries_left: int) -> bool:
+    """The provider asks for a longer wait than all retries left together, so
+    they would only be refused, and count against its limit."""
+    return (error.retry_after or 0.0) > retries_left * MAX_BACKOFF_SECONDS
+
+
+async def _connect(db: AsyncSession, target: Target, private_only: bool) -> Connection:
+    if isinstance(target.account, NodeModel):
+        return local_model.connection(target.account, private_only=private_only)
+    return await connection_for(db, target.account, private_only=private_only)
+
+
+def _known(target: Target) -> ModelInfo | None:
+    """What is known about the target's model."""
+    if isinstance(target.account, NodeModel):
+        return target.account.model
+    return discovery.cached_model(target.account.id, target.model)
+
+
+async def _note(db: AsyncSession, target: Target, error: LLMError | None) -> None:
+    """A computer's own model has no account, and so no credential to judge."""
+    if isinstance(target.account, NodeModel):
+        return
+    if error is not None:
+        annotate_credential_error(error, target.account)
+    await note_credential_outcome(db, target.account.id, error)
+
+
 class _Budget:
     """Wall-clock budget for one gateway call across every retry and route
     entry, so a long chain cannot outlive the caller's own timeout."""
@@ -96,6 +129,19 @@ class _Budget:
     def check(self) -> None:
         if self.remaining() <= 0:
             raise LLMTimeoutError("The LLM request ran out of its overall time budget")
+
+
+def _limits(request: LLMRequest) -> tuple[float, float]:
+    """The seconds for one try, and for all of them. A model that was told to
+    think hard gets more: ended early and asked again, it would use up a plan
+    and never answer. The second limit then also allows no second long try."""
+    settings = get_settings()
+    one = float(settings.llm_request_timeout_seconds)
+    everything = float(settings.llm_total_timeout_seconds)
+    if request.reasoning_effort in THINKS_LONG:
+        one = max(one, float(settings.llm_thinking_timeout_seconds))
+        everything = max(everything, one)
+    return one, everything
 
 
 async def with_retries(
@@ -120,6 +166,8 @@ async def with_retries(
             error = MalformedResponseError()
         error.attempts = attempt  # type: ignore[attr-defined]
         if not error.retryable or attempt > max_retries:
+            raise error
+        if _too_early(error, max_retries - attempt + 1):
             raise error
         delay = backoff_delay(attempt - 1, error.retry_after)
         if budget is not None and delay >= budget.remaining():
@@ -217,15 +265,36 @@ async def _record(
     return cost, source, latency_ms
 
 
+class _Heard:
+    """What a streamed answer said, to estimate the counts its program left out."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+        self.calls: list[ToolCall] = []
+
+    def add(self, event: StreamEvent) -> None:
+        if event.text:
+            self.texts.append(event.text)
+        if event.tool_call is not None:
+            self.calls.append(event.tool_call)
+
+    def usage(self, reported: Usage | None, request: LLMRequest) -> Usage:
+        return token_estimate.fill(
+            reported or Usage(),
+            lambda: token_estimate.of_request(request),
+            lambda: token_estimate.of_answer("".join(self.texts), calls=self.calls),
+        )
+
+
 async def generate(
     db: AsyncSession, ctx: CallContext, request: LLMRequest, targets: list[Target]
 ) -> GatewayResult:
     if not targets:
         raise NoRouteError()
-    settings = get_settings()
-    deadline = float(settings.llm_request_timeout_seconds)
-    budget = _Budget(float(settings.llm_total_timeout_seconds))
+    deadline, total = _limits(request)
+    budget = _Budget(total)
     skipped: list[dict[str, str]] = []
+    later: list[LLMError] = []  # the entries that could answer after a wait
     last_error: LLMError = NoRouteError()
     for index, target in enumerate(targets):
         if budget.remaining() <= 0:
@@ -236,20 +305,26 @@ async def generate(
         attempts = 0
         credential: str | None = None
         try:
-            adapter.check_request(
-                call_request, discovery.cached_model(target.account.id, target.model)
-            )
-            conn = await connection_for(db, target.account, private_only=ctx.requires_privacy)
+            adapter.check_request(call_request, _known(target))
+            conn = await _connect(db, target, ctx.requires_privacy)
+            conn = replace(conn, timeout=max(conn.timeout, deadline))
             credential = conn.credential
-            response, attempts = await with_retries(
-                functools.partial(adapter.generate, conn, call_request),
-                deadline=deadline,
-                budget=budget,
-            )
+            if isinstance(target.account, NodeModel):
+                call = functools.partial(
+                    local_model.generate, adapter, conn, call_request, target.account
+                )
+                # its own, longer limit: the connection ends the call before this
+                limit = conn.timeout + 10
+                response, attempts = await with_retries(call, deadline=limit)
+            else:
+                response, attempts = await with_retries(
+                    functools.partial(adapter.generate, conn, call_request),
+                    deadline=deadline,
+                    budget=budget,
+                )
         except LLMError as exc:
             attempts = getattr(exc, "attempts", attempts)
-            annotate_credential_error(exc, target.account)
-            await note_credential_outcome(db, target.account.id, exc)
+            await _note(db, target, exc)
             await _record(
                 db,
                 ctx,
@@ -270,11 +345,15 @@ async def generate(
                 }
             )
             _note_fallback(ctx, target, index, len(targets), exc)
+            if exc.wait_reason is not None:
+                later.append(exc)
             last_error = exc
             continue
         response = _redact(response, credential)
         credential = None
-        await note_credential_outcome(db, target.account.id, None)
+        if is_local_target(target.account):
+            response.usage = token_estimate.for_response(call_request, response)
+        await _note(db, target, None)
         cost, source, latency_ms = await _record(
             db,
             ctx,
@@ -301,6 +380,7 @@ async def generate(
             skipped=skipped,
         )
     last_error.skipped = skipped  # type: ignore[attr-defined]
+    last_error.later = later  # type: ignore[attr-defined]
     raise last_error
 
 
@@ -311,6 +391,7 @@ async def stream(
     if not targets:
         raise NoRouteError()
     max_retries = get_settings().llm_max_retries
+    deadline, _ = _limits(request)
     last_error: LLMError = NoRouteError()
     for index, target in enumerate(targets):
         adapter = catalog.get(target.account.provider)
@@ -318,13 +399,11 @@ async def stream(
         started = time.monotonic()
         attempts = 0
         try:
-            adapter.check_request(
-                call_request, discovery.cached_model(target.account.id, target.model)
-            )
-            conn = await connection_for(db, target.account, private_only=ctx.requires_privacy)
+            adapter.check_request(call_request, _known(target))
+            conn = await _connect(db, target, ctx.requires_privacy)
+            conn = replace(conn, timeout=max(conn.timeout, deadline))
         except LLMError as exc:
-            annotate_credential_error(exc, target.account)
-            await note_credential_outcome(db, target.account.id, exc)
+            await _note(db, target, exc)
             await _record(
                 db,
                 ctx,
@@ -345,6 +424,8 @@ async def stream(
             attempts += 1
             emitted = False
             final_usage: Usage | None = None
+            # a local program's counts are completed when its answer is
+            heard = _Heard() if is_local_target(target.account) else None
             try:
                 async for event in _guarded(adapter.stream(conn, call_request)):
                     if not emitted:
@@ -361,15 +442,26 @@ async def stream(
                         )
                     if event.type == StreamEventType.USAGE:
                         final_usage = event.usage
+                        if heard is not None:
+                            continue
+                    if heard is not None:
+                        heard.add(event)
+                        if event.type == StreamEventType.FINISH:
+                            final_usage = heard.usage(final_usage, call_request)
+                            yield StreamEvent(type=StreamEventType.USAGE, usage=final_usage)
                     if event.text:
                         event = event.model_copy(update={"text": _redact_text(event.text, secret)})
                     yield event
             except LLMError as exc:
-                if not emitted and exc.retryable and attempts <= max_retries:
+                if (
+                    not emitted
+                    and exc.retryable
+                    and attempts <= max_retries
+                    and not _too_early(exc, max_retries - attempts + 1)
+                ):
                     await sleep(backoff_delay(attempts - 1, exc.retry_after))
                     continue
-                annotate_credential_error(exc, target.account)
-                await note_credential_outcome(db, target.account.id, exc)
+                await _note(db, target, exc)
                 await _record(
                     db,
                     ctx,
@@ -387,7 +479,7 @@ async def stream(
                 _note_fallback(ctx, target, index, len(targets), exc)
                 last_error = exc
                 break
-            await note_credential_outcome(db, target.account.id, None)
+            await _note(db, target, None)
             await _record(
                 db,
                 ctx,

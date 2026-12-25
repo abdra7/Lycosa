@@ -17,7 +17,6 @@ from pydantic import BaseModel
 
 from app.schemas.node import HardwareProfile
 
-_LLM_RUNTIMES = {"ollama", "llama.cpp", "llamacpp", "vllm"}
 _VISION_MARKERS = ("vision", "llava", "clip")
 
 _DEFAULT_RULES_PATH = Path(__file__).parents[2] / "config" / "recommendation_rules.yml"
@@ -52,14 +51,15 @@ def _tier(value: float, thresholds: dict[str, float], base: str) -> str:
 def extract_signals(profile: HardwareProfile) -> dict[str, Any]:
     tiers = _load_rules()["tiers"]
     max_vram = max((gpu.vram_gb for gpu in profile.gpus), default=0.0)
-    runtime_names = {r.name.lower() for r in profile.runtimes}
     runtime_models = [m.lower() for r in profile.runtimes for m in r.models]
     return {
         "gpu_tier": _tier(max_vram, tiers["gpu_vram_gb"], base="none"),
         "ram_tier": _tier(profile.ram_gb, tiers["ram_gb"], base="low"),
         "cpu_tier": _tier(profile.cpu_cores, tiers["cpu_cores"], base="low"),
         "storage_tier": _tier(profile.storage_gb, tiers["storage_gb"], base="small"),
-        "has_llm_runtime": bool(runtime_names & _LLM_RUNTIMES),
+        # every program an agent reports runs models; one that may not be used
+        # yet, or only forwards them, says nothing about this computer
+        "has_llm_runtime": any(r.state != "not_allowed" for r in profile.runtimes),
         "has_vision_hint": (
             profile.extra.get("camera") is True
             or any(marker in m for m in runtime_models for marker in _VISION_MARKERS)

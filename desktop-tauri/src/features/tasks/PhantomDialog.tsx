@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "../../api/client";
+import { Answer } from "../../components/Answer";
 import { Button, Dialog, LinearProgress } from "../../components/ui";
 import { activeProfile, useSession } from "../../state/session";
 
@@ -117,7 +118,7 @@ export function PhantomDialog({ onClose }: { onClose: () => void }) {
         </label>
         {busy && <LinearProgress />}
         {error && <p>{error}</p>}
-        {output != null && <p className="pre-wrap">{output}</p>}
+        {output != null && <Answer text={output} />}
       </div>
     </Dialog>
   );

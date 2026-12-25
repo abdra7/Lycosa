@@ -346,6 +346,7 @@ async def test_connection_test_reports_real_status_and_api_access(client, tokens
         "detail": "",
         "latency_ms": None,
         "models_available": 2,
+        "credential_rejected": False,
         "api_access": "available",
         "subscription_note": None,
     }
@@ -354,6 +355,7 @@ async def test_connection_test_reports_real_status_and_api_access(client, tokens
     denied = await client.post(url, headers=tokens["operator"])
     body = denied.json()
     assert body["status"] == "unauthorized" and body["api_access"] == "unavailable"
+    assert body["credential_rejected"] is True
     assert "subscription" in body["subscription_note"]
     assert KEY not in denied.text
 

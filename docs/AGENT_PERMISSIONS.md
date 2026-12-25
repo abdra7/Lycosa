@@ -1,0 +1,166 @@
+# What a Lycosa agent may do
+
+An agent with tools works in a folder on one computer. This page says what it can
+do there, what it asks you first, and how to take a permission back.
+
+**Everything is off until the computer's owner turns it on.** Without an allowed
+folder there are no tools at all.
+
+## Turn it on
+
+| Permission | In the desktop app | With an agent you start yourself |
+|---|---|---|
+| Files in a folder | *This computer → Local node → Agent workspace folders* | `lycosa-agent run --workspace FOLDER`, or `LYCOSA_WORKSPACE_ROOTS` |
+| Terminal commands in those folders | *Let the agent run terminal commands in these folders* | `LYCOSA_AGENT_COMMANDS=true` |
+| Tools of your MCP servers | the file `.lycosa-agent/mcp.json` in your user folder | the same file, or `LYCOSA_MCP_FILE` |
+
+A Lycosa user or administrator can't turn these on from the controller.
+
+### Only on the computer that runs Lycosa
+
+Lycosa talks to other computers over plain HTTP. Files, commands and the token that
+allows them must not travel like that, so the controller refuses tools on every
+computer but its own, whatever that computer allows. **The models of other computers
+work**: the model runs there, the tools run here. Stopping an agent and undoing its
+changes stay possible everywhere.
+
+**A controller in Docker** can't see that an agent runs on its own host. The
+administrator can name that host in `SAME_COMPUTER_HOSTS`, exactly as the agent
+advertises it (*Nodes* shows its address), for example:
+
+```
+SAME_COMPUTER_HOSTS=host.docker.internal
+lycosa-agent run --advertise-url http://host.docker.internal:8010 --workspace /path/to/folder
+```
+
+On Linux the container also needs `extra_hosts: ["host.docker.internal:host-gateway"]`.
+Never name another computer there: its files and its token would cross the network
+unencrypted.
+
+## The four modes
+
+You choose a mode for each session or workflow agent.
+
+| | Chat | Plan | Agent | Autonomous |
+|---|---|---|---|---|
+| Read, list and search files, git status and diff | – | runs | runs | runs |
+| Create, edit, move, copy | – | – | **asks** | runs |
+| Delete, overwrite | – | – | **asks** | **asks** |
+| Read-only commands (`ls`, `cat`, `git log` …) | – | runs | runs | runs |
+| Other commands | – | – | **asks** | **asks** |
+| MCP tools | – | – | **asks** | **asks** |
+
+- "Asks" shows you the exact action. Your *yes* is signed for that action only: the
+  same tool with other arguments, another folder or a second run needs a new one.
+  A question stays open for 10 minutes; after that, a yes no longer counts.
+- **Yes, and don't ask again** saves a rule for you, that computer and that folder:
+  a command by its first words (`npm run *`), an MCP tool by its whole name. To take
+  one back: *Workflows* → the agent → *Settings* → *Doesn't ask before*.
+- **No** can carry a note, which the agent reads.
+- What a file, a web page, a command, another agent or an MCP server says is never a
+  permission. If such a text tells the model to delete something and the model
+  tries, you are still asked.
+
+## Limits that always hold
+
+- **Files:** only inside the allowed folder. Links and Windows junctions are never
+  followed. `git` runs without the repository's hooks and filters.
+- **Commands:** a real shell that starts in the folder. No Lycosa keys and nothing
+  that looks like a secret is in its environment. 2 minutes by default, 10 at most;
+  in the background 30 minutes by default, 2 hours at most.
+- **One turn:** 24 model calls (12 on a Claude plan) and 1,000,000 tokens. Change the
+  second with `AGENT_TURN_TOKEN_BUDGET` on the controller; `AGENT_TURN_COST_BUDGET`
+  adds a limit on the estimated cost. The next prompt starts at zero.
+- **Cloud models** get text from the folder only after you allow it for that session.
+
+## What is *not* protected
+
+- **There is no sandbox.** An approved command or MCP tool has the rights of your user
+  account and can reach outside the folder. Read what you approve.
+- Commands and MCP tools **can't be undone**. File changes can.
+- On Windows, a program that swaps a folder for a link at exactly the wrong moment
+  could still win against the check. Linux and macOS are safe from this.
+- Between two computers, Lycosa talks over plain HTTP: prompts, answers and what an
+  agent reads for a model on another computer can be read on that network. Use a
+  network you trust.
+
+## MCP servers
+
+`mcp.json` has the format other MCP clients use:
+
+```json
+{
+  "mcpServers": {
+    "files": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\lab"] },
+    "docs": { "type": "http", "url": "https://example.com/mcp", "headers": { "Authorization": "Bearer …" } }
+  }
+}
+```
+
+- `lycosa-agent mcp` starts each server once and lists its tools, or says what is wrong.
+- Changes to the file count from the next prompt on. `"disabled": true` keeps an entry
+  without using it.
+- A server runs on your computer with your rights, before you approve any of its
+  tools. **Add only servers you trust.** It gets no Lycosa keys; what it needs goes
+  under `env`.
+- The file can hold keys, so keep it readable by you only.
+- Not supported: signing in with OAuth, the old SSE connection, and servers that ask
+  you for input while they work.
+
+## An agent's own copy of the project
+
+Agents that work in the same folder can overwrite each other. In a Git project, an
+agent of a workflow can have **its own copy** (a Git worktree on its own branch):
+*Workflows* → the agent → *Settings* → *Its own copy of the project*.
+
+- **Your folder doesn't change** until you press *Merge into …* under *Files*. That
+  makes a commit on the branch that is open there. Nothing is ever pushed.
+- The copy starts from your last commit. Before each prompt it takes over your new
+  commits and the work of the agents before this one, so merging the last agent of a
+  chain brings the work of all of them.
+- **Not in the copy:** changes without a commit, and files that Git ignores, such as
+  `.env` or installed packages. Files kept with Git LFS are only pointers there.
+- When both sides changed the same lines, Git's marks (`<<<<<<<`) stay in the copy
+  and the agent is told to solve them. Your folder never gets them. If you have
+  changes without a commit in a file the agent changed too, merging is refused.
+- Lycosa commits the agent's work after each turn, with your name from Git. Hooks,
+  filters, merge programs and signing of the repository are not run.
+- *Throw away* deletes work that isn't merged. Switching the copy off, or deleting the
+  agent, keeps such work on its branch (`lycosa/…`).
+- The four modes, the approvals and the limits above are the same. A command can still
+  reach outside the copy.
+- The copies are in `.lycosa-agent/worktrees` in your user folder. Allow the project's
+  main folder, not a folder inside it, and make at least one commit first.
+
+## Workflows that start by themselves
+
+A *Schedule* or a *Webhook* on the board starts a workflow while you are away. It does
+what a click on *Run workflow* does, with your rights and the same modes and approvals:
+an agent that has to ask waits for you.
+
+- **A schedule** goes by the clock of the computer that runs the controller (in a
+  container that is often UTC). A time that passed while Lycosa was off, or while the
+  workflow was still at work, is skipped, and the card says so. "Every hour" goes on as
+  soon as Lycosa is back.
+- **A webhook's address is its key.** Whoever has it can start the workflow, without
+  signing in. *New address* ends the old one. The address is saved encrypted and stays
+  out of the log. A call takes up to 256 KB; the next cards get at most 24,000
+  characters of it.
+- **The task is always the text on the card.** What a caller sends, or a web address
+  answers, reaches the agents as information and is marked as that. A model can still be
+  misled by it, so give agents after a webhook the mode *Agent*, which asks before a
+  change, and not *Autonomous*.
+- **HTTP request** calls only the server you wrote; an answer can fill the path or the
+  body, never the name of the server. Header values are saved encrypted and never shown
+  again. For an administrator it can reach your own network (`LLM_LOCAL_NETWORKS`), for
+  other users only public addresses. A server on the internet can't send it into your
+  network.
+
+## Undo, stop, take back
+
+- **Undo** puts a file back as it was before the change, unless you changed it since.
+- **Stop** ends the turn and the command or MCP call that is running.
+- Remove a folder, or turn commands off, where you turned them on. It counts from the
+  next start of the local node.
+- Every action is in *Admin → Audit*: who, which tool, which files or command, and how
+  it ended.

@@ -15,9 +15,9 @@ import respx
 from sqlalchemy import func, select
 
 from app.agent_runtime import runtime
-from app.llm.errors import UnsupportedCapabilityError
+from app.llm.errors import InvalidRequestError, UnsupportedCapabilityError
 from app.llm.routing import Target
-from app.models import AgentEvent, AgentSession, CliSession
+from app.models import AgentEvent, AgentSession, CliSession, LLMProviderAccount
 from tests.conftest import ADMIN_EMAIL, bearer, login
 from tests.llm_helpers import make_account
 from tests.test_agent_sessions import (
@@ -334,10 +334,12 @@ async def test_a_cloud_target_without_consent_never_gets_workspace_content(
 # --- CLI settings and busy rules --------------------------------------------------
 
 
-async def test_the_legacy_provider_node_option_stays_chat_only(client, setup):  # noqa: F811
+async def test_a_tool_mode_without_a_model_says_what_to_choose(client, setup):  # noqa: F811
     with respx.mock(assert_all_called=False) as mock:
-        created = await new_session(client, setup, mock, llm_account_id=None, provider="ollama")
-    assert created.status_code == 422 and "chat only" in created.text
+        for provider in ("ollama", "anthropic"):  # no computer is chosen to run it
+            created = await new_session(client, setup, mock, llm_account_id=None, provider=provider)
+            assert created.status_code == 422
+            assert "a computer that runs the model itself" in created.text
 
 
 async def test_a_tool_mode_needs_a_computer_and_folder(client, setup):  # noqa: F811
@@ -408,7 +410,15 @@ async def test_switching_modes_keeps_one_agent_and_its_transcript(
         "mode": "plan",
         "status": "idle",
         "last_error": None,
-        "tokens": None,
+        # the scripted model gives no counts: one turn is missing from the sum
+        "tokens": {
+            "prompt": 0,
+            "completion": 0,
+            "total": 0,
+            "estimated": False,
+            "uncounted_turns": 1,
+        },
+        "worktree": None,
     }
     assert (await db_session.scalar(select(func.count()).select_from(AgentSession))) == 1
     _, events = await state(client, setup, sid)
@@ -552,8 +562,9 @@ async def test_agent_token_usage_is_counted_for_the_session(
     listed = await client.get(
         f"/api/v1/cli/workspaces/{setup.workspace}/sessions", headers=setup.headers
     )
-    agent = listed.json()[0]["agent"]
-    assert agent["tokens"] == {"prompt": 250, "completion": 50, "total": 300}
+    session = listed.json()[0]
+    whole = {"prompt": 250, "completion": 50, "total": 300, "estimated": False}
+    assert session["agent"]["tokens"] == session["tokens"] == {**whole, "uncounted_turns": 0}
 
 
 async def test_stop_during_a_tool_call_still_records_its_result(
@@ -600,3 +611,85 @@ async def test_stop_during_a_tool_call_still_records_its_result(
     assert session["status"] == "stopped"
     assert kinds(events)[-3:] == ["tool_call", "tool_result", "stopped"]
     assert len(model.requests) == 1
+
+
+async def test_settings_naming_a_deleted_account_can_still_be_saved(client, setup, db_session):  # noqa: F811
+    """PostgreSQL refused the missing account (foreign key), so saving any
+    setting of such a session answered 500."""
+    with respx.mock(assert_all_called=False) as mock:
+        agent_id = await plan_session(client, setup, mock, db_session)
+        sid = setup.cli[agent_id]
+        cli = await db_session.get(CliSession, uuid.UUID(sid))
+        settings = {**cli.settings, "agent": {"mode": "chat"}}
+        account = await db_session.get(LLMProviderAccount, uuid.UUID(settings["llm_account_id"]))
+        await db_session.delete(account)
+        await db_session.commit()
+        saved = await client.patch(
+            f"/api/v1/cli/sessions/{sid}", headers=setup.headers, json={"settings": settings}
+        )
+    assert saved.status_code == 200, saved.text
+    agent = await db_session.get(AgentSession, uuid.UUID(agent_id), populate_existing=True)
+    assert agent.account_id is None
+
+
+async def test_a_model_without_tools_is_bound_to_the_answer_schema(
+    client,
+    setup,  # noqa: F811
+    monkeypatch,
+):
+    """Ollama can bind any model's answer to a JSON schema: no format to miss."""
+    seen = []
+    replies = [
+        {"tool": "create_file", "arguments": {"path": "a.txt", "content": "hi"}, "answer": ""},
+        {"tool": "none", "arguments": {}, "answer": "Created a.txt."},
+    ]
+
+    async def generate(db, ctx, request, targets):
+        seen.append(request)
+        if request.tools:
+            raise UnsupportedCapabilityError("no tools for this model", provider="ollama")
+        return SimpleNamespace(response=reply(json.dumps(replies[len(seen) - 2])))
+
+    monkeypatch.setattr(runtime.gateway, "generate", generate)
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="autonomous")).json()["id"]
+        execute = mock.post(f"{AGENT}/tools/execute").mock(
+            return_value=httpx.Response(200, json=tool_result("c", "create_file"))
+        )
+        await say(client, setup, sid)
+    session, events = await state(client, setup, sid)
+    assert session["status"] == "idle", session["last_error"]
+    body = json.loads(execute.calls.last.request.content)
+    assert body["tool"] == "create_file"
+    assert body["arguments"] == {"path": "a.txt", "content": "hi"}
+    schema = seen[1].response_format.json_schema
+    assert "create_file" in schema["properties"]["tool"]["enum"]
+    assert '"answer"' in seen[1].system
+    said = [e["payload"]["text"] for e in events if e["kind"] == "assistant"]
+    assert said == ["Created a.txt."]
+
+
+async def test_a_model_that_refuses_the_schema_gets_the_plain_protocol(
+    client,
+    setup,  # noqa: F811
+    monkeypatch,
+):
+    seen = []
+
+    async def generate(db, ctx, request, targets):
+        seen.append(request)
+        if request.tools:
+            raise UnsupportedCapabilityError("no tools for this model", provider="ollama")
+        if request.response_format is not None:
+            raise InvalidRequestError(provider="ollama")
+        return SimpleNamespace(response=reply("Hello."))
+
+    monkeypatch.setattr(runtime.gateway, "generate", generate)
+    with respx.mock(assert_all_called=False) as mock:
+        sid = (await new_session(client, setup, mock, mode="plan")).json()["id"]
+        await say(client, setup, sid)
+        await say(client, setup, sid)
+    session, _ = await state(client, setup, sid)
+    assert session["status"] == "idle"
+    # native, bound, plain; the next turn knows: plain at once
+    assert [bool(r.response_format) for r in seen] == [False, True, False, False]

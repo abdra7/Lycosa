@@ -20,9 +20,18 @@ from app.llm.adapters.base import (
     health_from_error,
     parse_arguments,
 )
-from app.llm.errors import LLMError, MalformedResponseError, from_stream_payload
+from app.llm.errors import (
+    LLMError,
+    MalformedResponseError,
+    PermissionDeniedError,
+    QuotaExceededError,
+    RateLimitError,
+    from_stream_payload,
+)
 from app.llm.http import Connection, iter_sse, loads_event, request_json, stream_lines
 from app.llm.types import (
+    EFFORTS,
+    Effort,
     FinishReason,
     HealthStatus,
     ImagePart,
@@ -36,6 +45,7 @@ from app.llm.types import (
     StreamEventType,
     ToolCall,
     Usage,
+    known_efforts,
 )
 
 _FINISH = {
@@ -62,7 +72,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
     # --- request translation -----------------------------------------------------
 
     def headers(self, conn: Connection) -> dict[str, str]:
-        headers = {"Content-Type": "application/json"}
+        headers = {**conn.headers, "Content-Type": "application/json"}
         if conn.credential:
             headers["Authorization"] = f"Bearer {conn.credential}"
         return headers
@@ -413,6 +423,30 @@ class OpenRouterAdapter(OpenAICompatibleAdapter):
         )
 
 
+class ZaiAdapter(OpenAICompatibleAdapter):
+    """Z.ai's GLM models, by key or by the GLM Coding Plan. Its list doesn't say
+    how much a model can think, its documentation does
+    (docs.z.ai/api-reference/llm/chat-completion, checked 2026-12-25)."""
+
+    reasoning_effort_param = True
+    effort_values = EFFORTS
+    _LEVELS: tuple[tuple[str, list[Effort]], ...] = (
+        ("glm-5.4", ["low", "high", "max"]),
+        ("glm-5.3", ["low", "high", "max"]),
+        ("glm-5.2", ["high", "max"]),  # it takes the others, and rounds them up to these
+    )
+
+    def model_info(self, item: dict[str, Any]) -> ModelInfo:
+        levels = next((e for name, e in self._LEVELS if item["id"].lower().startswith(name)), [])
+        return super().model_info(item).model_copy(update={"effort_levels": levels})
+
+    def build_payload(self, request: LLMRequest, *, stream: bool) -> dict[str, Any]:
+        payload = super().build_payload(request, stream=stream)
+        if request.reasoning_effort is not None:
+            payload["thinking"] = {"type": "enabled"}  # the effort counts only with it
+        return payload
+
+
 class LMStudioAdapter(OpenAICompatibleAdapter):
     pass
 
@@ -425,9 +459,16 @@ class OpenCodeZenAdapter(OpenAICompatibleAdapter):
     """OpenCode Zen / Go (opencode.ai/docs/en/zen, checked 2026-12-15): Console
     translates every text model to Chat Completions. Its model list lives at
     /inference/v1/models and also names image, video and embedding models,
-    which are not chat models."""
+    which are not chat models.
+
+    Its free chat models are "only available from within OpenCode"
+    (opencode.ai/docs/console/harnesses, checked 2026-12-24). They are left out
+    of the list, and a refusal of one that was saved or typed says so: it can
+    come as a rate limit, which waiting doesn't end."""
 
     send_stream_usage = True
+    reasoning_effort_param = True
+    effort_values = EFFORTS
     models_path = "https://opencode.ai/inference/v1/models"
     _NOT_CHAT = frozenset({"image", "video", "embedding", "embeddings"})
 
@@ -444,4 +485,42 @@ class OpenCodeZenAdapter(OpenAICompatibleAdapter):
             and isinstance(item.get("id"), str)
             and item["id"]
             and item.get("type") not in self._NOT_CHAT
+            and not self._free(item["id"], item)
         ]
+
+    def model_info(self, item: dict[str, Any]) -> ModelInfo:
+        # its list names each model's levels (docs/console/api/models, 2026-12-25)
+        info = super().model_info(item)
+        reasoning = as_dict(as_dict(item.get("capabilities")).get("reasoning"))
+        return info.model_copy(update={"effort_levels": known_efforts(reasoning.get("effort"))})
+
+    @staticmethod
+    def _free(model: str, item: dict[str, Any] | None = None) -> bool:
+        if model.endswith("-free") or model == "big-pickle":
+            return True
+        text = as_dict(as_dict((item or {}).get("cost")).get("text"))
+        prices = [as_dict(text.get(side)).get("price") for side in ("input", "output")]
+        return prices == [0, 0]
+
+    def _refused(self, exc: LLMError, model: str) -> LLMError:
+        if not self._free(model):
+            return exc
+        return PermissionDeniedError(
+            "OpenCode gives its free models only to its own app, so this one doesn't work in "
+            "Lycosa. Choose a paid OpenCode model, or a model of another provider",
+            provider=self.provider,
+            status=exc.status,
+        )
+
+    async def generate(self, conn: Connection, request: LLMRequest) -> LLMResponse:
+        try:
+            return await super().generate(conn, request)
+        except (RateLimitError, PermissionDeniedError, QuotaExceededError) as exc:
+            raise self._refused(exc, request.model) from exc
+
+    async def stream(self, conn: Connection, request: LLMRequest) -> AsyncIterator[StreamEvent]:
+        try:
+            async for event in super().stream(conn, request):
+                yield event
+        except (RateLimitError, PermissionDeniedError, QuotaExceededError) as exc:
+            raise self._refused(exc, request.model) from exc

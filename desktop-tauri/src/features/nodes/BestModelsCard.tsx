@@ -4,18 +4,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
 import { useRecommendationsV2 } from "../../api/queries";
-import type { FitVerdict, ModelRecommendationV2, NodeInfo, RecommendationsV2, UseCase } from "../../api/types";
+import type { ModelRecommendationV2, NodeInfo, ProgramAdvice, RecommendationsV2, UseCase } from "../../api/types";
 import { Icon } from "../../components/icons";
-import { Button, Card, Chip, Segmented, SelectField, Spinner } from "../../components/ui";
+import { Button, Card, Chip, Segmented, SelectField, Spinner, useCopy } from "../../components/ui";
 import { openOfficialLink, RUNTIME_DOWNLOADS } from "../../ipc/links";
 import { useToast } from "../../state/toast";
-
-const VERDICT_LABEL: Record<FitVerdict, string> = {
-  gpu: "Fits on the GPU",
-  partial: "Partly on the GPU",
-  cpu: "CPU only",
-  no: "Doesn't fit",
-};
+import { FIT_LABEL } from "./modelOptions";
 
 const SPEED_LABEL = { fast: "fast", usable: "usable speed", slow: "slow" } as const;
 
@@ -75,8 +69,8 @@ export function BestModelsCard({ node }: { node: NodeInfo }) {
     <Card title="Best models for this computer" icon="sparkle">
       <div className="stack-8">
         <p className="small muted">
-          Models that fit this computer, picked by fit and quality. Get one from its official page, then rescan. Lycosa never
-          downloads models.
+          Models that fit this computer, picked by fit and quality. Get one from its official page. Lycosa never downloads
+          models.
         </p>
         <div className="row" style={{ flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}>
           <Segmented<Filter>
@@ -137,6 +131,10 @@ function Body({
   const machine = data.machine;
   const picks = data.models.filter((m) => m.top_pick_for.length > 0 && (filter === "all" || m.top_pick_for.includes(filter)));
   const rest = data.models.filter((m) => !picks.includes(m));
+  // the programs this computer has; an older controller knows only Ollama
+  const programs: ProgramAdvice[] = data.programs ?? (data.ollama_installed ? [{ id: "ollama", label: "Ollama", takes: "ollama" }] : []);
+  const noProgram = programs.length === 0;
+  const nothingFits = data.models.length > 0 && data.models.every((m) => m.verdict === "no");
   const usingGpu = machine.gpu_backend
     ? `${machine.gpu_devices.join(" + ")} (${machine.gpu_usable_gb} GB usable${machine.gpu_unified ? ", shared with RAM" : ""})`
     : "the CPU";
@@ -152,29 +150,44 @@ function Body({
         </p>
       ))}
       <div className="row" style={{ flexWrap: "wrap", gap: 8 }}>
-        {!data.ollama_installed && (
+        {noProgram && (
           <>
             <Button variant="outlined" onClick={() => onOpen(data.runtime_downloads.ollama ?? RUNTIME_DOWNLOADS.ollama)}>
               Get Ollama
             </Button>
-            {data.runtime_downloads.lmstudio && (
-              <Button variant="text" onClick={() => onOpen(data.runtime_downloads.lmstudio!)}>
-                LM Studio
-              </Button>
-            )}
+            <Button variant="outlined" onClick={() => onOpen(data.runtime_downloads.lmstudio ?? RUNTIME_DOWNLOADS.lmstudio)}>
+              Get LM Studio
+            </Button>
+            <Button variant="outlined" onClick={() => onOpen(data.runtime_downloads["llama.cpp"] ?? RUNTIME_DOWNLOADS.llamacpp)}>
+              Get llama.cpp
+            </Button>
           </>
         )}
         <Button variant="outlined" busy={rescanning} disabled={!online || rescanning} onClick={onRescan}>
           Rescan models
         </Button>
       </div>
-      {!data.ollama_installed && (
-        <p className="small muted">Ollama is not installed on this computer. Install it from its official page, then rescan.</p>
+      {noProgram && (
+        <p className="small muted">
+          This computer has no program that runs models. Install one of these on it, from its official page. Lycosa then finds it by itself.
+        </p>
+      )}
+      {programs.length > 0 && programs.every((p) => p.takes === "none") && (
+        <p className="small muted">
+          Lycosa's list has no downloads for {programs.map((p) => p.label).join(" or ")}. Load a model there as its own documentation says; the
+          names below say what fits.
+        </p>
       )}
       {!online && <p className="small muted">This computer is offline. Bring its agent online to rescan.</p>}
-      {picks.length === 0 && <p className="small">No model in the catalog fits this computer.</p>}
+      {nothingFits ? (
+        <p className="small">
+          No model in Lycosa's list fits this computer. Use another computer for the models, or connect a cloud account under Providers.
+        </p>
+      ) : (
+        picks.length === 0 && <p className="small">No model in the catalog fits this computer.</p>
+      )}
       {picks.map((m) => (
-        <ModelRow key={m.id} model={m} pick onOpen={onOpen} />
+        <ModelRow key={m.id} model={m} pick programs={programs} onOpen={onOpen} />
       ))}
       {rest.length > 0 && (
         <div>
@@ -183,13 +196,41 @@ function Body({
           </Button>
         </div>
       )}
-      {showAll && rest.map((m) => <ModelRow key={m.id} model={m} onOpen={onOpen} />)}
+      {showAll && rest.map((m) => <ModelRow key={m.id} model={m} programs={programs} onOpen={onOpen} />)}
       <p className="small muted">Catalog checked {data.catalog_checked}. Speeds are classes, not promises.</p>
     </div>
   );
 }
 
-function ModelRow({ model, pick, onOpen }: { model: ModelRecommendationV2; pick?: boolean; onOpen: (url: string) => void }) {
+/** How to get a model into the programs this computer has. */
+function HowToGet({ model, programs }: { model: ModelRecommendationV2; programs: ProgramAdvice[] }) {
+  const copy = useCopy();
+  const pull = `ollama pull ${model.tag}`;
+  const loaders = programs.filter((p) => p.takes === "gguf").map((p) => p.label);
+  return (
+    <>
+      {programs.some((p) => p.takes === "ollama") && (
+        <div className="row small" style={{ flexWrap: "wrap", gap: 6 }}>
+          <span className="mono" style={{ overflowWrap: "anywhere" }}>
+            {pull}
+          </span>
+          <Button variant="text" icon="copy" aria-label={`Copy the command for ${model.name}`} onClick={() => void copy(pull)}>
+            Copy
+          </Button>
+        </div>
+      )}
+      {loaders.length > 0 && (
+        <div className="small muted">
+          {model.links.huggingface
+            ? `For ${loaders.join(" or ")}: download its GGUF file from Hugging Face.`
+            : `Lycosa's list has no official GGUF file of it for ${loaders.join(" or ")}.`}
+        </div>
+      )}
+    </>
+  );
+}
+
+function ModelRow({ model, pick, programs, onOpen }: { model: ModelRecommendationV2; pick?: boolean; programs: ProgramAdvice[]; onOpen: (url: string) => void }) {
   const runnable = model.verdict !== "no";
   const color = model.installed
     ? "var(--success)"
@@ -209,7 +250,7 @@ function ModelRow({ model, pick, onOpen }: { model: ModelRecommendationV2; pick?
           {pick && ` · best for ${model.top_pick_for.map((c) => USE_CASE_LABEL[c].toLowerCase()).join(", ")}`}
         </div>
         <div className="row" style={{ flexWrap: "wrap", gap: 4 }}>
-          <Chip small>{VERDICT_LABEL[model.verdict]}</Chip>
+          <Chip small>{FIT_LABEL[model.verdict]}</Chip>
           {model.speed && <Chip small>{SPEED_LABEL[model.speed]}</Chip>}
           {runnable && (
             <Chip small title="Estimated memory while running">
@@ -227,13 +268,14 @@ function ModelRow({ model, pick, onOpen }: { model: ModelRecommendationV2; pick?
         <div className="small muted">{model.why}</div>
         {model.note && <div className="small">{model.note}</div>}
         {model.warnings.map((w) => (
-          <div key={w} className="small" style={{ color: "var(--warning)" }}>
+          <div key={w} className="small" style={{ color: "var(--warning-text)" }}>
             {w}
           </div>
         ))}
         <div className="small muted">
           {model.license} · <span className="mono">{model.tag}</span>
         </div>
+        {pick && runnable && !model.installed && <HowToGet model={model} programs={programs} />}
       </div>
       <div className="col" style={{ gap: 4, alignItems: "flex-end" }}>
         {model.installed ? (

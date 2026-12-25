@@ -84,7 +84,7 @@ function ApiKeysCard() {
         ) : (
           keys.data.map((k) => (
             <div key={k.id} className="list-item">
-              <span style={{ color: k.revoked_at ? "var(--error)" : undefined }}>
+              <span style={{ color: k.revoked_at ? "var(--error-text)" : undefined }}>
                 <Icon name={k.revoked_at ? "block" : "key"} />
               </span>
               <div className="grow">

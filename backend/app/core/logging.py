@@ -7,6 +7,7 @@ Every log record emitted within that context carries them automatically.
 
 import json
 import logging
+import re
 import sys
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -17,6 +18,7 @@ request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
 task_id_var: ContextVar[str | None] = ContextVar("task_id", default=None)
 workflow_run_id_var: ContextVar[str | None] = ContextVar("workflow_run_id", default=None)
 
+_WEBHOOK = re.compile(r"(/hooks/)[^/?\s]+")
 _RESERVED = {
     "name",
     "msg",
@@ -68,11 +70,21 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(entry, default=str)
 
 
+def _hide_webhook(record: logging.LogRecord) -> bool:
+    """The address of a webhook is its key (ADR-062): never into the access log."""
+    if isinstance(record.args, tuple):
+        record.args = tuple(
+            _WEBHOOK.sub(r"\1***", a) if isinstance(a, str) else a for a in record.args
+        )
+    return True
+
+
 def setup_logging(level: str = "info") -> None:
     from app.core.phantom_privacy import phantom_request
 
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
+    handler.addFilter(_hide_webhook)
     handler.addFilter(lambda record: not phantom_request.get() and not provider_request_var.get())
     root = logging.getLogger()
     root.handlers = [handler]

@@ -295,11 +295,13 @@ providers:
   notes:
   - Pay-as-you-go gateway; use an OpenCode Console API key.
   - >-
-    Some free models may use your data to improve the model during their free period; do not
-    send personal or confidential data to them.
+    OpenCode's free models work only in its own app, so Lycosa doesn't list them; its paid
+    models work here.
   verified:
-    source: https://opencode.ai/docs/en/zen/
-    date: '2026-12-15'
+    source:
+    - https://opencode.ai/docs/en/zen/
+    - https://opencode.ai/docs/console/harnesses
+    date: '2026-12-24'
   key_url: https://opencode.ai
   data_notice: Free models may use your data to improve the model during their free period.
   data_source: https://opencode.ai/docs/en/zen/
@@ -489,7 +491,7 @@ providers:
   display_name: Z.ai (GLM)
   kind: cloud
   group: cloud
-  adapter: OpenAICompatibleAdapter
+  adapter: ZaiAdapter
   default_base_url: https://api.z.ai/api/paas/v4
   base_url_mode: official_choice
   auth_methods:
@@ -516,7 +518,7 @@ providers:
   display_name: Z.ai GLM Coding Plan
   kind: cloud
   group: plans
-  adapter: OpenAICompatibleAdapter
+  adapter: ZaiAdapter
   default_base_url: https://api.z.ai/api/coding/paas/v4
   base_url_mode: fixed
   auth_methods:
@@ -1016,6 +1018,7 @@ providers:
   notes:
   - Use a LiteLLM virtual key if your proxy has a master key set.
   stream_usage: true
+  forwards: true
   verified:
     source:
     - https://docs.litellm.ai/docs/proxy/user_keys
@@ -1075,6 +1078,7 @@ providers:
   - >-
     A local router (npx @blockrun/clawrouter) that pays upstream models from its own USDC
     wallet; Lycosa only talks to the local proxy.
+  forwards: true
   verified:
     source: https://github.com/BlockRunAI/ClawRouter
     date: '2026-12-20'

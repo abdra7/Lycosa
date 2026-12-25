@@ -3,11 +3,13 @@
 OpenAI officially lets open-source tools use a person's ChatGPT Plus/Pro plan
 for Responses API calls through its "token sharing for open-source" OAuth
 flow (developers.openai.com/siwc/token-sharing-open-source, checked
-2026-12-15):
+2026-12-25):
 
 - First sign-in registers Lycosa dynamically (`client_id=dynamic_agent_client`
   plus an agent name and host id); the callback returns the issued client id,
   which every later sign-in, the token exchange and refreshes use.
+- The host id must have one of OpenAI's forms (ADR-068). With any other, the
+  authorize address answers 400 and no sign-in page opens.
 - PKCE S256, fresh `state` and `nonce`, HTTP loopback redirect on 127.0.0.1
   only, `resource=https://api.openai.com/v1`, no client secret.
 - The ID token is verified against OpenAI's JWKS (RS256, issuer, audience,
@@ -18,14 +20,14 @@ inside a sealed, user-bound, 10-minute flow token (same design as the
 OpenRouter sign-in). Tokens are stored in the credential vault as one bundle
 and refreshed by the controller; the desktop never receives them.
 
-Not documented on the pages that could be read: the refresh request's exact
-form fields. The standard RFC 6749 refresh grant is used and is unverified
-until an opt-in live test with a real ChatGPT account.
+An access token lasts one hour. The refresh request has the documented fields
+(the "Accounts and sessions" page).
 """
 
 import base64
 import hashlib
 import json
+import logging
 import secrets
 import time
 import uuid
@@ -55,10 +57,28 @@ FLOW_TTL_SECONDS = 600
 REFRESH_MARGIN_SECONDS = 120
 _PURPOSE = "lycosa:oauth:chatgpt:v1"
 _CLIENT_ID_MAX = 200
+# this computer's clock may be a little behind or ahead of OpenAI's
+CLOCK_LEEWAY_SECONDS = 30
+
+logger = logging.getLogger("lycosa.llm")
 
 
 class OAuthFlowError(Exception):
     pass
+
+
+class OAuthUnavailableError(OAuthFlowError):
+    """OpenAI's sign-in service didn't answer; the sign-in itself is still good."""
+
+
+def _log_refusal(step: str, exc: LLMError) -> None:
+    # the status and a documented code only: never a token, a code or an account
+    logger.warning(
+        "Sign in with ChatGPT: %s refused (http=%s, error=%s)",
+        step,
+        exc.status or "no answer",
+        exc.provider_code or exc.code,
+    )
 
 
 @dataclass
@@ -94,6 +114,9 @@ class TokenBundle:
     def needs_refresh(self, now: float | None = None) -> bool:
         return (now or time.time()) >= self.expires_at - REFRESH_MARGIN_SECONDS
 
+    def still_works(self, now: float | None = None) -> bool:
+        return (now or time.time()) < self.expires_at - 5
+
 
 def _conn() -> Connection:
     return Connection(provider="chatgpt", base_url=ISSUER, policy=PUBLIC_ONLY, timeout=30.0)
@@ -105,9 +128,12 @@ def _challenge(verifier: str) -> str:
 
 
 def host_id() -> str:
-    """A stable, non-secret id for this Lycosa controller installation
-    (`ext_agent_host_id` must be distinct per host)."""
-    return f"lycosa-{get_cipher().key_id}"
+    """A stable id for this Lycosa controller installation, in the
+    `urn:uuid:<version 4>` form that OpenAI accepts for `ext_agent_host_id`.
+    It comes from the vault key's public id, so it needs no storage of its
+    own, and it doesn't show that id."""
+    seed = hashlib.sha256(f"lycosa:chatgpt:host:{get_cipher().key_id}".encode()).digest()
+    return uuid.UUID(bytes=seed[:16], version=4).urn
 
 
 def validate_callback(url: str) -> str:
@@ -213,8 +239,13 @@ async def _verify_id_token(id_token: str, client_id: str, nonce: str) -> dict[st
             algorithms=["RS256"],
             audience=client_id,
             issuer=ISSUER,
+            leeway=CLOCK_LEEWAY_SECONDS,
             options={"require": ["exp", "iss", "aud", "sub"]},
         )
+    except jwt.ImmatureSignatureError:
+        raise OAuthFlowError(
+            "OpenAI's sign-in is dated in the future: set this computer's clock, then try again"
+        ) from None
     except jwt.PyJWTError:
         raise OAuthFlowError("OpenAI's ID token failed verification") from None
     if claims.get("nonce") != nonce:
@@ -222,13 +253,15 @@ async def _verify_id_token(id_token: str, client_id: str, nonce: str) -> dict[st
     return claims
 
 
-def _bundle_from(data: Any, client_id: str, sub: str, *, previous_refresh: str | None = None):
+def _bundle_from(data: Any, client_id: str, sub: str, *, granted: str | None = None) -> TokenBundle:
+    """`granted` is the scope of the sign-in being refreshed: an answer may
+    leave the scope out when it didn't change."""
     if not isinstance(data, dict):
         raise OAuthFlowError("OpenAI returned an unexpected token response")
     access = data.get("access_token")
-    refresh = data.get("refresh_token") or previous_refresh
+    refresh = data.get("refresh_token")
     expires_in = data.get("expires_in")
-    scope = data.get("scope")
+    scope = data.get("scope", granted)
     if not (
         isinstance(access, str)
         and access
@@ -242,8 +275,8 @@ def _bundle_from(data: Any, client_id: str, sub: str, *, previous_refresh: str |
         raise OAuthFlowError("OpenAI returned an incomplete token response")
     if REQUIRED_SCOPE not in scope.split():
         raise OAuthFlowError(
-            "This ChatGPT account did not grant plan usage to Lycosa "
-            "(ChatGPT plan use may not be enabled for it)"
+            "This ChatGPT account did not let Lycosa use its plan. It needs a paid plan such as "
+            "Plus or Pro, and plan usage must be allowed on OpenAI's page"
         )
     return TokenBundle(
         client_id=client_id,
@@ -290,7 +323,15 @@ async def complete(
             max_bytes=64 * 1024,
         )
     except LLMError as exc:
-        raise OAuthFlowError("OpenAI did not accept the sign-in code; start again") from exc
+        _log_refusal("the sign-in code", exc)
+        if exc.retryable:
+            raise OAuthUnavailableError(
+                "OpenAI's sign-in service did not answer; try again in a moment"
+            ) from exc
+        raise OAuthFlowError(
+            "OpenAI did not accept the sign-in code; start again. If it happens again, check "
+            "that this ChatGPT account has a paid plan such as Plus or Pro"
+        ) from exc
     id_token = token.get("id_token") if isinstance(token, dict) else None
     if not isinstance(id_token, str):
         raise OAuthFlowError("OpenAI returned no ID token")
@@ -316,8 +357,13 @@ async def refresh(bundle: TokenBundle) -> TokenBundle:
             max_bytes=64 * 1024,
         )
     except LLMError as exc:
+        _log_refusal("the refresh", exc)
+        if exc.retryable:
+            raise OAuthUnavailableError(
+                "OpenAI's sign-in service did not answer; try again in a moment"
+            ) from exc
         raise OAuthFlowError("ChatGPT sign-in expired; sign in again") from exc
-    return _bundle_from(token, bundle.client_id, bundle.sub, previous_refresh=None)
+    return _bundle_from(token, bundle.client_id, bundle.sub, granted=bundle.scope)
 
 
 async def revoke(bundle: TokenBundle) -> None:

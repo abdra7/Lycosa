@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { agentCommands, controllerUrlForOtherDevices, isLoopbackHost } from "./AddNodeDialog";
+import { agentCommands } from "./AddNodeDialog";
+import { controllerUrlForOtherDevices, isLoopbackHost } from "./useControllerAddress";
 import { HUB_ID, NODE_RADIUS, clampZoom, hitTest, seed, step } from "./graphSim";
 
 describe("add-node helpers", () => {
@@ -20,10 +21,13 @@ describe("add-node helpers", () => {
   it("builds per-OS agent commands", () => {
     const win = agentCommands("http://10.0.0.5:8000", "lyc_x_y", true);
     expect(win.install).toContain("install-agent.ps1");
-    expect(win.run).toBe('$env:LYCOSA_CONTROLLER_URL = "http://10.0.0.5:8000"\n$env:LYCOSA_API_KEY = "lyc_x_y"\nlycosa-agent run');
+    expect(win.run).toBe("lycosa-agent run --controller-url http://10.0.0.5:8000 --api-key lyc_x_y");
     const nix = agentCommands("http://10.0.0.5:8000", "lyc_x_y", false);
     expect(nix.install).toContain("install-agent.sh");
-    expect(nix.run).toBe("LYCOSA_CONTROLLER_URL=http://10.0.0.5:8000 \\\nLYCOSA_API_KEY=lyc_x_y \\\nlycosa-agent run");
+    expect(nix.run).toBe(win.run);
+    // the new computer gets the agent that fits the controller
+    expect(agentCommands("http://10.0.0.5:8000", "k", true, "0.8.1").install).toBe("irm https://raw.githubusercontent.com/abdra7/Lycosa/v0.8.1/scripts/install-agent.ps1 | iex");
+    for (const unknown of [null, "dev"]) expect(agentCommands("http://10.0.0.5:8000", "k", false, unknown).install).toContain("/Lycosa/main/scripts/install-agent.sh");
   });
 });
 

@@ -17,7 +17,8 @@ and the same command with `--unsupported` test supported and absent facts respec
 | Model download | Existing `/models/pull` | Explicit controller request; not exposed by the new MCP companion |
 | Describe implemented capabilities | New `/capabilities` | Requires `X-Agent-Token`; capability metadata also included at registration |
 | Answer a question from supplied evidence | New `/rag/answer` | Local runtime only; authenticated, bounded and citation-aware |
-| Expose local tools to MCP hosts | Optional `lycosa-agent-mcp` process | Stdio only; no public listener or external MCP-server connections |
+| Expose local tools to MCP hosts | Optional `lycosa-agent-mcp` process | Stdio only; no public listener |
+| Use the tools of the owner's MCP servers | `~/.lycosa-agent/mcp.json`, `lycosa-agent mcp` | Only with an allowed folder; every call signed by the controller after the user's yes |
 
 ## Grounded-answer contract
 
@@ -74,7 +75,7 @@ Configure a trusted MCP host to launch the virtual environment's `lycosa-agent-m
 Tools:
 
 - `agent_capabilities`: explicit supported/unsupported operations.
-- `local_models`: list installed Ollama models, no download.
+- `local_models`: list the models of this computer's programs, no download.
 - `answer_from_context`: accepts a `request` object matching the grounded-answer contract above.
 
 The host launches a **separate companion process** using the same local-runtime code; this is not a remote connection to a running registered agent, and it does not contribute to that service's Usage counter. Stdio trust comes from the launching user's process boundary; no HTTP port or new network authentication scheme is added. The host must approve tool use under its own policy. No client configuration is changed automatically.

@@ -165,7 +165,7 @@ export function SelectField<T extends string>({
   label: string;
   value: T | "";
   onChange: (v: T) => void;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; disabled?: boolean }[];
   disabled?: boolean;
   help?: ReactNode;
   placeholder?: string;
@@ -180,7 +180,7 @@ export function SelectField<T extends string>({
             </option>
           )}
           {options.map((o) => (
-            <option key={o.value} value={o.value}>
+            <option key={o.value} value={o.value} disabled={o.disabled}>
               {o.label}
             </option>
           ))}
@@ -189,6 +189,9 @@ export function SelectField<T extends string>({
     </Field>
   );
 }
+
+/** A click beside an open list closes the list, not the dialog around it. */
+const listIsOpen = () => !!globalThis.CSS?.supports?.("selector(select:open)") && !!document.querySelector("select:open");
 
 export function Dialog({
   title,
@@ -208,13 +211,14 @@ export function Dialog({
   const titleId = useId();
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && dismissable) onClose();
+      // on an option: its list is open, and Escape closes only that
+      if (e.key === "Escape" && dismissable && !(e.target instanceof HTMLOptionElement)) onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose, dismissable]);
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && dismissable && onClose()}>
+    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && dismissable && !listIsOpen() && onClose()}>
       <div className="dialog" role="dialog" aria-modal="true" aria-labelledby={titleId} style={{ maxWidth: width }}>
         <div className="dialog-head">
           <h2 id={titleId}>{title}</h2>

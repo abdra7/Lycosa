@@ -1,8 +1,12 @@
+import functools
+import shutil
 from collections.abc import AsyncIterator
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import create_engine
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -23,16 +27,25 @@ OPERATOR_EMAIL = "operator@test.local"
 PASSWORD = "test-password-123"
 
 
+@pytest.fixture(scope="session")
+def empty_database(tmp_path_factory) -> Path:
+    """The schema, built once; every test starts from its own copy."""
+    path = tmp_path_factory.mktemp("schema") / "empty.db"
+    engine = create_engine(f"sqlite:///{path}")
+    Base.metadata.create_all(engine)
+    engine.dispose()
+    return path
+
+
 @pytest_asyncio.fixture
-async def db_engine(tmp_path) -> AsyncIterator[AsyncEngine]:
+async def db_engine(tmp_path, empty_database: Path) -> AsyncIterator[AsyncEngine]:
     # file-based (not :memory:) so parallel workflow branches can open
     # their own connections against the same database
+    shutil.copyfile(empty_database, tmp_path / "test.db")
     engine = create_async_engine(
         f"sqlite+aiosqlite:///{tmp_path}/test.db",
         connect_args={"timeout": 15},
     )
-    async with engine.begin() as conn:
-        await conn.run_sync(Base.metadata.create_all)
     yield engine
     await engine.dispose()
 
@@ -61,9 +74,14 @@ async def roles(db_session: AsyncSession) -> dict[str, Role]:
     return out
 
 
+@functools.cache
+def _password_hash() -> str:
+    return hash_password(PASSWORD)  # hash once; argon2 is deliberately slow
+
+
 @pytest_asyncio.fixture
 async def users(db_session: AsyncSession, roles: dict[str, Role]) -> dict[str, User]:
-    password_hash = hash_password(PASSWORD)  # hash once; argon2 is deliberately slow
+    password_hash = _password_hash()
     admin = User(
         email=ADMIN_EMAIL, password_hash=password_hash, role_id=roles[ROLE_ADMIN].id, is_active=True
     )
@@ -87,6 +105,18 @@ def _rate_limit_off():
     settings.rate_limit_enabled = False
     yield
     settings.rate_limit_enabled = original
+
+
+@pytest.fixture(autouse=True)
+def _box_is_this_computer():
+    """Agents use tools only on the controller's own computer (ADR-067). The
+    tests' computer with tools is called "box"; test_same_computer.py tests the
+    rule itself."""
+    settings = get_settings()
+    original = settings.same_computer_hosts
+    settings.same_computer_hosts = "box"
+    yield
+    settings.same_computer_hosts = original
 
 
 @pytest.fixture(autouse=True)

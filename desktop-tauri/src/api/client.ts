@@ -8,6 +8,7 @@ import type {
   AgentBackgroundCommand,
   AgentEvent,
   AgentNodeWorkspaces,
+  AgentRule,
   AgentSession,
   ApiKeyInfo,
   AuditLogEntry,
@@ -15,26 +16,29 @@ import type {
   ClaudeNode,
   CollectionInfo,
   DocumentInfo,
-  UploadOutcome,
+  HardwareOverride,
   LlmAccount,
   LlmAnswer,
   LlmModel,
   LlmProbeResult,
   LlmProvider,
-  HardwareOverride,
   LlmRecommendation,
-  NodeHardware,
-  RecommendationsV2,
-  UseCase,
   LlmRoute,
   LlmRouting,
   MintedApiKey,
+  ModelAbility,
+  ModelChoice,
+  NodeHardware,
   NodeInfo,
+  NodeModels,
   OpenRouterSignIn,
   Principal,
+  RecommendationsV2,
   RetrievedChunk,
   RouteEntry,
   TaskInfo,
+  UploadOutcome,
+  UseCase,
   WorkflowInfo,
   WorkflowRun,
 } from "./types";
@@ -75,11 +79,21 @@ export interface SubmitTask {
 
 export const api = {
   me: () => get<Principal>("/api/v1/me"),
+  /** The controller's own version, which can differ from this app's. */
+  controllerVersion: async () => (await get<{ version?: string }>("/healthz")).version ?? null,
 
   listNodes: () => get<NodeInfo[]>("/api/v1/nodes"),
   getNode: (id: string) => get<NodeInfo>(`/api/v1/nodes/${enc(id)}`),
   patchNode: (id: string, changes: { role?: string; name?: string }) =>
     patch<NodeInfo>(`/api/v1/nodes/${enc(id)}`, compact(changes)),
+  /** The models installed on a computer, with what each can do. */
+  getNodeModels: (id: string) => get<NodeModels>(`/api/v1/nodes/${enc(id)}/models`),
+  /** null: Lycosa picks the first model that can answer. */
+  setDefaultModel: (id: string, choice: ModelChoice | null) =>
+    patch<NodeInfo>(`/api/v1/nodes/${enc(id)}`, { default_model: choice }),
+  /** What a model can do, for a program that doesn't say; null forgets it. */
+  setModelAbilities: (id: string, choice: ModelChoice, abilities: ModelAbility[] | null) =>
+    put<NodeModels>(`/api/v1/nodes/${enc(id)}/models/abilities`, { ...choice, abilities }),
   deleteNode: (id: string) => del(`/api/v1/nodes/${enc(id)}`),
   getLlmRecommendations: (id: string) => get<LlmRecommendation[]>(`/api/v1/nodes/${enc(id)}/llm-recommendations`),
   /** Every device with its memory, backend and how sure Lycosa is (Sprint 17 Phase B). */
@@ -219,6 +233,10 @@ export const api = {
   stopAgentSession: (id: string) => post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/stop`, {}),
   rollbackAgentChange: (id: string, checkpointId: string) =>
     post<{ restored: string[]; removed: string[]; conflicts: string[] }>(`/api/v1/agent/sessions/${enc(id)}/rollback`, { checkpoint_id: checkpointId }),
+  /** "Don't ask again" answers (allow) and blocks (deny) for this session's
+   * computer and folder: commands, and tools of MCP servers. */
+  listAgentRules: (id: string) => get<AgentRule[]>(`/api/v1/agent/sessions/${enc(id)}/rules`),
+  removeAgentRule: (id: string, ruleId: string) => del<null>(`/api/v1/agent/sessions/${enc(id)}/rules/${enc(ruleId)}`),
   /** Sign in with ChatGPT (OpenAI's official open-source flow, ADR-045): the
    * controller keeps the PKCE verifier, state and nonce, and the tokens. */
   startChatGptSignIn: (callbackUrl: string) =>

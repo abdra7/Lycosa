@@ -7,7 +7,7 @@ True (documented/discovered support), False (documented absence) and None
 
 import enum
 from datetime import UTC, datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -94,6 +94,19 @@ class ToolSpec(BaseModel):
     parameters: dict[str, Any] = Field(default_factory=lambda: {"type": "object", "properties": {}})
 
 
+# how much a model thinks (ADR-069), from the least to the most. A provider or a
+# model may take only some of them.
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+EFFORTS: tuple[Effort, ...] = get_args(Effort)
+# with these it can be silent for minutes before it answers
+THINKS_LONG: frozenset[Effort] = frozenset({"high", "xhigh", "max"})
+
+
+def known_efforts(values: Any) -> list[Effort]:
+    """The levels in a provider's own list that Lycosa can name, in order."""
+    return [e for e in EFFORTS if e in values] if isinstance(values, list) else []
+
+
 class ToolChoice(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -139,7 +152,7 @@ class LLMRequest(BaseModel):
     tool_choice: ToolChoice | None = None
     parallel_tool_calls: bool | None = None
     response_format: ResponseFormat | None = None
-    reasoning_effort: Literal["low", "medium", "high"] | None = None
+    reasoning_effort: Effort | None = None
     # Lycosa-side correlation only (task/agent ids); never sent to a provider
     metadata: dict[str, str] = Field(default_factory=dict, max_length=20)
 
@@ -177,6 +190,8 @@ class Usage(BaseModel):
     completion_tokens: int | None = None
     total_tokens: int | None = None
     reasoning_tokens: int | None = None
+    # Lycosa estimated a count that a local program didn't give (ADR-066)
+    estimated: bool = False
     # cost reported by the provider itself (e.g. OpenRouter), never estimated here
     reported_cost: float | None = None
 
@@ -186,6 +201,37 @@ class Usage(BaseModel):
                 update={"total_tokens": (self.prompt_tokens or 0) + (self.completion_tokens or 0)}
             )
         return self
+
+    def counts(self) -> dict[str, int | bool]:
+        """What a task keeps of it: the known counts, and whether Lycosa
+        estimated any of them."""
+        kept = self.model_dump(exclude_none=True, exclude={"reported_cost", "estimated"})
+        return {**kept, "estimated": True} if self.estimated else kept
+
+
+class TokenTotals(BaseModel):
+    """The tokens of a whole session, and how far to trust the sum."""
+
+    prompt: int = 0
+    completion: int = 0
+    total: int = 0
+    estimated: bool = False  # Lycosa estimated a part of it (ADR-066)
+    uncounted_turns: int = 0  # turns whose provider gave no count: not in the sum
+
+    def add(self, usage: Usage) -> bool:
+        """False when there is no count to add."""
+        prompt, completion = usage.prompt_tokens, usage.completion_tokens
+        if prompt is None and completion is None and usage.total_tokens is None:
+            return False
+        self.prompt += prompt or 0
+        self.completion += completion or 0
+        self.total += (
+            usage.total_tokens
+            if usage.total_tokens is not None
+            else (prompt or 0) + (completion or 0)
+        )
+        self.estimated = self.estimated or usage.estimated
+        return True
 
 
 class LLMResponse(BaseModel):
@@ -256,6 +302,8 @@ class ModelInfo(BaseModel):
     context_window: int | None = None
     max_output_tokens: int | None = None
     capabilities: LLMCapabilities = Field(default_factory=LLMCapabilities)
+    # what the user can choose from; empty when the provider doesn't say
+    effort_levels: list[Effort] = Field(default_factory=list)
 
     @property
     def ref(self) -> str:

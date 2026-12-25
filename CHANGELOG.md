@@ -6,6 +6,139 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-25
+
+**Your other computers, with the models they already have.** Install the agent on any
+computer, connect it in two lines, and use its local models, whatever program runs
+them, also for the agents of a workflow. It says exactly why something doesn't connect.
+
+### Added
+
+- **Tools of your own MCP servers** for agents (ADR-059): list the servers in
+  `~/.lycosa-agent/mcp.json`; every call asks first and is signed for exactly that
+  call. `lycosa-agent mcp` checks them. Both the 2026-07-28 protocol and the older
+  ones, as a program or at an address.
+- **A limit for each agent turn** (ADR-060): 1,000,000 tokens by default
+  (`AGENT_TURN_TOKEN_BUDGET`), and an estimated cost if you want one
+  (`AGENT_TURN_COST_BUDGET`).
+- **Local models without tool calls work better as agents:** where the provider can
+  hold an answer to a form (Ollama, vLLM), the model can't miss it any more.
+- Agents read several files side by side.
+- **Workflows:** a run waits when a model has too many requests, says until when, and
+  offers *Run again from here*. Give the waiting agent another model and it goes on at
+  once. The side panel shows what changed in each file and takes back a "don't ask
+  again" answer.
+- **An agent's own copy of a Git project** (ADR-061): agents of a workflow no longer
+  overwrite each other. Each one can work in a Git worktree on its own branch, gets
+  the work of the agents before it, and changes your folder only when you press
+  *Merge*. Conflicts stay in the copy, for the agent to solve.
+- **Four blocks for workflows** (ADR-062), next to the agents on the board. *If* looks at
+  an answer and goes one of two ways. *HTTP request* calls a web address and gives its
+  answer to the next card. *Schedule* starts the workflow at the times you choose.
+  *Webhook* starts it when another app calls its address. One button, *Add block*,
+  adds agents and blocks.
+- **Every local model program, not only Ollama** (ADR-063): LM Studio, llama.cpp, vLLM,
+  SGLang, LocalAI and Jan are found by themselves on each computer, and any other
+  program that speaks the OpenAI API by its address (`--local-server`, with its key if
+  it asks for one). Several run side by side; one that is closed doesn't hide the
+  models of another. LiteLLM and ClawRouter can send prompts to other companies, so
+  they wait for your yes and never count as local.
+- A new model, or a program started later, shows up without a restart or *Rescan*.
+- `lycosa-agent models` lists what Lycosa can use on a computer.
+- **You see what each computer's models can do and what fits** (ADR-064): the page of a
+  computer lists them by program, with a default you choose. Where a program tells only
+  a name, you say what the model can do. A computer without a model gets advice for its
+  hardware and for the program it has.
+- **The owner of a computer limits what Lycosa may use there:** `lycosa-agent run
+  --only-model NAME` and `--only-program NAME`. The agent refuses everything else.
+- **Workflow agents can use the model of any of your computers** (ADR-065), with the
+  files and tools on the computer that runs Lycosa.
+- **Tokens of every local model** (ADR-066). Where a program gives no count, Lycosa
+  estimates it from the text, in any script, and marks it with ≈. An estimate never
+  becomes a cost. A session also says how many turns have no count.
+- **Adding a computer:** *Add node* offers to turn on *Network* before it makes a key,
+  never shows an address that others can't reach, and gives one command that the agent
+  remembers. On Windows, one button allows Lycosa in the firewall, for its own port and
+  the local network only.
+- **The agent installers fit the controller:** they set up their own version, another one
+  (`LYCOSA_AGENT_VERSION`) or a local file (`LYCOSA_AGENT_FILE`). Every release holds the
+  agent package with its checksum.
+- **A computer that is online but gets no tasks says why**, in the list and on its page,
+  which also shows the version of its agent.
+- **Your Claude plan on this computer, with one button** (ADR-068): *Connect your Claude
+  plan* → *Use this computer*. Lycosa's node then runs the Claude Code that you installed
+  and signed in to, for your Lycosa user only. *This computer* turns it off again. The
+  window also helps when Claude Code isn't installed or not signed in.
+- **The models of your plan, by their real names, and how much they think** (ADR-069).
+  The Claude plan lists what your own Claude Code offers, then the earlier versions, and
+  says which model can need usage credits. *Effort* in a session's settings goes from
+  *Low* to *Max*, with the levels of the chosen model. It works for the Claude plan, a
+  ChatGPT plan, OpenCode Go and Z.ai. Alibaba and Command Code don't document one for
+  their plans. With *High* or more, an answer has up to 10 minutes.
+- A short tour of the app at the top of the README.
+- Guides: what an agent may do, which models work, and how to back up, update and go
+  back.
+- **Answers are formatted** in CLI sessions, Chat and Workflows: bold text, headings,
+  lists, tables and formulas instead of their marks (`**`, `##`, `\[`). Code, and text
+  that is meant to be copied, stays as written and has a *Copy* button. Pictures in an
+  answer are not loaded, and a link shows its address.
+
+### Changed
+
+- **The Chat icon is hidden** until something new takes its place. A CLI session in *Chat*
+  mode does the same.
+
+### Security
+
+- **Agents use files and commands only on the computer that runs Lycosa** (ADR-067).
+  Between two computers they would travel over plain HTTP, together with the token that
+  allows them. Until that is encrypted, the controller refuses them on every other
+  computer. Its models still work, and stopping or undoing earlier work does too. With a
+  controller in Docker, name the host in `SAME_COMPUTER_HOSTS`.
+- **LiteLLM and ClawRouter accounts no longer count as local**, because they hand prompts
+  on to other servers: they aren't used for a private request, and an agent asks first.
+
+### Fixed
+
+- **Sign in with ChatGPT never reached OpenAI's sign-in page** (ADR-068). OpenAI refused
+  the form of the ID that Lycosa sent for the computer, and the browser showed a short
+  error text instead.
+- **The Claude plan could not be turned on in the app:** its own node started without the
+  two settings for it, so *Connect your Claude plan* never found a computer. Claude Code is
+  now also found when its folder isn't in the app's `PATH`.
+- **A ChatGPT plan** isn't sent a token limit or a temperature, which OpenAI refuses for a
+  plan. Lycosa asks the plan for its models before it says "connected". A plan that
+  isn't allowed, a used-up limit and a refused sign-in now have their own messages. A
+  short failure while the sign-in is renewed no longer switches the account off.
+- *Cancel* did nothing while a browser sign-in was waiting. It now ends it at once.
+- A computer sometimes needed several tries to join, because the agent sent its request
+  on a connection that the controller was just closing.
+- The agent reported 0 tokens for a chat whose program gave no count.
+- An open *Nodes* page asked for every computer's recommendations again at each
+  heartbeat. It now does when a computer sends its hardware or models again.
+- **Some local models never saw the tools they were given.** The chat template of a model
+  can leave them out, and its server says nothing. Lycosa now sees it in the size of the
+  prompt and gives the tools as text instead.
+- A small model that writes `"True"` for a yes/no value, leaves an optional value empty,
+  writes a tool call as its answer, or repeats the tool's name inside the call is
+  understood. You approve what will really run.
+- **A local model could do only one approved action.** Ollama gives its tool calls no
+  names, and Lycosa refused the second one with "this approval was already used". The
+  same could happen with other servers in a second session.
+- **OpenCode's free models** said only "rate-limited". OpenCode gives them only to its
+  own app; Lycosa now says so and doesn't list them. Its paid models work.
+- Long folder paths and model names ran out of the Workflows panel.
+- A task that failed on its only computer said "all 1 attempt(s) failed; last: node …".
+  It now says only what went wrong.
+- After an agent had used up its steps, every later prompt in that session failed at
+  once.
+- Chat could start with a paid model of an account. It now starts with your default
+  route, or with a free model.
+- On Linux and macOS, a folder swapped for a link while it was being listed could show
+  file names from outside the allowed folder.
+- `search_files` refused the argument `glob`, which models like to use.
+- Arabic text in Chat and in the Workflows panel starts at the right.
+
 ## [0.7.0] - 2026-12-22
 
 **48 providers, keys you can fix where they fail, and a knowledge base that
@@ -880,7 +1013,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/abdra7/Lycosa/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/abdra7/Lycosa/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/abdra7/Lycosa/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/abdra7/Lycosa/compare/v0.5.0...v0.5.1

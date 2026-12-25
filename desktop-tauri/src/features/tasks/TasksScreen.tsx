@@ -7,6 +7,7 @@ import { credentialProblem, friendly, isUnreachable } from "../../api/errors";
 import { displayPath, statusColor } from "../../api/format";
 import { useLlmRouting, useNodes } from "../../api/queries";
 import { routeFor, taskOutput, taskPrompt, type NodeInfo, type TaskInfo } from "../../api/types";
+import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
@@ -218,5 +219,5 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
 export function TaskTranscript({ task }: { task: TaskInfo }) {
   const output = taskOutput(task);
   const problem = task.status === "failed" ? credentialProblem(task.result?.["account_id"], task.result?.["fix"]) : null;
-  return <div className="cli-turn"><p className="cli-prompt">› {taskPrompt(task)}</p><p className="cli-task-status"><StatusDot color={statusColor(task.status)} />{task.status}{task.result?.["model"] ? ` · ${String(task.result["model"])}` : ""}</p>{output !== null && <p className="cli-output">{output}</p>}{task.error && <p className="error-text">{task.error}</p>}{problem && <CredentialAction problem={problem} />}{(task.executions?.length ?? 0) > 0 && <details className="cli-trace"><summary>Execution trace · {task.executions!.length} attempt(s)</summary>{task.executions!.map((attempt) => <p key={`${attempt.node_id}:${attempt.attempt}`}>attempt {attempt.attempt}: {attempt.status}{attempt.error ? ` — ${attempt.error}` : ""}</p>)}</details>}</div>;
+  return <div className="cli-turn"><p className="cli-prompt">› {taskPrompt(task)}</p><p className="cli-task-status"><StatusDot color={statusColor(task.status)} />{task.status}{task.result?.["model"] ? ` · ${String(task.result["model"])}` : ""}{task.result?.["node_name"] ? ` on ${String(task.result["node_name"])}` : ""}</p>{output !== null && <Answer className="cli-output" text={output} />}{task.error && <p className="error-text">{task.error}</p>}{problem && <CredentialAction problem={problem} />}{(task.executions?.length ?? 0) > 0 && <details className="cli-trace"><summary>Execution trace · {task.executions!.length} attempt(s)</summary>{task.executions!.map((attempt) => <p key={`${attempt.node_id}:${attempt.attempt}`}>attempt {attempt.attempt}: {attempt.status}{attempt.error ? ` — ${attempt.error}` : ""}</p>)}</details>}</div>;
 }

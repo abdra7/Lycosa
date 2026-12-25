@@ -1,5 +1,6 @@
+import type { TokenTotals } from "../components/tokens";
 import { transport, type ApiCall } from "../ipc/transport";
-import type { AgentMode, TaskInfo } from "./types";
+import type { AgentMode, Effort, TaskInfo } from "./types";
 
 /** Where the session's agent works (Sprint 17 §13). Chat keeps the plain
  * task path; the other modes run the agent loop with workspace tools. */
@@ -8,6 +9,8 @@ export interface CliAgentSettings {
   node_id: string | null;
   workspace: string | null;
   cloud_consent: boolean;
+  /** An agent of a workflow works in its own copy of the project (ADR-061). */
+  worktree?: boolean;
 }
 
 export interface CliAgentStatus {
@@ -15,8 +18,10 @@ export interface CliAgentStatus {
   mode: AgentMode;
   status: "idle" | "running" | "awaiting_approval" | "stopped" | "failed";
   last_error: string | null;
-  /** Tokens the agent's model calls reported in this session. */
-  tokens?: { prompt: number; completion: number; total: number } | null;
+  /** Tokens of the agent's model calls in this session. */
+  tokens?: Partial<TokenTotals> & { total: number } | null;
+  /** Its own copy of the project, once it has worked in one. */
+  worktree?: { path: string; branch: string } | null;
 }
 
 export interface CliSettings {
@@ -24,6 +29,10 @@ export interface CliSettings {
   route: string | null;
   llm_account_id: string | null;
   model: string | null;
+  /** The computer's program that runs it, saved only when two hold the same name. */
+  model_runtime?: string | null;
+  /** How much an account's model thinks (ADR-069); null leaves it to the provider. */
+  reasoning_effort?: Effort | null;
   type: string | null;
   knowledge_query: string | null;
   knowledge_collection: string | null;
@@ -40,6 +49,8 @@ export interface CliSession {
   settings: CliSettings;
   tasks: TaskInfo[];
   agent: CliAgentStatus | null;
+  /** Every turn of the session together; null until a model has answered. */
+  tokens?: TokenTotals | null;
   created_at: string;
 }
 
@@ -62,7 +73,7 @@ export const cliApi = {
   updateSession: (id: string, changes: Partial<Pick<CliSession, "name" | "archived" | "node_id" | "settings">>) =>
     request<CliSession>("PATCH", `/sessions/${enc(id)}`, changes),
   deleteSession: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}`),
-  send: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, 7 * 60_000),
+  send: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, 11 * 60_000),
   /** A prompt in a tool-mode session: the agent loop runs it in the background. */
   sendToAgent: (id: string, prompt: string) => request<CliSession>("POST", `/sessions/${enc(id)}/agent/messages`, { prompt }),
 };
@@ -72,14 +83,15 @@ export const agentIsBusy = (session: CliSession) => !!session.agent && ["running
 export const sessionIsRunning = (session: CliSession) => session.tasks.some(taskIsRunning) || agentIsBusy(session);
 export const usesTools = (session: CliSession) => (session.settings.agent?.mode ?? "chat") !== "chat";
 
-/** Usage comes from the provider; model size is never presented as token usage. */
+/** What the providers reported in this session: no estimates, which the CLI page
+ * has no mark for. The board shows `session.tokens` instead. */
 export function sessionTokens(session: CliSession): number | null {
   const totals = session.tasks.flatMap((task) => {
-    const usage = task.result?.["usage"];
-    const total = usage && typeof usage === "object" ? (usage as Record<string, unknown>)["total_tokens"] : undefined;
+    const usage = (task.result?.["usage"] ?? {}) as Record<string, unknown>;
+    const total = usage["estimated"] === true ? null : usage["total_tokens"];
     return typeof total === "number" && Number.isFinite(total) ? [total] : [];
   });
-  const agent = session.agent?.tokens?.total;
+  const agent = session.agent?.tokens?.estimated ? null : session.agent?.tokens?.total;
   if (typeof agent === "number" && Number.isFinite(agent) && agent > 0) totals.push(agent);
   return totals.length ? totals.reduce((sum, n) => sum + n, 0) : null;
 }

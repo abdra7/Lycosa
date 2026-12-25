@@ -87,6 +87,7 @@ class ProviderSpec:
     # interactive use in coding tools, not backend services")
     plan_personal: bool = False
     stream_usage: bool = False  # stream_options.include_usage is documented
+    forwards: bool = False  # a router: it runs here, its models can answer elsewhere
     verified_sources: tuple[str, ...] = ()
     verified_date: str | None = None  # ISO date the endpoint was checked
 

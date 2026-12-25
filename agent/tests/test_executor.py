@@ -3,6 +3,7 @@ from typing import Any
 from httpx import ASGITransport, AsyncClient
 
 from lycosa_agent.executor import AGENT_TOKEN_HEADER, create_app
+from lycosa_agent.runtimes.ollama import OllamaAdapter
 
 TOKEN = "s3cret-agent-token-of-decent-length"
 
@@ -16,6 +17,9 @@ class FakeAdapter:
 
     async def list_models(self) -> list[str]:
         return ["fake:latest", *self.pulled]
+
+    async def describe(self) -> dict[str, Any]:
+        return {"name": self.name, "models": await self.list_models(), "details": []}
 
     async def pull_model(self, model: str) -> None:
         if self.fail:
@@ -168,3 +172,33 @@ async def test_execute_without_counts_reports_empty_usage() -> None:
             headers={AGENT_TOKEN_HEADER: TOKEN},
         )
     assert response.json()["usage"] == {}
+
+
+async def test_a_closed_model_program_is_named_instead_of_a_bare_500() -> None:
+    adapter = OllamaAdapter("http://127.0.0.1:9")  # nothing listens there
+    app = create_app(adapter, token=TOKEN)
+    headers = {AGENT_TOKEN_HEADER: TOKEN}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://agent") as client:
+        assert (await client.get("/runtimes")).status_code == 401
+        for path in ("/models", "/runtimes"):
+            answer = await client.get(path, headers=headers)
+            assert answer.status_code == 503, answer.text
+            detail = answer.json()["detail"]
+            assert detail["code"] == "runtime_not_answering"
+            assert "Ollama isn't answering at http://127.0.0.1:9" in detail["message"]
+    await adapter.aclose()
+
+
+async def test_the_profile_carries_the_models_as_they_are_now() -> None:
+    class Described(FakeAdapter):
+        name = "ollama"
+
+        async def describe(self) -> dict[str, Any]:
+            return {"name": "ollama", "models": ["new:1b"], "details": [{"name": "new:1b"}]}
+
+    cached = {"runtimes": [{"name": "ollama", "models": ["old:1b"]}, {"name": "other"}]}
+    app = create_app(Described(), token=TOKEN, hardware=lambda refresh: cached)
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://agent") as client:
+        answer = await client.get("/hardware", headers={AGENT_TOKEN_HEADER: TOKEN})
+    names = [(r["name"], r.get("models")) for r in answer.json()["runtimes"]]
+    assert names == [("ollama", ["new:1b"]), ("other", None)]

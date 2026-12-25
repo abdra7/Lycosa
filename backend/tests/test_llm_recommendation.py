@@ -263,13 +263,16 @@ async def test_rescan_refreshes_inventory_from_the_agent(
     respx_mock, client: AsyncClient, users: dict, db_session: AsyncSession
 ) -> None:
     node = await make_node(db_session, "scan-box", ram_gb=32, gpu_vram_gb=24, models=[])
+    respx_mock.get("http://scan-box:8010/runtimes").mock(
+        return_value=Response(404)
+    )  # an older agent
     respx_mock.get("http://scan-box:8010/models").mock(
         return_value=Response(200, json=["llama3.1:8b", "qwen2.5-coder:7b"])
     )
     token = await login(client, ADMIN_EMAIL)
     response = await client.post(f"/api/v1/nodes/{node.id}/models/rescan", headers=bearer(token))
     assert response.status_code == 200, response.text
-    assert response.json() == {"models": ["llama3.1:8b", "qwen2.5-coder:7b"]}
+    assert response.json()["models"] == ["llama3.1:8b", "qwen2.5-coder:7b"]
     recs = await client.get(f"/api/v1/nodes/{node.id}/llm-recommendations", headers=bearer(token))
     installed = {r["model"] for r in recs.json() if r["installed"]}
     assert installed == {"llama3.1:8b", "qwen2.5-coder:7b"}
@@ -284,6 +287,9 @@ async def test_rescan_rejects_a_malformed_agent_answer(
     respx_mock, client: AsyncClient, users: dict, db_session: AsyncSession
 ) -> None:
     node = await make_node(db_session, "odd-box", ram_gb=32, gpu_vram_gb=24, models=["a:1b"])
+    respx_mock.get("http://odd-box:8010/runtimes").mock(
+        return_value=Response(404)
+    )  # an older agent
     respx_mock.get("http://odd-box:8010/models").mock(
         return_value=Response(200, json={"not": "a list"})
     )

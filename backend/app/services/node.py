@@ -24,6 +24,7 @@ from app.models.node import NodeStatus
 from app.models.node_hardware import NodeHardwareOverride
 from app.schemas.node import HardwareProfile, NodeMetrics, NodePatch, NodeRegisterRequest
 from app.services.audit import audit
+from app.services.node_link import not_checked_yet
 from app.services.recommendation import get_recommender
 
 
@@ -69,6 +70,8 @@ async def register_node(
         created = True
 
     if body.agent_url is not None:
+        if (body.agent_url, body.agent_token) != (node.agent_url, node.agent_token):
+            node.reachability = not_checked_yet()
         node.agent_url = body.agent_url
     if body.agent_token is not None:
         node.agent_token = body.agent_token
@@ -84,6 +87,8 @@ async def register_node(
     )
     await db.commit()
     await db.refresh(node)
+    # its hardware or models may be new, and an open page shows both
+    get_event_bus().publish("node.registered", {"node_id": str(node.id), "name": node.name})
     return node, created
 
 
@@ -113,6 +118,12 @@ async def patch_node(
     if patch.role is not None and patch.role.value != node.role:
         changes["role"] = patch.role.value
         node.role = patch.role.value
+
+    if "default_model" in patch.model_fields_set:
+        choice = patch.default_model.model_dump() if patch.default_model else None
+        if choice != node.default_model:
+            changes["default_model"] = f"{choice['runtime']}/{choice['name']}" if choice else ""
+            node.default_model = choice
 
     if changes:
         await audit(

@@ -72,8 +72,15 @@ class Settings(BaseSettings):
     heartbeat_timeout_seconds: int = 15
     offline_sweep_interval_seconds: int = 5
 
+    # how long a call to an agent may take to connect; the answer has its own,
+    # longer limit
+    node_connect_timeout_seconds: float = Field(default=5, ge=0.1, le=60)
+
     # task dispatch (ADR-012)
     task_dispatch_timeout_seconds: int = 120
+    # one step of an agent on a computer's own model: a small computer can need
+    # minutes to read a long conversation
+    node_model_timeout_seconds: int = Field(default=900, ge=10, le=3600)
     task_max_attempts: int = 3
 
     # request-scoped leases (ADR-034 workflow runs, ADR-035 tasks): every
@@ -113,9 +120,23 @@ class Settings(BaseSettings):
     # wall clock for one call across all retries and fallbacks; stays under
     # the dashboard's task timeout (7 min)
     llm_total_timeout_seconds: int = Field(default=300, ge=1, le=3600)
+    # one call to a model that was told to think hard, and all its tries (ADR-069)
+    llm_thinking_timeout_seconds: int = Field(default=600, ge=1, le=3600)
     llm_max_retries: int = Field(default=2, ge=0, le=5)
     llm_models_cache_seconds: int = Field(default=300, ge=0, le=86400)
     llm_pricing_file: str = ""  # empty = config/llm_pricing.yml
+
+    # One turn of an agent with tools ends after this many tokens, counted as its
+    # model reports them (0 = no limit), or after this estimated cost in the
+    # currency of the price list (0 = no limit). The next prompt starts at zero.
+    agent_turn_token_budget: int = Field(default=1_000_000, ge=0)
+    agent_turn_cost_budget: float = Field(default=0.0, ge=0)
+
+    # Agents use files and commands only on the controller's own computer (ADR-067).
+    # A controller in a container can't tell which address is its host's: name it
+    # here, comma-separated, as the agent there advertises it. Never another
+    # computer: its files and token would cross the network unencrypted.
+    same_computer_hosts: str = ""
 
     # Legacy one-click model install through the node agent (POST /nodes/{id}/models).
     # Off by default: Lycosa links to the official download page instead (ADR-044).
