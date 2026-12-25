@@ -422,7 +422,9 @@ class Worktrees:
             with tempfile.TemporaryDirectory(prefix="lycosa-index-") as tmp:
                 # its work as it is now, without touching what it has staged
                 index = os.path.join(tmp, "index")
-                shutil.copyfile(os.path.join(copy.git_dir, "index"), index)
+                # with its time: Git trusts a file of the same size and second only
+                # when the index is newer than the file
+                shutil.copy2(os.path.join(copy.git_dir, "index"), index)
                 git.run("add", "--all", index=index)
                 now = git.run("write-tree", index=index).strip()
             files = self._files(git, base, now)
