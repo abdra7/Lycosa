@@ -373,7 +373,22 @@ def _not_run(call: ToolCall) -> Message:
 def _append(session: AgentSession, message: Message) -> None:
     messages = list(session.state.get("messages", []))
     messages.append(message.model_dump(mode="json", exclude_none=True))
-    session.state = {**session.state, "messages": messages[-MAX_MESSAGES:]}
+    session.state = {**session.state, "messages": _newest(messages)}
+
+
+def _newest(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The newest messages of a long chat, from one of the user's prompts on. Cut
+    in the middle of a turn, they began with the result of a call that was gone,
+    and providers refuse such a conversation (F-23)."""
+    newest = messages[-MAX_MESSAGES:]
+    prompts = [i for i, m in enumerate(newest) if m["role"] == Role.USER]
+    if prompts:
+        return newest[prompts[0] :]
+    # one very long turn: what it was asked, then its newest whole steps
+    asked = [m for m in messages if m["role"] == Role.USER][-1:]
+    newest = messages[-MAX_MESSAGES + 1 :]
+    steps = [i for i, m in enumerate(newest) if m["role"] == Role.ASSISTANT]
+    return asked + (newest[steps[0] :] if steps else newest)
 
 
 def _set_state(session: AgentSession, **values: Any) -> None:
