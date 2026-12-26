@@ -205,6 +205,7 @@ async def _drive(
                     model, places[agent] = await look(agent)
                     if model != rest.model:  # the user gave it another one: no need to wait
                         rests[agent] = _Rest()
+            starting: list[uuid.UUID] = []
             for agent, before in needs.items():  # skipping one can skip the next
                 if state(agent) != "waiting":
                     continue
@@ -216,26 +217,31 @@ async def _drive(
                 elif before and all(closed(b, agent) for b in before):
                     put(agent, status="skipped", off=True)
                 elif (
-                    len(working) < SIDE_BY_SIDE
+                    len(working) + len(starting) < SIDE_BY_SIDE
                     and all(state(b) == "succeeded" or off(b) for b in before)
-                    and _free(places.get(agent), [places.get(w) for w in working.values()])
+                    and _free(
+                        places.get(agent), [places.get(w) for w in (*working.values(), *starting)]
+                    )
                     and (agent not in rests or rests[agent].until <= now)
                 ):
                     put(agent, status="running", started_at=_now(), error=None, retry_at=None)
-                    unused = {(a, b) for a, bs in needs.items() for b in bs if closed(b, a)}
-                    working[asyncio.create_task(work(agent, agent in rests, unused))] = agent
+                    starting.append(agent)
             left = [r.until - now for a, r in rests.items() if state(a) == "waiting"]
             pause = min([1.0, *(seconds for seconds in left if seconds > 0)])
-            if not working and any(state(a) == "waiting" for a in needs):
+            idle = not working and not starting
+            if idle and any(state(a) == "waiting" for a in needs):
                 if not await _save(run_id, dict(steps)):
                     return
                 if left:
                     await asyncio.sleep(pause)
                 continue  # after a rest, or an agent before one that was skipped in this round
-            if not working:
+            if idle:
                 break
             if not await _save(run_id, dict(steps)):
                 return
+            for agent in starting:  # only now: Stop goes by what is saved
+                unused = {(a, b) for a, bs in needs.items() for b in bs if closed(b, a)}
+                working[asyncio.create_task(work(agent, agent in rests, unused))] = agent
             done, _ = await asyncio.wait(
                 working, timeout=pause, return_when=asyncio.FIRST_COMPLETED
             )
@@ -269,6 +275,7 @@ async def _drive(
     finally:
         for task in working:
             task.cancel()
+        await asyncio.gather(*working, return_exceptions=True)
 
 
 def _announce(run_id: uuid.UUID, status: str, problem: str | None) -> None:
@@ -298,8 +305,10 @@ def _closed(steps: dict[str, Any], running: str, error: str | None = None) -> di
 
 
 async def stop(db: AsyncSession, run: AgentWorkflowRun) -> list[uuid.UUID]:
-    """End the run and return the agents that were at work. The worker that
-    runs it sees the new status and starts nothing more."""
+    """End the run and return the agents that were at work. This worker's part of
+    it is over then: an agent that was just being started either works, so the
+    caller can stop it, or never will. Another worker sees the new status."""
+    await db.refresh(run, with_for_update=True)
     at_work = [uuid.UUID(a) for a, s in run.steps.items() if s["status"] == "running"]
     claimed = await db.execute(
         update(AgentWorkflowRun)
@@ -311,6 +320,9 @@ async def stop(db: AsyncSession, run: AgentWorkflowRun) -> list[uuid.UUID]:
     await db.refresh(run)
     if not getattr(claimed, "rowcount", 0):
         return []
+    if (task := _live.get(run.id)) is not None:
+        task.cancel()
+        await asyncio.wait({task})
     _announce(run.id, "stopped", None)
     return at_work
 
