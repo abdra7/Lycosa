@@ -127,6 +127,8 @@ MODE_NOTES = {
 }
 
 WEB_SEARCH = "mcp__lycosa_web__web_search"  # Lycosa's own (ADR-071)
+# its answer's second line, for the user: which engine gave the results
+SEARCH_ENGINE = re.compile(r'[^\n]*\nResults for "[^\n]*" from ([^"\n]{1,40})\.(?:\n|$)')
 WEB_OFF = (
     "Web search is off on this computer now. When the user asks you to search the web, "
     "don't run a command. Answer in text that web search is off, and that the user can turn "
@@ -1225,6 +1227,7 @@ async def _record_result(
         affected_paths=result.get("affected_paths", []),
         checkpoint_id=result.get("checkpoint_id"),
         **({"command": command_view} if command_view else {}),
+        **({"engine": found[1]} if (found := _search_engine(call, value)) else {}),
     )
     detail: dict[str, Any] = {
         "tool": call.name,
@@ -1247,6 +1250,12 @@ async def _record_result(
         resource_id=str(session.id),
         detail=detail,
     )
+
+
+def _search_engine(call: ToolCall, value: dict[str, Any]) -> re.Match[str] | None:
+    if call.name != WEB_SEARCH:
+        return None
+    return SEARCH_ENGINE.match(str(value.get("content") or "")[:2000])
 
 
 async def _tool_message(
