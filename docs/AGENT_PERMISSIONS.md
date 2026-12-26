@@ -51,6 +51,8 @@ You choose a mode for each session or workflow agent.
 | Other commands | – | – | **asks** | **asks** |
 | MCP tools, web search, reading a web page | – | – | **asks** | **asks** |
 
+- You can change the mode in the middle of a chat. The model gets what you and it said
+  before, in every mode, but not the files that an agent read.
 - "Asks" shows you the exact action. Your *yes* is signed for that action only: the
   same tool with other arguments, another folder or a second run needs a new one.
   A question stays open for 10 minutes; after that, a yes no longer counts.
@@ -77,7 +79,9 @@ You choose a mode for each session or workflow agent.
 - **One turn:** 24 model calls (12 on a Claude plan) and 1,000,000 tokens. Change the
   second with `AGENT_TURN_TOKEN_BUDGET` on the controller; `AGENT_TURN_COST_BUDGET`
   adds a limit on the estimated cost. The next prompt starts at zero.
-- **Cloud models** get text from the folder only after you allow it for that session.
+- **Cloud models** get text from the folder only after you allow it for that session. That
+  counts for what an agent answered, too: a chat that goes on in the mode *Chat* with a cloud
+  model leaves the agent's part out until you allow it, and the model is told so.
 
 ## What is *not* protected
 

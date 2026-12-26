@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -60,6 +61,7 @@ from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent
 from app.models.node import NodeStatus
 from app.services import node_link
 from app.services.audit import audit
+from app.services.chat_history import Turn, aware, newest
 from app.services.node_link import AgentTarget, NodeLinkError
 from app.services.same_computer import tools_refusal
 
@@ -415,14 +417,17 @@ async def start_turn(
     knowledge: Any = None,
     answers: str | None = None,
     note: str | None = None,
+    said: Sequence[Turn] = (),
 ) -> None:
     """`knowledge` (a RetrievalResult) adds the retrieved excerpts to what the
     model reads; the timeline shows the prompt and which files they came from.
     `answers` are those of the agents this one builds on (ADR-058). They stay in
     the conversation, so the same ones are sent once. `note` is what Lycosa has
-    to say about the agent's copy of the project (ADR-061)."""
+    to say about the agent's copy of the project (ADR-061). `said` are the plain
+    answers of the same chat; the agent hears each one once (F-06)."""
     if session.status in ("running", "awaiting_approval"):
         raise RuntimeError_(409, "The agent is busy; wait for it or stop it first")
+    await _hear(db, session, said)
     chunks = list(knowledge.chunks) if knowledge is not None else []
     content = text
     if chunks:
@@ -455,6 +460,41 @@ async def start_turn(
         await emit(db, session, "knowledge", sources=sources)
     await db.commit()
     spawn(session.id, actor)
+
+
+async def _hear(db: AsyncSession, session: AgentSession, said: Sequence[Turn]) -> None:
+    """Put the plain answers since the agent's last turn into its conversation,
+    before its next prompt. The ones from before it, in a chat that began in an
+    older Lycosa, come first."""
+    heard = session.state.get("heard_until")
+    if heard:
+        said = [t for t in said if t.at > datetime.fromisoformat(heard)]
+    if not said:
+        return
+    known = list(session.state.get("messages", []))
+    last = None
+    if known and not heard:
+        last = await db.scalar(
+            select(func.max(AgentEvent.created_at)).where(
+                AgentEvent.session_id == session.id, AgentEvent.kind == "user"
+            )
+        )
+    before = [t for t in said if last is not None and t.at <= aware(last)]
+    after = [t for t in said if t not in before]
+    parts = [_as_messages(before), known, _as_messages(after)]
+    _set_state(
+        session,
+        messages=_newest([m for part in parts for m in part]),
+        heard_until=max(t.at for t in said).isoformat(),
+    )
+
+
+def _as_messages(turns: Sequence[Turn]) -> list[dict[str, Any]]:
+    messages = []
+    for turn in newest(turns):
+        messages.append(Message(role=Role.USER, content=turn.question))
+        messages.append(Message(role=Role.ASSISTANT, content=turn.answer))
+    return [m.model_dump(mode="json", exclude_none=True) for m in messages]
 
 
 def _begin(session: AgentSession) -> None:
