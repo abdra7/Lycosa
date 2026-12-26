@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import API_KEY_HEADER
+from app.llm import local_model
 from app.models import AuditLog
 from app.services import node_models
 from tests.conftest import ADMIN_EMAIL, bearer, login, make_node
@@ -159,6 +160,49 @@ async def test_blank_means_the_first_model_that_can_chat(db_session: AsyncSessio
     assert node_models.model_for(node).name == "mystery:7b"
     node.default_model = {"runtime": "ollama", "name": "removed:7b"}
     assert node_models.model_for(node).name == "llama3.2:1b"
+
+
+BIG = details("big:14b", "completion", "tools", size_bytes=9 * 10**9)
+SMALL = details("small:1b", "completion", "tools", size_bytes=13 * 10**8)
+HUGE = details("huge:70b", "completion", "tools", size_bytes=40 * 10**9)
+
+
+@pytest.mark.parametrize(
+    ("ram", "models", "taken"),
+    [
+        (7.8, [BIG, SMALL], "small:1b"),  # F-07: it took the first, which its own page marks
+        (32, [BIG, SMALL], "big:14b"),  # both fit: the first, as ever
+        (7.8, [HUGE, BIG], "huge:70b"),  # none fits: as ever
+        (None, [BIG, SMALL], "big:14b"),  # the memory isn't known
+        (7.8, [details("unsized:7b", "completion"), SMALL], "unsized:7b"),  # nor its size
+    ],
+)
+@respx.mock(assert_all_mocked=False)
+async def test_automatic_leaves_out_a_model_that_does_not_fit(
+    respx_mock, client: AsyncClient, db_session: AsyncSession, users: dict, ram, models, taken
+) -> None:
+    node = await with_models(db_session, "n", *models)
+    node.hardware_profile = {
+        **node.hardware_profile,
+        "ram_gb": ram,
+        "extra": {"agent_capabilities": {"local_chat": True}},
+    }
+    await db_session.commit()
+    headers = bearer(await login(client, ADMIN_EMAIL))
+    listed = (await client.get(f"/api/v1/nodes/{node.id}/models", headers=headers)).json()
+    assert listed["used_when_blank"]["name"] == taken
+    target = respx_mock.post("http://n:8010/execute").mock(return_value=OK)
+    for where in ({}, {"node_id": str(node.id)}):  # Automatic, and this computer's own choice
+        assert (await ask(client, **where))["status"] == "succeeded"
+        assert json.loads(target.calls.last.request.content)["model"] == taken
+    # an agent whose model is left to the computer
+    assert (await local_model.find(db_session, node.id, None, None)).model.id == taken
+    # the user's own choice counts, whatever its size
+    chosen = await ask(client, node_id=str(node.id), model=models[0]["name"])
+    assert chosen["result"]["model"] == models[0]["name"]
+    node.default_model = {"runtime": "ollama", "name": models[0]["name"]}
+    await db_session.commit()
+    assert (await ask(client, node_id=str(node.id)))["result"]["model"] == models[0]["name"]
 
 
 async def test_never_an_embedding_model_nor_one_that_runs_elsewhere(

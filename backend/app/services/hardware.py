@@ -34,6 +34,7 @@ from app.schemas.hardware import (
     RuntimeV2,
     ValueState,
 )
+from app.services.model_fit import Machine, machine_from
 
 
 def detected_v2(profile: dict[str, Any] | None) -> HardwareProfileV2 | None:
@@ -224,6 +225,11 @@ async def list_overrides(db: AsyncSession, node_id: uuid.UUID) -> list[NodeHardw
         .order_by(NodeHardwareOverride.device_key)
     )
     return list(rows.scalars())
+
+
+async def machine_of(db: AsyncSession, node: Node) -> Machine:
+    """What the estimates use of this computer, with the owner's corrections."""
+    return machine_from(effective_hardware(node, await list_overrides(db, node.id)))
 
 
 async def replace_overrides(
