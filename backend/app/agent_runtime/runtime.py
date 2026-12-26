@@ -155,8 +155,11 @@ _running_commands: dict[uuid.UUID, tuple[AgentTarget, str]] = {}  # node, call i
 STOP_WAIT_SECONDS = 30.0
 
 
-async def _think(session_id: uuid.UUID, call: Any) -> Any:
-    """Await a model call that Stop may cancel."""
+async def _think(db: AsyncSession, session_id: uuid.UUID, call: Any) -> Any:
+    """Await a model call that Stop may cancel. It can take minutes, so nothing
+    stays open in the database meanwhile: a locked row of this session held up the
+    lease, and with it the approvals and turns of other agents (F-02)."""
+    await db.commit()
     task = asyncio.ensure_future(call)
     _model_calls[session_id] = task
     try:
@@ -341,8 +344,28 @@ def _check_budget(session: AgentSession, steps: int, budget: int) -> None:
         )
 
 
+NOT_RUN = json.dumps(
+    {"status": "cancelled", "error": "The turn ended first: this was not run, or not finished"}
+)
+
+
 def _messages(session: AgentSession) -> list[Message]:
-    return [Message.model_validate(m) for m in session.state.get("messages", [])]
+    """The conversation for the model. A turn that was stopped or cut off can leave
+    tool calls without a result, and providers refuse such a conversation."""
+    messages = [Message.model_validate(m) for m in session.state.get("messages", [])]
+    answered = {m.tool_call_id for m in messages if m.role == Role.TOOL}
+    whole: list[Message] = []
+    open_calls: list[ToolCall] = []
+    for message in messages:
+        if message.role != Role.TOOL:
+            whole += [_not_run(call) for call in open_calls]
+            open_calls = [c for c in message.tool_calls if c.id not in answered]
+        whole.append(message)
+    return whole + [_not_run(call) for call in open_calls]
+
+
+def _not_run(call: ToolCall) -> Message:
+    return Message(role=Role.TOOL, tool_call_id=call.id, name=call.name, content=NOT_RUN)
 
 
 def _append(session: AgentSession, message: Message) -> None:
@@ -456,9 +479,16 @@ async def heartbeat_live_sessions(db: AsyncSession) -> int:
     live = live_sessions()
     if not live:
         return 0
+    # a row in use belongs to a turn that is writing right now: it gets its beat
+    # next time. Waiting for it would keep the rows before it locked (F-02)
+    free = (
+        select(AgentSession.id)
+        .where(AgentSession.id.in_(live), AgentSession.status == "running")
+        .with_for_update(skip_locked=True)
+    )
     result = await db.execute(
         update(AgentSession)
-        .where(AgentSession.id.in_(live), AgentSession.status == "running")
+        .where(AgentSession.id.in_((await db.scalars(free)).all()))
         .values(heartbeat_at=datetime.now(UTC))
         .execution_options(synchronize_session=False)
     )
@@ -632,8 +662,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         if session.status == "stopped" or session.id in _stopping:
             return
         _check_budget(session, iterations, budget)
-        iterations += 1
-        _set_state(session, iterations=iterations)
+        iterations += 1  # saved with the answer: a step the model refused doesn't count
         system = f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}"
         if no_web:
             system += f"\n{no_web}"
@@ -656,7 +685,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 reasoning_effort=session.state.get("effort"),
             )
             try:
-                result = await _think(session.id, gateway.generate(db, ctx, request, [target]))
+                result = await _think(db, session.id, gateway.generate(db, ctx, request, [target]))
             except UnsupportedCapabilityError:
                 if not specs:
                     raise
@@ -683,12 +712,14 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 for c in calls
             ]
             calls = _with_own_ids(session, calls)
+        _set_state(session, iterations=iterations)
         _append(session, Message(role="assistant", content=content, tool_calls=calls))
         if content:
             await emit(db, session, "assistant", text=content)
         if not calls:
             from app.agent_runtime import worktrees  # it builds on this module
 
+            await db.commit()
             await worktrees.save(db, session)
             session.status = "idle"
             _set_state(session, iterations=0)
@@ -831,7 +862,7 @@ async def _prompt_json_step(
             reasoning_effort=session.state.get("effort"),
         )
         try:
-            result = await _think(session.id, gateway.generate(db, ctx, request, [target]))
+            result = await _think(db, session.id, gateway.generate(db, ctx, request, [target]))
         except (UnsupportedCapabilityError, InvalidRequestError):
             if not bound:
                 raise
@@ -1067,6 +1098,7 @@ async def _execute_reads(
     order it asked."""
     for call in calls:
         await _announce_call(db, session, call, READ)
+    await db.commit()  # no lock while the computer works (F-02)
     try:
         node = await _node_target(db, session.node_id)
     except RuntimeError_ as exc:
@@ -1120,6 +1152,7 @@ async def _execute(
             ),
             "expires_at": expires,
         }
+    await db.commit()  # no lock while the computer works (F-02)
     waits = call.name == "run_command" and not arguments.get("run_in_background")
     if waits or risk == EXTERNAL:
         _running_commands[session.id] = (await _node_target(db, session.node_id), body["call_id"])
