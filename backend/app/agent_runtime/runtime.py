@@ -930,7 +930,7 @@ async def _process(
     for index, raw in enumerate(calls):
         if index < done:
             continue
-        if session.id in _stopping:
+        if session.id in _stopping or await _stopped(db, session):
             await db.commit()  # keep what already ran; stop() records the rest
             return False
         if len(reads := _leading_reads(by_id, calls[index:])) > 1:
@@ -1042,6 +1042,15 @@ async def _process(
         await _execute(db, session, actor, call, risk)
     _set_state(session, pending=[])
     return True
+
+
+async def _stopped(db: AsyncSession, session: AgentSession) -> bool:
+    """Whether a Stop was saved meanwhile, by whichever worker. The row stays
+    locked until the next commit, so none can come between this and the action."""
+    status = await db.scalar(
+        select(AgentSession.status).where(AgentSession.id == session.id).with_for_update()
+    )
+    return status in (None, "stopped")
 
 
 def _leading_reads(by_id: dict[str, dict[str, Any]], calls: list[dict[str, Any]]) -> list[ToolCall]:
@@ -1271,6 +1280,10 @@ async def decide(
     approval = await db.get(AgentApproval, approval_id)
     if approval is None or approval.session_id != session.id:
         raise RuntimeError_(404, "Approval not found")
+    # one decision at a time: a second click, or one that arrives after a Stop,
+    # sees what the first one did (F-01)
+    await db.refresh(session, with_for_update=True)
+    await db.refresh(approval)
     if session.status != "awaiting_approval" or approval.status != "pending":
         raise RuntimeError_(409, "This approval was already decided")
     pending = session.state.get("pending") or []
@@ -1423,7 +1436,7 @@ async def _resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -
     async with get_runtime_sessionmaker()() as db:
         session = await db.get(AgentSession, session_id)
         approval = await db.get(AgentApproval, approval_id)
-        if session is None or approval is None:
+        if session is None or approval is None or session.status != "running":
             return
         try:
             listing = await node_tools(db, session.node_id)
@@ -1475,10 +1488,14 @@ async def _halt(session_id: uuid.UUID) -> None:
 
 
 async def stop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
-    await _halt(session.id)
-    # read the session as the turn left it, then record the stop
-    await db.rollback()
-    await db.refresh(session)
+    session_id = session.id
+    for _ in range(2):
+        await db.rollback()  # the turn has to write to its row to come to an end
+        await _halt(session_id)
+        # read the session as the turn left it, then record the stop
+        await db.refresh(session, with_for_update=True)
+        if session_id not in live_sessions():
+            break  # else an approval that came meanwhile has started it again
     session.status = "stopped"
     for approval in (
         await db.execute(
