@@ -12,6 +12,7 @@ from pydantic_settings import (
 
 from lycosa_agent import settings_file
 from lycosa_agent.runtimes.local import LocalServerSetting, ollama_address
+from lycosa_agent.web_search import engines_of
 
 
 class AgentSettings(BaseSettings):
@@ -43,6 +44,12 @@ class AgentSettings(BaseSettings):
     @model_validator(mode="after")
     def _find_ollama(self) -> "AgentSettings":
         self.ollama_url = self.ollama_url.strip() or ollama_address(os.environ.get("OLLAMA_HOST"))
+        return self
+
+    @model_validator(mode="after")
+    def _known_engines(self) -> "AgentSettings":
+        if "searxng" in engines_of(self.web_search) and not self.searxng_url.strip():
+            raise ValueError("web search with searxng needs its address (LYCOSA_SEARXNG_URL)")
         return self
 
     controller_url: str = "http://localhost:8000"
@@ -90,6 +97,11 @@ class AgentSettings(BaseSettings):
     # {"mcpServers": {"name": {"command": ...} or {"url": ...}}}. Empty =
     # ~/.lycosa-agent/mcp.json; without that file there are none.
     mcp_file: str = ""
+    # Web search for agents with tools (ADR-071): the engines in the order they are
+    # asked, e.g. "exa,parallel". Empty (default) = off. The search words go to
+    # these engines. "searxng" is one of your own and needs its address.
+    web_search: str = ""
+    searxng_url: str = ""
     # where checkpoints (copies taken before a change, for rollback) are kept;
     # empty = ~/.lycosa-agent/checkpoints
     checkpoint_dir: str = ""

@@ -12,6 +12,7 @@ import { useStandalone } from "../../state/standalone";
 import { useTheme } from "../../state/theme";
 import { useToast } from "../../state/toast";
 import { AdminScreen } from "../admin/AdminScreen";
+import { BotsScreen } from "../bots/BotsScreen";
 import { ChatScreen } from "../chat/ChatScreen";
 import { KnowledgeScreen } from "../knowledge/KnowledgeScreen";
 import { ProvidersScreen } from "../llm/ProvidersScreen";
@@ -23,11 +24,12 @@ import { TasksScreen } from "../tasks/TasksScreen";
 import { RunView } from "../workflows/RunView";
 import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
 
-// Chat (the screen is still there) has no icon until something new takes its
-// place; a CLI session in Chat mode does the same
+// Chat (the screen is still there) has no icon: Bot took its place (ADR-070),
+// and a CLI session in Chat mode does the same
 const SECTIONS: { id: Section; label: string; icon: string }[] = [
   { id: "nodes", label: "Nodes", icon: "nodes" },
   { id: "tasks", label: "CLI", icon: "terminal" },
+  { id: "bots", label: "Bot", icon: "bot" },
   { id: "workflows", label: "Workflows", icon: "workflows" },
   { id: "knowledge", label: "Knowledge", icon: "knowledge" },
   { id: "providers", label: "Providers", icon: "providers" },
@@ -103,6 +105,8 @@ function Content() {
       return <TasksScreen />;
     case "chat":
       return <ChatScreen />;
+    case "bots":
+      return <BotsScreen />;
     case "workflows":
       return <WorkflowsScreen />;
     case "knowledge":

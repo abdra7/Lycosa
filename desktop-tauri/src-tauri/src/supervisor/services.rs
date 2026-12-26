@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::config::Secrets;
+use super::config::{Secrets, WebSearch};
 use super::paths::{DataLayout, RuntimeLayout};
 use super::postgres::{DB_NAME, DB_USER};
 use super::process::{self, Env};
@@ -222,6 +222,17 @@ pub fn agent_command(
     )
 }
 
+/// Turn web search on for the local agent (ADR-071): the agent starts its own
+/// small server for it.
+pub fn with_web_search(cmd: &mut tokio::process::Command, web: Option<&WebSearch>) {
+    if let Some(web) = web {
+        cmd.env("LYCOSA_WEB_SEARCH", &web.engines);
+        if let Some(url) = &web.searxng_url {
+            cmd.env("LYCOSA_SEARXNG_URL", url);
+        }
+    }
+}
+
 pub fn node_name() -> String {
     let host = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -308,6 +319,32 @@ mod tests {
             "commands need an allowed workspace folder"
         );
     }
+    #[test]
+    fn web_search_reaches_the_agent_only_when_it_is_on() {
+        let web = |on: Option<WebSearch>| {
+            let mut cmd = tokio::process::Command::new("agent");
+            with_web_search(&mut cmd, on.as_ref());
+            env_of(&cmd)
+        };
+        assert!(web(None).is_empty());
+        let pair = |k: &str, v: &str| (k.to_string(), v.to_string());
+        let public = WebSearch {
+            engines: "exa,parallel".into(),
+            searxng_url: None,
+        };
+        assert_eq!(
+            web(Some(public)),
+            [pair("LYCOSA_WEB_SEARCH", "exa,parallel")]
+        );
+        let own = WebSearch {
+            engines: "searxng".into(),
+            searxng_url: Some("http://127.0.0.1:8888".into()),
+        };
+        let env = web(Some(own));
+        assert!(env.contains(&pair("LYCOSA_WEB_SEARCH", "searxng")));
+        assert!(env.contains(&pair("LYCOSA_SEARXNG_URL", "http://127.0.0.1:8888")));
+    }
+
     #[test]
     fn the_agent_offers_claude_only_for_the_named_user() {
         let dir = tempfile::tempdir().unwrap();

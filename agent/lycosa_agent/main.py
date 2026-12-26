@@ -23,7 +23,7 @@ import httpx
 import uvicorn
 from pydantic import ValidationError
 
-from lycosa_agent import __version__, netcheck, settings_file
+from lycosa_agent import __version__, netcheck, settings_file, web_search
 from lycosa_agent.client import ControllerClient
 from lycosa_agent.config import AgentSettings
 from lycosa_agent.discovery import DiscoveryAdvertiser
@@ -58,7 +58,7 @@ def _with_capabilities(profile: dict, settings: AgentSettings) -> dict:
         **capabilities(
             files=files,
             commands=files and settings.agent_commands,
-            mcp=files and _mcp_servers(settings).file.is_file(),
+            mcp=files and (bool(settings.web_search) or _mcp_servers(settings).file.is_file()),
         ),
         "claude_subscription": settings.claude_subscription,
         # whether this computer's owner allowed workspace folders (ADR-042)
@@ -98,7 +98,20 @@ def _claude_runtime(settings: AgentSettings) -> ClaudeCodeRuntime | None:
 
 def _mcp_servers(settings: AgentSettings) -> McpServers:
     file = Path(settings.mcp_file) if settings.mcp_file else None
-    return McpServers(file or Path.home() / ".lycosa-agent" / "mcp.json")
+    return McpServers(file or Path.home() / ".lycosa-agent" / "mcp.json", _web_search(settings))
+
+
+def _web_search(settings: AgentSettings) -> dict[str, dict[str, Any]]:
+    """Lycosa's own MCP server, when this computer's owner turned web search on
+    (ADR-071). It runs with the same Python as the agent."""
+    if not settings.web_search:
+        return {}
+    package = Path(web_search.__file__).parents[1]
+    python = {"PYTHONPATH": str(package), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONUTF8": "1"}
+    args = ["-m", "lycosa_agent.web_search", "--engines", settings.web_search]
+    if settings.searxng_url:
+        args += ["--searxng", settings.searxng_url]
+    return {web_search.SERVER: {"command": sys.executable, "args": args, "env": python}}
 
 
 def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None:
@@ -576,6 +589,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     sub.add_parser("settings", help="show the saved settings (never the key)")
     sub.add_parser("mcp", help="start your MCP servers once and list their tools")
+    web_search.add_arguments(
+        sub.add_parser("web-search", help="Lycosa's web search as an MCP server, over stdio")
+    )
     return parser
 
 
@@ -655,6 +671,13 @@ def cli() -> None:
         if args.command == "settings":
             print(settings_file.describe())
             return
+        if args.command == "web-search":
+            try:
+                return web_search.serve(args.engines, args.searxng)
+            except ValueError as exc:
+                raise Problem(
+                    "bad_settings", str(exc), "See `lycosa-agent web-search --help`."
+                ) from None
         if args.command == "mcp":
             servers = _mcp_servers(AgentSettings())
             try:

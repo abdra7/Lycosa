@@ -34,6 +34,7 @@
     "allow-standalone-set-workspace-folders",
     "allow-standalone-set-agent-commands",
     "allow-standalone-set-claude-owner",
+    "allow-standalone-set-web-search",
     "allow-pick-folder",
     "allow-standalone-status",
     "allow-standalone-enable",

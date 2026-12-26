@@ -126,6 +126,18 @@ MODE_NOTES = {
     "need the user's approval.",
 }
 
+WEB_SEARCH = "mcp__lycosa_web__web_search"  # Lycosa's own (ADR-071)
+WEB_OFF = (
+    "Web search is off on this computer now. When the user asks you to search the web, "
+    "don't run a command. Answer in text that web search is off, and that the user can turn "
+    "it on in Lycosa under: This computer → Local node → Web search."
+)
+WEB_NOT_IN_PLAN = (
+    "Web search doesn't work in the mode Plan. When the user asks you to search the web, "
+    "don't run a command. Answer in text that web search needs the mode Agent, which the "
+    "user can choose in the settings of this bot."
+)
+
 COPY_NOTE = (
     "You work in your own copy of the project, on the Git branch {branch}. Lycosa brings in "
     "the work of others and commits yours. Don't switch branches, merge or push."
@@ -582,13 +594,27 @@ def leaves_computer(target: NodeModel) -> str:
     )
 
 
+def _no_web(session: AgentSession, offered: list[dict[str, Any]]) -> str | None:
+    """What a bot is told when it can't search the web. It is told as a fact: a
+    small model that had to find out from its tools tried commands instead."""
+    names = {str(t.get("id")) for t in offered}
+    if not session.state.get("bot"):
+        return None
+    if WEB_SEARCH in names:
+        return WEB_NOT_IN_PLAN if session.mode == "plan" else None
+    # a server that the user added may search the web, so nothing is claimed
+    return None if any(n.startswith("mcp__") for n in names) else WEB_OFF
+
+
 async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
     target = await _target(db, session, actor)
     tools: list[dict[str, Any]] = []
+    no_web: str | None = None
     if ALLOWED[session.mode]:
         listing = await node_tools(db, session.node_id)
         tools = [t for t in listing["tools"] if t.get("risk") in ALLOWED[session.mode]]
         _set_state(session, shell=(listing.get("commands") or {}).get("shell") or "bash")
+        no_web = _no_web(session, listing["tools"])
     by_id = {t["id"]: t for t in tools}
     specs = [
         ToolSpec(
@@ -609,8 +635,13 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         iterations += 1
         _set_state(session, iterations=iterations)
         system = f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}"
+        if no_web:
+            system += f"\n{no_web}"
+        bot = session.state.get("bot")  # a bot's name; the title is its chat's (ADR-070)
         if purpose := session.state.get("purpose"):
-            system += f"\nYou are {session.title}. Your job: {purpose}"
+            system += f"\nYou are {bot or session.title}. Your job: {purpose}"
+        elif bot:
+            system += f"\nYou are {bot}."
         if copy := session.state.get("worktree"):
             system += "\n" + COPY_NOTE.format(branch=copy["branch"])
         if specs and tool_strategy(session, target.account) == PROMPT_JSON:
@@ -824,7 +855,8 @@ async def _prompt_json_step(
         messages = [*messages, prompt_tools.repair_message(parsed.reason, bound=bound)]
     failures = int(session.state.get("protocol_failures", 0)) + 1
     _set_state(session, protocol_failures=failures)
-    if failures >= MAX_PROTOCOL_FAILURES:
+    # a bot's mode belongs to the bot, not to one of its chats
+    if failures >= MAX_PROTOCOL_FAILURES and not session.state.get("bot"):
         await _downgrade(db, session)
         await db.commit()
         raise RuntimeError_(

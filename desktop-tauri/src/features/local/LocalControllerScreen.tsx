@@ -8,6 +8,7 @@ import { activeProfile, principalOf, useSession } from "../../state/session";
 import { SERVICE_STATE_COLOR, useStandalone, type StandaloneStatus } from "../../state/standalone";
 import { useToast } from "../../state/toast";
 import { FirewallNote } from "../nodes/FirewallNote";
+import { WebSearch } from "./WebSearch";
 
 const LOG_SOURCES = [
   ["supervisor", "Supervisor"],
@@ -137,12 +138,13 @@ export function LocalControllerScreen() {
           </tbody>
         </table>
       </Card>
-      <div className="two-col">
+      {/* the long card has the right side to itself; Network and Data share the left */}
+      <div className="two-col" style={{ gridTemplateRows: "auto 1fr" }}>
         {/* a saved change re-mounts the card with the new values */}
         <NetworkCard key={`${status.exposeOnLan}-${status.lanPort}`} status={status} />
-        <NodeCard status={status} me={onLocal ? (principalOf(session.status)?.email ?? null) : null} />
+        <div style={{ gridRow: "span 2" }}><NodeCard status={status} me={onLocal ? (principalOf(session.status)?.email ?? null) : null} /></div>
+        <div style={{ display: "grid", alignSelf: "stretch" }}><DataCard status={status} /></div>
       </div>
-      <DataCard status={status} />
       <LogsCard />
       {element}
     </div>
@@ -241,6 +243,7 @@ function NodeCard({ status, me }: { status: StandaloneStatus; me: string | null 
         </p>
         <WorkspaceFolders status={status} />
         <ClaudePlan status={status} me={me} />
+        <WebSearch status={status} />
         {busy && <LinearProgress />}
       </div>
     </Card>

@@ -6,6 +6,32 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
+**Bots, and a web search that needs no key.** Make an assistant once, with its own
+instructions, model and permissions, and talk to it in as many chats as you like. Bots and
+agents can search the web from your own computer, and ask you before each search.
+
+### Added
+
+- **Bots** (ADR-070): a new page, *Bot*, for assistants that you make once and talk to in
+  many chats. A bot has a name, instructions, a model, an icon and a color, and starts
+  without any tool. Make one from nothing or from five templates; start, stop, copy and
+  delete it. With a folder it works like an agent: the same modes, questions and Undo.
+  Bots are personal. [What a bot may do](docs/BOTS.md).
+- **Web search for bots and agents** (ADR-071), off until you turn it on under *This
+  computer → Local node → Web search*. Every search and every page asks first. Exa and
+  Parallel need no key; your own SearXNG is a choice.
+  Pages on this computer and in your network are never read.
+
+### Changed
+
+- The database gets one new table, `bots` (migration 0024). Nothing that was there changes.
+- *This computer*: Data stands under Network, so the left side of the page isn't empty beside
+  the long *Local node* card.
+- A new README with pictures of each part and a 52-second film. The detailed text moved to
+  the new [user guide](docs/GUIDE.md).
+
 ### Fixed
 
 - The list of an agent's changed files could miss a file, when the agent changed it in the
@@ -1021,7 +1047,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/abdra7/Lycosa/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/abdra7/Lycosa/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/abdra7/Lycosa/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/abdra7/Lycosa/compare/v0.5.1...v0.6.0

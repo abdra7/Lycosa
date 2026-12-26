@@ -3,6 +3,7 @@
 
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.audit import AuditLog
+from app.models.bot import Bot
 from app.models.cli import AgentWorkflowRun, CliSession, CliWorkspace, WorkflowBlock
 from app.models.knowledge import (
     Document,
@@ -35,6 +36,7 @@ __all__ = [
     "ApiKey",
     "AuditLog",
     "AgentWorkflowRun",
+    "Bot",
     "CliSession",
     "CliWorkspace",
     "Document",

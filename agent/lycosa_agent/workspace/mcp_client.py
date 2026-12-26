@@ -321,16 +321,22 @@ class StdioLink(_Link):
 
 
 class HttpLink(_Link):
-    """A server at an address: every message is one POST."""
+    """A server at an address: every message is one POST. `direct`: over IPv4 and
+    without a proxy, for one that takes nothing else (Exa, web_search.py)."""
 
-    def __init__(self, url: str, headers: dict[str, str]) -> None:
+    def __init__(self, url: str, headers: dict[str, str], *, direct: bool = False) -> None:
         super().__init__()
         self._url = url
         self._session: str | None = None
         host = httpx.URL(url).host
         # a system proxy must not see calls to this computer
         local = host in ("localhost", "127.0.0.1", "::1")
-        self._client = httpx.Client(headers=headers, follow_redirects=False, trust_env=not local)
+        self._client = httpx.Client(
+            headers=headers,
+            follow_redirects=False,
+            trust_env=not local and not direct,
+            transport=httpx.HTTPTransport(local_address="0.0.0.0") if direct else None,
+        )
         self.schemas: dict[str, Any] = {}  # by tool name, for the headers some want
 
     def request(
@@ -571,8 +577,12 @@ def tool_id(server: str, tool: str) -> str:
 
 
 class McpServers:
-    def __init__(self, file: Path) -> None:
+    """`own`: servers that belong to Lycosa itself, under names that the file can't
+    take (web search, ADR-071)."""
+
+    def __init__(self, file: Path, own: dict[str, dict[str, Any]] | None = None) -> None:
         self.file = file
+        self._own = own or {}
         self.problem: str | None = None  # with the file itself
         self._servers: dict[str, _Server] = {}
         self._seen: tuple[int, int] | None = None
@@ -614,7 +624,10 @@ class McpServers:
         servers that are starting."""
         with self._lock:
             configs = self._configs()
+            if configs is None and not self._servers and self._own:
+                configs = {}  # there is no file, and that is fine
             if configs is not None:
+                configs = {**configs, **self._own}
                 for name in list(self._servers):
                     if self._servers[name].config != configs.get(name):
                         self._close(self._servers.pop(name))

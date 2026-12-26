@@ -7,6 +7,9 @@ whose timeline, approvals, stop and undo are served by /agent/sessions/{id}.
 The Workflows page's agents are sessions too, in workspaces of their own kind
 and connected to each other (ADR-058). So are its blocks, which do something
 else than ask a model (ADR-062). Runs of a workflow: agent_workflows.py.
+
+And so are the chats with a bot (ADR-070): each prompt takes the settings, name
+and instructions of the bot. The bots themselves: bots.py.
 """
 
 import asyncio
@@ -34,11 +37,13 @@ from app.llm.routing import LOCAL_ONLY, is_local_target
 from app.llm.types import TokenTotals, Usage
 from app.models import (
     AgentWorkflowRun,
+    Bot,
     CliSession,
     CliWorkspace,
     LLMProviderAccount,
     Node,
     Task,
+    TaskExecution,
     TaskStatus,
     WorkflowBlock,
 )
@@ -209,6 +214,46 @@ async def _ensure_idle(db: AsyncSession, session_id: uuid.UUID) -> None:
         raise HTTPException(409, "This session's agent is working. Wait for it or stop it.")
 
 
+async def _follow_bot(db: AsyncSession, session: CliSession) -> None:
+    """A prompt in a bot's chat runs with the bot's settings as they are now, and
+    not at all while the bot is stopped (ADR-070). The bot's row stays locked
+    until the prompt's work is saved, so a stop finds all that it has to end."""
+    bot = await db.get(
+        Bot, session.workspace_id, with_for_update={"read": True}, populate_existing=True
+    )
+    if bot is None:
+        return
+    if bot.stopped:
+        raise HTTPException(409, "This bot is stopped. Start it to send messages.")
+    session.settings, session.node_id = bot.settings, bot.node_id
+
+
+async def _role(db: AsyncSession, session: CliSession) -> tuple[str | None, str | None]:
+    """(a bot's name, the job) for the session's model. Without a bot, its name
+    is the session's."""
+    bot = await db.get(Bot, session.workspace_id)
+    if bot is None:
+        return None, session.purpose
+    workspace = await db.get(CliWorkspace, session.workspace_id)
+    assert workspace is not None
+    return workspace.name, bot.instructions or None
+
+
+async def _forget_tasks(db: AsyncSession, session_ids: list[uuid.UUID]) -> None:
+    """Delete what was said in a bot's chats. What it used stays counted."""
+    ids = select(Task.id).where(Task.cli_session_id.in_(session_ids))
+    await db.execute(
+        delete(TaskExecution)
+        .where(TaskExecution.task_id.in_(ids))
+        .execution_options(synchronize_session=False)
+    )
+    await db.execute(
+        delete(Task)
+        .where(Task.cli_session_id.in_(session_ids))
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def _agent_of(db: AsyncSession, session_id: uuid.UUID) -> AgentSession | None:
     return await db.scalar(select(AgentSession).where(AgentSession.cli_session_id == session_id))
 
@@ -301,10 +346,12 @@ async def _sync_agent(
         model_node=str(session.node_id) if own_model else None,
         model_runtime=settings.model_runtime if own_model else None,
     )
-    if session.purpose:
-        state["purpose"] = session.purpose
-    else:
-        state.pop("purpose", None)
+    bot, purpose = await _role(db, session)
+    for key, value in (("bot", bot), ("purpose", purpose)):
+        if value:
+            state[key] = value
+        else:
+            state.pop(key, None)
     agent.state = state
     agent.title = session.name[:80]
     agent.mode = config.mode
@@ -593,6 +640,8 @@ async def create_session(
     workspace = await _workspace(db, workspace_id, principal)
     if body.block is not None and (workspace.kind != "workflow" or body.settings != CliSettings()):
         raise HTTPException(422, "A block belongs to a workflow and has no model.")
+    if (bot := await db.get(Bot, workspace_id)) is not None:  # its chats have none of their own
+        body.settings, body.node_id = CliSettings.model_validate(bot.settings), bot.node_id
     await _validate_target(db, body.node_id, body.settings)
     await _validate_agent(db, principal, body.node_id, body.settings)
     await _validate_connections(db, workspace_id, None, body.depends_on)
@@ -647,6 +696,8 @@ async def patch_session(
         await _save_block(db, session, body.block, new=False)
     if {"settings", "node_id", "purpose"} & fields:
         await _not_a_block(db, session_id)
+        if await db.get(Bot, session.workspace_id) is not None:
+            raise HTTPException(422, "A chat uses the settings of its bot. Change them there.")
     if "position" in fields:
         session.position = body.position and body.position.model_dump()
     if "purpose" in fields:
@@ -688,6 +739,8 @@ async def delete_session(session_id: uuid.UUID, db: DbDep, principal: OperatorDe
     await _lock_connections(db, session_id, principal)
     session = await _locked_session(db, session_id, principal)
     await _ensure_idle(db, session_id)
+    if await db.get(Bot, session.workspace_id) is not None:
+        await _forget_tasks(db, [session_id])
     # Keep execution/audit records and LLM usage, as workflow deletion does.
     await db.execute(
         update(Task).where(Task.cli_session_id == session_id).values(cli_session_id=None)
@@ -808,11 +861,16 @@ async def _others_answers(
     )
 
 
-def _with_role(session: CliSession, answers: str | None, prompt: str) -> str:
+def _with_role(
+    session: CliSession, role: tuple[str | None, str | None], answers: str | None, prompt: str
+) -> str:
     """A chat prompt with the agent's job and the answers it builds on."""
     parts = []
-    if session.purpose:
-        parts.append(f"You are {session.name}. Your job: {session.purpose}")
+    bot, purpose = role
+    if purpose:
+        parts.append(f"You are {bot or session.name}. Your job: {purpose}")
+    elif bot:
+        parts.append(f"You are {bot}.")
     if answers:
         parts.append(f"<answers>\n{answers}\n</answers>")
     return "\n\n".join([*parts, prompt])
@@ -870,6 +928,7 @@ async def dispatch_prompt(
                 raise HTTPException(409, "Restore this session before sending a prompt.")
             await _not_a_block(db, session_id)
             await _ensure_idle(db, session_id)
+            await _follow_bot(db, session)
             settings = CliSettings.model_validate(session.settings)
             if settings.agent.mode != "chat":
                 raise HTTPException(
@@ -888,6 +947,7 @@ async def dispatch_prompt(
                 cli_session_id=session_id,
                 execution_prompt=_with_role(
                     session,
+                    await _role(db, session),
                     await _others_answers(db, session, without),
                     _execution_prompt(history, task_body.prompt),
                 ),
@@ -959,6 +1019,7 @@ async def start_agent_prompt(
     session = await _locked_session(db, session_id, principal)
     if session.archived:
         raise HTTPException(409, "Restore this session before sending a prompt.")
+    await _follow_bot(db, session)
     settings = CliSettings.model_validate(session.settings)
     if settings.agent.mode == "chat":
         raise HTTPException(409, "This session is in chat mode; choose a tool mode first.")

@@ -1,14 +1,15 @@
 // State-driven navigation inside the shell (no router, as in ADR-015): a
 // selected section plus a stack of pushed views (node detail, a workflow
-// run).
+// run, one bot).
 
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
-export type Section = "nodes" | "tasks" | "agent" | "chat" | "workflows" | "knowledge" | "providers" | "admin" | "local";
+export type Section = "nodes" | "tasks" | "agent" | "chat" | "bots" | "workflows" | "knowledge" | "providers" | "admin" | "local";
 
 export type View =
   | { kind: "node"; nodeId: string }
-  | { kind: "run"; workflowId: string; runId: string; workflowName: string };
+  | { kind: "run"; workflowId: string; runId: string; workflowName: string }
+  | { kind: "bot"; botId: string; tab?: "chat" | "overview" | "settings" };
 
 interface NavApi {
   section: Section;

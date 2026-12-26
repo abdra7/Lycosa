@@ -3,11 +3,11 @@
 #
 # It installs the agent of the Lycosa version this script belongs to. The app's
 # "Add node" gives the address of the script that fits the controller. To choose:
-#   LYCOSA_AGENT_FILE=~/Downloads/lycosa_agent-0.8.0-py3-none-any.whl
-#   LYCOSA_AGENT_VERSION=0.8.0     (or main for the newest code)
+#   LYCOSA_AGENT_FILE=~/Downloads/lycosa_agent-0.9.0-py3-none-any.whl
+#   LYCOSA_AGENT_VERSION=0.9.0     (or main for the newest code)
 set -euo pipefail
 
-VERSION="0.8.0"
+VERSION="0.9.0"
 VERSION="${LYCOSA_AGENT_VERSION:-$VERSION}"
 VERSION="${VERSION#v}"
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }

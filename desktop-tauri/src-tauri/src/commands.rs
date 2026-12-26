@@ -20,6 +20,7 @@ use crate::error::{AppError, AppResult};
 use crate::firewall;
 use crate::links;
 use crate::oauth::{self, Receivers};
+use crate::supervisor::config::WebSearch;
 use crate::supervisor::logs::LogLine;
 use crate::supervisor::{ServiceName, Status, Supervisor};
 
@@ -581,6 +582,20 @@ pub async fn standalone_set_claude_owner(
     state
         .supervisor
         .set_claude_owner(owner)
+        .await
+        .map_err(AppError::supervisor)
+}
+
+/// Let agents and bots search the web from this computer (ADR-071); None turns
+/// it off.
+#[tauri::command]
+pub async fn standalone_set_web_search(
+    state: State<'_, AppState>,
+    web: Option<WebSearch>,
+) -> AppResult<Status> {
+    state
+        .supervisor
+        .set_web_search(web)
         .await
         .map_err(AppError::supervisor)
 }
