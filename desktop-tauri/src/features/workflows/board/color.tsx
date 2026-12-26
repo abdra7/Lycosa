@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
 import { Icon } from "../../../components/icons";
 
@@ -33,18 +33,31 @@ export const colorStyle = (color: string | null): CSSProperties =>
     ? { "--agent": color, "--agent-line": color, "--agent-ink": inkOn(color) }
     : { "--agent": "var(--wf-own)", "--agent-line": "var(--wf-own-line)", "--agent-ink": "var(--on-primary)" }) as CSSProperties;
 
-export function ColorPicker({ value, onChange, label = "Card color" }: { value: string | null; onChange: (color: string | null) => void; label?: string }) {
+/** The system's window for a color of one's own reports every movement of the
+ * hand. Each is shown, and the one where it rests is handed on (F-20). */
+const RESTS_MS = 400;
+
+export function ColorPicker({ value: saved, onChange, label = "Card color" }: { value: string | null; onChange: (color: string | null) => void; label?: string }) {
+  const [moving, setMoving] = useState<string | null>(null);
+  const value = moving ?? saved;
+  const pick = (color: string | null) => { setMoving(null); onChange(color); };
+  const rest = useRef(() => {});
+  useEffect(() => { rest.current = () => { if (moving !== null) pick(moving); }; });
+  useEffect(() => {
+    const timer = setTimeout(() => rest.current(), RESTS_MS);
+    return () => clearTimeout(timer);
+  }, [moving]);
   const own = value !== null && !CARD_COLORS.some((c) => c.value === value);
   return (
     <div className="wf-colors" role="group" aria-label={label}>
       {CARD_COLORS.map((c) => (
-        <button key={c.name} type="button" className="wf-swatch" style={colorStyle(c.value)} title={c.name} aria-label={c.name} aria-pressed={value === c.value} onClick={() => onChange(c.value)}>
+        <button key={c.name} type="button" className="wf-swatch" style={colorStyle(c.value)} title={c.name} aria-label={c.name} aria-pressed={value === c.value} onClick={() => pick(c.value)}>
           {value === c.value && <Icon name="check" size={16} />}
         </button>
       ))}
       <label className={`wf-swatch wf-swatch-own ${own ? "on" : ""}`} style={own ? colorStyle(value) : undefined} title="Your own color">
         <Icon name={own ? "check" : "palette"} size={16} />
-        <input type="color" aria-label="Your own color" value={value ?? "#a8c7fa"} onChange={(e) => onChange(e.target.value.toLowerCase())} />
+        <input type="color" aria-label="Your own color" value={value ?? "#a8c7fa"} onChange={(e) => setMoving(e.target.value.toLowerCase())} onBlur={() => rest.current()} />
       </label>
     </div>
   );

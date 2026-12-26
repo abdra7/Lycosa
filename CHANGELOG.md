@@ -32,6 +32,8 @@ Repairs from a test of the whole app. No change of the database.
 - *Stop* for a workflow left an agent working that was just being started.
 - With two or more agents at work, the CLI page asked so often that Lycosa's own limit of
   requests stopped it for a while. The agents now share one request a second.
+- Choosing a color of your own for a bot or a card saved it at every movement of the hand, up
+  to 30 times in 3 seconds. It is saved once, when the hand rests.
 - After a *Stop* during an approval, some providers refused the next message of that chat.
 - The controller's check for addresses at home took a few rare IPv6 addresses for public.
 - The README promised more than one user. There is one, the administrator.
