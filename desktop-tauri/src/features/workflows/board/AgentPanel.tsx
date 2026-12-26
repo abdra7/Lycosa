@@ -13,7 +13,7 @@ import { Icon } from "../../../components/icons";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
 import { CredentialAction } from "../../llm/UpdateKey";
-import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "../../tasks/AgentTimeline";
+import { AGENT_MODES, AgentEventRow, BackgroundCommands, editsOf, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "../../tasks/AgentTimeline";
 import { agentIcon, StateChip } from "./AgentCard";
 import { CopyFiles, CopySetting } from "./AgentCopy";
 import { ColorPicker, colorStyle } from "./color";
@@ -221,12 +221,18 @@ function ContextTab({ agent, agents, working, onUpdate, onSelect }: { agent: Wor
 
 interface Edit { removed: string; added: string }
 interface FileChange { path: string; change: string; checkpoint: string | null; at: string; edits: Edit[] }
-/** What a call put into its file, from what the agent was asked to run. */
-function editOf(call: AgentEvent | undefined): Edit | null {
+const EDIT_TOOLS = ["edit_file", "edit_files"];
+const plainPath = (path: unknown) => String(path ?? "").replaceAll("\\", "/").replace(/^(\.\/)+/, "");
+/** What a call put into one of its files, from what the agent was asked to run. */
+function putInto(call: AgentEvent | undefined, path: string): Edit[] {
   const a = (call?.payload["arguments"] ?? {}) as Record<string, unknown>;
-  if (call?.payload["tool"] === "edit_file") return { removed: String(a["old_text"] ?? ""), added: String(a["new_text"] ?? "") };
-  if (call?.payload["tool"] === "create_file") return { removed: "", added: String(a["content"] ?? "") };
-  return null;
+  const edit = (e: Record<string, unknown>) => ({ removed: String(e["old_text"] ?? ""), added: String(e["new_text"] ?? "") });
+  switch (call?.payload["tool"]) {
+    case "edit_file": return [edit(a)];
+    case "edit_files": return (editsOf(a) ?? []).filter((e) => plainPath(e["path"]) === path).map(edit);
+    case "create_file": return [{ removed: "", added: String(a["content"] ?? "") }];
+    default: return [];
+  }
 }
 /** The latest change of each file, newest first, with all edits still in it. */
 export function changedFiles(events: AgentEvent[]): FileChange[] {
@@ -238,11 +244,11 @@ export function changedFiles(events: AgentEvent[]): FileChange[] {
     const checkpoint = typeof e.payload["checkpoint_id"] === "string" ? e.payload["checkpoint_id"] : null;
     if (checkpoint && undone.has(checkpoint)) continue;
     for (const p of (e.payload["affected_paths"] as { path: string; change: string }[] | undefined) ?? []) {
-      const edit = editOf(calls.get(e.payload["call_id"]));
+      const call = calls.get(e.payload["call_id"]);
       // a new or replaced file starts over; an edit adds to what was there
-      const before = calls.get(e.payload["call_id"])?.payload["tool"] === "edit_file" ? files.get(p.path)?.edits ?? [] : [];
+      const before = EDIT_TOOLS.includes(String(call?.payload["tool"])) ? files.get(p.path)?.edits ?? [] : [];
       files.delete(p.path);
-      files.set(p.path, { ...p, checkpoint, at: e.created_at, edits: edit ? [...before, edit] : before });
+      files.set(p.path, { ...p, checkpoint, at: e.created_at, edits: [...before, ...putInto(call, p.path)] });
     }
   }
   return [...files.values()].reverse();

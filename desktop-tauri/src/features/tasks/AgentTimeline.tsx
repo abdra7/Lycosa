@@ -122,9 +122,17 @@ function CommandApproval({ p, open, disabled, onDecide }: { p: Record<string, un
   </div>;
 }
 
+/** The edits of an `edit_files` call; null for every other call. */
+export function editsOf(args: Record<string, unknown>): Record<string, unknown>[] | null {
+  const edits = args["edits"];
+  return Array.isArray(edits) && edits.length > 0 && edits.every((e) => e && typeof e === "object" && "old_text" in e) ? edits as Record<string, unknown>[] : null;
+}
+
 /** A tool call's arguments as a person reads them: short values inline,
  * long text (file content, replacements) as text with real line breaks. */
 function Arguments({ args }: { args: Record<string, unknown> }) {
+  const edits = editsOf(args);
+  if (edits) return <>{edits.map((edit, i) => <div key={i}><p className="small muted">edit {i + 1} of {edits.length}</p><Arguments args={edit} /></div>)}</>;
   return <dl className="cli-args small">
     {Object.entries(args).map(([key, value]) => {
       if (typeof value === "string" && (value.includes("\n") || value.length > 80)) {
@@ -152,6 +160,8 @@ function callText(args: unknown): string {
     const line = text.split("\n", 1)[0]!.slice(0, 120);
     return line === text ? text : `${line}…`;
   };
+  const edits = editsOf((args ?? {}) as Record<string, unknown>);
+  if (edits) return `${edits.length} edit${edits.length === 1 ? "" : "s"}: ${short([...new Set(edits.map((e) => String(e["path"])))].join(", "))}`;
   const given = Object.entries((args ?? {}) as Record<string, unknown>);
   return given.length === 1 ? short(given[0]![1]) : given.map(([key, value]) => `${key}: ${short(value)}`).join(" · ");
 }

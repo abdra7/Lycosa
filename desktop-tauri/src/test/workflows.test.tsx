@@ -436,6 +436,15 @@ describe("the files an agent changed", () => {
     expect(changedFiles([...events, ...ran("5", "delete_file", { path: "a.py" }, "deleted")])[0]!.edits).toEqual([]);
   });
 
+  it("show the edits of one change in each of its files", () => {
+    const edits = [{ path: "a.py", old_text: "one", new_text: "1" }, { path: "./b.py", old_text: "x", new_text: "y" }, { path: "a.py", old_text: "two", new_text: "2" }];
+    const [call, result] = ran("2", "edit_files", { edits });
+    result!.payload = { ...result!.payload, affected_paths: [{ path: "a.py", change: "modified" }, { path: "b.py", change: "modified" }] } as NonNullable<typeof result>["payload"];
+    const files = Object.fromEntries(changedFiles([...made, call!, result!]).map((f) => [f.path, f.edits]));
+    expect(files["a.py"]).toEqual([{ removed: "", added: "one\ntwo\n" }, { removed: "one", added: "1" }, { removed: "two", added: "2" }]);
+    expect(files["b.py"]).toEqual([{ removed: "x", added: "y" }]);
+  });
+
   it("open as removed and added lines", async () => {
     const tools = { ...DEFAULT_CLI_SETTINGS, agent: { mode: "agent" as const, node_id: "n1", workspace: "C:\\lab", cloud_consent: true } };
     const { fake } = controller([agent("w", "Worker", { settings: tools, agent: { session_id: "s1", mode: "agent", status: "idle", last_error: null } })]);
