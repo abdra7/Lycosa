@@ -413,6 +413,12 @@ export interface LlmModel {
   effort_levels?: Effort[];
 }
 
+/** The model that is used when nobody chose one. An account's first model can be
+ * a paid one, so a free one comes first: a message must not cost money by
+ * accident. */
+export const startModel = (models: LlmModel[]) =>
+  (models.find((m) => m.id === "openrouter/free") ?? models.find((m) => m.id.endsWith(":free")) ?? models[0])!.id;
+
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 export interface RouteEntry {
