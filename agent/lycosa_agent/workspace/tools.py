@@ -534,6 +534,16 @@ def _bounded(text: str) -> tuple[str, bool]:
     return (text[:MAX_RESULT_CHARS], True) if len(text) > MAX_RESULT_CHARS else (text, False)
 
 
+def _crlf(text: str) -> str:
+    """`text` with the line ends of Windows. A model writes a plain newline, and an
+    edit of two lines was never found in a file of Notepad, Excel or Git (F-26)."""
+    return text.replace("\r\n", "\n").replace("\n", "\r\n")
+
+
+def _only_crlf(text: str) -> bool:
+    return _crlf(text) == text
+
+
 def _decode(data: bytes, path: str) -> str:
     try:
         return data.decode("utf-8")
@@ -996,13 +1006,16 @@ class ToolRunner:
             if a.get("expected_sha256") and a["expected_sha256"] != before:
                 raise FsError("conflict", "the file changed since it was read; read it again")
             text = _decode(raw, a["path"])
-            count = text.count(a["old_text"])
+            old_text, new_text = a["old_text"], a["new_text"]
+            if "\r\n" in text and (_only_crlf(text) or old_text not in text):
+                old_text, new_text = _crlf(old_text), _crlf(new_text)
+            count = text.count(old_text)
             if count != 1:
                 raise FsError(
                     "no_unique_match",
                     "old_text was not found" if count == 0 else f"old_text occurs {count} times",
                 )
-            updated = text.replace(a["old_text"], a["new_text"], 1).encode("utf-8")
+            updated = text.replace(old_text, new_text, 1).encode("utf-8")
             if len(updated) > MAX_WRITE_BYTES:
                 raise FsError("too_large", "the edited file would be too large")
             checkpoint = self.checkpoints.take(ws, [a["path"]])

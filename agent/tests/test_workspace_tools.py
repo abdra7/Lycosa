@@ -212,6 +212,44 @@ def test_no_command_execution_tool_exists_yet():
     assert "execute_command" not in TOOLS
 
 
+def test_edit_in_a_file_with_windows_line_ends(runner, root):
+    """F-26: a model writes \\n, and Notepad, Excel and Git on Windows \\r\\n."""
+    file = root / "till.py"
+    file.write_bytes(b"def add(a, b):\r\n    return a - b\r\n\r\nprint(add(1, 2))\r\n")
+    two = call(
+        runner, root, "edit_file", path="till.py",
+        old_text="def add(a, b):\n    return a - b", new_text="def add(a, b):\n    return a + b",
+    )  # fmt: skip
+    assert two.status == "succeeded", two.error
+    grown = call(
+        runner, root, "edit_file", path="till.py",
+        old_text="    return a + b", new_text="    total = a + b\n    return total",
+    )  # fmt: skip
+    assert grown.status == "succeeded", grown.error
+    exact = call(
+        runner, root, "edit_file", path="till.py",
+        old_text="total\r\n\r\nprint", new_text="total\r\n\r\n\r\nprint",
+    )  # fmt: skip
+    assert exact.status == "succeeded", exact.error
+    assert file.read_bytes() == (
+        b"def add(a, b):\r\n    total = a + b\r\n    return total\r\n\r\n\r\nprint(add(1, 2))\r\n"
+    )
+    runner.rollback(str(root.resolve()), exact.checkpoint_id)
+    assert file.read_bytes().count(b"\r\n") == file.read_bytes().count(b"\n") == 5
+
+
+def test_edit_leaves_other_line_ends_alone(runner, root):
+    plain, mixed = root / "plain.txt", root / "mixed.txt"
+    plain.write_bytes(b"a\nb\n")
+    mixed.write_bytes(b"a\nb\r\nc\r\nd\n")
+    edits = [("plain.txt", "a\nb", "a\nx\nb"), ("mixed.txt", "a\nb", "A\nB")]
+    for path, old, new in [*edits, ("mixed.txt", "B\nc", "B\nC")]:
+        done = call(runner, root, "edit_file", path=path, old_text=old, new_text=new)
+        assert done.status == "succeeded", (path, old, done.error)
+    assert plain.read_bytes() == b"a\nx\nb\n"
+    assert mixed.read_bytes() == b"A\nB\r\nC\r\nd\n"
+
+
 # --- approvals and rollback -------------------------------------------------------
 
 
