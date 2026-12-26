@@ -32,6 +32,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.agent_runtime import commands, prompt_tools
 from app.core.config import get_settings
+from app.db.base import storable
 from app.db.session import get_runtime_sessionmaker
 from app.llm import gateway, local_model, routing, token_estimate
 from app.llm.accounts import Actor
@@ -729,6 +730,11 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 for c in calls
             ]
             calls = _with_own_ids(session, calls)
+        # as they are kept, or an approval wouldn't fit its action (F-25)
+        content, calls = (
+            storable(content),
+            [c.model_copy(update={"arguments": storable(c.arguments)}) for c in calls],
+        )
         _set_state(session, iterations=iterations)
         _append(session, Message(role="assistant", content=content, tool_calls=calls))
         if content:
@@ -1319,7 +1325,7 @@ async def _tool_message(
         for k in ("status", "result", "error", "error_code", "affected_paths", "truncated")
         if result.get(k) is not None
     }
-    text = json.dumps(shown, ensure_ascii=False)
+    text = json.dumps(storable(shown), ensure_ascii=False)
     if len(text) > MAX_TOOL_RESULT_CHARS:
         text = text[:MAX_TOOL_RESULT_CHARS] + "… [truncated]"
     _append(session, Message(role="tool", tool_call_id=call.id, name=call.name, content=text))
