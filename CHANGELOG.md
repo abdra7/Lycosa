@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-26
+
+**Bots, and a web search that needs no key.** Make an assistant once, with its own
+instructions, model and permissions, and talk to it in as many chats as you like. Bots and
+agents can search the web from your own computer, and ask you before each search.
+
 ### Added
 
 - **Bots** (ADR-070): a new page, *Bot*, for assistants that you make once and talk to in
@@ -1041,7 +1047,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.8.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.9.0...HEAD
+[0.9.0]: https://github.com/abdra7/Lycosa/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/abdra7/Lycosa/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/abdra7/Lycosa/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/abdra7/Lycosa/compare/v0.5.1...v0.6.0

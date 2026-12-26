@@ -449,6 +449,13 @@ and the [Agent capability/MCP guide](../agent/CAPABILITIES.md).
 
 ## Roadmap
 
+**Sprint 20 — bots and web search** (v0.9.0):
+
+- ✅ Bots: assistants with their own instructions, model and permissions, from nothing or
+  from five templates, with as many chats as you like. See [Bots](BOTS.md).
+- ✅ Web search for bots and agents from your own computer, without a key. It is off until
+  you turn it on, and asks before each search and each page.
+
 **Sprint 18 — other computers and their local models** (v0.8.0):
 
 - ✅ `lycosa-agent` connects, or says exactly why not; the controller tests the way
