@@ -10,6 +10,11 @@ Repairs from a test of the whole app. No change of the database.
 
 ### Added
 
+- **An agent can change several files as one change** (`edit_files`): one question that shows
+  every edit, one *Undo*, and all edits or none. `edit_file` can change every place at once.
+- An agent reads a part of a file by its lines, also of a file larger than 1 MB, and gets the
+  lines around what it searched for. When a text to change isn't found, it is shown the most
+  similar place instead of guessing.
 - **Stop for a plain answer**, on the CLI page, in a bot's chat and beside an agent of a
   workflow. The model stops too, also on another computer of yours once its agent is up to
   date. *Stop* for a whole workflow or bot still lets a plain answer come to its end.
@@ -33,6 +38,12 @@ Repairs from a test of the whole app. No change of the database.
 
 ### Fixed
 
+- **An agent said "it isn't there" of a text that was.** Its search left out files over 1 MB,
+  files that aren't UTF-8 (Notepad and Excel write such files) and everything behind the first
+  5,000 files, and didn't say so. It searches them now, and names what it left out.
+- A Python program that an agent started in the background showed nothing until its end.
+- An agent couldn't read or change a text file in UTF-16 or Windows-1252. The file keeps its
+  encoding.
 - **An agent could run some commands without asking, even in Plan**, that read outside its
   folder (`cd && cat .ssh/id_rsa`), wrote over a file (`uniq a.txt b.txt`), started a program
   or threw away Git's history of a branch. Links that lead out of the folder and repositories

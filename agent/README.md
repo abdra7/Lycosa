@@ -102,11 +102,14 @@ computer they would cross the network over plain HTTP, so it refuses them there 
 that connection is encrypted; the models of this computer work either way.
 
 **Tools:**
-- read and list: `read_file`, `list_directory`;
-- search: `search_files`, `search_content`;
+- read and list: `read_file` (a part of it by lines or bytes, in files of any size),
+  `list_directory`;
+- search: `search_files`, `search_content`. An answer names in `left_out` what wasn't
+  looked at;
 - git (read-only): `git_status`, `git_diff`;
 - `get_system_info`;
-- write: `create_file`, `edit_file`, `create_directory`, `move_file`, `copy_file`;
+- write: `create_file`, `edit_file`, `edit_files` (several edits, all or none),
+  `create_directory`, `move_file`, `copy_file`;
 - destructive: `delete_file`, `delete_directory`.
 
 **Safety:**
