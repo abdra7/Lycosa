@@ -86,8 +86,8 @@ More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMIS
   for metrics, including CPU/RAM and GPU/VRAM Usage where available.
 - **Standalone desktop controller** — install the app and choose *Run Lycosa
   on this computer*: it starts its bundled PostgreSQL, Qdrant and Lycosa API,
-  signs you in, watches and restarts them, and stops them cleanly when it
-  closes. Opt into network-controller mode to let other devices join.
+  signs you in and keeps you signed in until you sign out, watches and
+  restarts them, and stops them cleanly when it closes. Opt into network-controller mode to let other devices join.
 
 ## Install and connect
 

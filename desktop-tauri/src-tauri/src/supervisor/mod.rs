@@ -296,6 +296,12 @@ impl Supervisor {
             .map(|s| (s.admin_email, s.admin_password))
     }
 
+    /// Looks as if the controller had started there.
+    #[cfg(test)]
+    pub fn answers_at(&self, api_url: &str) {
+        self.update(|s| s.api_url = Some(api_url.to_string()));
+    }
+
     fn update(&self, change: impl FnOnce(&mut Status)) {
         self.inner.status.send_modify(change);
     }

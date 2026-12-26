@@ -34,6 +34,10 @@ pub struct Profile {
     pub base_url: String,
     #[serde(default)]
     pub kind: ProfileKind,
+    /// Signed in with one click, so the app may do that again by itself when
+    /// the session ends (`renew`). Never for an account whose password was typed.
+    #[serde(default)]
+    pub renews: bool,
 }
 
 /// What the webview sees: no token, only whether one is held.
@@ -236,6 +240,15 @@ impl ProfileStore {
         self.tokens.set(id, token)
     }
 
+    pub fn set_renews(&self, id: &str, renews: bool) -> AppResult<()> {
+        let mut state = self.state.lock().unwrap();
+        match state.profiles.iter_mut().find(|p| p.id == id) {
+            Some(profile) if profile.renews != renews => profile.renews = renews,
+            _ => return Ok(()),
+        }
+        self.save(&state)
+    }
+
     pub fn clear_token(&self, id: &str) {
         self.tokens.delete(id);
     }
@@ -247,6 +260,7 @@ impl ProfileStore {
             name: name.to_string(),
             base_url: base_url.to_string(),
             kind,
+            renews: false,
         };
         state.profiles.push(profile.clone());
         state.active_id = Some(profile.id.clone());
@@ -296,6 +310,7 @@ impl ProfileStore {
             name: "This computer".into(),
             base_url: base_url.to_string(),
             kind: ProfileKind::Local,
+            renews: false,
         };
         state.profiles.insert(0, profile.clone());
         self.save(&state)?;

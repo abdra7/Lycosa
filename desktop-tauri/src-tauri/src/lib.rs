@@ -24,6 +24,7 @@ use commands::AppState;
 use controller::events::EventsHub;
 use controller::http::{http_client, Streams};
 use controller::profiles::{KeyringTokens, ProfileStore};
+use controller::renew::Renewals;
 use oauth::Receivers;
 use supervisor::{Phase, Supervisor};
 
@@ -120,6 +121,7 @@ pub fn run() {
                 streams: Streams::default(),
                 oauth: Receivers::default(),
                 supervisor,
+                renewals: Renewals::default(),
             });
             Ok(())
         })
