@@ -6,6 +6,34 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Repairs from a test of the whole app. No change of the database.
+
+### Added
+
+- **Stop for a plain answer**, on the CLI page, in a bot's chat and beside an agent of a
+  workflow. The model stops too, also on another computer of yours once its agent is up to
+  date. *Stop* for a whole workflow or bot still lets a plain answer come to its end.
+
+### Changed
+
+- This computer's own Lycosa keeps you signed in until you sign out, after a sign-in with one
+  click. Before, the sign-in page came after an hour, in the middle of your work. Accounts
+  whose password you type, and controllers elsewhere, stay as they were.
+- The timeline of an agent says "web search", what was searched and which engine answered,
+  instead of the tool's internal name and JSON.
+- A session's settings start with a free model when the account has one, as Chat does.
+
+### Fixed
+
+- An approval could look as if it had failed ("the request timed out") and still count, so the
+  action ran twice after a second click. The cause: an agent that waited for its model held up
+  the approvals and turns of all other agents, for up to minutes.
+- An action that you had approved could still run after *Stop*.
+- *Stop* for a workflow left an agent working that was just being started.
+- After a *Stop* during an approval, some providers refused the next message of that chat.
+- The controller's check for addresses at home took a few rare IPv6 addresses for public.
+- The README promised more than one user. There is one, the administrator.
+
 ## [0.9.0] - 2026-12-26
 
 **Bots, and a web search that needs no key.** Make an assistant once, with its own
