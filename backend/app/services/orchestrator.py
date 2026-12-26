@@ -10,6 +10,7 @@ renews it on a timer; the leader reaps unfinished tasks whose lease lapsed
 (ADR-035, the ADR-034 pattern).
 """
 
+import asyncio
 import logging
 import uuid
 from collections.abc import Iterator
@@ -74,24 +75,31 @@ STALE_TASK_ERROR = (
     "restart, or an unhandled error mid-dispatch); marked failed by the stale-task reaper"
 )
 
+# A task that its user stopped is a failed one with this result: `failed` is what
+# older versions of the app know, and a stopped prompt never becomes context.
+STOPPED = {"stopped": True}
+STOPPED_ERROR = "Stopped."
+
 # tasks have no queue: one in these states is either inside a submit_task
 # call right now or orphaned
 _UNFINISHED = (TaskStatus.QUEUED, TaskStatus.ASSIGNED, TaskStatus.RUNNING)
 
 # Tasks this process is executing right now (ADR-035). A task only executes
-# inside the submit_task call that created it, so this set is exactly this
-# worker's share of the unfinished tasks.
-_live_tasks: set[uuid.UUID] = set()
+# inside the submit_task call that created it, so these are exactly this
+# worker's share of the unfinished tasks, with what executes each of them.
+_live_tasks: dict[uuid.UUID, asyncio.Task[Any] | None] = {}
+_stopping: set[uuid.UUID] = set()  # cancelled by stop_task, not by a shutdown
 
 
 @contextmanager
 def _executing(task_id: uuid.UUID) -> Iterator[None]:
     """Hold the task's lease while this request executes it."""
-    _live_tasks.add(task_id)
+    _live_tasks[task_id] = asyncio.current_task()
     try:
         yield
     finally:
-        _live_tasks.discard(task_id)
+        _live_tasks.pop(task_id, None)
+        _stopping.discard(task_id)
 
 
 _USAGE_KEYS = ("prompt_tokens", "completion_tokens", "total_tokens")
@@ -289,17 +297,81 @@ async def submit_task(
         detail={"type": task_type.value},
     )
     await db.commit()
-    with _executing(task.id):
-        return await _execute(
-            db,
-            task,
-            body,
-            task_type,
-            created_by_user_id,
-            created_by_api_key_id,
-            execution_prompt=execution_prompt,
-            implicit_knowledge=implicit_knowledge,
-        )
+    task_id = task.id
+    with _executing(task_id):
+        try:
+            return await _execute(
+                db,
+                task,
+                body,
+                task_type,
+                created_by_user_id,
+                created_by_api_key_id,
+                execution_prompt=execution_prompt,
+                implicit_knowledge=implicit_knowledge,
+            )
+        except asyncio.CancelledError:
+            if task_id not in _stopping:
+                raise
+            if (current := asyncio.current_task()) is not None:
+                current.uncancel()  # the caller gets the stopped task as its answer
+            return await _as_stopped(db, task, task_id)
+
+
+async def stop_task(
+    db: AsyncSession, task_id: uuid.UUID, actor_user_id: uuid.UUID | None = None
+) -> bool:
+    """End a task before its answer is there, and the model call with it. False
+    when the answer was faster. The caller of submit_task gets the stopped task."""
+    if not await _write_stop(db, task_id, Task.status.in_(_UNFINISHED)):
+        await db.rollback()
+        return False
+    await audit(
+        db,
+        action="task.stopped",
+        actor_user_id=actor_user_id,
+        resource_type="task",
+        resource_id=str(task_id),
+    )
+    await db.commit()
+    if (work := _live_tasks.get(task_id)) is not None:
+        _stopping.add(task_id)
+        work.cancel()
+    get_event_bus().publish(
+        "task.finished", {"task_id": str(task_id), "status": "stopped", "error": None}
+    )
+    return True
+
+
+async def _write_stop(db: AsyncSession, task_id: uuid.UUID, *only_if: Any) -> bool:
+    now = datetime.now(UTC)
+    ended = {"status": TaskStatus.FAILED, "result": STOPPED, "error": STOPPED_ERROR}
+    written = await db.execute(
+        update(Task)
+        .where(Task.id == task_id, *only_if)
+        .values(**ended, finished_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    if written.rowcount != 1:
+        return False
+    await db.execute(
+        update(TaskExecution)
+        .where(TaskExecution.task_id == task_id, TaskExecution.status == ExecutionStatus.RUNNING)
+        .values(status=ExecutionStatus.FAILED, error=STOPPED_ERROR, finished_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    return True
+
+
+async def _as_stopped(db: AsyncSession, task: Task, task_id: uuid.UUID) -> Task:
+    """The task as its Stop left it, also when a step of it was being saved then."""
+    await db.rollback()
+    await _write_stop(db, task_id)
+    await db.commit()
+    await db.refresh(task)
+    TASKS_TOTAL.labels(task.type.value, "stopped").inc()
+    task_id_var.set(None)
+    return task
 
 
 async def _execute(
@@ -565,6 +637,10 @@ async def _finish(
     error: str | None = None,
     observe_duration: bool = True,
 ) -> Task:
+    task_id = task.id
+    saved = await db.scalar(select(Task.result).where(Task.id == task_id).with_for_update())
+    if (saved or {}).get("stopped"):  # a Stop that came first, in another worker
+        return await _as_stopped(db, task, task_id)
     task.status = status
     task.result = result
     task.error = error

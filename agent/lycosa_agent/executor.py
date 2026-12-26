@@ -22,7 +22,12 @@ from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.local import LocalModels
 from lycosa_agent.runtimes.ollama import token_usage
 from lycosa_agent.runtimes.openai_compat import ServerError
-from lycosa_agent.runtimes.passthrough import MAX_BODY_BYTES, pass_on, read_body
+from lycosa_agent.runtimes.passthrough import (
+    MAX_BODY_BYTES,
+    pass_on,
+    read_body,
+    unless_gone,
+)
 from lycosa_agent.runtimes.registry import provider_registry, with_model_details
 from lycosa_agent.workspace.fs import FsError, PathRefused
 from lycosa_agent.workspace.tools import ApprovalError, ToolRunner
@@ -402,8 +407,13 @@ def create_app(
     @app.post("/execute", response_model=ExecuteResponse, dependencies=[Depends(check_token)])
     async def execute(
         body: ExecuteRequest,
+        request: Request,
         x_provider_credential: Annotated[str | None, Header()] = None,
-    ) -> ExecuteResponse:
+    ) -> Any:
+        done = await unless_gone(run(body, x_provider_credential), request.is_disconnected)
+        return done or Response(status_code=499)  # nobody is there to read it
+
+    async def run(body: ExecuteRequest, x_provider_credential: str | None) -> ExecuteResponse:
         if body.provider != "ollama" and (not cloud_enabled or not x_provider_credential):
             raise HTTPException(403, "Cloud execution is not authorized")
         app.state.running_tasks += 1

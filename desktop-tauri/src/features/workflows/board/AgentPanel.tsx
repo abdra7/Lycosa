@@ -2,12 +2,12 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { agentProblem, agentState, answersFrom, modelLabel, type AgentFields, type AgentRun, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
-import { agentIsBusy, sessionIsRunning, usesTools } from "../../../api/cli";
+import { agentIsBusy, sessionIsRunning, stopOf, usesTools } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { credentialProblem, friendly } from "../../../api/errors";
 import { displayPath, localTime } from "../../../api/format";
 import { useCollections } from "../../../api/queries";
-import { taskOutput, taskPrompt, type AgentEvent, type TaskInfo } from "../../../api/types";
+import { taskOutput, taskPrompt, taskStopped, type AgentEvent, type TaskInfo } from "../../../api/types";
 import { Answer } from "../../../components/Answer";
 import { Icon } from "../../../components/icons";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
@@ -63,10 +63,11 @@ export function AgentPanel({ agent, agents, run, computer, modelOn, tab, onTab, 
     try { await fn(); } catch (e) { toast.show(friendly(e), "error"); } finally {
       setActing(false);
       void refresh();
-      void events.refetch();
+      if (agent.agent) void events.refetch(); // a plain answer has no timeline of its own
     }
   };
-  const agentId = agent.agent?.session_id;
+  const { pending } = useAsk(agent, refresh);
+  const stop = stopOf(agent, pending);
   return (
     <aside className="wf-panel" aria-label={`Agent: ${agent.name}`} style={colorStyle(agent.color)}>
       <header>
@@ -75,7 +76,7 @@ export function AgentPanel({ agent, agents, run, computer, modelOn, tab, onTab, 
           <div className="row"><h2 className="ellipsis">{agent.name}</h2><StateChip state={agentState(agent, run)} /></div>
           <p className="small muted wf-two-lines">{agent.purpose ?? "No job yet"}</p>
         </div>
-        {agentIsBusy(agent) && agentId && <IconButton icon="stop" label={`Stop ${agent.name}`} disabled={acting} onClick={() => void act(() => api.stopAgentSession(agentId))} />}
+        {stop && <IconButton icon="stop" label={`Stop ${agent.name}`} disabled={acting} onClick={() => void act(stop)} />}
         <IconButton icon="close" label="Close the panel" onClick={onClose} />
       </header>
       <div className="wf-tabs" role="tablist" aria-label="Agent">
@@ -181,7 +182,7 @@ function Turn({ agent, task }: { agent: WorkflowAgent; task: TaskInfo }) {
           <p><strong>{agent.name}</strong> <span className="small muted">{clock(task.finished_at ?? task.queued_at)}</span></p>
           {running && <p className="wf-working"><Spinner small /> Working…</p>}
           {output !== null && <Answer className="wf-text" text={output} />}
-          {task.error && <p className="error-text wf-text">{task.error}</p>}
+          {task.error && <p className={taskStopped(task) ? "small muted" : "error-text wf-text"}>{task.error}</p>}
           {problem && <CredentialAction problem={problem} />}
           {!!model && <p className="small muted">{String(model)}{node ? ` on ${String(node)}` : ""}</p>}
         </div>

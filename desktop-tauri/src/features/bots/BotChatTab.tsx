@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { Bot, BotChat } from "../../api/bots";
-import { agentIsBusy, cliApi, sessionIsRunning, type CliSession } from "../../api/cli";
+import { agentIsBusy, cliApi, sessionIsRunning, stopOf, type CliSession } from "../../api/cli";
 import { api } from "../../api/client";
 import { credentialProblem, friendly } from "../../api/errors";
 import { heartbeatAge, localTime } from "../../api/format";
-import { taskOutput, taskPrompt, type TaskInfo } from "../../api/types";
+import { taskOutput, taskPrompt, taskStopped, type TaskInfo } from "../../api/types";
 import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button, IconButton, Spinner, useConfirm } from "../../components/ui";
@@ -57,6 +57,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const last = session.tasks[session.tasks.length - 1];
   const saved = !!last && !last.finished_at && taskPrompt(last) === sent; // it is in the list already
   const busy = sent !== null || sessionIsRunning(session);
+  const stop = chat && stopOf(chat, sent !== null);
   const log = useRef<HTMLDivElement>(null);
   useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [open, talk.length, last?.status, sent, chat?.agent?.status]);
   const remove = async () => {
@@ -80,7 +81,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
       <section className="bots-talk" aria-label={open === NEW ? "New chat" : session.name}>
         <header>
           <h2 className="grow ellipsis own-direction" title={open === NEW ? undefined : session.name}>{open === NEW ? "New chat" : session.name}</h2>
-          {agentId && agentIsBusy(session) && <Button variant="outlined" icon="stop" disabled={acting} aria-label="Stop this chat" onClick={() => void act(() => api.stopAgentSession(agentId))}>Stop</Button>}
+          {stop && <Button variant="outlined" icon="stop" disabled={acting} aria-label="Stop this chat" onClick={() => void act(stop)}>Stop</Button>}
           {chat && <IconButton icon="delete" label="Delete this chat" disabled={busy || acting} onClick={() => void remove()} />}
         </header>
         <div className="wf-log" ref={log} role="log" aria-label={`Chat with ${bot.name}`} aria-live="polite">
@@ -141,7 +142,7 @@ function Turn({ bot, task }: { bot: Bot; task: TaskInfo }) {
       <Said bot={bot}>
         {!["succeeded", "failed"].includes(task.status) && <p className="wf-working"><Spinner small /> Working…</p>}
         {output !== null && <Answer className="wf-text" text={output} />}
-        {task.error && <p className="error-text wf-text">{task.error}</p>}
+        {task.error && <p className={taskStopped(task) ? "small muted" : "error-text wf-text"}>{task.error}</p>}
         {problem && <CredentialAction problem={problem} />}
         {!!model && <p className="small muted">{String(model)}{node ? ` on ${String(node)}` : ""}</p>}
       </Said>

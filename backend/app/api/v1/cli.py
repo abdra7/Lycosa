@@ -67,7 +67,7 @@ from app.services import workflow_blocks
 from app.services.agent_workflow import Link
 from app.services.audit import audit
 from app.services.knowledge.router import RetrievalResult, UnknownCollectionError, retrieve
-from app.services.orchestrator import submit_task, unknown_collection_message
+from app.services.orchestrator import stop_task, submit_task, unknown_collection_message
 
 router = APIRouter(prefix="/cli", tags=["cli"])
 logger = logging.getLogger(__name__)
@@ -911,6 +911,28 @@ async def run_session(
     session_id: uuid.UUID, body: SessionPrompt, principal: OperatorDep
 ) -> TaskOut:
     return TaskOut.model_validate(await dispatch_prompt(principal, session_id, body.prompt))
+
+
+@router.post("/sessions/{session_id}/tasks/stop", response_model=SessionOut)
+async def stop_answer(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> SessionOut:
+    """End the plain answer that is being written. An agent with tools has its
+    own stop. Without an answer on its way, nothing changes."""
+    # the lock waits for a prompt that is being saved right now
+    await _locked_session(db, session_id, principal)
+    writing = select(Task.id).where(Task.cli_session_id == session_id, Task.status.in_(_UNFINISHED))
+    task_ids = list(await db.scalars(writing))
+    await db.commit()
+    for task_id in task_ids:
+        await stop_task(db, task_id, principal.id if principal.type == "user" else None)
+    session = await db.get(CliSession, session_id, populate_existing=True)
+    if session is None:
+        raise HTTPException(404, "Session not found")
+    return _session_out(
+        session,
+        await _tasks(db, session_id),
+        await _agent_of(db, session_id),
+        await db.get(WorkflowBlock, session_id),
+    )
 
 
 async def dispatch_prompt(

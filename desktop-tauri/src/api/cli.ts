@@ -1,5 +1,6 @@
 import type { TokenTotals } from "../components/tokens";
 import { transport, type ApiCall } from "../ipc/transport";
+import { api } from "./client";
 import type { AgentMode, Effort, TaskInfo } from "./types";
 
 /** Where the session's agent works (Sprint 17 §13). Chat keeps the plain
@@ -74,6 +75,8 @@ export const cliApi = {
     request<CliSession>("PATCH", `/sessions/${enc(id)}`, changes),
   deleteSession: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}`),
   send: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, 11 * 60_000),
+  /** Ends the plain answer that is being written. */
+  stopAnswer: (id: string) => request<CliSession>("POST", `/sessions/${enc(id)}/tasks/stop`),
   /** A prompt in a tool-mode session: the agent loop runs it in the background. */
   sendToAgent: (id: string, prompt: string) => request<CliSession>("POST", `/sessions/${enc(id)}/agent/messages`, { prompt }),
 };
@@ -82,6 +85,14 @@ export const taskIsRunning = (task: TaskInfo) => ["queued", "assigned", "running
 export const agentIsBusy = (session: CliSession) => !!session.agent && ["running", "awaiting_approval"].includes(session.agent.status);
 export const sessionIsRunning = (session: CliSession) => session.tasks.some(taskIsRunning) || agentIsBusy(session);
 export const usesTools = (session: CliSession) => (session.settings.agent?.mode ?? "chat") !== "chat";
+/** What Stop does now, or null while nothing works. `sent`: a prompt is on its
+ * way, and its answer isn't in the session yet. */
+export function stopOf(session: CliSession, sent: boolean): (() => Promise<unknown>) | null {
+  const agent = session.agent;
+  if (agent && agentIsBusy(session)) return () => api.stopAgentSession(agent.session_id);
+  if (session.tasks.some(taskIsRunning) || (sent && !usesTools(session))) return () => cliApi.stopAnswer(session.id);
+  return null;
+}
 
 /** What the providers reported in this session: no estimates, which the CLI page
  * has no mark for. The board shows `session.tokens` instead. */

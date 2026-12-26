@@ -164,6 +164,8 @@ export interface TaskInfo {
 export const taskPrompt = (t: TaskInfo) => (typeof t.payload?.["prompt"] === "string" ? (t.payload["prompt"] as string) : "");
 export const taskOutput = (t: TaskInfo) =>
   typeof t.result?.["output"] === "string" ? (t.result["output"] as string) : null;
+/** Its user stopped it before the answer was there: no failure, though it is saved as one. */
+export const taskStopped = (t: TaskInfo) => t.result?.["stopped"] === true;
 
 export interface WorkflowInfo {
   id: string;
