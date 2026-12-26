@@ -60,9 +60,10 @@ class PathRefused(Exception):
 
 
 class FsError(Exception):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, detail: dict[str, object] | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.detail = detail  # more for the model, not shown to the user
 
 
 def parts_of(relative: str) -> tuple[str, ...]:

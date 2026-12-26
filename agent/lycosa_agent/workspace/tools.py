@@ -9,6 +9,7 @@ Terminal commands (shell.py) and the tools of the owner's MCP servers
 rolled back, and neither runs in a sandbox.
 """
 
+import difflib
 import fnmatch
 import glob
 import hashlib
@@ -102,6 +103,12 @@ def _obj(props: dict[str, Any], required: list[str]) -> dict[str, Any]:
 
 
 _PATH = {"type": "string", "description": "Path relative to the workspace root"}
+_EDIT = {
+    "path": _PATH,
+    "old_text": {"type": "string", "minLength": 1},
+    "new_text": {"type": "string"},
+    "replace_all": {"type": "boolean"},
+}
 
 TOOLS: dict[str, ToolDef] = {
     t.id: t
@@ -198,16 +205,31 @@ TOOLS: dict[str, ToolDef] = {
         ),
         ToolDef(
             "edit_file",
-            "Replace one exact occurrence of old_text with new_text. "
-            "Optional expected_sha256 detects concurrent edits.",
+            "Replace one exact occurrence of old_text with new_text, or every one with "
+            "replace_all. Optional expected_sha256 detects concurrent edits.",
             _obj(
                 {
-                    "path": _PATH,
-                    "old_text": {"type": "string", "minLength": 1},
-                    "new_text": {"type": "string"},
+                    **_EDIT,
                     "expected_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
                 },
                 ["path", "old_text", "new_text"],
+            ),
+            WRITE,
+        ),
+        ToolDef(
+            "edit_files",
+            "Several exact edits in one or more files as one change: all of them or none. "
+            "An edit sees what the ones before it did.",
+            _obj(
+                {
+                    "edits": {
+                        "type": "array",
+                        "minItems": 1,
+                        "maxItems": 50,
+                        "items": _obj(_EDIT, ["path", "old_text", "new_text"]),
+                    }
+                },
+                ["edits"],
             ),
             WRITE,
         ),
@@ -315,37 +337,52 @@ class ToolInputError(Exception):
     code = "invalid_arguments"
 
 
-_TYPES = {"string": str, "boolean": bool, "integer": int}
+_TYPES = {"string": str, "boolean": bool, "integer": int, "array": list, "object": dict}
 
 
 def validate(tool: ToolDef, arguments: Any) -> dict[str, Any]:
-    """Strict check against the tool's (flat) schema: no unknown keys, right types."""
+    """Strict check against the tool's schema: no unknown keys, right types."""
     if not isinstance(arguments, dict):
         raise ToolInputError("arguments must be an object")
     if tool.id == "search_files" and "glob" in arguments and "pattern" not in arguments:
         # what models call it, as search_content and other agents' tools do
         arguments = {("pattern" if k == "glob" else k): v for k, v in arguments.items()}
-    props = tool.schema["properties"]
-    unknown = set(arguments) - set(props)
-    if unknown:
-        raise ToolInputError(f"unknown arguments: {', '.join(sorted(unknown))}")
-    for name in tool.schema["required"]:
-        if name not in arguments:
-            raise ToolInputError(f"missing argument: {name}")
-    for name, value in arguments.items():
-        spec = props[name]
-        expected = _TYPES[spec["type"]]
-        if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
-            raise ToolInputError(f"{name} must be a {spec['type']}")
-        if isinstance(value, str):
-            if len(value) < spec.get("minLength", 0) or len(value) > spec.get("maxLength", 10**9):
-                raise ToolInputError(f"{name} has an invalid length")
-            if "pattern" in spec and not re.fullmatch(spec["pattern"], value):
-                raise ToolInputError(f"{name} has an invalid format")
-        if isinstance(value, int) and not isinstance(value, bool):
-            if value < spec.get("minimum", -(10**18)) or value > spec.get("maximum", 10**18):
-                raise ToolInputError(f"{name} is out of range")
+    _check_object(tool.schema, arguments)
     return arguments
+
+
+def _check_object(schema: dict[str, Any], given: dict[str, Any], where: str = "") -> None:
+    props = schema["properties"]
+    unknown = set(given) - set(props)
+    if unknown:
+        raise ToolInputError(f"unknown arguments: {', '.join(where + k for k in sorted(unknown))}")
+    for name in schema["required"]:
+        if name not in given:
+            raise ToolInputError(f"missing argument: {where}{name}")
+    for name, value in given.items():
+        _check_value(props[name], value, where + name)
+
+
+def _check_value(spec: dict[str, Any], value: Any, name: str) -> None:
+    expected = _TYPES[spec["type"]]
+    if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
+        article = "an" if spec["type"][0] in "aio" else "a"
+        raise ToolInputError(f"{name} must be {article} {spec['type']}")
+    if isinstance(value, str):
+        if len(value) < spec.get("minLength", 0) or len(value) > spec.get("maxLength", 10**9):
+            raise ToolInputError(f"{name} has an invalid length")
+        if "pattern" in spec and not re.fullmatch(spec["pattern"], value):
+            raise ToolInputError(f"{name} has an invalid format")
+    if isinstance(value, int) and not isinstance(value, bool):
+        if value < spec.get("minimum", -(10**18)) or value > spec.get("maximum", 10**18):
+            raise ToolInputError(f"{name} is out of range")
+    if isinstance(value, list):
+        if not spec.get("minItems", 0) <= len(value) <= spec.get("maxItems", 10**9):
+            raise ToolInputError(f"{name} has an invalid number of items")
+        for index, item in enumerate(value):
+            _check_value(spec["items"], item, f"{name}[{index}]")
+    if isinstance(value, dict):
+        _check_object(spec, value, f"{name}.")
 
 
 def canonical(arguments: dict[str, Any]) -> str:
@@ -585,6 +622,90 @@ def _decode(data: bytes, path: str) -> tuple[str, texts.Encoding]:
     if decoded is None:
         raise _not_text(path)
     return decoded
+
+
+# --- editing ----------------------------------------------------------------------
+
+
+@dataclass
+class _Edited:
+    """A file while its edits are made in memory."""
+
+    path: str
+    raw: bytes
+    text: str
+    encoding: texts.Encoding
+
+    def replace(self, old: str, new: str, every: bool) -> int:
+        forms = {old: new}  # as the file writes the ends of its lines
+        if "\r\n" in self.text:
+            windows = {_crlf(old): _crlf(new)}
+            forms = windows if _only_crlf(self.text) else {**windows, **forms}
+        # the longer one first: the other can be a part of it
+        either = re.compile("|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True)))
+        starts = [found.start() for found in either.finditer(self.text)]
+        if not starts:
+            similar = _similar(self.text, old)
+            raise FsError(
+                "no_unique_match",
+                "old_text was not found",
+                {"similar": similar} if similar else None,
+            )
+        if len(starts) > 1 and not every:
+            raise FsError(
+                "no_unique_match",
+                f"old_text occurs {len(starts)} times: add more of the lines around it, or set "
+                "replace_all",
+                {"lines": [self.text.count("\n", 0, at) + 1 for at in starts[:20]]},
+            )
+        self.text = either.sub(lambda found: forms[found[0]], self.text)
+        return len(starts)
+
+    def encoded(self) -> bytes:
+        try:
+            data = texts.encode(self.text, self.encoding)
+        except UnicodeEncodeError as exc:
+            letter = self.text[exc.start]
+            raise FsError(
+                "encoding",
+                f"{self.path} is in the encoding {self.encoding.name}, which has no {letter!r}. "
+                "Nothing was changed",
+            ) from None
+        if len(data) > MAX_WRITE_BYTES:
+            raise FsError("too_large", f"{self.path} would be too large")
+        return data
+
+
+def _similar(text: str, old: str) -> dict[str, Any] | None:
+    """The place that looks most like `old`, so that a model needn't guess."""
+    wanted = texts.lines_of(old)
+    at = max(range(len(wanted)), key=lambda i: len(wanted[i].strip()), default=None)
+    if at is None or not wanted[at].strip():
+        return None
+    lines = texts.lines_of(text)
+    # the longest line decides; a file is looked through once, for 3 seconds at most
+    matcher = difflib.SequenceMatcher(None, autojunk=False)
+    matcher.set_seq2(wanted[at].strip()[:300])
+    best, place, deadline = 0.6, None, time.monotonic() + 3
+    for index, line in enumerate(lines):
+        if time.monotonic() > deadline:
+            break
+        matcher.set_seq1(line.strip()[:300])
+        if matcher.real_quick_ratio() > best and matcher.quick_ratio() > best:
+            ratio = matcher.ratio()
+            if ratio > best:
+                best, place = ratio, index
+                if ratio == 1:
+                    break
+    if place is None:
+        return None
+    first = max(0, place - at)
+    shown = lines[first : first + min(len(wanted), 20)]
+    return {
+        "first_line": first + 1,
+        "last_line": first + len(shown),
+        "text": "\n".join(shown)[:3000],
+    }
 
 
 # --- searching --------------------------------------------------------------------
@@ -1082,7 +1203,7 @@ class ToolRunner:
             result.status, result.error_code, result.error = "denied", exc.code, str(exc)
         except (ToolInputError, PathRefused, FsError, McpError) as exc:
             result.error_code = getattr(exc, "code", "failed")
-            result.error = str(exc)
+            result.error, result.result = str(exc), getattr(exc, "detail", None)
         except OSError as exc:
             result.error_code, result.error = "os_error", exc.strerror or "file system error"
         result.duration_ms = int((time.monotonic() - started) * 1000)
@@ -1201,39 +1322,12 @@ class ToolRunner:
                 False,
             )
         if tool == "edit_file":
-            raw = ws.read_bytes(a["path"], MAX_WRITE_BYTES)
-            before = sha256_bytes(raw)
-            if a.get("expected_sha256") and a["expected_sha256"] != before:
-                raise FsError("conflict", "the file changed since it was read; read it again")
-            text, encoding = _decode(raw, a["path"])
-            old_text, new_text = a["old_text"], a["new_text"]
-            if "\r\n" in text and (_only_crlf(text) or old_text not in text):
-                old_text, new_text = _crlf(old_text), _crlf(new_text)
-            count = text.count(old_text)
-            if count != 1:
-                raise FsError(
-                    "no_unique_match",
-                    "old_text was not found" if count == 0 else f"old_text occurs {count} times",
-                )
-            updated = texts.encode(text.replace(old_text, new_text, 1), encoding)
-            if len(updated) > MAX_WRITE_BYTES:
-                raise FsError("too_large", "the edited file would be too large")
-            checkpoint = self.checkpoints.take(ws, [a["path"]])
-            ws.write_bytes(a["path"], updated, overwrite=True)
-            self.checkpoints.record_after(ws, checkpoint, [])
-            return (
-                {"replaced": 1},
-                [
-                    {
-                        "path": display(parts_of(a["path"])),
-                        "before_sha256": before,
-                        "after_sha256": sha256_bytes(updated),
-                        "change": "modified",
-                    }
-                ],
-                checkpoint,
-                False,
-            )
+            sha = a.get("expected_sha256")
+            replaced, affected, checkpoint = self._edit(ws, [a], expected_sha256=sha)
+            return {"replaced": replaced}, affected, checkpoint, False
+        if tool == "edit_files":
+            replaced, affected, checkpoint = self._edit(ws, a["edits"], several=True)
+            return {"replaced": replaced, "files": len(affected)}, affected, checkpoint, False
         if tool == "create_directory":
             checkpoint = self.checkpoints.take(ws, [a["path"]])
             created = ws.make_dir(a["path"], parents=bool(a.get("parents")))
@@ -1339,6 +1433,72 @@ class ToolRunner:
             except texts.OutOfRange as exc:
                 raise FsError("out_of_range", str(exc)) from None
         return value, [], None, more
+
+    def _edit(
+        self,
+        ws: Workspace,
+        edits: list[dict[str, Any]],
+        *,
+        expected_sha256: str | None = None,
+        several: bool = False,
+    ) -> tuple[int, list[dict[str, Any]], str]:
+        """All edits or none: they are made in memory first, then written with one
+        checkpoint. When a file can't be written, those before it are put back."""
+        files: dict[str, _Edited] = {}
+        replaced = 0
+        for number, edit in enumerate(edits, 1):
+            path = display(parts_of(edit["path"]))
+            try:
+                # Windows takes A.txt and a.txt for one file
+                file = files.get(os.path.normcase(path))
+                if file is None:
+                    raw = ws.read_bytes(path, MAX_WRITE_BYTES)
+                    if expected_sha256 and expected_sha256 != sha256_bytes(raw):
+                        raise FsError(
+                            "conflict", "the file changed since it was read; read it again"
+                        )
+                    file = files[os.path.normcase(path)] = _Edited(path, raw, *_decode(raw, path))
+                replaced += file.replace(
+                    edit["old_text"], edit["new_text"], bool(edit.get("replace_all"))
+                )
+            except FsError as exc:
+                if not several:
+                    raise
+                message = f"edit {number} ({path}): {exc}. Nothing was changed"
+                raise FsError(exc.code, message, exc.detail) from None
+        after = {file.path: file.encoded() for file in files.values()}
+        checkpoint = self.checkpoints.take(ws, list(after))
+        written: list[_Edited] = []
+        try:
+            for file in files.values():
+                if ws.read_bytes(file.path, MAX_WRITE_BYTES) != file.raw:
+                    raise FsError("conflict", f"{file.path} was changed by something else just now")
+                ws.write_bytes(file.path, after[file.path], overwrite=True)
+                written.append(file)
+        except (FsError, PathRefused, OSError) as exc:
+            if not several:
+                raise
+            stay = []
+            for file in written:
+                try:
+                    ws.write_bytes(file.path, file.raw, overwrite=True)
+                except (FsError, PathRefused, OSError):
+                    stay.append(file.path)
+            why = exc.strerror if isinstance(exc, OSError) else str(exc)
+            code = "os_error" if isinstance(exc, OSError) else exc.code
+            end = f"These stay changed: {', '.join(stay)}" if stay else "Nothing was changed"
+            raise FsError(code, f"{why}. {end}") from None
+        self.checkpoints.record_after(ws, checkpoint, [])
+        affected = [
+            {
+                "path": file.path,
+                "before_sha256": sha256_bytes(file.raw),
+                "after_sha256": sha256_bytes(after[file.path]),
+                "change": "modified",
+            }
+            for file in files.values()
+        ]
+        return replaced, affected, checkpoint
 
     def _search_files(self, ws: Workspace, a: dict[str, Any]):
         wanted = _Pattern(a["pattern"], a.get("path", ""))
