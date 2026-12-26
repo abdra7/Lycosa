@@ -431,9 +431,13 @@ class Checkpoints:
         return checkpoint_id
 
     def record_after(self, ws: Workspace, checkpoint_id: str, created: list[str]) -> None:
-        """Remember paths the change created (absent before), with their hashes."""
+        """Remember paths the change created (absent before), and how it left the
+        files that were there, with their hashes: Undo keeps what came later."""
         manifest_path = self._dir(ws, checkpoint_id) / "manifest.json"
         manifest = json.loads(manifest_path.read_text())
+        manifest["left"] = {
+            e["path"]: self._content(ws, e["path"]) for e in manifest["entries"] if "blob" in e
+        }
         after = []
         for rel in created:
             kind = ws.kind(rel)
@@ -444,6 +448,17 @@ class Checkpoints:
         manifest["after"] = after
         manifest_path.write_text(json.dumps(manifest))
 
+    @staticmethod
+    def _content(ws: Workspace, path: str) -> str | None:
+        """The hash of a file, None when nothing is there, "" for something else."""
+        try:
+            kind = ws.kind(path)
+            if kind == "file":
+                return sha256_bytes(ws.read_bytes(path, MAX_CHECKPOINT_BYTES))
+        except FsError as exc:
+            return None if exc.code == "not_found" else ""
+        return None if kind == "absent" else ""
+
     def rollback(self, ws: Workspace, checkpoint_id: str) -> dict[str, list[str]]:
         folder = self._dir(ws, checkpoint_id)
         try:
@@ -451,6 +466,18 @@ class Checkpoints:
         except FileNotFoundError:
             raise FsError("not_found", "checkpoint not found") from None
         restored, removed, conflicts = [], [], []
+        # what is in the way of a file to restore: only what the change left there
+        # may go (F-22). An older checkpoint doesn't say what that was.
+        left = manifest.get("left", {})
+        now = {e["path"]: self._content(ws, e["path"]) for e in manifest["entries"] if "blob" in e}
+        for entry in manifest["entries"]:
+            if now.get(entry["path"]) not in (None, entry.get("sha256"), left.get(entry["path"])):
+                conflicts.append(entry["path"])
+        moved = {a["path"] for a in manifest.get("after", [])} - {
+            e["path"] for e in manifest["entries"]
+        }
+        if conflicts and moved:  # its old place is taken: the only copy stays where it is
+            return {"restored": [], "removed": [], "conflicts": conflicts}
         # remove what the change created, only if it is still exactly that
         for item in reversed(manifest.get("after", [])):
             rel, kind = item["path"], ws.kind(item["path"])
@@ -475,16 +502,9 @@ class Checkpoints:
                     ws.make_dir(rel, parents=True)
                     restored.append(rel)
             elif entry["kind"] == "file":
+                if rel in conflicts or now[rel] == entry["sha256"]:
+                    continue
                 data = (folder / "files" / entry["blob"]).read_bytes()
-                current = ws.kind(rel)
-                if (
-                    current == "file"
-                    and sha256_bytes(ws.read_bytes(rel, MAX_CHECKPOINT_BYTES)) == entry["sha256"]
-                ):
-                    continue
-                if current == "dir":
-                    conflicts.append(rel)
-                    continue
                 ws.write_bytes(rel, data, overwrite=True)
                 restored.append(rel)
         return {"restored": restored, "removed": removed, "conflicts": conflicts}
@@ -987,6 +1007,7 @@ class ToolRunner:
                 raise FsError("too_large", "the edited file would be too large")
             checkpoint = self.checkpoints.take(ws, [a["path"]])
             ws.write_bytes(a["path"], updated, overwrite=True)
+            self.checkpoints.record_after(ws, checkpoint, [])
             return (
                 {"replaced": 1},
                 [
