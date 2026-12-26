@@ -21,13 +21,18 @@ import shutil
 import subprocess
 import time
 import uuid
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
+from lycosa_agent.workspace import text as texts
 from lycosa_agent.workspace.fs import (
     FsError,
     PathRefused,
+    Survey,
     Workspace,
     display,
     parts_of,
@@ -42,8 +47,18 @@ MAX_READ_BYTES = 1024 * 1024
 MAX_WRITE_BYTES = 5 * 1024 * 1024
 MAX_RESULT_CHARS = 200_000
 MAX_LIST_ENTRIES = 2000
-MAX_SEARCH_FILES = 5000
+MAX_SEARCH_ENTRIES = 200_000  # files and folders
+MAX_SEARCH_SECONDS = 30
 MAX_SEARCH_MATCHES = 500
+SEARCH_THREADS = 4  # Windows looks into each file that is opened, which takes time
+# the controller gives a model 20,000 characters of an answer and cuts off the rest.
+# What a tool says about its own answer has to be true for what the model gets
+ANSWER_CHARS = 18_000
+MATCHES_CHARS = 15_500  # beside the matches stands what was left out
+# not a user's own files; searched when the path or the pattern names them
+SKIPPED_FOLDERS = frozenset(
+    {".git", "node_modules", ".venv", "__pycache__", "dist", "build", "target"}
+)
 MAX_CHECKPOINT_BYTES = 50 * 1024 * 1024
 MAX_CHECKPOINT_FILES = 5000
 APPROVAL_TTL_SECONDS = 600
@@ -93,11 +108,18 @@ TOOLS: dict[str, ToolDef] = {
     for t in [
         ToolDef(
             "read_file",
-            "Read a UTF-8 text file (bounded).",
+            "Read a text file, or a part of it. The answer says which lines it holds, how "
+            "many the file has, and in next where to go on.",
             _obj(
                 {
                     "path": _PATH,
-                    "offset": {"type": "integer", "minimum": 0},
+                    "start_line": {"type": "integer", "minimum": 1},
+                    "lines": {"type": "integer", "minimum": 1},
+                    "offset": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "In bytes, instead of start_line",
+                    },
                     "max_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES},
                 },
                 ["path"],
@@ -114,20 +136,28 @@ TOOLS: dict[str, ToolDef] = {
         ),
         ToolDef(
             "search_files",
-            "Find files and folders whose path matches a glob pattern.",
+            "Find files and folders whose path matches a glob pattern. left_out says where "
+            "it didn't look.",
             _obj({"pattern": {"type": "string", "maxLength": 200}, "path": _PATH}, ["pattern"]),
             READ,
             idempotent=True,
         ),
         ToolDef(
             "search_content",
-            "Search text files for a literal string or a regular expression.",
+            "Search the lines of text files for a literal string or a regular expression. "
+            "left_out says what wasn't searched.",
             _obj(
                 {
                     "query": {"type": "string", "minLength": 1, "maxLength": 200},
                     "regex": {"type": "boolean"},
                     "path": _PATH,
                     "glob": {"type": "string", "maxLength": 100},
+                    "context": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 5,
+                        "description": "Lines to show before and after each match",
+                    },
                 },
                 ["query"],
             ),
@@ -544,11 +574,201 @@ def _only_crlf(text: str) -> bool:
     return _crlf(text) == text
 
 
-def _decode(data: bytes, path: str) -> str:
+def _not_text(path: str) -> FsError:
+    return FsError(
+        "not_text", f"{path} isn't a text file (Word, Excel, PDF, pictures and programs aren't)"
+    )
+
+
+def _decode(data: bytes, path: str) -> tuple[str, texts.Encoding]:
+    decoded = texts.decode(data)
+    if decoded is None:
+        raise _not_text(path)
+    return decoded
+
+
+# --- searching --------------------------------------------------------------------
+
+
+def _spellings(pattern: str) -> list[str]:
+    """A glob as models write it, in the words of fnmatch: `*.{ts,tsx}` for two
+    patterns, and `**/` also for no folder at all."""
+    done, todo = [], [pattern.replace("\\", "/").removeprefix("./").lstrip("/")]
+    while todo:
+        if len(done) + len(todo) > 100:
+            raise ToolInputError("the pattern has too many alternatives")
+        one = todo.pop()
+        if found := re.search(r"\{([^{}]*,[^{}]*)\}", one):
+            todo += [one[: found.start()] + p + one[found.end() :] for p in found[1].split(",")]
+            continue
+        done.append(one)
+        at = one.find("**/")
+        while at >= 0:
+            shorter = one[:at] + one[at + 3 :]
+            if shorter not in done and shorter not in todo:
+                todo.append(shorter)
+            at = one.find("**/", at + 3)
+    return list(dict.fromkeys(done))
+
+
+class _Pattern:
+    """Matches the whole path, the path below the searched folder, or the name."""
+
+    def __init__(self, pattern: str, base: str) -> None:
+        self._globs = _spellings(pattern)
+        self._base = len(parts_of(base))
+
+    def fits(self, path: str) -> bool:
+        names = {path, path.rsplit("/", 1)[-1], "/".join(path.split("/")[self._base :])}
+        return any(fnmatch.fnmatch(name, glob) for glob in self._globs for name in names)
+
+
+def _survey(path: str, pattern: str) -> Survey:
+    named = {*parts_of(path), *re.split(r"[\\/]", pattern)}
+    return Survey(skip=SKIPPED_FOLDERS - named, deadline=time.monotonic() + MAX_SEARCH_SECONDS)
+
+
+class _Matches:
+    """As many matches as the model will really get."""
+
+    def __init__(self) -> None:
+        self.items: list[dict[str, Any]] = []
+        self.full = False
+        self._chars = 0
+
+    def add(self, match: dict[str, Any]) -> bool:
+        self._chars += len(json.dumps(match, ensure_ascii=False)) + 2
+        if len(self.items) >= MAX_SEARCH_MATCHES or self._chars > MATCHES_CHARS:
+            self.full = True
+            return False
+        self.items.append(match)
+        return True
+
+
+def _some(paths: list[str], most: int = 5) -> str:
+    named = ", ".join(p if len(p) <= 120 else "…" + p[-119:] for p in paths[:most])
+    return f"{named} and {len(paths) - most} more" if len(paths) > most else named
+
+
+def _many(count: int, what: str) -> str:
+    return f"{count} {what}{'' if count == 1 else 's'}"
+
+
+def _left_out(
+    survey: Survey,
+    matches: _Matches,
+    *,
+    links: list[str],
+    not_text: list[str] | None = None,
+    unread: list[str] | None = None,
+    long_line: list[str] | None = None,
+    guessed: list[str] | None = None,
+) -> dict[str, list[str]]:
+    """What a search didn't look at, in sentences; nothing when it saw all."""
+    say = []
+    if matches.full:
+        count = f"{len(matches.items)} match{'' if len(matches.items) == 1 else 'es'}"
+        say.append(
+            f"stopped after the first {count}: there are more. Search in one folder (path) "
+            "or for something more exact"
+        )
+    narrower = "What comes after wasn't looked at: search in one folder (path)"
+    if survey.stopped == "entries":
+        say.append(f"stopped after {MAX_SEARCH_ENTRIES} files and folders. {narrower}")
+    elif survey.stopped == "time":
+        say.append(f"stopped after {MAX_SEARCH_SECONDS} seconds. {narrower}")
+    if survey.skipped:
+        say.append(
+            f"folders not looked into: {_some(survey.skipped, 8)}. To search one, name it in path"
+        )
+    if not_text:
+        say.append(
+            f"{_many(len(not_text), 'file')} left out that "
+            f"{'is' if len(not_text) == 1 else 'are'}n't text (Word, Excel, PDF, pictures, "
+            f"programs): {_some(not_text)}"
+        )
+    if links:
+        say.append(f"{_many(len(links), 'link')}, which are not followed: {_some(links)}")
+    if closed := [*survey.unread, *(unread or [])]:
+        say.append(f"{len(closed)} that couldn't be read: {_some(closed)}")
+    if long_line:
+        say.append(f"{_many(len(long_line), 'file')} with a line too long: {_some(long_line)}")
+    if guessed:
+        say.append(
+            f"{_many(len(guessed), 'file')} in an old encoding, read as Windows-1252. If it is "
+            f"another one, words with special letters aren't found there: {_some(guessed)}"
+        )
+    return {"left_out": say} if say else {}
+
+
+@dataclass
+class _Searched:
+    matches: list[dict[str, Any]] = field(default_factory=list)
+    problem: str | None = None  # an argument of _left_out
+    guessed: bool = False
+
+
+def _around(line: str, found: re.Match[str]) -> str:
+    """At most 300 characters of a line, with the match in them."""
+    if len(line) <= 300 or found.end() <= 300:
+        return line[:300]
+    start = max(0, found.start() - 100)
+    return f"…{line[start : start + 299]}"
+
+
+def _search_file(
+    ws: Workspace,
+    path: str,
+    pattern: re.Pattern[str],
+    literal: str | None,
+    context: int,
+    survey: Survey,
+) -> _Searched:
+    out, guessed = _Searched(), texts.Guessed()
+    before: list[str] = []  # the last lines of the part before
+    waiting: list[dict[str, Any]] = []  # matches whose next lines are in the part after
+    number = 0
     try:
-        return data.decode("utf-8")
-    except UnicodeDecodeError:
-        raise FsError("not_text", f"{path} is not UTF-8 text") from None
+        with ws.open_file(path) as (file, _):
+            encoding = texts.encoding_of(file.read(texts.HEAD))
+            if encoding is None:
+                return _Searched(problem="not_text")
+            for block in texts.blocks(file, encoding, guessed):
+                if time.monotonic() > survey.deadline:
+                    survey.stopped = "time"
+                    break
+                if literal is not None and literal not in block and not context:
+                    number += block.count("\n")
+                    continue
+                lines = texts.lines_of(block)
+                for match in waiting:
+                    match["after"] += [t[:300] for t in lines[: context - len(match["after"])]]
+                waiting = [m for m in waiting if len(m["after"]) < context]
+                for index, line in enumerate(lines):
+                    hit = pattern.search(line)
+                    if hit is None:
+                        continue
+                    match = {"path": path, "line": number + index + 1, "text": _around(line, hit)}
+                    if context:
+                        above = lines[max(0, index - context) : index]
+                        above = [*before, *above][-context:] if index < context else above
+                        match["before"] = [t[:300] for t in above]
+                        match["after"] = [t[:300] for t in lines[index + 1 : index + 1 + context]]
+                        if len(match["after"]) < context:
+                            waiting.append(match)
+                    out.matches.append(match)
+                    if len(out.matches) > MAX_SEARCH_MATCHES:
+                        break
+                if len(out.matches) > MAX_SEARCH_MATCHES:
+                    break
+                before = [*before, *lines][-context:] if context else []
+                number += len(lines)
+    except texts.LineTooLong:
+        out.problem = "long_line"
+    except (FsError, PathRefused, OSError):
+        out.problem = "unread"
+    out.guessed = guessed.windows
+    return out
 
 
 def _neutralised_filters(base: list[str], env: dict[str, str]) -> list[str]:
@@ -919,17 +1139,7 @@ class ToolRunner:
 
     def _dispatch(self, ws: Workspace, tool: str, a: dict[str, Any]):
         if tool == "read_file":
-            limit = a.get("max_bytes", MAX_READ_BYTES)
-            data = ws.read_bytes(a["path"], MAX_READ_BYTES)
-            offset = a.get("offset", 0)
-            chunk = data[offset : offset + limit]
-            text = _decode(chunk, a["path"])
-            return (
-                {"content": text, "sha256": sha256_bytes(data), "size": len(data)},
-                [],
-                None,
-                offset + limit < len(data),
-            )
+            return self._read_file(ws, a)
         if tool == "list_directory":
             depth = a.get("depth", 1)
             base = parts_of(a.get("path", ""))
@@ -944,17 +1154,7 @@ class ToolRunner:
                 entries.append({"path": path, "kind": kind, "size": size})
             return {"entries": entries}, [], None, truncated
         if tool == "search_files":
-            pattern = a["pattern"]
-            matches, truncated = [], False
-            for path, kind, _ in ws.walk(a.get("path", ""), MAX_SEARCH_FILES):
-                if fnmatch.fnmatch(path, pattern) or fnmatch.fnmatch(
-                    path.rsplit("/", 1)[-1], pattern
-                ):
-                    if len(matches) >= MAX_SEARCH_MATCHES:
-                        truncated = True
-                        break
-                    matches.append({"path": path, "kind": kind})
-            return {"matches": matches}, [], None, truncated
+            return self._search_files(ws, a)
         if tool == "search_content":
             return self._search_content(ws, a)
         if tool == "git_status":
@@ -1005,7 +1205,7 @@ class ToolRunner:
             before = sha256_bytes(raw)
             if a.get("expected_sha256") and a["expected_sha256"] != before:
                 raise FsError("conflict", "the file changed since it was read; read it again")
-            text = _decode(raw, a["path"])
+            text, encoding = _decode(raw, a["path"])
             old_text, new_text = a["old_text"], a["new_text"]
             if "\r\n" in text and (_only_crlf(text) or old_text not in text):
                 old_text, new_text = _crlf(old_text), _crlf(new_text)
@@ -1015,7 +1215,7 @@ class ToolRunner:
                     "no_unique_match",
                     "old_text was not found" if count == 0 else f"old_text occurs {count} times",
                 )
-            updated = text.replace(old_text, new_text, 1).encode("utf-8")
+            updated = texts.encode(text.replace(old_text, new_text, 1), encoding)
             if len(updated) > MAX_WRITE_BYTES:
                 raise FsError("too_large", "the edited file would be too large")
             checkpoint = self.checkpoints.take(ws, [a["path"]])
@@ -1116,33 +1316,97 @@ class ToolRunner:
             )
         raise ToolInputError(f"unknown tool: {tool}")
 
+    def _read_file(self, ws: Workspace, a: dict[str, Any]):
+        by_line, by_byte = {"start_line", "lines"} & set(a), "offset" in a
+        if by_line and by_byte:
+            raise ToolInputError("use start_line and lines, or offset, not both")
+        with ws.open_file(a["path"]) as (file, size):
+            encoding = texts.encoding_of(file.read(texts.HEAD))
+            if encoding is None:
+                raise _not_text(a["path"])
+            try:
+                value, more = texts.read_part(
+                    file,
+                    size,
+                    encoding,
+                    start_line=a.get("start_line", 1 if by_line else None),
+                    lines=a.get("lines"),
+                    offset=a.get("offset"),
+                    max_bytes=a.get("max_bytes"),
+                    room=ANSWER_CHARS,
+                    seconds=MAX_SEARCH_SECONDS,
+                )
+            except texts.OutOfRange as exc:
+                raise FsError("out_of_range", str(exc)) from None
+        return value, [], None, more
+
+    def _search_files(self, ws: Workspace, a: dict[str, Any]):
+        wanted = _Pattern(a["pattern"], a.get("path", ""))
+        survey = _survey(a.get("path", ""), a["pattern"])
+        matches, links = _Matches(), []
+        for path, kind, _ in ws.walk(a.get("path", ""), MAX_SEARCH_ENTRIES, survey):
+            if kind == "link":
+                links.append(path)
+            if wanted.fits(path) and not matches.add({"path": path, "kind": kind}):
+                break
+        left_out = _left_out(survey, matches, links=links)
+        return (
+            {**left_out, "matches": matches.items},
+            [],
+            None,
+            matches.full or survey.stopped is not None,
+        )
+
     def _search_content(self, ws: Workspace, a: dict[str, Any]):
         query = a["query"]
+        if "\n" in query or (a.get("regex") and "\\n" in query):
+            raise ToolInputError("query is compared with one line at a time; search for one line")
         try:
             pattern = re.compile(query if a.get("regex") else re.escape(query))
         except re.error:
             raise ToolInputError("invalid regular expression") from None
-        names = a.get("glob")
-        deadline = time.monotonic() + 30
-        matches, truncated = [], False
-        for path, kind, size in ws.walk(a.get("path", ""), MAX_SEARCH_FILES):
-            if kind != "file" or (size or 0) > MAX_READ_BYTES:
-                continue
-            if names and not fnmatch.fnmatch(path.rsplit("/", 1)[-1], names):
-                continue
-            if time.monotonic() > deadline:
-                truncated = True
-                break
-            try:
-                text = ws.read_bytes(path, MAX_READ_BYTES).decode("utf-8")
-            except (UnicodeDecodeError, FsError, PathRefused):
-                continue
-            for number, line in enumerate(text.splitlines(), 1):
-                if pattern.search(line):
-                    matches.append({"path": path, "line": number, "text": line[:300]})
-                    if len(matches) >= MAX_SEARCH_MATCHES:
-                        return {"matches": matches}, [], None, True
-        return {"matches": matches}, [], None, truncated
+        wanted = _Pattern(a["glob"], a.get("path", "")) if a.get("glob") else None
+        survey = _survey(a.get("path", ""), a.get("glob", ""))
+        links: list[str] = []
+
+        def files() -> Iterator[str]:
+            for path, kind, _ in ws.walk(a.get("path", ""), MAX_SEARCH_ENTRIES, survey):
+                if kind not in ("file", "link") or (wanted and not wanted.fits(path)):
+                    continue
+                if kind == "file":
+                    yield path
+                else:
+                    links.append(path)
+
+        def look(path: str) -> _Searched:
+            return _search_file(
+                ws, path, pattern, None if a.get("regex") else query, a.get("context", 0), survey
+            )
+
+        matches = _Matches()
+        searched = 0
+        why: dict[str, list[str]] = {}
+        todo = files()
+        with ThreadPoolExecutor(SEARCH_THREADS) as pool:
+            while not matches.full and (batch := list(islice(todo, 32))):
+                for path, one in zip(batch, pool.map(look, batch), strict=True):
+                    if one.problem:
+                        why.setdefault(one.problem, []).append(path)
+                    else:
+                        searched += 1
+                    if one.guessed and not query.isascii():
+                        why.setdefault("guessed", []).append(path)
+                    if not all(matches.add(m) for m in one.matches):
+                        break
+                if survey.stopped:
+                    break
+        left_out = _left_out(survey, matches, links=links, **why)
+        return (
+            {**left_out, "searched_files": searched, "matches": matches.items},
+            [],
+            None,
+            matches.full or survey.stopped is not None,
+        )
 
     def rollback(self, workspace: str, checkpoint_id: str) -> dict[str, list[str]]:
         return self.checkpoints.rollback(self.workspace(workspace), checkpoint_id)
