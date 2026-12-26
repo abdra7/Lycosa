@@ -18,19 +18,29 @@ export const AGENT_MODES = [
 ] as const;
 
 /** The agent's timeline for a CLI session (Sprint 17 §13). Polls while the
- * agent works or waits for you; otherwise refreshes when its status changes. */
-export function useAgentEvents(session: CliSession) {
+ * agent works or waits for you; otherwise refreshes when its status changes.
+ * `atWork`: the agents on this page that do. They share one request a second,
+ * because the controller takes 120 a minute from this computer (F-19). */
+export function useAgentEvents(session: CliSession, atWork = 1) {
   const id = session.agent?.session_id;
   const busy = agentIsBusy(session);
   const events = useQuery({
     queryKey: ["agent", "events", id],
     queryFn: () => api.agentEvents(id!),
     enabled: !!id,
-    refetchInterval: busy ? 1000 : false,
+    refetchInterval: busy ? 1000 * Math.max(1, atWork) : false,
   });
   const { refetch } = events;
   useEffect(() => { if (id) void refetch(); }, [id, session.agent?.status, refetch]);
   return events;
+}
+
+/** The timeline is asked more often than the page: when it shows an end or a
+ * question, the page's state follows at once. */
+export function useTurn(session: CliSession, events: AgentEvent[] | undefined, refresh: () => unknown) {
+  const latest = events?.[events.length - 1];
+  const turned = !!latest && ["finish", "stopped", "error", "approval_requested"].includes(latest.kind) && session.agent?.status === "running" ? latest.seq : null;
+  useEffect(() => { if (turned !== null) void refresh(); }, [turned, refresh]);
 }
 
 export function useDecidedApprovals(events: AgentEvent[] | undefined) {
@@ -49,14 +59,14 @@ const shellName = (shell: unknown) => SHELL_NAMES[String(shell)] ?? "the shell";
 type Decide = (approvalId: string, decision: "approve" | "reject", extra?: { remember?: boolean; feedback?: string }) => void;
 
 /** Background commands the session started, with Stop (ADR-049). */
-export function useBackgroundCommands(session: CliSession, events: AgentEvent[] | undefined) {
+export function useBackgroundCommands(session: CliSession, events: AgentEvent[] | undefined, atWork = 1) {
   const id = session.agent?.session_id;
   const started = useMemo(() => (events ?? []).some((e) => e.kind === "tool_result" && typeof (e.payload["command"] as Record<string, unknown> | undefined)?.["task_id"] === "string"), [events]);
   return useQuery({
     queryKey: ["agent", "commands", id],
     queryFn: () => api.agentBackgroundCommands(id!),
     enabled: !!id && started,
-    refetchInterval: (query) => (query.state.data ?? []).some((c) => c.status === "running") ? 3000 : false,
+    refetchInterval: (query) => (query.state.data ?? []).some((c) => c.status === "running") ? 3000 * Math.max(1, atWork) : false,
   });
 }
 

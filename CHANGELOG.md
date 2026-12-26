@@ -30,6 +30,8 @@ Repairs from a test of the whole app. No change of the database.
   the approvals and turns of all other agents, for up to minutes.
 - An action that you had approved could still run after *Stop*.
 - *Stop* for a workflow left an agent working that was just being started.
+- With two or more agents at work, the CLI page asked so often that Lycosa's own limit of
+  requests stopped it for a while. The agents now share one request a second.
 - After a *Stop* during an approval, some providers refused the next message of that chat.
 - The controller's check for addresses at home took a few rare IPv6 addresses for public.
 - The README promised more than one user. There is one, the administrator.

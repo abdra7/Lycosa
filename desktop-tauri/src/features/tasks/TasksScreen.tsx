@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
@@ -11,7 +11,7 @@ import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
-import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "./AgentTimeline";
+import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints } from "./AgentTimeline";
 import { CredentialAction } from "../llm/UpdateKey";
 import { PhantomDialog } from "./PhantomDialog";
 import { SessionSettings } from "./SessionSettings";
@@ -39,7 +39,7 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
   });
   const workspace = workspaces.data?.find((w) => w.id === workspaceId) ?? workspaces.data?.[0];
   const sessionsKey = ["cli", scope, "sessions", workspace?.id];
-  const sessions = useQuery({ queryKey: sessionsKey, queryFn: () => cliApi.sessions(workspace!.id), enabled: !!workspace, refetchInterval: 2_000 });
+  const sessions = useQuery({ queryKey: sessionsKey, queryFn: () => cliApi.sessions(workspace!.id), enabled: !!workspace, refetchInterval: (query) => (query.state.data?.some(agentIsBusy) ? 4_000 : 2_000) }); // as on the page Bot
   const [archived, setArchived] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [menu, setMenu] = useState<"workspace" | "actions" | null>(null);
@@ -110,7 +110,7 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
       <div className="cli-viewbar"><span>{archived ? "Archived sessions · restore a session to continue" : "Your workspace, side by side · select a session by its title"}</span><Button variant="text" icon="add" disabled={!workspace} onClick={() => open("session")}>New session</Button></div>
       {(error || workspaces.isError || sessions.isError) && <div className="banner error cli-error" role="alert"><span className="grow">{error ?? `Could not load ${workspaces.isError ? "workspaces" : "sessions"}: ${friendly(workspaces.error ?? sessions.error)}`}</span><Button variant="text" onClick={() => { setError(null); void workspaces.refetch(); if (workspace) void sessions.refetch(); }}>Retry</Button></div>}
       {workspaces.isPending || (workspace && sessions.isPending) ? <div className="cli-empty"><Spinner /><p>Loading your workspace…</p></div> : !workspaces.isError && !workspace ? <div className="cli-empty"><Icon name="terminal" size={38} /><h2>A clear space for your next idea.</h2><p>Create a workspace, then open sessions side by side.</p><Button icon="folder" onClick={() => open("workspace")}>Add workspace</Button></div> : workspace && !sessions.isError && !visible.length ? <div className="cli-empty"><Icon name={archived ? "archive" : "terminal"} size={38} /><h2>{archived ? "No archived sessions" : "Start your first session"}</h2><p>{archived ? "Sessions you archive in this workspace will appear here." : "Each session keeps its own conversation and execution settings."}</p><Button onClick={() => archived ? setArchived(false) : open("session")}>{archived ? "Back to active sessions" : "New session"}</Button></div> : <div className="cli-grid" style={{ "--cli-columns": Math.min(visible.length || 1, visible.length === 4 ? 2 : 3) } as CSSProperties}>
-        {visible.map((s) => <SessionCard key={s.id} session={s} workspaceName={workspace?.name ?? ""} scope={scope} sessionsKey={sessionsKey} nodes={nodes.data ?? []} nodesError={nodes.isError} selected={s.id === selected?.id} onSelect={() => setSelectedId(s.id)} onSettings={() => open({ settings: s })} onDelete={() => open({ delete: s })} onNode={async (nodeId) => { try { await updateSession(s, { node_id: nodeId }); } catch (e) { setError(friendly(e)); } }} />)}
+        {visible.map((s) => <SessionCard key={s.id} session={s} atWork={visible.filter(agentIsBusy).length} workspaceName={workspace?.name ?? ""} scope={scope} sessionsKey={sessionsKey} nodes={nodes.data ?? []} nodesError={nodes.isError} selected={s.id === selected?.id} onSelect={() => setSelectedId(s.id)} onSettings={() => open({ settings: s })} onDelete={() => open({ delete: s })} onNode={async (nodeId) => { try { await updateSession(s, { node_id: nodeId }); } catch (e) { setError(friendly(e)); } }} />)}
       </div>}
     </div>
     {modal === "workspace" && <NameDialog kind="Workspace" onClose={() => setModal(null)} onSave={async (name) => { const w = await cliApi.createWorkspace(name); await queries.invalidateQueries({ queryKey: workspacesKey }); chooseWorkspace(w.id); setModal(null); }} />}
@@ -128,8 +128,8 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
   </div>;
 }
 
-function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesError, selected, onSelect, onSettings, onDelete, onNode }: {
-  session: CliSession; workspaceName: string; scope: string; sessionsKey: (string | undefined)[]; nodes: NodeInfo[]; nodesError: boolean; selected: boolean;
+function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes, nodesError, selected, onSelect, onSettings, onDelete, onNode }: {
+  session: CliSession; atWork: number; workspaceName: string; scope: string; sessionsKey: (string | undefined)[]; nodes: NodeInfo[]; nodesError: boolean; selected: boolean;
   onSelect: () => void; onSettings: () => void; onDelete: () => void; onNode: (node: string | null) => Promise<void>;
 }) {
   const queries = useQueryClient();
@@ -159,10 +159,12 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
   });
   const agentId = session.agent?.session_id;
   const agentBusy = agentIsBusy(session);
-  const events = useAgentEvents(session);
+  const events = useAgentEvents(session, atWork);
   const decided = useDecidedApprovals(events.data);
   const undone = useUndoneCheckpoints(events.data);
-  const background = useBackgroundCommands(session, events.data);
+  const onTurn = useCallback(() => queries.invalidateQueries({ queryKey: ["cli", scope, "sessions", session.workspace_id] }), [queries, scope, session.workspace_id]);
+  useTurn(session, events.data, onTurn);
+  const background = useBackgroundCommands(session, events.data, atWork);
   const waiting = session.agent?.status === "awaiting_approval";
   const [agentWorking, setAgentWorking] = useState(false);
   const [agentError, setAgentError] = useState<string | null>(null);
