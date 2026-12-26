@@ -22,9 +22,25 @@ Repairs from a test of the whole app. No change of the database.
 - The timeline of an agent says "web search", what was searched and which engine answered,
   instead of the tool's internal name and JSON.
 - A session's settings start with a free model when the account has one, as Chat does.
+- An agent asks before some commands that ran by themselves until now: one with an option
+  that Lycosa doesn't know, and one whose output goes into a file, also when you had said
+  "don't ask again" for the command.
 
 ### Fixed
 
+- **An agent could run some commands without asking, even in Plan**, that read outside its
+  folder (`cd && cat .ssh/id_rsa`), wrote over a file (`uniq a.txt b.txt`), started a program
+  or threw away Git's history of a branch. Links that lead out of the folder and repositories
+  that make Git start a program are found too, and ask. In PowerShell more was open, because
+  its commands were read as if they were for Bash.
+- **Undo took your own work with it**: when you had gone on writing in a file that an agent
+  changed, Undo put the old text back over both. It now keeps the file and says so.
+- A long chat with an agent stopped working after some 50 messages: "The provider rejected
+  the request parameters". It goes on now, also in a chat where that had happened.
+- With 8 plain answers or 15 agents on their way at the same time, nothing in Lycosa answered
+  any more, and other work failed with "Internal server error".
+- "The agent stopped unexpectedly" after a command that printed a Word, Excel, picture or
+  UTF-16 file.
 - An approval could look as if it had failed ("the request timed out") and still count, so the
   action ran twice after a second click. The cause: an agent that waited for its model held up
   the approvals and turns of all other agents, for up to minutes.
