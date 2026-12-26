@@ -908,8 +908,9 @@ def _execution_prompt(tasks: list[Task], prompt: str) -> str:
     status_code=status.HTTP_201_CREATED,
 )
 async def run_session(
-    session_id: uuid.UUID, body: SessionPrompt, principal: OperatorDep
+    session_id: uuid.UUID, body: SessionPrompt, db: DbDep, principal: OperatorDep
 ) -> TaskOut:
+    await db.commit()  # the sign-in was read with it; it isn't needed any more (F-24)
     return TaskOut.model_validate(await dispatch_prompt(principal, session_id, body.prompt))
 
 
