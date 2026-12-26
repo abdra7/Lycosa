@@ -146,6 +146,7 @@ async def upload_document(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
             detail=f"Document exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit",
         )
+    await db.commit()  # the ingestion has its own connection to the database (F-24)
     filename = file.filename or "unnamed"
     content_type = file.content_type
 

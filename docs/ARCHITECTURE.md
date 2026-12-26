@@ -138,6 +138,10 @@ sequenceDiagram
   1,000,000 reported tokens; a cost limit can be added. Calls that only read run side
   by side, up to 4. Stop cancels the model call and any command or MCP call that is
   running on the node.
+- **Nothing is locked while an agent waits** (ADR-072). A turn saves before it asks its
+  model or runs a tool. An approval, a Stop and each action lock the session's row for a
+  moment and look at it again, so one approval is one action and nothing starts after a
+  Stop. A plain answer (a task) can be stopped too.
 - **Leases** (ADR-052). A turn runs as a background task in one controller
   worker. That worker renews `agent_sessions.heartbeat_at` every 15 s; the
   leader fails `running` sessions whose lease lapsed (default 120 s), the

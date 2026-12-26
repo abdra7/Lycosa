@@ -21,6 +21,8 @@ pub enum Outgoing {
 }
 
 pub type Sink = Arc<dyn Fn(Outgoing) + Send + Sync>;
+/// The session's token as it is now; None when there is none.
+pub type Token = Box<dyn Fn() -> Option<String> + Send + Sync>;
 
 #[derive(Default)]
 pub struct EventsHub {
@@ -29,7 +31,7 @@ pub struct EventsHub {
 
 impl EventsHub {
     /// Follow `profile_id`'s stream; a no-op when already following it.
-    pub fn start(&self, profile_id: &str, base_url: &str, token: &str, sink: Sink) {
+    pub fn start(&self, profile_id: &str, base_url: &str, token: Token, sink: Sink) {
         let mut current = self.current.lock().unwrap();
         if let Some((id, handle)) = current.as_ref() {
             if id == profile_id && !handle.inner().is_finished() {
@@ -39,11 +41,11 @@ impl EventsHub {
         if let Some((_, handle)) = current.take() {
             handle.abort();
         }
-        let url = ws_url(base_url, token);
+        let base_url = base_url.to_string();
         // Tauri's runtime, not tokio::spawn: synchronous commands run on the
         // UI thread, which has no Tokio context, and a panic there aborts
         // the whole app
-        let handle = tauri::async_runtime::spawn(run(url, sink));
+        let handle = tauri::async_runtime::spawn(run(base_url, token, sink));
         *current = Some((profile_id.to_string(), handle));
     }
 
@@ -66,9 +68,10 @@ pub fn ws_url(base_url: &str, token: &str) -> String {
     format!("{ws}/api/v1/events?token={encoded}")
 }
 
-async fn run(url: String, sink: Sink) {
+async fn run(base_url: String, token: Token, sink: Sink) {
     loop {
-        if let Ok((socket, _)) = tokio_tungstenite::connect_async(url.as_str()).await {
+        let url = ws_url(&base_url, &token().unwrap_or_default());
+        if let Ok((socket, _)) = tokio_tungstenite::connect_async(url).await {
             sink(Outgoing::Status { connected: true });
             let (_, mut read) = socket.split();
             while let Some(message) = read.next().await {
@@ -92,6 +95,52 @@ async fn run(url: String, sink: Sink) {
 mod tests {
     use super::*;
 
+    fn held(token: &'static str) -> Token {
+        Box::new(move || Some(token.to_string()))
+    }
+
+    /// After an hour the session has another token (`renew`): the old one would
+    /// be refused at every try, and the page would stay without live events.
+    #[tokio::test]
+    async fn connects_again_with_the_token_of_that_moment() {
+        use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                #[allow(clippy::result_large_err)] // the library's own type
+                let note = |request: &Request, response: Response| {
+                    let query = request.uri().query().unwrap_or_default();
+                    seen.lock().unwrap().push(query.to_string());
+                    Ok(response)
+                };
+                let mut ws = tokio_tungstenite::accept_hdr_async(stream, note)
+                    .await
+                    .unwrap();
+                ws.close(None).await.unwrap();
+            }
+        });
+        let count = std::sync::atomic::AtomicUsize::new(0);
+        let token = move || {
+            let n = count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(format!("t{n}"))
+        };
+        let hub = EventsHub::default();
+        let base_url = format!("http://127.0.0.1:{port}");
+        hub.start("p1", &base_url, Box::new(token), Arc::new(|_| {}));
+        let twice = async {
+            while asked.lock().unwrap().len() < 2 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        tokio::time::timeout(RECONNECT_DELAY * 2, twice)
+            .await
+            .unwrap();
+        assert_eq!(*asked.lock().unwrap(), ["token=t0", "token=t1"]);
+    }
+
     #[test]
     fn builds_the_event_stream_url() {
         assert_eq!(
@@ -112,7 +161,7 @@ mod tests {
         let hub = Arc::new(EventsHub::default());
         let worker = hub.clone();
         std::thread::spawn(move || {
-            worker.start("p1", "http://127.0.0.1:9", "t", Arc::new(|_| {}));
+            worker.start("p1", "http://127.0.0.1:9", held("t"), Arc::new(|_| {}));
         })
         .join()
         .expect("starting the event stream panicked");
@@ -142,7 +191,7 @@ mod tests {
         hub.start(
             "p1",
             &format!("http://127.0.0.1:{port}"),
-            "tok",
+            held("tok"),
             Arc::new(move |o| log.lock().unwrap().push(o)),
         );
         for _ in 0..50 {

@@ -15,7 +15,7 @@ from app.core.config import get_settings
 from app.models import Node, NodeStatus
 from app.models.task import TaskType
 from app.schemas.task import TaskCreate
-from app.services import node_models
+from app.services import hardware, node_models
 from app.services.classifier import preferred_roles
 from app.services.llm_recommendation import _load_catalog
 from app.services.node_link import unreachable_reason
@@ -156,7 +156,8 @@ async def route_candidates(
             if why is not None:
                 refused[node.id] = why
                 continue
-            chosen = node_models.model_for(node, *wanted)
+            machine = None if body.model else await hardware.machine_of(db, node)
+            chosen = node_models.model_for(node, *wanted, machine=machine)
             model, runtime = chosen.name, chosen.runtime
         reasons = ["online dispatchable node", "CPU, RAM and active task load evaluated"]
         roles = preferred_roles(task_type)

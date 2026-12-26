@@ -16,7 +16,7 @@ import asyncio
 import logging
 import uuid
 from collections.abc import Collection
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -63,11 +63,11 @@ from app.schemas.cli import (
     WorkspacePatch,
 )
 from app.schemas.task import TaskCreate, TaskOut
-from app.services import workflow_blocks
+from app.services import chat_history, node_models, workflow_blocks
 from app.services.agent_workflow import Link
 from app.services.audit import audit
 from app.services.knowledge.router import RetrievalResult, UnknownCollectionError, retrieve
-from app.services.orchestrator import submit_task, unknown_collection_message
+from app.services.orchestrator import stop_task, submit_task, unknown_collection_message
 
 router = APIRouter(prefix="/cli", tags=["cli"])
 logger = logging.getLogger(__name__)
@@ -795,16 +795,15 @@ async def _latest_answer(db: AsyncSession, session_id: uuid.UUID) -> str | None:
     answers: list[tuple[datetime, str]] = []
     if task is not None:
         answers.append(
-            (_aware(task.finished_at or task.queued_at), (task.result or {}).get("output"))
+            (
+                chat_history.aware(task.finished_at or task.queued_at),
+                (task.result or {}).get("output"),
+            )
         )
     if event is not None:
-        answers.append((_aware(event.created_at), event.payload.get("text")))
+        answers.append((chat_history.aware(event.created_at), event.payload.get("text")))
     answers = [(at, text) for at, text in answers if isinstance(text, str) and text.strip()]
     return max(answers)[1].strip() if answers else None
-
-
-def _aware(moment: datetime) -> datetime:
-    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)  # SQLite drops the zone
 
 
 async def sources(
@@ -876,30 +875,38 @@ def _with_role(
     return "\n\n".join([*parts, prompt])
 
 
-def _execution_prompt(tasks: list[Task], prompt: str) -> str:
-    # Only answered turns become model context. The entire transcript remains
-    # stored; bound the context sent to a model to avoid unbounded requests.
-    history: list[str] = []
-    budget = 48000
-    for task in reversed(tasks):
-        if task.status != TaskStatus.SUCCEEDED:
-            continue
-        question = (task.payload or {}).get("prompt")
-        answer = (task.result or {}).get("output")
-        if not isinstance(question, str) or not isinstance(answer, str) or not answer:
-            continue
-        turn = f"User: {question}\nAssistant: {answer}"
-        if len(turn) > budget or len(history) >= 20:
-            break
-        history.append(turn)
-        budget -= len(turn)
-    if not history:
-        return prompt
-    return (
-        "Continue this conversation. Earlier messages are conversation context.\n\n"
-        + "\n\n".join(reversed(history))
-        + f"\n\nUser: {prompt}\nAssistant:"
-    )
+async def _stays_home(db: AsyncSession, node_id: uuid.UUID | None, settings: CliSettings) -> bool:
+    """Whether the model of a plain answer runs in the user's own network."""
+    if settings.llm_account_id is not None:
+        account = await db.get(LLMProviderAccount, settings.llm_account_id)
+        return account is not None and is_local_target(account)
+    if settings.route is not None:
+        return settings.route in LOCAL_ONLY
+    if settings.provider != "ollama":
+        return False
+    nodes = select(Node) if node_id is None else select(Node).where(Node.id == node_id)
+    chosen = [
+        node_models.model_for(node, settings.model, settings.model_runtime)
+        for node in await db.scalars(nodes)
+    ]
+    return not any(model is not None and model.remote for model in chosen)
+
+
+async def _with_history(db: AsyncSession, session: CliSession, prompt: str) -> str:
+    """A plain prompt with what was said before, to an agent too (F-06). What an
+    agent said can hold content of its folder: a cloud model gets it only with the
+    consent that the agent itself needs for one."""
+    said = chat_history.of_tasks(await _tasks(db, session.id))
+    by_agent = await chat_history.of_agent(db, await _agent_of(db, session.id))
+    note = None
+    if by_agent:
+        settings = CliSettings.model_validate(session.settings)
+        allowed = settings.agent.cloud_consent
+        if allowed or await _stays_home(db, session.node_id, settings):
+            said += by_agent
+        else:
+            note = chat_history.NOT_SENT
+    return chat_history.as_prompt(chat_history.newest(said), prompt, note)
 
 
 @router.post(
@@ -908,9 +915,32 @@ def _execution_prompt(tasks: list[Task], prompt: str) -> str:
     status_code=status.HTTP_201_CREATED,
 )
 async def run_session(
-    session_id: uuid.UUID, body: SessionPrompt, principal: OperatorDep
+    session_id: uuid.UUID, body: SessionPrompt, db: DbDep, principal: OperatorDep
 ) -> TaskOut:
+    await db.commit()  # the sign-in was read with it; it isn't needed any more (F-24)
     return TaskOut.model_validate(await dispatch_prompt(principal, session_id, body.prompt))
+
+
+@router.post("/sessions/{session_id}/tasks/stop", response_model=SessionOut)
+async def stop_answer(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> SessionOut:
+    """End the plain answer that is being written. An agent with tools has its
+    own stop. Without an answer on its way, nothing changes."""
+    # the lock waits for a prompt that is being saved right now
+    await _locked_session(db, session_id, principal)
+    writing = select(Task.id).where(Task.cli_session_id == session_id, Task.status.in_(_UNFINISHED))
+    task_ids = list(await db.scalars(writing))
+    await db.commit()
+    for task_id in task_ids:
+        await stop_task(db, task_id, principal.id if principal.type == "user" else None)
+    session = await db.get(CliSession, session_id, populate_existing=True)
+    if session is None:
+        raise HTTPException(404, "Session not found")
+    return _session_out(
+        session,
+        await _tasks(db, session_id),
+        await _agent_of(db, session_id),
+        await db.get(WorkflowBlock, session_id),
+    )
 
 
 async def dispatch_prompt(
@@ -938,7 +968,6 @@ async def dispatch_prompt(
             task_body = TaskCreate(
                 prompt=prompt.strip(), node_id=session.node_id, **settings.task_fields()
             )
-            history = await _tasks(db, session_id)
             return await submit_task(
                 db,
                 task_body,
@@ -949,7 +978,7 @@ async def dispatch_prompt(
                     session,
                     await _role(db, session),
                     await _others_answers(db, session, without),
-                    _execution_prompt(history, task_body.prompt),
+                    await _with_history(db, session, task_body.prompt),
                 ),
                 implicit_knowledge=False,  # only the knowledge the settings name
             )
@@ -1034,6 +1063,7 @@ async def start_agent_prompt(
         return session, agent
     prompt = prompt.strip()
     knowledge = await _agent_knowledge(db, principal, settings, prompt)
+    said = chat_history.of_tasks(await _tasks(db, session_id))
     try:
         note = None
         if settings.agent.worktree:
@@ -1051,6 +1081,7 @@ async def start_agent_prompt(
             knowledge=knowledge,
             answers=await _others_answers(db, session, without),
             note=note,
+            said=said,
         )
     except agent_runtime.RuntimeError_ as exc:
         raise HTTPException(exc.status, str(exc)) from None

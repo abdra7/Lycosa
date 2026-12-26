@@ -10,6 +10,7 @@ rolled back, and neither runs in a sandbox.
 """
 
 import fnmatch
+import glob
 import hashlib
 import hmac
 import json
@@ -430,9 +431,13 @@ class Checkpoints:
         return checkpoint_id
 
     def record_after(self, ws: Workspace, checkpoint_id: str, created: list[str]) -> None:
-        """Remember paths the change created (absent before), with their hashes."""
+        """Remember paths the change created (absent before), and how it left the
+        files that were there, with their hashes: Undo keeps what came later."""
         manifest_path = self._dir(ws, checkpoint_id) / "manifest.json"
         manifest = json.loads(manifest_path.read_text())
+        manifest["left"] = {
+            e["path"]: self._content(ws, e["path"]) for e in manifest["entries"] if "blob" in e
+        }
         after = []
         for rel in created:
             kind = ws.kind(rel)
@@ -443,6 +448,17 @@ class Checkpoints:
         manifest["after"] = after
         manifest_path.write_text(json.dumps(manifest))
 
+    @staticmethod
+    def _content(ws: Workspace, path: str) -> str | None:
+        """The hash of a file, None when nothing is there, "" for something else."""
+        try:
+            kind = ws.kind(path)
+            if kind == "file":
+                return sha256_bytes(ws.read_bytes(path, MAX_CHECKPOINT_BYTES))
+        except FsError as exc:
+            return None if exc.code == "not_found" else ""
+        return None if kind == "absent" else ""
+
     def rollback(self, ws: Workspace, checkpoint_id: str) -> dict[str, list[str]]:
         folder = self._dir(ws, checkpoint_id)
         try:
@@ -450,6 +466,18 @@ class Checkpoints:
         except FileNotFoundError:
             raise FsError("not_found", "checkpoint not found") from None
         restored, removed, conflicts = [], [], []
+        # what is in the way of a file to restore: only what the change left there
+        # may go (F-22). An older checkpoint doesn't say what that was.
+        left = manifest.get("left", {})
+        now = {e["path"]: self._content(ws, e["path"]) for e in manifest["entries"] if "blob" in e}
+        for entry in manifest["entries"]:
+            if now.get(entry["path"]) not in (None, entry.get("sha256"), left.get(entry["path"])):
+                conflicts.append(entry["path"])
+        moved = {a["path"] for a in manifest.get("after", [])} - {
+            e["path"] for e in manifest["entries"]
+        }
+        if conflicts and moved:  # its old place is taken: the only copy stays where it is
+            return {"restored": [], "removed": [], "conflicts": conflicts}
         # remove what the change created, only if it is still exactly that
         for item in reversed(manifest.get("after", [])):
             rel, kind = item["path"], ws.kind(item["path"])
@@ -474,16 +502,9 @@ class Checkpoints:
                     ws.make_dir(rel, parents=True)
                     restored.append(rel)
             elif entry["kind"] == "file":
+                if rel in conflicts or now[rel] == entry["sha256"]:
+                    continue
                 data = (folder / "files" / entry["blob"]).read_bytes()
-                current = ws.kind(rel)
-                if (
-                    current == "file"
-                    and sha256_bytes(ws.read_bytes(rel, MAX_CHECKPOINT_BYTES)) == entry["sha256"]
-                ):
-                    continue
-                if current == "dir":
-                    conflicts.append(rel)
-                    continue
                 ws.write_bytes(rel, data, overwrite=True)
                 restored.append(rel)
         return {"restored": restored, "removed": removed, "conflicts": conflicts}
@@ -511,6 +532,16 @@ class ToolResult:
 
 def _bounded(text: str) -> tuple[str, bool]:
     return (text[:MAX_RESULT_CHARS], True) if len(text) > MAX_RESULT_CHARS else (text, False)
+
+
+def _crlf(text: str) -> str:
+    """`text` with the line ends of Windows. A model writes a plain newline, and an
+    edit of two lines was never found in a file of Notepad, Excel or Git (F-26)."""
+    return text.replace("\r\n", "\n").replace("\n", "\r\n")
+
+
+def _only_crlf(text: str) -> bool:
+    return _crlf(text) == text
 
 
 def _decode(data: bytes, path: str) -> str:
@@ -548,10 +579,7 @@ def _neutralised_filters(base: list[str], env: dict[str, str]) -> list[str]:
     return overrides
 
 
-def _git(ws: Workspace, args: list[str]) -> str:
-    """Read-only git with repository-supplied executables disabled."""
-    if shutil.which("git") is None:
-        raise FsError("unavailable", "git is not installed on this computer")
+def _git_env(ws: Workspace) -> dict[str, str]:
     env = {
         "PATH": os.environ.get("PATH", ""),
         "HOME": os.environ.get("HOME", str(ws.root)),
@@ -562,6 +590,65 @@ def _git(ws: Workspace, args: list[str]) -> str:
     }
     if os.name == "nt":
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
+    return env
+
+
+# settings of a repository that name a program, or a folder that isn't its own
+_STARTS = re.compile(
+    r"^(core\.(fsmonitor|worktree)|diff\.external|diff\..+\.(command|textconv)"
+    r"|filter\..+\.(clean|smudge|process)|gpg\.(.+\.)?program)$"
+)
+
+_GIT_SWITCH = ("true", "false", "yes", "no", "on", "off", "1", "0")
+
+
+def git_starts(ws: Workspace, folder: Path) -> list[str]:
+    """What a command like `git status` or `git diff` would start in `folder`
+    because the repository says so (F-21). Reading its settings starts nothing."""
+
+    def ask(*args: str) -> bytes:
+        try:
+            return subprocess.run(
+                ["git", "-C", _strip_verbatim(str(folder)), *args],
+                capture_output=True,
+                timeout=10,
+                env=_git_env(ws),
+                check=False,
+                stdin=subprocess.DEVNULL,
+            ).stdout
+        except subprocess.TimeoutExpired:
+            raise FsError("timeout", "git took too long") from None
+
+    found = []
+    for record in ask("config", "--local", "--includes", "--null", "--list").split(b"\0"):
+        key, _, value = record.decode("utf-8", "replace").partition("\n")
+        if not _STARTS.match(key) or not value.strip():
+            continue
+        if key == "core.fsmonitor" and value.strip().lower() in _GIT_SWITCH:
+            continue  # Git's own
+        if key == "core.worktree":
+            top = ask("rev-parse", "--show-toplevel").decode("utf-8", "replace").strip()
+            if top and _within(Path(top), ws.root):
+                continue
+        found.append(key)
+    hook = ask("rev-parse", "--git-path", "hooks/post-index-change").decode("utf-8", "replace")
+    if hook.strip() and (folder / hook.strip()).is_file():
+        found.append("the hook post-index-change")
+    return found
+
+
+def _within(path: Path, root: Path) -> bool:
+    """Whether a path, with every link followed, is in the folder."""
+    real = Path(_strip_verbatim(str(path.resolve())))
+    top = Path(_strip_verbatim(str(root)))
+    return real == top or top in real.parents
+
+
+def _git(ws: Workspace, args: list[str]) -> str:
+    """Read-only git with repository-supplied executables disabled."""
+    if shutil.which("git") is None:
+        raise FsError("unavailable", "git is not installed on this computer")
+    env = _git_env(ws)
     base = [
         "git",
         "-C",
@@ -650,6 +737,31 @@ class ToolRunner:
             self.commands.shutdown()
         if self.mcp is not None:
             self.mcp.shutdown()
+
+    def look(
+        self, workspace: str, folders: list[str], paths: list[str], git: bool
+    ) -> dict[str, list[str]]:
+        """What the text of a command that only reads can't show. `outside`: those
+        of `paths` that a link leads out of the workspace, seen from one of
+        `folders`. `starts`: what Git would start there. Nothing is run."""
+        ws = self.workspace(workspace)
+        outside: list[str] = []
+        places = [ws.root / f for f in folders]
+        for path in paths:
+            for place in places:
+                found = [place / path]
+                if glob.has_magic(path):
+                    found += [place / name for name in glob.glob(path, root_dir=place)]
+                if not all(_within(f, ws.root) for f in found):
+                    outside.append(path)
+                    break
+        starts: list[str] = []
+        if git and shutil.which("git") is not None:
+            here = [*places, *(place / path for place in places for path in paths)]
+            for folder in dict.fromkeys(here):
+                if folder.is_dir() and _within(folder, ws.root):
+                    starts += [s for s in git_starts(ws, folder) if s not in starts]
+        return {"outside": outside, "starts": starts}
 
     def _allowed_folder(self, root: str) -> Workspace:
         ws = self.workspaces.get(root)
@@ -894,17 +1006,21 @@ class ToolRunner:
             if a.get("expected_sha256") and a["expected_sha256"] != before:
                 raise FsError("conflict", "the file changed since it was read; read it again")
             text = _decode(raw, a["path"])
-            count = text.count(a["old_text"])
+            old_text, new_text = a["old_text"], a["new_text"]
+            if "\r\n" in text and (_only_crlf(text) or old_text not in text):
+                old_text, new_text = _crlf(old_text), _crlf(new_text)
+            count = text.count(old_text)
             if count != 1:
                 raise FsError(
                     "no_unique_match",
                     "old_text was not found" if count == 0 else f"old_text occurs {count} times",
                 )
-            updated = text.replace(a["old_text"], a["new_text"], 1).encode("utf-8")
+            updated = text.replace(old_text, new_text, 1).encode("utf-8")
             if len(updated) > MAX_WRITE_BYTES:
                 raise FsError("too_large", "the edited file would be too large")
             checkpoint = self.checkpoints.take(ws, [a["path"]])
             ws.write_bytes(a["path"], updated, overwrite=True)
+            self.checkpoints.record_after(ws, checkpoint, [])
             return (
                 {"replaced": 1},
                 [
@@ -1006,13 +1122,13 @@ class ToolRunner:
             pattern = re.compile(query if a.get("regex") else re.escape(query))
         except re.error:
             raise ToolInputError("invalid regular expression") from None
-        glob = a.get("glob")
+        names = a.get("glob")
         deadline = time.monotonic() + 30
         matches, truncated = [], False
         for path, kind, size in ws.walk(a.get("path", ""), MAX_SEARCH_FILES):
             if kind != "file" or (size or 0) > MAX_READ_BYTES:
                 continue
-            if glob and not fnmatch.fnmatch(path.rsplit("/", 1)[-1], glob):
+            if names and not fnmatch.fnmatch(path.rsplit("/", 1)[-1], names):
                 continue
             if time.monotonic() > deadline:
                 truncated = True

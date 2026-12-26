@@ -1,6 +1,7 @@
 """Workspace tools (ADR-042): confinement, every tool, approvals, checkpoints,
 rollback and the agent API. Everything runs in a temporary folder."""
 
+import json
 import os
 import sys
 import threading
@@ -211,6 +212,44 @@ def test_no_command_execution_tool_exists_yet():
     assert "execute_command" not in TOOLS
 
 
+def test_edit_in_a_file_with_windows_line_ends(runner, root):
+    """F-26: a model writes \\n, and Notepad, Excel and Git on Windows \\r\\n."""
+    file = root / "till.py"
+    file.write_bytes(b"def add(a, b):\r\n    return a - b\r\n\r\nprint(add(1, 2))\r\n")
+    two = call(
+        runner, root, "edit_file", path="till.py",
+        old_text="def add(a, b):\n    return a - b", new_text="def add(a, b):\n    return a + b",
+    )  # fmt: skip
+    assert two.status == "succeeded", two.error
+    grown = call(
+        runner, root, "edit_file", path="till.py",
+        old_text="    return a + b", new_text="    total = a + b\n    return total",
+    )  # fmt: skip
+    assert grown.status == "succeeded", grown.error
+    exact = call(
+        runner, root, "edit_file", path="till.py",
+        old_text="total\r\n\r\nprint", new_text="total\r\n\r\n\r\nprint",
+    )  # fmt: skip
+    assert exact.status == "succeeded", exact.error
+    assert file.read_bytes() == (
+        b"def add(a, b):\r\n    total = a + b\r\n    return total\r\n\r\n\r\nprint(add(1, 2))\r\n"
+    )
+    runner.rollback(str(root.resolve()), exact.checkpoint_id)
+    assert file.read_bytes().count(b"\r\n") == file.read_bytes().count(b"\n") == 5
+
+
+def test_edit_leaves_other_line_ends_alone(runner, root):
+    plain, mixed = root / "plain.txt", root / "mixed.txt"
+    plain.write_bytes(b"a\nb\n")
+    mixed.write_bytes(b"a\nb\r\nc\r\nd\n")
+    edits = [("plain.txt", "a\nb", "a\nx\nb"), ("mixed.txt", "a\nb", "A\nB")]
+    for path, old, new in [*edits, ("mixed.txt", "B\nc", "B\nC")]:
+        done = call(runner, root, "edit_file", path=path, old_text=old, new_text=new)
+        assert done.status == "succeeded", (path, old, done.error)
+    assert plain.read_bytes() == b"a\nx\nb\n"
+    assert mixed.read_bytes() == b"A\nB\r\nC\r\nd\n"
+
+
 # --- approvals and rollback -------------------------------------------------------
 
 
@@ -280,6 +319,56 @@ def test_rollback_restores_deleted_and_edited_files(runner, root):
     assert (root / "src" / "app.py").read_text() == "print('hello')\n"
     runner.rollback(str(root.resolve()), edit.checkpoint_id)
     assert (root / "README.md").read_text() == "# Demo\nline two\n"
+
+
+@pytest.mark.parametrize("change", ["edited", "overwritten", "deleted"])
+def test_undo_keeps_what_the_user_wrote_later(runner, root, change):
+    """F-22: Undo put the old text back over everything that came after."""
+    if change == "edited":
+        done = call(runner, root, "edit_file", path="README.md", old_text="Demo", new_text="bye")
+    elif change == "overwritten":
+        done = call(
+            runner, root, "create_file", path="README.md", content="new\n", overwrite=True,
+            approve=True,
+        )  # fmt: skip
+    else:
+        done = call(runner, root, "delete_file", path="README.md", approve=True)
+    assert done.status == "succeeded", done.error
+    with open(root / "README.md", "a") as notes:
+        notes.write("two hours of my own work\n")
+    mine = (root / "README.md").read_text()
+    outcome = runner.rollback(str(root.resolve()), done.checkpoint_id)
+    assert outcome == {"restored": [], "removed": [], "conflicts": ["README.md"]}
+    assert (root / "README.md").read_text() == mine
+
+
+def test_undo_goes_back_step_by_step(runner, root):
+    first = call(runner, root, "edit_file", path="README.md", old_text="Demo", new_text="one")
+    second = call(runner, root, "edit_file", path="README.md", old_text="one", new_text="two")
+    folder = str(root.resolve())
+    assert runner.rollback(folder, first.checkpoint_id)["conflicts"] == ["README.md"]
+    for step in (second, first, first):  # the last one again: nothing left to do
+        assert runner.rollback(folder, step.checkpoint_id)["conflicts"] == []
+    assert "Demo" in (root / "README.md").read_text()
+
+
+def test_undo_of_a_move_never_loses_the_only_copy(runner, root):
+    text = (root / "README.md").read_text()
+    moved = call(runner, root, "move_file", source="README.md", destination="old.txt")
+    (root / "README.md").write_text("a new file with the old name\n")
+    outcome = runner.rollback(str(root.resolve()), moved.checkpoint_id)
+    assert outcome == {"restored": [], "removed": [], "conflicts": ["README.md"]}
+    assert (root / "old.txt").read_text() == text
+
+
+def test_a_checkpoint_from_an_older_agent_is_careful(runner, root, tmp_path):
+    done = call(runner, root, "edit_file", path="README.md", old_text="Demo", new_text="bye")
+    manifest = next((tmp_path / "checkpoints").rglob(f"{done.checkpoint_id}/manifest.json"))
+    data = json.loads(manifest.read_text())
+    del data["left"]
+    manifest.write_text(json.dumps(data))
+    outcome = runner.rollback(str(root.resolve()), done.checkpoint_id)
+    assert outcome["conflicts"] == ["README.md"] and "bye" in (root / "README.md").read_text()
 
 
 def test_rollback_of_a_created_file_respects_later_edits(runner, root):

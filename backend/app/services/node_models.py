@@ -10,6 +10,7 @@ from typing import Any
 
 from app.models import Node
 from app.models.node import NodeStatus
+from app.services.model_fit import Machine, fit_of_file
 
 # programs an agent from before phase 3a reports by their id alone
 _LABELS = {"ollama": "Ollama"}
@@ -103,11 +104,15 @@ def find(node: Node, name: str, runtime: str | None = None) -> InstalledModel | 
 
 
 def model_for(
-    node: Node, requested: str | None = None, runtime: str | None = None
+    node: Node,
+    requested: str | None = None,
+    runtime: str | None = None,
+    machine: Machine | None = None,
 ) -> InstalledModel | None:
     """The requested model; when none is named, this computer's default, or
     else its first model that can chat, runs on the computer itself and whose
-    program answers."""
+    program answers. With its `machine`, a model that doesn't fit its memory
+    comes after the others (F-07); when none fits, the first is taken as ever."""
     if requested:
         return find(node, requested, runtime)
     if node.default_model:
@@ -115,7 +120,17 @@ def model_for(
         if chosen is not None and chosen.can_chat is not False:
             return chosen
     local = [m for m in installed(node) if not m.remote and m.can_chat is not False]
-    return min(local, key=lambda m: (m.answering is False, not m.can_chat), default=None)
+    return min(
+        local,
+        key=lambda m: (m.answering is False, not m.can_chat, _too_big(m, machine)),
+        default=None,
+    )
+
+
+def _too_big(model: InstalledModel, machine: Machine | None) -> bool:
+    """Whether the computer's page says that it doesn't fit; not known is no."""
+    size = model.info.get("size_bytes")
+    return bool(size) and machine is not None and fit_of_file(size, machine) == "no"
 
 
 def has_model(node: Node) -> bool | None:

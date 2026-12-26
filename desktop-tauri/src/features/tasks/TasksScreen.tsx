@@ -1,17 +1,17 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
-import { agentIsBusy, cliApi, DEFAULT_CLI_SETTINGS, sessionIsRunning, sessionTokens, usesTools, type CliSession } from "../../api/cli";
+import { agentIsBusy, cliApi, DEFAULT_CLI_SETTINGS, sessionIsRunning, sessionTokens, stopOf, usesTools, type CliSession } from "../../api/cli";
 import { credentialProblem, friendly, isUnreachable } from "../../api/errors";
 import { displayPath, statusColor } from "../../api/format";
 import { useLlmRouting, useNodes } from "../../api/queries";
-import { routeFor, taskOutput, taskPrompt, type NodeInfo, type TaskInfo } from "../../api/types";
+import { routeFor, taskOutput, taskPrompt, taskStopped, type NodeInfo, type TaskInfo } from "../../api/types";
 import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
-import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "./AgentTimeline";
+import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints } from "./AgentTimeline";
 import { CredentialAction } from "../llm/UpdateKey";
 import { PhantomDialog } from "./PhantomDialog";
 import { SessionSettings } from "./SessionSettings";
@@ -39,7 +39,7 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
   });
   const workspace = workspaces.data?.find((w) => w.id === workspaceId) ?? workspaces.data?.[0];
   const sessionsKey = ["cli", scope, "sessions", workspace?.id];
-  const sessions = useQuery({ queryKey: sessionsKey, queryFn: () => cliApi.sessions(workspace!.id), enabled: !!workspace, refetchInterval: 2_000 });
+  const sessions = useQuery({ queryKey: sessionsKey, queryFn: () => cliApi.sessions(workspace!.id), enabled: !!workspace, refetchInterval: (query) => (query.state.data?.some(agentIsBusy) ? 4_000 : 2_000) }); // as on the page Bot
   const [archived, setArchived] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [menu, setMenu] = useState<"workspace" | "actions" | null>(null);
@@ -110,7 +110,7 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
       <div className="cli-viewbar"><span>{archived ? "Archived sessions · restore a session to continue" : "Your workspace, side by side · select a session by its title"}</span><Button variant="text" icon="add" disabled={!workspace} onClick={() => open("session")}>New session</Button></div>
       {(error || workspaces.isError || sessions.isError) && <div className="banner error cli-error" role="alert"><span className="grow">{error ?? `Could not load ${workspaces.isError ? "workspaces" : "sessions"}: ${friendly(workspaces.error ?? sessions.error)}`}</span><Button variant="text" onClick={() => { setError(null); void workspaces.refetch(); if (workspace) void sessions.refetch(); }}>Retry</Button></div>}
       {workspaces.isPending || (workspace && sessions.isPending) ? <div className="cli-empty"><Spinner /><p>Loading your workspace…</p></div> : !workspaces.isError && !workspace ? <div className="cli-empty"><Icon name="terminal" size={38} /><h2>A clear space for your next idea.</h2><p>Create a workspace, then open sessions side by side.</p><Button icon="folder" onClick={() => open("workspace")}>Add workspace</Button></div> : workspace && !sessions.isError && !visible.length ? <div className="cli-empty"><Icon name={archived ? "archive" : "terminal"} size={38} /><h2>{archived ? "No archived sessions" : "Start your first session"}</h2><p>{archived ? "Sessions you archive in this workspace will appear here." : "Each session keeps its own conversation and execution settings."}</p><Button onClick={() => archived ? setArchived(false) : open("session")}>{archived ? "Back to active sessions" : "New session"}</Button></div> : <div className="cli-grid" style={{ "--cli-columns": Math.min(visible.length || 1, visible.length === 4 ? 2 : 3) } as CSSProperties}>
-        {visible.map((s) => <SessionCard key={s.id} session={s} workspaceName={workspace?.name ?? ""} scope={scope} sessionsKey={sessionsKey} nodes={nodes.data ?? []} nodesError={nodes.isError} selected={s.id === selected?.id} onSelect={() => setSelectedId(s.id)} onSettings={() => open({ settings: s })} onDelete={() => open({ delete: s })} onNode={async (nodeId) => { try { await updateSession(s, { node_id: nodeId }); } catch (e) { setError(friendly(e)); } }} />)}
+        {visible.map((s) => <SessionCard key={s.id} session={s} atWork={visible.filter(agentIsBusy).length} workspaceName={workspace?.name ?? ""} scope={scope} sessionsKey={sessionsKey} nodes={nodes.data ?? []} nodesError={nodes.isError} selected={s.id === selected?.id} onSelect={() => setSelectedId(s.id)} onSettings={() => open({ settings: s })} onDelete={() => open({ delete: s })} onNode={async (nodeId) => { try { await updateSession(s, { node_id: nodeId }); } catch (e) { setError(friendly(e)); } }} />)}
       </div>}
     </div>
     {modal === "workspace" && <NameDialog kind="Workspace" onClose={() => setModal(null)} onSave={async (name) => { const w = await cliApi.createWorkspace(name); await queries.invalidateQueries({ queryKey: workspacesKey }); chooseWorkspace(w.id); setModal(null); }} />}
@@ -128,8 +128,8 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
   </div>;
 }
 
-function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesError, selected, onSelect, onSettings, onDelete, onNode }: {
-  session: CliSession; workspaceName: string; scope: string; sessionsKey: (string | undefined)[]; nodes: NodeInfo[]; nodesError: boolean; selected: boolean;
+function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes, nodesError, selected, onSelect, onSettings, onDelete, onNode }: {
+  session: CliSession; atWork: number; workspaceName: string; scope: string; sessionsKey: (string | undefined)[]; nodes: NodeInfo[]; nodesError: boolean; selected: boolean;
   onSelect: () => void; onSettings: () => void; onDelete: () => void; onNode: (node: string | null) => Promise<void>;
 }) {
   const queries = useQueryClient();
@@ -159,10 +159,12 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
   });
   const agentId = session.agent?.session_id;
   const agentBusy = agentIsBusy(session);
-  const events = useAgentEvents(session);
+  const events = useAgentEvents(session, atWork);
   const decided = useDecidedApprovals(events.data);
   const undone = useUndoneCheckpoints(events.data);
-  const background = useBackgroundCommands(session, events.data);
+  const onTurn = useCallback(() => queries.invalidateQueries({ queryKey: ["cli", scope, "sessions", session.workspace_id] }), [queries, scope, session.workspace_id]);
+  useTurn(session, events.data, onTurn);
+  const background = useBackgroundCommands(session, events.data, atWork);
   const waiting = session.agent?.status === "awaiting_approval";
   const [agentWorking, setAgentWorking] = useState(false);
   const [agentError, setAgentError] = useState<string | null>(null);
@@ -181,6 +183,7 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
   ].sort((a, b) => (a.at || 0) - (b.at || 0) || a.order - b.order);
   const modeLabel = AGENT_MODES.find((m) => m.value === session.settings.agent?.mode)?.label ?? "Chat";
   const running = pending || sessionIsRunning(session);
+  const stop = stopOf(session, pending);
   const viaLlm = !!session.settings.route || !!session.settings.llm_account_id;
   const controllerProvider = !["ollama", "anthropic"].includes(session.settings.provider);
   const tokens = sessionTokens(session);
@@ -197,7 +200,7 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
   return <section className={`cli-card ${selected ? "selected" : ""}`} aria-label={session.name}>
     <header className="cli-card-header">
       <div className="cli-card-title"><button className="cli-session-select" aria-pressed={selected} title={`Select ${session.name}`} onClick={onSelect}>{session.name}</button><span className="cli-token" title={tokens === null ? "The provider has not reported token usage" : "Reported token usage across this session"}>Tokens {tokens === null ? "—" : tokens.toLocaleString()}</span>{tools && <Chip small title={session.settings.agent.workspace ? displayPath(session.settings.agent.workspace) : undefined}>{modeLabel}{session.agent ? ` · ${session.agent.status.replace("_", " ")}` : ""}</Chip>}</div>
-      <div className="cli-card-actions"><div className="cli-node-picker"><span className="cli-node-label"><StatusDot color={node?.status === "online" ? "var(--success)" : session.node_id ? "var(--warning)" : "var(--text-2)"} />Node</span><select aria-label={`Node for ${session.name}`} title={viaLlm || controllerProvider ? "The selected route or provider determines execution. Change it in session settings." : "Run on this node, or let Lycosa choose"} value={session.node_id ?? ""} disabled={running || session.archived || viaLlm || controllerProvider || nodeBusy || nodesError} onChange={async (e) => { setNodeBusy(true); try { await onNode(e.target.value || null); } finally { setNodeBusy(false); } }}><option value="">{viaLlm ? "From route / account" : controllerProvider ? "Controller" : nodesError ? "Nodes unavailable" : "Auto-select"}</option>{session.node_id && !node && <option value={session.node_id}>Unavailable node</option>}{nodes.map((n) => <option key={n.id} value={n.id} disabled={n.status !== "online"}>{n.name}{n.status !== "online" ? ` (${n.status})` : ""}</option>)}</select></div>{agentBusy && agentId && <IconButton icon="stop" label={`Stop ${session.name}`} disabled={agentWorking} onClick={() => void agentAct(() => api.stopAgentSession(agentId))} />}<IconButton icon="settings" label={`Settings for ${session.name}`} disabled={running || session.archived} onClick={onSettings} /><IconButton icon="close" label={`Delete ${session.name}`} disabled={running} onClick={onDelete} /></div>
+      <div className="cli-card-actions"><div className="cli-node-picker"><span className="cli-node-label"><StatusDot color={node?.status === "online" ? "var(--success)" : session.node_id ? "var(--warning)" : "var(--text-2)"} />Node</span><select aria-label={`Node for ${session.name}`} title={viaLlm || controllerProvider ? "The selected route or provider determines execution. Change it in session settings." : "Run on this node, or let Lycosa choose"} value={session.node_id ?? ""} disabled={running || session.archived || viaLlm || controllerProvider || nodeBusy || nodesError} onChange={async (e) => { setNodeBusy(true); try { await onNode(e.target.value || null); } finally { setNodeBusy(false); } }}><option value="">{viaLlm ? "From route / account" : controllerProvider ? "Controller" : nodesError ? "Nodes unavailable" : "Auto-select"}</option>{session.node_id && !node && <option value={session.node_id}>Unavailable node</option>}{nodes.map((n) => <option key={n.id} value={n.id} disabled={n.status !== "online"}>{n.name}{n.status !== "online" ? ` (${n.status})` : ""}</option>)}</select></div>{stop && <IconButton icon="stop" label={`Stop ${session.name}`} disabled={agentWorking} onClick={() => void agentAct(stop)} />}<IconButton icon="settings" label={`Settings for ${session.name}`} disabled={running || session.archived} onClick={onSettings} /><IconButton icon="close" label={`Delete ${session.name}`} disabled={running} onClick={onDelete} /></div>
     </header>
     <div className="cli-terminal" ref={transcript} role="log" aria-label={`Transcript for ${session.name}`} aria-live="polite">
       <p className="cli-terminal-label">LYCOSA / {workspaceName}{tools && session.settings.agent.workspace ? ` · ${modeLabel} in ${displayPath(session.settings.agent.workspace)}` : ""}</p>
@@ -218,6 +221,7 @@ function SessionCard({ session, workspaceName, scope, sessionsKey, nodes, nodesE
 
 export function TaskTranscript({ task }: { task: TaskInfo }) {
   const output = taskOutput(task);
+  const stopped = taskStopped(task);
   const problem = task.status === "failed" ? credentialProblem(task.result?.["account_id"], task.result?.["fix"]) : null;
-  return <div className="cli-turn"><p className="cli-prompt">› {taskPrompt(task)}</p><p className="cli-task-status"><StatusDot color={statusColor(task.status)} />{task.status}{task.result?.["model"] ? ` · ${String(task.result["model"])}` : ""}{task.result?.["node_name"] ? ` on ${String(task.result["node_name"])}` : ""}</p>{output !== null && <Answer className="cli-output" text={output} />}{task.error && <p className="error-text">{task.error}</p>}{problem && <CredentialAction problem={problem} />}{(task.executions?.length ?? 0) > 0 && <details className="cli-trace"><summary>Execution trace · {task.executions!.length} attempt(s)</summary>{task.executions!.map((attempt) => <p key={`${attempt.node_id}:${attempt.attempt}`}>attempt {attempt.attempt}: {attempt.status}{attempt.error ? ` — ${attempt.error}` : ""}</p>)}</details>}</div>;
+  return <div className="cli-turn"><p className="cli-prompt">› {taskPrompt(task)}</p><p className="cli-task-status"><StatusDot color={stopped ? "var(--text-2)" : statusColor(task.status)} />{stopped ? "stopped" : task.status}{task.result?.["model"] ? ` · ${String(task.result["model"])}` : ""}{task.result?.["node_name"] ? ` on ${String(task.result["node_name"])}` : ""}</p>{output !== null && <Answer className="cli-output" text={output} />}{task.error && !stopped && <p className="error-text">{task.error}</p>}{problem && <CredentialAction problem={problem} />}{(task.executions?.length ?? 0) > 0 && <details className="cli-trace"><summary>Execution trace · {task.executions!.length} attempt(s)</summary>{task.executions!.map((attempt) => <p key={`${attempt.node_id}:${attempt.attempt}`}>attempt {attempt.attempt}: {attempt.status}{attempt.error ? ` — ${attempt.error}` : ""}</p>)}</details>}</div>;
 }

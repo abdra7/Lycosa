@@ -47,7 +47,7 @@ def _in_a_bots_chat():
 
 
 @router.post("", response_model=TaskOut, status_code=status.HTTP_201_CREATED)
-async def create_task(body: TaskCreate, principal: OperatorDep) -> TaskOut:
+async def create_task(body: TaskCreate, db: DbDep, principal: OperatorDep) -> TaskOut:
     """Submit a task. v1 runs it synchronously (ADR-012): the response is the
     finished task — succeeded with a result, or failed with the reason and
     the full per-node attempt trace.
@@ -56,6 +56,7 @@ async def create_task(body: TaskCreate, principal: OperatorDep) -> TaskOut:
     disconnects mid-run, the task still finishes and its terminal state is
     recorded (Ticket #102) — it stays visible in history instead of hanging
     in 'running' forever."""
+    await db.commit()  # the sign-in was read with it; it isn't needed any more (F-24)
     user_id = principal.id if principal.type == "user" else None
     api_key_id = principal.id if principal.type == "api_key" else None
 

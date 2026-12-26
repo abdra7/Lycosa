@@ -18,19 +18,29 @@ export const AGENT_MODES = [
 ] as const;
 
 /** The agent's timeline for a CLI session (Sprint 17 §13). Polls while the
- * agent works or waits for you; otherwise refreshes when its status changes. */
-export function useAgentEvents(session: CliSession) {
+ * agent works or waits for you; otherwise refreshes when its status changes.
+ * `atWork`: the agents on this page that do. They share one request a second,
+ * because the controller takes 120 a minute from this computer (F-19). */
+export function useAgentEvents(session: CliSession, atWork = 1) {
   const id = session.agent?.session_id;
   const busy = agentIsBusy(session);
   const events = useQuery({
     queryKey: ["agent", "events", id],
     queryFn: () => api.agentEvents(id!),
     enabled: !!id,
-    refetchInterval: busy ? 1000 : false,
+    refetchInterval: busy ? 1000 * Math.max(1, atWork) : false,
   });
   const { refetch } = events;
   useEffect(() => { if (id) void refetch(); }, [id, session.agent?.status, refetch]);
   return events;
+}
+
+/** The timeline is asked more often than the page: when it shows an end or a
+ * question, the page's state follows at once. */
+export function useTurn(session: CliSession, events: AgentEvent[] | undefined, refresh: () => unknown) {
+  const latest = events?.[events.length - 1];
+  const turned = !!latest && ["finish", "stopped", "error", "approval_requested"].includes(latest.kind) && session.agent?.status === "running" ? latest.seq : null;
+  useEffect(() => { if (turned !== null) void refresh(); }, [turned, refresh]);
 }
 
 export function useDecidedApprovals(events: AgentEvent[] | undefined) {
@@ -49,14 +59,14 @@ const shellName = (shell: unknown) => SHELL_NAMES[String(shell)] ?? "the shell";
 type Decide = (approvalId: string, decision: "approve" | "reject", extra?: { remember?: boolean; feedback?: string }) => void;
 
 /** Background commands the session started, with Stop (ADR-049). */
-export function useBackgroundCommands(session: CliSession, events: AgentEvent[] | undefined) {
+export function useBackgroundCommands(session: CliSession, events: AgentEvent[] | undefined, atWork = 1) {
   const id = session.agent?.session_id;
   const started = useMemo(() => (events ?? []).some((e) => e.kind === "tool_result" && typeof (e.payload["command"] as Record<string, unknown> | undefined)?.["task_id"] === "string"), [events]);
   return useQuery({
     queryKey: ["agent", "commands", id],
     queryFn: () => api.agentBackgroundCommands(id!),
     enabled: !!id && started,
-    refetchInterval: (query) => (query.state.data ?? []).some((c) => c.status === "running") ? 3000 : false,
+    refetchInterval: (query) => (query.state.data ?? []).some((c) => c.status === "running") ? 3000 * Math.max(1, atWork) : false,
   });
 }
 
@@ -127,6 +137,25 @@ function Arguments({ args }: { args: Record<string, unknown> }) {
   </dl>;
 }
 
+/** Lycosa's own web tools in words, and another MCP server's tool with its server. */
+const WEB_TOOLS: Record<string, string> = { mcp__lycosa_web__web_search: "web search", mcp__lycosa_web__web_fetch: "web page" };
+export function toolName(tool: unknown): string {
+  const id = String(tool);
+  const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(id) ?? [];
+  return WEB_TOOLS[id] ?? (name ? `${name.replaceAll("_", " ")} (${server})` : id);
+}
+
+/** What a call works with, in one line: its only value, or each with its name. */
+function callText(args: unknown): string {
+  const short = (value: unknown) => {
+    const text = typeof value === "string" ? value : JSON.stringify(value);
+    const line = text.split("\n", 1)[0]!.slice(0, 120);
+    return line === text ? text : `${line}…`;
+  };
+  const given = Object.entries((args ?? {}) as Record<string, unknown>);
+  return given.length === 1 ? short(given[0]![1]) : given.map(([key, value]) => `${key}: ${short(value)}`).join(" · ");
+}
+
 export function AgentEventRow({ event: e, decided, waiting, undone, disabled, onDecide, onUndo }: {
   event: AgentEvent;
   decided: boolean;
@@ -152,21 +181,21 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
         const args = (p["arguments"] ?? {}) as Record<string, unknown>;
         return <pre className="cli-command small">$ {String(args["command"] ?? "")}</pre>;
       }
-      return <p className="cli-agent-call small"><Icon name="play" size={12} /> {String(p["tool"])} <code>{JSON.stringify(p["arguments"])}</code></p>;
+      return <p className="cli-agent-call small"><Icon name="play" size={12} /> {toolName(p["tool"])} <code>{callText(p["arguments"])}</code></p>;
     case "tool_result": {
       if (p["command"] || ["run_command", "read_command_output", "stop_command"].includes(String(p["tool"]))) return <CommandResult p={p} />;
       const paths = (p["affected_paths"] as { path: string; change: string }[] | undefined) ?? [];
       const ok = p["status"] === "succeeded";
       return <p className="cli-agent-result small" style={{ color: ok ? "var(--success-text)" : "var(--error-text)" }}>
-        <Icon name={ok ? "check" : "warning"} size={12} /> {String(p["tool"])}: {ok ? "done" : String(p["error"] ?? p["status"])}
+        <Icon name={ok ? "check" : "warning"} size={12} /> {toolName(p["tool"])}: {!ok ? String(p["error"] ?? p["status"]) : p["engine"] ? `results from ${String(p["engine"])}` : "done"}
         {paths.length > 0 && <span className="muted"> · {paths.map((x) => `${x.change} ${x.path}`).join(", ")}</span>}
         {ok && typeof p["checkpoint_id"] === "string" && onUndo && !undone && <Button variant="text" onClick={() => onUndo(String(p["checkpoint_id"]))}>Undo</Button>}
       </p>;
     }
     case "approval_requested":
       if (p["tool"] === "run_command") return <CommandApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
-      return <div className="cli-approval" role="group" aria-label={`Approve ${String(p["tool"])}`}>
-        <p><Icon name="shield" size={14} /> <strong>Approve {String(p["tool"])}?</strong> ({String(p["risk"])})</p>
+      return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(p["tool"])}`}>
+        <p><Icon name="shield" size={14} /> <strong>Approve {toolName(p["tool"])}?</strong> ({String(p["risk"])})</p>
         <Arguments args={(p["arguments"] ?? {}) as Record<string, unknown>} />
         {!decided && waiting && <div className="row">
           <Button disabled={disabled} onClick={() => onDecide(String(p["approval_id"]), "approve")}>Approve</Button>
@@ -180,7 +209,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     case "command_stopped":
       return <p className="small muted">Stopped a background command.</p>;
     case "tool_denied":
-      return <p className="small muted">Blocked {String(p["tool"])} ({String(p["reason"])})</p>;
+      return <p className="small muted">Blocked {toolName(p["tool"])} ({String(p["reason"])})</p>;
     case "rollback": {
       const outcome = (p["outcome"] ?? {}) as { restored?: string[]; removed?: string[]; conflicts?: string[] };
       return <p className="small muted">Undone: restored {outcome.restored?.length ?? 0}, removed {outcome.removed?.length ?? 0}{outcome.conflicts?.length ? `, kept your later edits in ${outcome.conflicts.join(", ")}` : ""}</p>;

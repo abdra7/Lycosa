@@ -11,7 +11,7 @@ here and never leaves this computer.
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
-from typing import Any
+from typing import Any, TypeVar
 
 import httpx
 
@@ -22,6 +22,7 @@ MAX_BODY_BYTES = 32 * 1024 * 1024  # a conversation with pictures
 # reading a long prompt can take a small computer minutes before the first word
 ANSWER_SECONDS = 1800.0
 GONE_CHECK_SECONDS = 0.5
+T = TypeVar("T")
 
 # how the controller calls a program, and the path that is
 PATHS = {"ollama": "/api/chat", "openai": "/chat/completions"}
@@ -60,6 +61,21 @@ class Passed:
         await self._response.aclose()
 
 
+async def unless_gone(work: Awaitable[T], gone: Callable[[], Awaitable[bool]]) -> T | None:
+    """What `work` returns. None when the controller hung up first; `work` is
+    cancelled then, so the model program stops too."""
+    working = asyncio.ensure_future(work)
+    try:
+        while not (await asyncio.wait({working}, timeout=GONE_CHECK_SECONDS))[0]:
+            if await gone():
+                return None
+        return working.result()
+    finally:
+        if not working.done():
+            working.cancel()
+            await asyncio.gather(working, return_exceptions=True)
+
+
 async def pass_on(
     models: LocalModels,
     runtime: str,
@@ -91,12 +107,9 @@ async def pass_on(
         headers={"Authorization": f"Bearer {key}"} if key else {},
         timeout=httpx.Timeout(ANSWER_SECONDS, connect=10.0),
     )
-    sending = asyncio.ensure_future(client.send(request, stream=True))
     try:
-        while not (await asyncio.wait({sending}, timeout=GONE_CHECK_SECONDS))[0]:
-            if await gone():
-                return None
-        return Passed(sending.result())
+        response = await unless_gone(client.send(request, stream=True), gone)
+        return None if response is None else Passed(response)
     except httpx.ConnectError:
         raise ServerError(
             "runtime_not_answering",
@@ -108,7 +121,3 @@ async def pass_on(
         raise ServerError(
             "runtime_error", f"{server.label} closed the connection before it answered."
         ) from None
-    finally:
-        if not sending.done():
-            sending.cancel()
-            await asyncio.gather(sending, return_exceptions=True)

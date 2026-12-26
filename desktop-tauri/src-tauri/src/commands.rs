@@ -8,13 +8,16 @@ use std::time::Duration;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, State, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
 use crate::controller::events::{EventsHub, Outgoing, Sink};
 use crate::controller::http::{self, ApiCall, SseEvent, Streams};
-use crate::controller::profiles::{normalize_base_url, ProfileKind, ProfileStore, ProfileView};
+use crate::controller::profiles::{
+    normalize_base_url, Profile, ProfileKind, ProfileStore, ProfileView,
+};
+use crate::controller::renew::Renewals;
 use crate::discovery::{self, DiscoveredAgent};
 use crate::error::{AppError, AppResult};
 use crate::firewall;
@@ -37,6 +40,7 @@ pub struct AppState {
     pub streams: Streams,
     pub oauth: Receivers,
     pub supervisor: Supervisor,
+    pub renewals: Renewals,
 }
 
 #[derive(Serialize)]
@@ -89,21 +93,15 @@ pub struct Restored {
 }
 
 /// Validate the active profile's token against `/me`: a revoked or expired
-/// token is dropped (back to sign-in); an unreachable controller keeps it.
+/// token is dropped (back to sign-in) unless `renewed` gets another; an
+/// unreachable controller keeps it.
 #[tauri::command]
 pub async fn session_restore(state: State<'_, AppState>) -> AppResult<Restored> {
     let mut principal = None;
     let mut unreachable = false;
     if let Some(profile) = state.profiles.active() {
         if let Some(token) = state.profiles.token(&profile.id) {
-            match http::send(
-                &state.http,
-                &profile.base_url,
-                Some(&token),
-                &get("/api/v1/me"),
-            )
-            .await
-            {
+            match send(&state, &profile, &token, &get("/api/v1/me")).await {
                 Ok(me) => principal = Some(me),
                 Err(AppError::Api { status: 401, .. }) => state.profiles.clear_token(&profile.id),
                 Err(AppError::Unreachable { .. }) => unreachable = true,
@@ -186,6 +184,7 @@ pub async fn session_login(
 ) -> AppResult<Value> {
     let profile = state.profiles.active().ok_or(AppError::NotSignedIn)?;
     let (token, me) = login(&state.http, &profile.base_url, email.trim(), &password).await?;
+    state.profiles.set_renews(&profile.id, false)?;
     state.profiles.set_token(&profile.id, &token)?;
     Ok(me)
 }
@@ -207,6 +206,7 @@ pub async fn session_logout(app: AppHandle, state: State<'_, AppState>) -> AppRe
             let _ = http::send(&state.http, &profile.base_url, Some(&token), &call).await;
             state.profiles.clear_token(&profile.id);
         }
+        let _ = state.profiles.set_renews(&profile.id, false);
     }
     state.events.stop(&events_sink(&app));
     Ok(())
@@ -231,19 +231,56 @@ pub fn session_remove_profile(
     Ok(session_snapshot(&state.profiles))
 }
 
-fn active_session(state: &AppState) -> AppResult<(String, String)> {
+fn active_session(state: &AppState) -> AppResult<(Profile, String)> {
     let profile = state.profiles.active().ok_or(AppError::NotSignedIn)?;
     let token = state
         .profiles
         .token(&profile.id)
         .ok_or(AppError::NotSignedIn)?;
-    Ok((profile.base_url, token))
+    Ok((profile, token))
+}
+
+/// The token to repeat a call with whose token had run out; None for every other
+/// result, and where the user has to sign in himself. The controller refuses a
+/// token before it does anything, so nothing is done twice.
+async fn renewed<T>(
+    state: &AppState,
+    profile: &Profile,
+    token: &str,
+    result: &AppResult<T>,
+) -> Option<String> {
+    if !matches!(result, Err(AppError::Api { status: 401, .. })) {
+        return None;
+    }
+    let sign_in = async {
+        let (email, password) = state.supervisor.admin_credentials().await?;
+        let signed_in = login(&state.http, &profile.base_url, &email, &password).await;
+        signed_in.ok().map(|(token, _)| token)
+    };
+    let own_url = state.supervisor.status().api_url;
+    state
+        .renewals
+        .after(&state.profiles, profile, token, own_url.as_deref(), sign_in)
+        .await
+}
+
+async fn send(
+    state: &AppState,
+    profile: &Profile,
+    token: &str,
+    call: &ApiCall,
+) -> AppResult<Value> {
+    let result = http::send(&state.http, &profile.base_url, Some(token), call).await;
+    match renewed(state, profile, token, &result).await {
+        Some(fresh) => http::send(&state.http, &profile.base_url, Some(&fresh), call).await,
+        None => result,
+    }
 }
 
 #[tauri::command]
 pub async fn api_request(state: State<'_, AppState>, call: ApiCall) -> AppResult<Value> {
-    let (base_url, token) = active_session(&state)?;
-    http::send(&state.http, &base_url, Some(&token), &call).await
+    let (profile, token) = active_session(&state)?;
+    send(&state, &profile, &token, &call).await
 }
 
 #[tauri::command]
@@ -253,12 +290,19 @@ pub async fn api_stream(
     stream_id: String,
     on_event: Channel<SseEvent>,
 ) -> AppResult<()> {
-    let (base_url, token) = active_session(&state)?;
+    let (profile, token) = active_session(&state)?;
     let cancel = state.streams.register(&stream_id);
-    let result = http::stream(&state.http, &base_url, &token, &call, cancel, |event| {
-        let _ = on_event.send(event);
-    })
-    .await;
+    let start = |token: String| {
+        let (http, url, call, cancel) = (&state.http, &profile.base_url, &call, cancel.clone());
+        let emit = |event| {
+            let _ = on_event.send(event);
+        };
+        async move { http::stream(http, url, &token, call, cancel, emit).await }
+    };
+    let mut result = start(token.clone()).await;
+    if let Some(fresh) = renewed(&state, &profile, &token, &result).await {
+        result = start(fresh).await;
+    }
     state.streams.finish(&stream_id);
     result
 }
@@ -296,7 +340,7 @@ pub async fn knowledge_upload(
     state: State<'_, AppState>,
     collection_id: String,
 ) -> AppResult<Option<Vec<UploadOutcome>>> {
-    let (base_url, token) = active_session(&state)?;
+    let (profile, _) = active_session(&state)?;
     let picked = tauri::async_runtime::spawn_blocking(move || {
         window
             .dialog()
@@ -325,7 +369,7 @@ pub async fn knowledge_upload(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "document".into());
-        let result = upload_one(&state, &base_url, &token, &collection_id, &path, &filename).await;
+        let result = upload_one(&state, &profile, &collection_id, &path, &filename).await;
         outcomes.push(match result {
             Ok(document) => UploadOutcome {
                 filename,
@@ -344,8 +388,7 @@ pub async fn knowledge_upload(
 
 async fn upload_one(
     state: &AppState,
-    base_url: &str,
-    token: &str,
+    profile: &Profile,
     collection_id: &str,
     path: &std::path::Path,
     filename: &str,
@@ -359,7 +402,14 @@ async fn upload_one(
         )));
     }
     let bytes = tokio::fs::read(path).await?;
-    http::upload(&state.http, base_url, token, collection_id, filename, bytes).await
+    let token = state.profiles.token(&profile.id);
+    let token = token.ok_or(AppError::NotSignedIn)?;
+    let (http, url) = (&state.http, &profile.base_url);
+    let result = http::upload(http, url, &token, collection_id, filename, bytes.clone()).await;
+    match renewed(state, profile, &token, &result).await {
+        Some(fresh) => http::upload(http, url, &fresh, collection_id, filename, bytes).await,
+        None => result,
+    }
 }
 
 pub fn events_sink(app: &AppHandle) -> Sink {
@@ -371,14 +421,16 @@ pub fn events_sink(app: &AppHandle) -> Sink {
 
 #[tauri::command]
 pub fn events_start(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
-    let profile = state.profiles.active().ok_or(AppError::NotSignedIn)?;
-    let token = state
-        .profiles
-        .token(&profile.id)
-        .ok_or(AppError::NotSignedIn)?;
-    state
-        .events
-        .start(&profile.id, &profile.base_url, &token, events_sink(&app));
+    let (profile, _) = active_session(&state)?;
+    let (id, handle) = (profile.id.clone(), app.clone());
+    // asked at each connection: the token is another one after an hour
+    let token = move || handle.state::<AppState>().profiles.token(&id);
+    state.events.start(
+        &profile.id,
+        &profile.base_url,
+        Box::new(token),
+        events_sink(&app),
+    );
     Ok(())
 }
 
@@ -660,6 +712,7 @@ pub async fn standalone_sign_in(state: State<'_, AppState>) -> AppResult<Value> 
     let profile = state.profiles.upsert_local(&api_url)?;
     let (token, me) = login(&state.http, &api_url, &email, &password).await?;
     state.profiles.set_token(&profile.id, &token)?;
+    state.profiles.set_renews(&profile.id, true)?;
     state.profiles.set_active(&profile.id)?;
     Ok(me)
 }
@@ -681,4 +734,97 @@ pub async fn standalone_backup_now(state: State<'_, AppState>) -> AppResult<Stri
         .await
         .map(|p| p.to_string_lossy().into_owned())
         .map_err(AppError::supervisor)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+    use crate::controller::profiles::MemoryTokens;
+    use crate::supervisor::config::Secrets;
+
+    /// A controller that takes the token "fresh" only, and gives it to whoever
+    /// signs in. Returns its address and what it was asked.
+    async fn controller() -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut raw = vec![0; 8192];
+                let read = socket.read(&mut raw).await.unwrap();
+                let text = String::from_utf8_lossy(&raw[..read]).to_lowercase();
+                let line = text.split(" http/1.1").next().unwrap().to_string();
+                let (status, body) = if line == "post /api/v1/auth/login" {
+                    ("200 OK", r#"{"access_token": "fresh"}"#)
+                } else if text.contains("authorization: bearer fresh") {
+                    ("200 OK", r#"{"role": "admin"}"#)
+                } else {
+                    ("401 Unauthorized", r#"{"error": {"code": "unauthorized"}}"#)
+                };
+                seen.lock()
+                    .unwrap()
+                    .push(format!("{line} {}", &status[..3]));
+                let head = format!("HTTP/1.1 {status}\r\nConnection: close\r\n");
+                let answer = format!("{head}Content-Length: {}\r\n\r\n{body}", body.len());
+                socket.write_all(answer.as_bytes()).await.unwrap();
+            }
+        });
+        (url, asked)
+    }
+
+    /// The app an hour after a sign-in at `url`.
+    fn app(dir: &tempfile::TempDir, url: &str, one_click: bool) -> AppState {
+        let supervisor = Supervisor::new(dir.path().join("rt"), dir.path().join("data"), "0.9.0");
+        std::fs::create_dir_all(dir.path().join("data")).unwrap();
+        Secrets::load_or_create(&dir.path().join("data").join("secrets.json")).unwrap();
+        supervisor.answers_at(url);
+        let file = dir.path().join("profiles.json");
+        let profiles = ProfileStore::load(file, Box::<MemoryTokens>::default());
+        let profile = profiles.upsert_local(url).unwrap();
+        profiles.set_token(&profile.id, "expired").unwrap();
+        profiles.set_renews(&profile.id, one_click).unwrap();
+        AppState {
+            profiles,
+            http: http::http_client(),
+            events: EventsHub::default(),
+            streams: Streams::default(),
+            oauth: Receivers::default(),
+            supervisor,
+            renewals: Renewals::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_call_after_an_hour_signs_in_again_and_is_repeated() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, asked) = controller().await;
+        let state = app(&dir, &url, true);
+        let (profile, token) = active_session(&state).unwrap();
+        let answer = send(&state, &profile, &token, &get("/api/v1/nodes")).await;
+        assert_eq!(answer.unwrap()["role"], "admin");
+        let expected = [
+            "get /api/v1/nodes 401",
+            "post /api/v1/auth/login 200",
+            "get /api/v1/me 200",
+            "get /api/v1/nodes 200",
+        ];
+        assert_eq!(*asked.lock().unwrap(), expected);
+        assert_eq!(state.profiles.token(&profile.id).as_deref(), Some("fresh"));
+    }
+
+    #[tokio::test]
+    async fn an_account_whose_password_was_typed_is_asked_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, asked) = controller().await;
+        let state = app(&dir, &url, false);
+        let (profile, token) = active_session(&state).unwrap();
+        let answer = send(&state, &profile, &token, &get("/api/v1/nodes")).await;
+        assert!(matches!(answer, Err(AppError::Api { status: 401, .. })));
+        assert_eq!(*asked.lock().unwrap(), ["get /api/v1/nodes 401"]);
+    }
 }

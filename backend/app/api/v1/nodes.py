@@ -43,7 +43,7 @@ from app.services.llm_recommendation import (
     recommend_models,
     recommend_v2,
 )
-from app.services.model_fit import fit_of_file, machine_from
+from app.services.model_fit import fit_of_file
 from app.services.node_link import NodeLinkError
 from app.services.same_computer import tools_refusal
 
@@ -154,8 +154,7 @@ async def list_models(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) ->
     """The models this computer can run, grouped by the program that runs
     them, with what each can do, and which one is used when none is named."""
     node = await _node_or_404(db, node_id)
-    overrides = await hardware_service.list_overrides(db, node.id)
-    machine = machine_from(hardware_service.effective_hardware(node, overrides))
+    machine = await hardware_service.machine_of(db, node)
     groups: dict[str, NodeRuntimeOut] = {
         r["name"]: NodeRuntimeOut(
             name=r["name"],
@@ -186,7 +185,7 @@ async def list_models(node_id: uuid.UUID, db: DbDep, _principal: OperatorDep) ->
             )
         )
     default = node.default_model
-    blank = node_models.model_for(node)
+    blank = node_models.model_for(node, machine=machine)
     return NodeModelsOut(
         default_model=default,
         default_installed=bool(

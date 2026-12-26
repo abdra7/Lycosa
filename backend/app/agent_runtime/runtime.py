@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import uuid
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -32,6 +33,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 
 from app.agent_runtime import commands, prompt_tools
 from app.core.config import get_settings
+from app.db.base import storable
 from app.db.session import get_runtime_sessionmaker
 from app.llm import gateway, local_model, routing, token_estimate
 from app.llm.accounts import Actor
@@ -59,6 +61,7 @@ from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent
 from app.models.node import NodeStatus
 from app.services import node_link
 from app.services.audit import audit
+from app.services.chat_history import Turn, aware, newest
 from app.services.node_link import AgentTarget, NodeLinkError
 from app.services.same_computer import tools_refusal
 
@@ -127,6 +130,8 @@ MODE_NOTES = {
 }
 
 WEB_SEARCH = "mcp__lycosa_web__web_search"  # Lycosa's own (ADR-071)
+# its answer's second line, for the user: which engine gave the results
+SEARCH_ENGINE = re.compile(r'[^\n]*\nResults for "[^\n]*" from ([^"\n]{1,40})\.(?:\n|$)')
 WEB_OFF = (
     "Web search is off on this computer now. When the user asks you to search the web, "
     "don't run a command. Answer in text that web search is off, and that the user can turn "
@@ -155,8 +160,11 @@ _running_commands: dict[uuid.UUID, tuple[AgentTarget, str]] = {}  # node, call i
 STOP_WAIT_SECONDS = 30.0
 
 
-async def _think(session_id: uuid.UUID, call: Any) -> Any:
-    """Await a model call that Stop may cancel."""
+async def _think(db: AsyncSession, session_id: uuid.UUID, call: Any) -> Any:
+    """Await a model call that Stop may cancel. It can take minutes, so nothing
+    stays open in the database meanwhile: a locked row of this session held up the
+    lease, and with it the approvals and turns of other agents (F-02)."""
+    await db.commit()
     task = asyncio.ensure_future(call)
     _model_calls[session_id] = task
     try:
@@ -341,14 +349,49 @@ def _check_budget(session: AgentSession, steps: int, budget: int) -> None:
         )
 
 
+NOT_RUN = json.dumps(
+    {"status": "cancelled", "error": "The turn ended first: this was not run, or not finished"}
+)
+
+
 def _messages(session: AgentSession) -> list[Message]:
-    return [Message.model_validate(m) for m in session.state.get("messages", [])]
+    """The conversation for the model. A turn that was stopped or cut off can leave
+    tool calls without a result, and providers refuse such a conversation."""
+    messages = [Message.model_validate(m) for m in session.state.get("messages", [])]
+    answered = {m.tool_call_id for m in messages if m.role == Role.TOOL}
+    whole: list[Message] = []
+    open_calls: list[ToolCall] = []
+    for message in messages:
+        if message.role != Role.TOOL:
+            whole += [_not_run(call) for call in open_calls]
+            open_calls = [c for c in message.tool_calls if c.id not in answered]
+        whole.append(message)
+    return whole + [_not_run(call) for call in open_calls]
+
+
+def _not_run(call: ToolCall) -> Message:
+    return Message(role=Role.TOOL, tool_call_id=call.id, name=call.name, content=NOT_RUN)
 
 
 def _append(session: AgentSession, message: Message) -> None:
     messages = list(session.state.get("messages", []))
     messages.append(message.model_dump(mode="json", exclude_none=True))
-    session.state = {**session.state, "messages": messages[-MAX_MESSAGES:]}
+    session.state = {**session.state, "messages": _newest(messages)}
+
+
+def _newest(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The newest messages of a long chat, from one of the user's prompts on. Cut
+    in the middle of a turn, they began with the result of a call that was gone,
+    and providers refuse such a conversation (F-23)."""
+    newest = messages[-MAX_MESSAGES:]
+    prompts = [i for i, m in enumerate(newest) if m["role"] == Role.USER]
+    if prompts:
+        return newest[prompts[0] :]
+    # one very long turn: what it was asked, then its newest whole steps
+    asked = [m for m in messages if m["role"] == Role.USER][-1:]
+    newest = messages[-MAX_MESSAGES + 1 :]
+    steps = [i for i, m in enumerate(newest) if m["role"] == Role.ASSISTANT]
+    return asked + (newest[steps[0] :] if steps else newest)
 
 
 def _set_state(session: AgentSession, **values: Any) -> None:
@@ -374,14 +417,17 @@ async def start_turn(
     knowledge: Any = None,
     answers: str | None = None,
     note: str | None = None,
+    said: Sequence[Turn] = (),
 ) -> None:
     """`knowledge` (a RetrievalResult) adds the retrieved excerpts to what the
     model reads; the timeline shows the prompt and which files they came from.
     `answers` are those of the agents this one builds on (ADR-058). They stay in
     the conversation, so the same ones are sent once. `note` is what Lycosa has
-    to say about the agent's copy of the project (ADR-061)."""
+    to say about the agent's copy of the project (ADR-061). `said` are the plain
+    answers of the same chat; the agent hears each one once (F-06)."""
     if session.status in ("running", "awaiting_approval"):
         raise RuntimeError_(409, "The agent is busy; wait for it or stop it first")
+    await _hear(db, session, said)
     chunks = list(knowledge.chunks) if knowledge is not None else []
     content = text
     if chunks:
@@ -414,6 +460,41 @@ async def start_turn(
         await emit(db, session, "knowledge", sources=sources)
     await db.commit()
     spawn(session.id, actor)
+
+
+async def _hear(db: AsyncSession, session: AgentSession, said: Sequence[Turn]) -> None:
+    """Put the plain answers since the agent's last turn into its conversation,
+    before its next prompt. The ones from before it, in a chat that began in an
+    older Lycosa, come first."""
+    heard = session.state.get("heard_until")
+    if heard:
+        said = [t for t in said if t.at > datetime.fromisoformat(heard)]
+    if not said:
+        return
+    known = list(session.state.get("messages", []))
+    last = None
+    if known and not heard:
+        last = await db.scalar(
+            select(func.max(AgentEvent.created_at)).where(
+                AgentEvent.session_id == session.id, AgentEvent.kind == "user"
+            )
+        )
+    before = [t for t in said if last is not None and t.at <= aware(last)]
+    after = [t for t in said if t not in before]
+    parts = [_as_messages(before), known, _as_messages(after)]
+    _set_state(
+        session,
+        messages=_newest([m for part in parts for m in part]),
+        heard_until=max(t.at for t in said).isoformat(),
+    )
+
+
+def _as_messages(turns: Sequence[Turn]) -> list[dict[str, Any]]:
+    messages = []
+    for turn in newest(turns):
+        messages.append(Message(role=Role.USER, content=turn.question))
+        messages.append(Message(role=Role.ASSISTANT, content=turn.answer))
+    return [m.model_dump(mode="json", exclude_none=True) for m in messages]
 
 
 def _begin(session: AgentSession) -> None:
@@ -456,9 +537,16 @@ async def heartbeat_live_sessions(db: AsyncSession) -> int:
     live = live_sessions()
     if not live:
         return 0
+    # a row in use belongs to a turn that is writing right now: it gets its beat
+    # next time. Waiting for it would keep the rows before it locked (F-02)
+    free = (
+        select(AgentSession.id)
+        .where(AgentSession.id.in_(live), AgentSession.status == "running")
+        .with_for_update(skip_locked=True)
+    )
     result = await db.execute(
         update(AgentSession)
-        .where(AgentSession.id.in_(live), AgentSession.status == "running")
+        .where(AgentSession.id.in_((await db.scalars(free)).all()))
         .values(heartbeat_at=datetime.now(UTC))
         .execution_options(synchronize_session=False)
     )
@@ -632,8 +720,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         if session.status == "stopped" or session.id in _stopping:
             return
         _check_budget(session, iterations, budget)
-        iterations += 1
-        _set_state(session, iterations=iterations)
+        iterations += 1  # saved with the answer: a step the model refused doesn't count
         system = f"{SYSTEM_PROMPT}\n{MODE_NOTES[session.mode]}"
         if no_web:
             system += f"\n{no_web}"
@@ -656,7 +743,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 reasoning_effort=session.state.get("effort"),
             )
             try:
-                result = await _think(session.id, gateway.generate(db, ctx, request, [target]))
+                result = await _think(db, session.id, gateway.generate(db, ctx, request, [target]))
             except UnsupportedCapabilityError:
                 if not specs:
                     raise
@@ -683,12 +770,19 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 for c in calls
             ]
             calls = _with_own_ids(session, calls)
+        # as they are kept, or an approval wouldn't fit its action (F-25)
+        content, calls = (
+            storable(content),
+            [c.model_copy(update={"arguments": storable(c.arguments)}) for c in calls],
+        )
+        _set_state(session, iterations=iterations)
         _append(session, Message(role="assistant", content=content, tool_calls=calls))
         if content:
             await emit(db, session, "assistant", text=content)
         if not calls:
             from app.agent_runtime import worktrees  # it builds on this module
 
+            await db.commit()
             await worktrees.save(db, session)
             session.status = "idle"
             _set_state(session, iterations=0)
@@ -775,6 +869,37 @@ async def _command_decision(
     )
 
 
+async def _looked_up(
+    db: AsyncSession, session: AgentSession, decision: commands.Decision, look: commands.Look
+) -> commands.Decision:
+    """The decision about a command that seems to read only, after its computer
+    looked at what the text can't show (F-21)."""
+    node = await _node_target(db, session.node_id)
+    body = {"workspace": folder_of(session), "folders": look.folders, "paths": look.paths}
+    try:
+        response = await node_link.request(
+            node, "POST", "/tools/look", json={**body, "git": look.git}, answer_seconds=30.0
+        )
+        if response.status_code == 404:
+            return decision  # an agent from before this check
+        found = response.json() if response.is_success else {}
+        outside, starts = list(found["outside"]), list(found["starts"])
+    except (NodeLinkError, ValueError, KeyError, TypeError):
+        why = "its files couldn't be checked"
+    else:
+        if outside:
+            why = f"{str(outside[0])[:200]} is a link that leads out of the folder"
+        elif starts:
+            why = f"this repository makes Git start a program: {', '.join(map(str, starts))[:200]}"
+        else:
+            return decision
+    if session.mode == "plan":
+        return commands.Decision("deny", f"Plan mode only reads in its folder: {why}")
+    return commands.Decision(
+        "ask", f"This command needs your approval: {why}", parts=decision.parts
+    )
+
+
 async def _tool_rules(db: AsyncSession, session: AgentSession, tool: str) -> set[str]:
     """The kinds ("allow", "deny") of the user's rules for an MCP tool on this
     computer and in this folder. Only its whole name counts."""
@@ -831,7 +956,7 @@ async def _prompt_json_step(
             reasoning_effort=session.state.get("effort"),
         )
         try:
-            result = await _think(session.id, gateway.generate(db, ctx, request, [target]))
+            result = await _think(db, session.id, gateway.generate(db, ctx, request, [target]))
         except (UnsupportedCapabilityError, InvalidRequestError):
             if not bound:
                 raise
@@ -899,7 +1024,7 @@ async def _process(
     for index, raw in enumerate(calls):
         if index < done:
             continue
-        if session.id in _stopping:
+        if session.id in _stopping or await _stopped(db, session):
             await db.commit()  # keep what already ran; stop() records the rest
             return False
         if len(reads := _leading_reads(by_id, calls[index:])) > 1:
@@ -942,6 +1067,12 @@ async def _process(
         extra: dict[str, Any] = {}
         if call.name == "run_command":
             decision = await _command_decision(db, session, call.arguments)
+            if decision.look is not None:
+                await db.commit()  # no lock while the computer looks (F-02)
+                decision = await _looked_up(db, session, decision, decision.look)
+                if session.id in _stopping or await _stopped(db, session):
+                    await db.commit()
+                    return False
             if decision.action == "deny":
                 await _tool_message(
                     db, session, call, {"status": "denied", "error": decision.reason}
@@ -957,6 +1088,7 @@ async def _process(
                 continue
             needs_approval = decision.action == "ask"
             extra = {
+                "reason": decision.reason,
                 "suggestions": decision.suggestions,
                 "parts": decision.parts,
                 "cwd": session.state.get("cwd") or ".",
@@ -1013,6 +1145,15 @@ async def _process(
     return True
 
 
+async def _stopped(db: AsyncSession, session: AgentSession) -> bool:
+    """Whether a Stop was saved meanwhile, by whichever worker. The row stays
+    locked until the next commit, so none can come between this and the action."""
+    status = await db.scalar(
+        select(AgentSession.status).where(AgentSession.id == session.id).with_for_update()
+    )
+    return status in (None, "stopped")
+
+
 def _leading_reads(by_id: dict[str, dict[str, Any]], calls: list[dict[str, Any]]) -> list[ToolCall]:
     """The first calls that only read: they can't change what another one sees,
     and no mode asks before them."""
@@ -1067,6 +1208,7 @@ async def _execute_reads(
     order it asked."""
     for call in calls:
         await _announce_call(db, session, call, READ)
+    await db.commit()  # no lock while the computer works (F-02)
     try:
         node = await _node_target(db, session.node_id)
     except RuntimeError_ as exc:
@@ -1120,6 +1262,7 @@ async def _execute(
             ),
             "expires_at": expires,
         }
+    await db.commit()  # no lock while the computer works (F-02)
     waits = call.name == "run_command" and not arguments.get("run_in_background")
     if waits or risk == EXTERNAL:
         _running_commands[session.id] = (await _node_target(db, session.node_id), body["call_id"])
@@ -1183,6 +1326,7 @@ async def _record_result(
         affected_paths=result.get("affected_paths", []),
         checkpoint_id=result.get("checkpoint_id"),
         **({"command": command_view} if command_view else {}),
+        **({"engine": found[1]} if (found := _search_engine(call, value)) else {}),
     )
     detail: dict[str, Any] = {
         "tool": call.name,
@@ -1207,6 +1351,12 @@ async def _record_result(
     )
 
 
+def _search_engine(call: ToolCall, value: dict[str, Any]) -> re.Match[str] | None:
+    if call.name != WEB_SEARCH:
+        return None
+    return SEARCH_ENGINE.match(str(value.get("content") or "")[:2000])
+
+
 async def _tool_message(
     db: AsyncSession, session: AgentSession, call: ToolCall, result: dict[str, Any]
 ) -> None:
@@ -1215,7 +1365,7 @@ async def _tool_message(
         for k in ("status", "result", "error", "error_code", "affected_paths", "truncated")
         if result.get(k) is not None
     }
-    text = json.dumps(shown, ensure_ascii=False)
+    text = json.dumps(storable(shown), ensure_ascii=False)
     if len(text) > MAX_TOOL_RESULT_CHARS:
         text = text[:MAX_TOOL_RESULT_CHARS] + "… [truncated]"
     _append(session, Message(role="tool", tool_call_id=call.id, name=call.name, content=text))
@@ -1238,6 +1388,10 @@ async def decide(
     approval = await db.get(AgentApproval, approval_id)
     if approval is None or approval.session_id != session.id:
         raise RuntimeError_(404, "Approval not found")
+    # one decision at a time: a second click, or one that arrives after a Stop,
+    # sees what the first one did (F-01)
+    await db.refresh(session, with_for_update=True)
+    await db.refresh(approval)
     if session.status != "awaiting_approval" or approval.status != "pending":
         raise RuntimeError_(409, "This approval was already decided")
     pending = session.state.get("pending") or []
@@ -1390,7 +1544,7 @@ async def _resume(session_id: uuid.UUID, actor: Actor, approval_id: uuid.UUID) -
     async with get_runtime_sessionmaker()() as db:
         session = await db.get(AgentSession, session_id)
         approval = await db.get(AgentApproval, approval_id)
-        if session is None or approval is None:
+        if session is None or approval is None or session.status != "running":
             return
         try:
             listing = await node_tools(db, session.node_id)
@@ -1442,10 +1596,14 @@ async def _halt(session_id: uuid.UUID) -> None:
 
 
 async def stop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
-    await _halt(session.id)
-    # read the session as the turn left it, then record the stop
-    await db.rollback()
-    await db.refresh(session)
+    session_id = session.id
+    for _ in range(2):
+        await db.rollback()  # the turn has to write to its row to come to an end
+        await _halt(session_id)
+        # read the session as the turn left it, then record the stop
+        await db.refresh(session, with_for_update=True)
+        if session_id not in live_sessions():
+            break  # else an approval that came meanwhile has started it again
     session.status = "stopped"
     for approval in (
         await db.execute(

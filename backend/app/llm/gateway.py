@@ -96,8 +96,14 @@ def _too_early(error: LLMError, retries_left: int) -> bool:
 
 async def _connect(db: AsyncSession, target: Target, private_only: bool) -> Connection:
     if isinstance(target.account, NodeModel):
-        return local_model.connection(target.account, private_only=private_only)
-    return await connection_for(db, target.account, private_only=private_only)
+        connection = local_model.connection(target.account, private_only=private_only)
+    else:
+        connection = await connection_for(db, target.account, private_only=private_only)
+    # The answer can take minutes. An open transaction would keep one of the few
+    # connections to the database for all that time, and with 15 answers on their
+    # way nothing else in Lycosa got one (F-24).
+    await db.commit()
+    return connection
 
 
 def _known(target: Target) -> ModelInfo | None:

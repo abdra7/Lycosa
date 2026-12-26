@@ -4,7 +4,7 @@ import { sessionIsRunning, type CliSession } from "../../api/cli";
 import { friendly } from "../../api/errors";
 import { statusColor } from "../../api/format";
 import { useTasks } from "../../api/queries";
-import { taskPrompt } from "../../api/types";
+import { taskPrompt, taskStopped } from "../../api/types";
 import { Button, Dialog, Spinner, StatusDot, TextField } from "../../components/ui";
 import { TaskTranscript } from "./TasksScreen";
 
@@ -32,6 +32,6 @@ export function HistoryDialog({ onClose }: { onClose: () => void }) {
   if (tasks.isPending) content = <Spinner />;
   else if (tasks.isError) content = <p className="error-text" role="alert">Failed to load tasks: {friendly(tasks.error)}</p>;
   else if (!tasks.data.length) content = <p className="muted">No tasks yet.</p>;
-  else content = tasks.data.map((task) => <details className="expander" key={task.id}><summary><StatusDot color={statusColor(task.status)} /><div className="grow"><div>{taskPrompt(task)}</div><div className="small muted">{task.status} · {task.type} · {task.executions?.length ?? 0} attempt(s)</div></div></summary><div className="expander-body"><TaskTranscript task={task} /></div></details>);
+  else content = tasks.data.map((task) => <details className="expander" key={task.id}><summary><StatusDot color={taskStopped(task) ? "var(--text-2)" : statusColor(task.status)} /><div className="grow"><div>{taskPrompt(task)}</div><div className="small muted">{taskStopped(task) ? "stopped" : task.status} · {task.type} · {task.executions?.length ?? 0} attempt(s)</div></div></summary><div className="expander-body"><TaskTranscript task={task} /></div></details>);
   return <Dialog title="Task history" width={800} onClose={onClose} actions={<Button variant="text" onClick={onClose}>Close</Button>}><div className="stack-8 cli-history">{content}</div></Dialog>;
 }

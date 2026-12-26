@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 
 import { credentialProblemOf, friendly } from "../../api/errors";
 import { useAccountModels, useLlmAccounts, useLlmRouting } from "../../api/queries";
-import { accountIsActive, accountIsNodeRun, routeFor, type LlmAccount, type LlmModel } from "../../api/types";
+import { accountIsActive, accountIsNodeRun, routeFor, startModel, type LlmAccount } from "../../api/types";
 import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { tokenCount, tokenDetails } from "../../components/tokens";
@@ -10,12 +10,6 @@ import { Button, IconButton, Spinner, useCopy } from "../../components/ui";
 import { activeProfile, useSession } from "../../state/session";
 import { chatStore, isReady, isSending, useChat, type ChatState, type ChatTurn } from "./chatStore";
 import { CredentialAction } from "../llm/UpdateKey";
-
-/** The model a chat starts with when nobody chose one. An account's first model
- * can be a paid one, so a free one comes first: a message must not cost money
- * by accident. */
-export const startModel = (models: LlmModel[]) =>
-  (models.find((m) => m.id === "openrouter/free") ?? models.find((m) => m.id.endsWith(":free")) ?? models[0])!.id;
 
 /** Chat with any connected model, including a Claude plan through a node's
  * Claude Code (ADR-032). Answers stream in through Lycosa's LLM layer; the

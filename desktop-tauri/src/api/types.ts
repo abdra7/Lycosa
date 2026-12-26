@@ -164,6 +164,8 @@ export interface TaskInfo {
 export const taskPrompt = (t: TaskInfo) => (typeof t.payload?.["prompt"] === "string" ? (t.payload["prompt"] as string) : "");
 export const taskOutput = (t: TaskInfo) =>
   typeof t.result?.["output"] === "string" ? (t.result["output"] as string) : null;
+/** Its user stopped it before the answer was there: no failure, though it is saved as one. */
+export const taskStopped = (t: TaskInfo) => t.result?.["stopped"] === true;
 
 export interface WorkflowInfo {
   id: string;
@@ -410,6 +412,12 @@ export interface LlmModel {
   /** How much it can be told to think; empty when the provider doesn't say. */
   effort_levels?: Effort[];
 }
+
+/** The model that is used when nobody chose one. An account's first model can be
+ * a paid one, so a free one comes first: a message must not cost money by
+ * accident. */
+export const startModel = (models: LlmModel[]) =>
+  (models.find((m) => m.id === "openrouter/free") ?? models.find((m) => m.id.endsWith(":free")) ?? models[0])!.id;
 
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 

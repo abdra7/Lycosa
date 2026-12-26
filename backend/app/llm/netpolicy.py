@@ -60,12 +60,50 @@ def _normalize(address: str) -> IPAddress:
     return ip
 
 
+# NAT64: a network with only IPv6 reaches an IPv4 address through these
+_NAT64 = ipaddress.IPv6Network("64:ff9b::/96")
+
+
+# Python's own list depends on its patch version: 3.11.9 calls 192.0.0.8 and 3fff::1
+# public, and 2001:20::1 not. These come first, as IANA's special-purpose registries have it.
+_PUBLIC_ANYWAY = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "192.0.0.9/32",
+        "192.0.0.10/32",
+        "2001:1::1/128",
+        "2001:1::2/128",
+        "2001:3::/32",
+        "2001:4:112::/48",
+        "2001:20::/28",
+        "2001:30::/28",
+    )
+)
+_NOT_PUBLIC_ANYWAY = tuple(
+    ipaddress.ip_network(n)
+    for n in ("192.0.0.0/24", "64:ff9b:1::/48", "2001::/23", "2002::/16", "3fff::/20", "5f00::/16")
+)
+
+
+def _is_public(ip: IPAddress) -> bool:
+    """One of the internet. The older ways to write an IPv4 address into an IPv6
+    one (::127.0.0.1, 6to4) and the old site-local addresses are not: Python
+    calls some of them global. web_search.is_public on an agent agrees."""
+    if isinstance(ip, ipaddress.IPv6Address) and (ip.is_site_local or ip.sixtofour is not None):
+        return False
+    if any(ip in net for net in _PUBLIC_ANYWAY):
+        return True
+    if any(ip in net for net in _NOT_PUBLIC_ANYWAY):
+        return False
+    return ip.is_global and not ip.is_reserved and not ip.is_multicast
+
+
 @dataclass(frozen=True)
 class AddressPolicy:
     """Which resolved addresses a connection may use.
 
-    - public_ok: globally routable addresses are allowed
-    - networks: non-global addresses are allowed only inside these networks
+    - public_ok: addresses of the internet are allowed
+    - networks: all others are allowed only inside these networks
     """
 
     public_ok: bool = True
@@ -77,9 +115,12 @@ class AddressPolicy:
             ip = _normalize(address)
         except ValueError:
             return False
+        if isinstance(ip, ipaddress.IPv6Address) and ip in _NAT64:
+            inside = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+            return self.public_ok and PUBLIC_ONLY.permits(str(inside))
         if any(ip in net for net in ALWAYS_BLOCKED if ip.version == net.version):
             return False
-        if ip.is_global:
+        if _is_public(ip):
             return self.public_ok
         return any(ip in net for net in self.networks if ip.version == net.version)
 

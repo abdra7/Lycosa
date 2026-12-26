@@ -39,7 +39,8 @@ computer that runs Lycosa; the model can be on any of your computers or at a pro
 
 - **Stop** switches the bot off. It takes no messages until you press *Start*, work with
   tools ends, and an open question is closed. A plain answer that is being written still
-  comes to its end.
+  comes to its end. The *Stop* inside a chat ends that chat's answer, plain or with tools,
+  and leaves the bot on.
 - **Duplicate** copies the name, the look, the instructions and the model. It **doesn't**
   copy the folder, the tools, the knowledge, the consent to send files to a provider, or
   the chats.

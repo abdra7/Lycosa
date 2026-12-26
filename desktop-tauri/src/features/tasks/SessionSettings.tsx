@@ -6,7 +6,7 @@ import { DEFAULT_CLI_SETTINGS, type CliSession, type CliSettings } from "../../a
 import { credentialProblemOf, friendly } from "../../api/errors";
 import { displayPath } from "../../api/format";
 import { useAccountModels, useCollections, useLlmAccounts, useNodeModels, useNodes } from "../../api/queries";
-import { accountIsActive, accountIsNodeRun, type AgentMode, type Effort, type NodeInfo } from "../../api/types";
+import { accountIsActive, accountIsNodeRun, startModel, type AgentMode, type Effort, type NodeInfo } from "../../api/types";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
 import { anyNodeModelOptions, nodeModelOptions, optionOf } from "../nodes/modelOptions";
@@ -95,7 +95,7 @@ export function SessionSettings({ session, ownModels = false, bot = false, onClo
   const ownModel = ownModels && toolMode && onNode && settings.provider === "ollama";
   const nameOf = (id: string | null) => nodes.data?.find((n) => n.id === id)?.name ?? "that computer";
   const leaves = ownModel && !!nodeModels.data?.runtimes.some((r) => (!settings.model_runtime || r.name === settings.model_runtime) && r.models.some((m) => m.name === savedModel && m.remote));
-  const model = savedModel ?? (pickModel ? modelList[0]!.id : null);
+  const model = savedModel ?? (pickModel ? startModel(modelList) : null);
   // how much it thinks: only the levels this model has
   const chosenModel = account && modelList.find((m) => m.id === model);
   const levels = chosenModel?.effort_levels ?? [];

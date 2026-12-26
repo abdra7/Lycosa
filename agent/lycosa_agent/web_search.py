@@ -302,6 +302,27 @@ def _results(engine: str, words: str, hits: list[Hit], failed: list[str]) -> str
 # --- reading a page ---------------------------------------------------------------------
 
 
+# Python's own list depends on its patch version: 3.11.9 calls 192.0.0.8 and 3fff::1
+# public, and 2001:20::1 not. These come first, as IANA's special-purpose registries have it.
+_PUBLIC_ANYWAY = tuple(
+    ipaddress.ip_network(n)
+    for n in (
+        "192.0.0.9/32",
+        "192.0.0.10/32",
+        "2001:1::1/128",
+        "2001:1::2/128",
+        "2001:3::/32",
+        "2001:4:112::/48",
+        "2001:20::/28",
+        "2001:30::/28",
+    )
+)
+_NOT_PUBLIC_ANYWAY = tuple(
+    ipaddress.ip_network(n)
+    for n in ("192.0.0.0/24", "64:ff9b:1::/48", "2001::/23", "2002::/16", "3fff::/20", "5f00::/16")
+)
+
+
 def is_public(address: str) -> bool:
     """Whether an address is one of the internet: not this computer, its network
     or a service that only programs in a data center can see."""
@@ -310,11 +331,17 @@ def is_public(address: str) -> bool:
     except ValueError:
         return False
     if isinstance(ip, ipaddress.IPv6Address):
-        inside = ip.ipv4_mapped or ip.sixtofour
+        if ip.is_site_local or ip.sixtofour is not None:  # old ways, not in use
+            return False
+        inside = ip.ipv4_mapped
         if ip in ipaddress.ip_network("64:ff9b::/96"):  # NAT64: an IPv4 address in disguise
             inside = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
         if inside is not None:
             return is_public(str(inside))
+    if any(ip in net for net in _PUBLIC_ANYWAY):
+        return True
+    if any(ip in net for net in _NOT_PUBLIC_ANYWAY):
+        return False
     return ip.is_global and not ip.is_multicast and not ip.is_reserved
 
 

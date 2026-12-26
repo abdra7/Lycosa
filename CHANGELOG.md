@@ -6,6 +6,63 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Repairs from a test of the whole app. No change of the database.
+
+### Added
+
+- **Stop for a plain answer**, on the CLI page, in a bot's chat and beside an agent of a
+  workflow. The model stops too, also on another computer of yours once its agent is up to
+  date. *Stop* for a whole workflow or bot still lets a plain answer come to its end.
+
+### Changed
+
+- This computer's own Lycosa keeps you signed in until you sign out, after a sign-in with one
+  click. Before, the sign-in page came after an hour, in the middle of your work. Accounts
+  whose password you type, and controllers elsewhere, stay as they were.
+- The timeline of an agent says "web search", what was searched and which engine answered,
+  instead of the tool's internal name and JSON.
+- A session's settings start with a free model when the account has one, as Chat does.
+- An agent asks before some commands that ran by themselves until now: one with an option
+  that Lycosa doesn't know, and one whose output goes into a file, also when you had said
+  "don't ask again" for the command.
+- **A chat that changes between Chat and Plan, Agent or Autonomous is one conversation.** The
+  model gets what was said in the other mode, but not the files that an agent read. A cloud
+  model gets an agent's part only when you allowed it to have content of the folder.
+- When no model is chosen, Lycosa leaves out one that doesn't fit the computer's memory, if
+  another one fits.
+
+### Fixed
+
+- **An agent could run some commands without asking, even in Plan**, that read outside its
+  folder (`cd && cat .ssh/id_rsa`), wrote over a file (`uniq a.txt b.txt`), started a program
+  or threw away Git's history of a branch. Links that lead out of the folder and repositories
+  that make Git start a program are found too, and ask. In PowerShell more was open, because
+  its commands were read as if they were for Bash.
+- **Undo took your own work with it**: when you had gone on writing in a file that an agent
+  changed, Undo put the old text back over both. It now keeps the file and says so.
+- A long chat with an agent stopped working after some 50 messages: "The provider rejected
+  the request parameters". It goes on now, also in a chat where that had happened.
+- With 8 plain answers or 15 agents on their way at the same time, nothing in Lycosa answered
+  any more, and other work failed with "Internal server error".
+- An agent could not change two lines at once in a file with Windows line ends (Notepad,
+  Excel, Git): "old_text was not found".
+- "The agent stopped unexpectedly" after a command that printed a Word, Excel, picture or
+  UTF-16 file.
+- An approval could look as if it had failed ("the request timed out") and still count, so the
+  action ran twice after a second click. The cause: an agent that waited for its model held up
+  the approvals and turns of all other agents, for up to minutes.
+- An action that you had approved could still run after *Stop*.
+- *Stop* for a workflow left an agent working that was just being started.
+- With two or more agents at work, the CLI page asked so often that Lycosa's own limit of
+  requests stopped it for a while. The agents now share one request a second.
+- Choosing a color of your own for a bot or a card saved it at every movement of the hand, up
+  to 30 times in 3 seconds. It is saved once, when the hand rests.
+- After a *Stop* during an approval, some providers refused the next message of that chat.
+- The controller's check for addresses at home took a few rare IPv6 addresses for public.
+- The checks for addresses at home no longer depend on the version of Python: older ones took
+  a few special addresses for public.
+- The README promised more than one user. There is one, the administrator.
+
 ## [0.9.0] - 2026-12-26
 
 **Bots, and a web search that needs no key.** Make an assistant once, with its own

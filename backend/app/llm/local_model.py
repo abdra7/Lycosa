@@ -35,7 +35,7 @@ from app.llm.node_runtime import AGENT_TOKEN_HEADER, capabilities_of, node_polic
 from app.llm.spec import ProviderKind
 from app.llm.types import LLMCapabilities, LLMRequest, LLMResponse, ModelInfo
 from app.models.node import Node, NodeStatus
-from app.services import node_models
+from app.services import hardware, node_models
 
 LOCAL_ONLY_HEADER = "X-Lycosa-Local-Only"
 CAPABILITY = "local_chat"  # an agent from before phase 3d can't pass a call on
@@ -116,7 +116,8 @@ async def find(
     why = node_models.refusal(node, model or None, runtime)
     if why is not None:
         raise NodeModelError(why)
-    chosen = node_models.model_for(node, model or None, runtime)
+    machine = None if model else await hardware.machine_of(db, node)
+    chosen = node_models.model_for(node, model or None, runtime, machine)
     assert chosen is not None  # refusal() says why there is none
     program = next(p for p in node_models.programs(node) if p["name"] == chosen.runtime)
     try:

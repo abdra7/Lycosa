@@ -6,7 +6,7 @@
 import { transport, type ApiCall } from "../ipc/transport";
 import { localTime } from "./format";
 import { sessionIsRunning, type CliSession, type CliSettings, type CliWorkspace } from "./cli";
-import type { TaskInfo } from "./types";
+import { taskStopped, type TaskInfo } from "./types";
 
 export interface Point { x: number; y: number }
 
@@ -162,7 +162,7 @@ export function agentState(agent: WorkflowAgent, run: AgentRun | null | undefine
   // skipped or stopped, unless it was asked something since
   if (step && (step.status === "skipped" || step.status === "stopped") && !(last && Date.parse(last.queued_at) > Date.parse(run!.finished_at ?? run!.started_at))) return is(step.status);
   if (agent.agent && agent.settings.agent.mode !== "chat" && agent.agent.status !== "idle") return is(agent.agent.status === "stopped" ? "stopped" : "failed");
-  if (last) return is(last.status === "succeeded" ? "done" : "failed");
+  if (last) return is(last.status === "succeeded" ? "done" : taskStopped(last) ? "stopped" : "failed");
   return is(step?.status === "succeeded" ? "done" : step?.status === "failed" ? "failed" : "ready");
 }
 

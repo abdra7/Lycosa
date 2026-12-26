@@ -86,8 +86,8 @@ More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMIS
   for metrics, including CPU/RAM and GPU/VRAM Usage where available.
 - **Standalone desktop controller** — install the app and choose *Run Lycosa
   on this computer*: it starts its bundled PostgreSQL, Qdrant and Lycosa API,
-  signs you in, watches and restarts them, and stops them cleanly when it
-  closes. Opt into network-controller mode to let other devices join.
+  signs you in and keeps you signed in until you sign out, watches and
+  restarts them, and stops them cleanly when it closes. Opt into network-controller mode to let other devices join.
 
 ## Install and connect
 
@@ -360,7 +360,7 @@ More: [what an agent may do](AGENT_PERMISSIONS.md),
 
 **Models without native tool calling** (the Claude plan, some local models)
 use a strict prompt-JSON protocol with the same approvals (ADR-048). **Stop**
-ends a turn mid-step; a controller restart never leaves a session stuck in
+ends a turn mid-step, and a plain answer while it is being written; a controller restart never leaves a session stuck in
 "running": turns hold a lease and an orphaned one is failed within about two
 minutes (ADR-052). Cloud models need your explicit consent before workspace
 content is sent to the provider.

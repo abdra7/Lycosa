@@ -22,7 +22,12 @@ from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.local import LocalModels
 from lycosa_agent.runtimes.ollama import token_usage
 from lycosa_agent.runtimes.openai_compat import ServerError
-from lycosa_agent.runtimes.passthrough import MAX_BODY_BYTES, pass_on, read_body
+from lycosa_agent.runtimes.passthrough import (
+    MAX_BODY_BYTES,
+    pass_on,
+    read_body,
+    unless_gone,
+)
 from lycosa_agent.runtimes.registry import provider_registry, with_model_details
 from lycosa_agent.workspace.fs import FsError, PathRefused
 from lycosa_agent.workspace.tools import ApprovalError, ToolRunner
@@ -99,6 +104,15 @@ class CancelRequest(BaseModel):
 
 class WorkspaceRequest(BaseModel):
     workspace: str = Field(min_length=1, max_length=1024)
+
+
+class LookRequest(BaseModel):
+    """About a command that seems to read only, before it runs (F-21)."""
+
+    workspace: str = Field(min_length=1, max_length=1024)
+    folders: list[Annotated[str, Field(max_length=1024)]] = Field(min_length=1, max_length=20)
+    paths: list[Annotated[str, Field(max_length=20_000)]] = Field(max_length=2_000)
+    git: bool = False
 
 
 class WorktreeRequest(BaseModel):
@@ -308,6 +322,16 @@ def create_app(
         runner = require_tools()
         return {"cancelled": await asyncio.to_thread(runner.cancel, body.call_id)}
 
+    @app.post("/tools/look", dependencies=[Depends(check_token)])
+    async def look(body: LookRequest) -> dict[str, list[str]]:
+        runner = require_tools()
+        try:
+            return await asyncio.to_thread(
+                runner.look, body.workspace, body.folders, body.paths, body.git
+            )
+        except (FsError, PathRefused, OSError, ValueError) as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+
     @app.post("/tools/background", dependencies=[Depends(check_token)])
     async def background_commands(body: WorkspaceRequest) -> dict[str, Any]:
         runner = require_tools()
@@ -402,8 +426,13 @@ def create_app(
     @app.post("/execute", response_model=ExecuteResponse, dependencies=[Depends(check_token)])
     async def execute(
         body: ExecuteRequest,
+        request: Request,
         x_provider_credential: Annotated[str | None, Header()] = None,
-    ) -> ExecuteResponse:
+    ) -> Any:
+        done = await unless_gone(run(body, x_provider_credential), request.is_disconnected)
+        return done or Response(status_code=499)  # nobody is there to read it
+
+    async def run(body: ExecuteRequest, x_provider_credential: str | None) -> ExecuteResponse:
         if body.provider != "ollama" and (not cloud_enabled or not x_provider_credential):
             raise HTTPException(403, "Cloud execution is not authorized")
         app.state.running_tasks += 1

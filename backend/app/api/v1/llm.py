@@ -639,6 +639,7 @@ async def chat(body: ChatRequest, principal: OperatorDep, db: DbDep):
         finally:
             await db.commit()  # usage rows, success or failure
         return _chat_response(result)
+    await db.commit()  # the stream has its own connection to the database (F-24)
     return StreamingResponse(
         _sse(ctx, request, targets),
         media_type="text/event-stream",
