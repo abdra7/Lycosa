@@ -808,6 +808,37 @@ async def _command_decision(
     )
 
 
+async def _looked_up(
+    db: AsyncSession, session: AgentSession, decision: commands.Decision, look: commands.Look
+) -> commands.Decision:
+    """The decision about a command that seems to read only, after its computer
+    looked at what the text can't show (F-21)."""
+    node = await _node_target(db, session.node_id)
+    body = {"workspace": folder_of(session), "folders": look.folders, "paths": look.paths}
+    try:
+        response = await node_link.request(
+            node, "POST", "/tools/look", json={**body, "git": look.git}, answer_seconds=30.0
+        )
+        if response.status_code == 404:
+            return decision  # an agent from before this check
+        found = response.json() if response.is_success else {}
+        outside, starts = list(found["outside"]), list(found["starts"])
+    except (NodeLinkError, ValueError, KeyError, TypeError):
+        why = "its files couldn't be checked"
+    else:
+        if outside:
+            why = f"{str(outside[0])[:200]} is a link that leads out of the folder"
+        elif starts:
+            why = f"this repository makes Git start a program: {', '.join(map(str, starts))[:200]}"
+        else:
+            return decision
+    if session.mode == "plan":
+        return commands.Decision("deny", f"Plan mode only reads in its folder: {why}")
+    return commands.Decision(
+        "ask", f"This command needs your approval: {why}", parts=decision.parts
+    )
+
+
 async def _tool_rules(db: AsyncSession, session: AgentSession, tool: str) -> set[str]:
     """The kinds ("allow", "deny") of the user's rules for an MCP tool on this
     computer and in this folder. Only its whole name counts."""
@@ -975,6 +1006,12 @@ async def _process(
         extra: dict[str, Any] = {}
         if call.name == "run_command":
             decision = await _command_decision(db, session, call.arguments)
+            if decision.look is not None:
+                await db.commit()  # no lock while the computer looks (F-02)
+                decision = await _looked_up(db, session, decision, decision.look)
+                if session.id in _stopping or await _stopped(db, session):
+                    await db.commit()
+                    return False
             if decision.action == "deny":
                 await _tool_message(
                     db, session, call, {"status": "denied", "error": decision.reason}
@@ -990,6 +1027,7 @@ async def _process(
                 continue
             needs_approval = decision.action == "ask"
             extra = {
+                "reason": decision.reason,
                 "suggestions": decision.suggestions,
                 "parts": decision.parts,
                 "cwd": session.state.get("cwd") or ".",

@@ -106,6 +106,15 @@ class WorkspaceRequest(BaseModel):
     workspace: str = Field(min_length=1, max_length=1024)
 
 
+class LookRequest(BaseModel):
+    """About a command that seems to read only, before it runs (F-21)."""
+
+    workspace: str = Field(min_length=1, max_length=1024)
+    folders: list[Annotated[str, Field(max_length=1024)]] = Field(min_length=1, max_length=20)
+    paths: list[Annotated[str, Field(max_length=20_000)]] = Field(max_length=2_000)
+    git: bool = False
+
+
 class WorktreeRequest(BaseModel):
     """An agent's own copy of a Git project (ADR-061)."""
 
@@ -312,6 +321,16 @@ def create_app(
         """Stop a running command or MCP call (the controller's Stop)."""
         runner = require_tools()
         return {"cancelled": await asyncio.to_thread(runner.cancel, body.call_id)}
+
+    @app.post("/tools/look", dependencies=[Depends(check_token)])
+    async def look(body: LookRequest) -> dict[str, list[str]]:
+        runner = require_tools()
+        try:
+            return await asyncio.to_thread(
+                runner.look, body.workspace, body.folders, body.paths, body.git
+            )
+        except (FsError, PathRefused, OSError, ValueError) as exc:
+            raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
 
     @app.post("/tools/background", dependencies=[Depends(check_token)])
     async def background_commands(body: WorkspaceRequest) -> dict[str, Any]:

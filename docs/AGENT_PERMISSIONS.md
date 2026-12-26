@@ -54,8 +54,13 @@ You choose a mode for each session or workflow agent.
 - "Asks" shows you the exact action. Your *yes* is signed for that action only: the
   same tool with other arguments, another folder or a second run needs a new one.
   A question stays open for 10 minutes; after that, a yes no longer counts.
+- **A command only reads** when Lycosa knows it and each of its options, and every file it
+  names is in the folder. An option that isn't on that list, a link that leads out of the
+  folder, and a repository whose settings make Git start a program: all these ask, and Plan
+  refuses them.
 - **Yes, and don't ask again** saves a rule for you, that computer and that folder:
-  a command by its first words (`npm run *`), an MCP tool by its whole name. To take
+  a command by its first words (`npm run *`), an MCP tool by its whole name. A command
+  whose output goes into a file (`> report.txt`) asks each time. To take
   one back: *Workflows* → the agent → *Settings* → *Doesn't ask before*.
 - **No** can carry a note, which the agent reads.
 - What a file, a web page, a command, another agent or an MCP server says is never a

@@ -9,6 +9,7 @@ import json
 import uuid
 
 import httpx
+import pytest
 import respx
 from sqlalchemy import select
 
@@ -22,6 +23,7 @@ from tests.test_agent_sessions import (
     WS,
     ScriptedModel,
     agent_settings,
+    decide,
     new_session,
     on_node,
     reply,
@@ -56,16 +58,28 @@ COMMAND_TOOLS = {
 }
 
 
+NOTHING_ODD = httpx.Response(200, json={"outside": [], "starts": []})
+
+
 def ran(command, call_id="c1", **arguments):
     return reply("", [(call_id, "run_command", {"command": command, **arguments})])
 
 
 class Node:
-    """The node's agent: records each execute call and answers like the shell."""
+    """The node's agent: records each execute call and answers like the shell.
+    `look`: its answer about a command that seems to read only (F-21)."""
 
-    def __init__(self, mock, cwd_after=None, output="ok\n", exit_code=0, result=None):
-        self.calls = []
+    def __init__(
+        self, mock, cwd_after=None, output="ok\n", exit_code=0, result=None, look=NOTHING_ODD
+    ):
+        self.calls, self.looks = [], []
         mock.get(f"{AGENT}/tools").mock(return_value=httpx.Response(200, json=COMMAND_TOOLS))
+
+        def looked(request):
+            self.looks.append(json.loads(request.content))
+            return look
+
+        mock.post(f"{AGENT}/tools/look").mock(side_effect=looked)
 
         def execute(request):
             body = json.loads(request.content)
@@ -222,6 +236,65 @@ async def test_plan_mode_runs_only_read_only_commands(client, setup, monkeypatch
     assert current["status"] == "idle" and "approval_requested" not in kinds(events)
     assert [c["arguments"]["command"] for c in node.calls] == ["git status"]
     assert "tool_denied" in kinds(events)
+
+
+ODD = {
+    "a link that leads out": {"outside": ["link.txt"], "starts": []},
+    "a repository that names a program": {"outside": [], "starts": ["core.fsmonitor"]},
+}
+
+
+@pytest.mark.parametrize("odd", ODD.values(), ids=ODD)
+async def test_what_the_text_of_a_command_cant_show_is_asked(client, setup, monkeypatch, odd):  # noqa: F811
+    command = "cd src && cat link.txt && git status"
+    ScriptedModel(monkeypatch, ran(command), reply("Done."))
+    with respx.mock(assert_all_called=False) as mock:
+        sid = await session(client, setup, mock)
+        node = Node(mock, look=httpx.Response(200, json=odd))
+        await say(client, setup, sid)
+        current, events = await state(client, setup, sid)
+        assert current["status"] == "awaiting_approval" and node.calls == []
+        asked = next(e for e in events if e["kind"] == "approval_requested")["payload"]
+        assert "link" in asked["reason"] or "core.fsmonitor" in asked["reason"]
+        assert asked["suggestions"] == []  # a rule about the text would hide it again
+        await decide(client, setup, sid, decision="approve")
+    assert [c["arguments"]["command"] for c in node.calls] == [command]
+    assert node.looks[0] == {
+        "workspace": WS,
+        "folders": [".", "src"],
+        "paths": ["src", "link.txt"],
+        "git": True,
+    }
+
+
+@pytest.mark.parametrize("odd", ODD.values(), ids=ODD)
+async def test_plan_mode_refuses_it(client, setup, monkeypatch, odd):  # noqa: F811
+    model = ScriptedModel(monkeypatch, ran("cat link.txt"), reply("Plan: …"))
+    with respx.mock(assert_all_called=False) as mock:
+        sid = await session(client, setup, mock, mode="plan")
+        node = Node(mock, look=httpx.Response(200, json=odd))
+        await say(client, setup, sid)
+    _, events = await state(client, setup, sid)
+    assert node.calls == [] and "tool_denied" in kinds(events)
+    assert "Plan mode only reads in its folder" in model.requests[1].messages[-1].text()
+
+
+@pytest.mark.parametrize(
+    ("answer", "asks"),
+    [
+        (httpx.Response(404), False),  # an agent from before this check
+        (httpx.Response(500), True),
+        (httpx.Response(200, json={"odd": 1}), True),
+    ],
+)
+async def test_without_an_answer_about_its_files_it_asks(client, setup, monkeypatch, answer, asks):  # noqa: F811
+    ScriptedModel(monkeypatch, ran("cat notes.txt"), reply("Done."))
+    with respx.mock(assert_all_called=False) as mock:
+        sid = await session(client, setup, mock)
+        node = Node(mock, look=answer)
+        await say(client, setup, sid)
+    current, _ = await state(client, setup, sid)
+    assert (current["status"] == "awaiting_approval") is asks and (node.calls == []) is asks
 
 
 async def test_background_commands_are_listed_and_stoppable(

@@ -10,6 +10,7 @@ rolled back, and neither runs in a sandbox.
 """
 
 import fnmatch
+import glob
 import hashlib
 import hmac
 import json
@@ -548,10 +549,7 @@ def _neutralised_filters(base: list[str], env: dict[str, str]) -> list[str]:
     return overrides
 
 
-def _git(ws: Workspace, args: list[str]) -> str:
-    """Read-only git with repository-supplied executables disabled."""
-    if shutil.which("git") is None:
-        raise FsError("unavailable", "git is not installed on this computer")
+def _git_env(ws: Workspace) -> dict[str, str]:
     env = {
         "PATH": os.environ.get("PATH", ""),
         "HOME": os.environ.get("HOME", str(ws.root)),
@@ -562,6 +560,65 @@ def _git(ws: Workspace, args: list[str]) -> str:
     }
     if os.name == "nt":
         env["SYSTEMROOT"] = os.environ.get("SYSTEMROOT", "")
+    return env
+
+
+# settings of a repository that name a program, or a folder that isn't its own
+_STARTS = re.compile(
+    r"^(core\.(fsmonitor|worktree)|diff\.external|diff\..+\.(command|textconv)"
+    r"|filter\..+\.(clean|smudge|process)|gpg\.(.+\.)?program)$"
+)
+
+_GIT_SWITCH = ("true", "false", "yes", "no", "on", "off", "1", "0")
+
+
+def git_starts(ws: Workspace, folder: Path) -> list[str]:
+    """What a command like `git status` or `git diff` would start in `folder`
+    because the repository says so (F-21). Reading its settings starts nothing."""
+
+    def ask(*args: str) -> bytes:
+        try:
+            return subprocess.run(
+                ["git", "-C", _strip_verbatim(str(folder)), *args],
+                capture_output=True,
+                timeout=10,
+                env=_git_env(ws),
+                check=False,
+                stdin=subprocess.DEVNULL,
+            ).stdout
+        except subprocess.TimeoutExpired:
+            raise FsError("timeout", "git took too long") from None
+
+    found = []
+    for record in ask("config", "--local", "--includes", "--null", "--list").split(b"\0"):
+        key, _, value = record.decode("utf-8", "replace").partition("\n")
+        if not _STARTS.match(key) or not value.strip():
+            continue
+        if key == "core.fsmonitor" and value.strip().lower() in _GIT_SWITCH:
+            continue  # Git's own
+        if key == "core.worktree":
+            top = ask("rev-parse", "--show-toplevel").decode("utf-8", "replace").strip()
+            if top and _within(Path(top), ws.root):
+                continue
+        found.append(key)
+    hook = ask("rev-parse", "--git-path", "hooks/post-index-change").decode("utf-8", "replace")
+    if hook.strip() and (folder / hook.strip()).is_file():
+        found.append("the hook post-index-change")
+    return found
+
+
+def _within(path: Path, root: Path) -> bool:
+    """Whether a path, with every link followed, is in the folder."""
+    real = Path(_strip_verbatim(str(path.resolve())))
+    top = Path(_strip_verbatim(str(root)))
+    return real == top or top in real.parents
+
+
+def _git(ws: Workspace, args: list[str]) -> str:
+    """Read-only git with repository-supplied executables disabled."""
+    if shutil.which("git") is None:
+        raise FsError("unavailable", "git is not installed on this computer")
+    env = _git_env(ws)
     base = [
         "git",
         "-C",
@@ -650,6 +707,31 @@ class ToolRunner:
             self.commands.shutdown()
         if self.mcp is not None:
             self.mcp.shutdown()
+
+    def look(
+        self, workspace: str, folders: list[str], paths: list[str], git: bool
+    ) -> dict[str, list[str]]:
+        """What the text of a command that only reads can't show. `outside`: those
+        of `paths` that a link leads out of the workspace, seen from one of
+        `folders`. `starts`: what Git would start there. Nothing is run."""
+        ws = self.workspace(workspace)
+        outside: list[str] = []
+        places = [ws.root / f for f in folders]
+        for path in paths:
+            for place in places:
+                found = [place / path]
+                if glob.has_magic(path):
+                    found += [place / name for name in glob.glob(path, root_dir=place)]
+                if not all(_within(f, ws.root) for f in found):
+                    outside.append(path)
+                    break
+        starts: list[str] = []
+        if git and shutil.which("git") is not None:
+            here = [*places, *(place / path for place in places for path in paths)]
+            for folder in dict.fromkeys(here):
+                if folder.is_dir() and _within(folder, ws.root):
+                    starts += [s for s in git_starts(ws, folder) if s not in starts]
+        return {"outside": outside, "starts": starts}
 
     def _allowed_folder(self, root: str) -> Workspace:
         ws = self.workspaces.get(root)
@@ -1006,13 +1088,13 @@ class ToolRunner:
             pattern = re.compile(query if a.get("regex") else re.escape(query))
         except re.error:
             raise ToolInputError("invalid regular expression") from None
-        glob = a.get("glob")
+        names = a.get("glob")
         deadline = time.monotonic() + 30
         matches, truncated = [], False
         for path, kind, size in ws.walk(a.get("path", ""), MAX_SEARCH_FILES):
             if kind != "file" or (size or 0) > MAX_READ_BYTES:
                 continue
-            if glob and not fnmatch.fnmatch(path.rsplit("/", 1)[-1], glob):
+            if names and not fnmatch.fnmatch(path.rsplit("/", 1)[-1], names):
                 continue
             if time.monotonic() > deadline:
                 truncated = True
