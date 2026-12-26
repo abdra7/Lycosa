@@ -25,6 +25,11 @@ Repairs from a test of the whole app. No change of the database.
 - An agent asks before some commands that ran by themselves until now: one with an option
   that Lycosa doesn't know, and one whose output goes into a file, also when you had said
   "don't ask again" for the command.
+- **A chat that changes between Chat and Plan, Agent or Autonomous is one conversation.** The
+  model gets what was said in the other mode, but not the files that an agent read. A cloud
+  model gets an agent's part only when you allowed it to have content of the folder.
+- When no model is chosen, Lycosa leaves out one that doesn't fit the computer's memory, if
+  another one fits.
 
 ### Fixed
 
@@ -39,6 +44,8 @@ Repairs from a test of the whole app. No change of the database.
   the request parameters". It goes on now, also in a chat where that had happened.
 - With 8 plain answers or 15 agents on their way at the same time, nothing in Lycosa answered
   any more, and other work failed with "Internal server error".
+- An agent could not change two lines at once in a file with Windows line ends (Notepad,
+  Excel, Git): "old_text was not found".
 - "The agent stopped unexpectedly" after a command that printed a Word, Excel, picture or
   UTF-16 file.
 - An approval could look as if it had failed ("the request timed out") and still count, so the
