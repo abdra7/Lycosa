@@ -59,6 +59,8 @@ Repairs from a test of the whole app. No change of the database.
   to 30 times in 3 seconds. It is saved once, when the hand rests.
 - After a *Stop* during an approval, some providers refused the next message of that chat.
 - The controller's check for addresses at home took a few rare IPv6 addresses for public.
+- A long command, path or address stuck out of the frame of an agent's question, on the CLI
+  page and in the chat of a bot. It wraps now, also on the button *Yes, and don't ask again*.
 - The checks for addresses at home no longer depend on the version of Python: older ones took
   a few special addresses for public.
 - The README promised more than one user. There is one, the administrator.

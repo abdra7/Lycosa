@@ -78,14 +78,16 @@
 /* the agent inside a CLI session (Sprint 17 §13) */
 .cli-agent-note, .cli-agent-call, .cli-agent-result { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
 .cli-agent-call code { font-size: 12px; color: var(--text-2); }
-.cli-approval { border: 1px solid var(--warning); border-radius: 7px; padding: 8px 10px; margin: 6px 0; display: grid; gap: 6px; }
-.cli-approval p { margin: 0; display: flex; align-items: center; gap: 6px; }
+.cli-approval { border: 1px solid var(--warning); border-radius: 7px; padding: 8px 10px; margin: 6px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+/* a long command, path or address wraps inside the frame, also on its button */
+.cli-approval .btn { flex: 0 1 auto; max-width: 100%; padding-block: 6px; white-space: normal; overflow-wrap: anywhere; text-align: start; border-radius: 18px; }
+.cli-approval p { margin: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; overflow-wrap: anywhere; }
 .cli-approval pre { margin: 0; white-space: pre-wrap; word-break: break-all; }
 .cli-agent-settings { border-left: 2px solid var(--border); padding-left: 10px; }
 .cli-args { margin: 0; display: grid; gap: 4px; }
-.cli-args > div { display: grid; grid-template-columns: max-content 1fr; gap: 8px; align-items: start; }
-.cli-args dt { color: var(--text-2); }
-.cli-args dd { margin: 0; min-width: 0; }
+.cli-args > div { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 8px; align-items: start; }
+.cli-args dt { color: var(--text-2); overflow-wrap: anywhere; }
+.cli-args dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .cli-args pre { margin: 0; max-height: 18em; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 /* terminal commands (ADR-049) */
 .cli-command { margin: 4px 0; padding: 4px 8px; border-radius: 5px; background: var(--surface-2, rgba(127,127,127,.12)); white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono, monospace); }
@@ -95,5 +97,5 @@
 .cli-exit.ok { color: var(--success-text); border: 1px solid var(--success); }
 .cli-exit.bad { color: var(--error-text); border: 1px solid var(--error); }
 .cli-approval textarea { width: 100%; resize: vertical; font: inherit; }
-.cli-background { border: 1px dashed var(--border); border-radius: 7px; padding: 6px 10px; margin: 6px 0; display: grid; gap: 4px; }
+.cli-background { border: 1px dashed var(--border); border-radius: 7px; padding: 6px 10px; margin: 6px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; overflow-wrap: anywhere; }
 .cli-background p { margin: 0; }
