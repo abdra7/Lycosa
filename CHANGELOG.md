@@ -6,7 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Repairs from a test of the whole app. No change of the database.
+## [0.9.1] - 2026-12-27
+
+**Repairs from a test of the whole app.** Among them three critical ones: commands that ran
+without a question, *Undo* that took your own work with it, and an approval that counted twice.
+No change of the database.
 
 ### Added
 
@@ -1106,7 +1110,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.9.1...HEAD
+[0.9.1]: https://github.com/abdra7/Lycosa/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/abdra7/Lycosa/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/abdra7/Lycosa/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/abdra7/Lycosa/compare/v0.6.0...v0.7.0
