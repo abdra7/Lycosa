@@ -111,6 +111,7 @@ class Proxy:
     def __init__(self) -> None:
         self.port = 0
         self._why: dict[str, str] = {}
+        self._open: set[asyncio.Task[None]] = set()  # asyncio itself holds them only weakly
         self._loop = asyncio.new_event_loop()
         self._ready = threading.Event()
         self._failed: OSError | None = None
@@ -133,6 +134,9 @@ class Proxy:
         finally:
             self._ready.set()
         self._loop.run_forever()
+        for task in self._open:
+            task.cancel()
+        self._loop.run_until_complete(asyncio.gather(*self._open, return_exceptions=True))
 
     def close(self) -> None:
         self._loop.call_soon_threadsafe(self._loop.stop)
@@ -142,11 +146,15 @@ class Proxy:
         return self._why.get(host.strip("[]").lower())
 
     async def _serve(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        task = asyncio.current_task()
+        assert task is not None
+        self._open.add(task)
         try:
             await self._handle(reader, writer)
         except Exception:  # noqa: BLE001 — a page must not end the proxy
             pass
         finally:
+            self._open.discard(task)
             with contextlib.suppress(Exception):
                 writer.close()
 
@@ -208,8 +216,16 @@ class Proxy:
                 )
                 await up_writer.drain()
             there = asyncio.ensure_future(_pass(reader, up_writer))
-            await _pass(up_reader, writer)
-            there.cancel()
+            back = asyncio.ensure_future(_pass(up_reader, writer))
+            try:
+                await asyncio.wait((there, back), return_when=asyncio.FIRST_COMPLETED)
+                # a browser that hung up waits for nothing more. A website that takes no
+                # more may still answer
+                if not reader.at_eof():
+                    await back
+            finally:
+                there.cancel()
+                back.cancel()
         finally:
             with contextlib.suppress(Exception):
                 up_writer.close()

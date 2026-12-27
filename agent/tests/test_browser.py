@@ -4,7 +4,10 @@
 server, everything else goes through the real check. `home` counts who came."""
 
 import asyncio
+import contextlib
+import gc
 import os
+import queue
 import re
 import socket
 import subprocess
@@ -300,6 +303,71 @@ go('sw',()=>navigator.serviceWorker.register('/sw.js'));
 go('wt',()=>new WebTransport('https://'+H+'/wt'));
 go('popup',()=>window.open('http://'+H+'/popup'));
 </script>"""
+
+
+@pytest.fixture
+def quiet_site(monkeypatch):
+    """A website that takes connections and says nothing by itself."""
+    came: queue.Queue[socket.socket] = queue.Queue()
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def take():
+        with contextlib.suppress(OSError):
+            while True:
+                came.put(server.accept()[0])
+
+    async def connect(host, port):
+        return await asyncio.open_connection("127.0.0.1", server.getsockname()[1])
+
+    threading.Thread(target=take, daemon=True).start()
+    monkeypatch.setattr(browser_proxy, "_connect", connect)
+    yield came
+    server.close()
+
+
+HELLO = {
+    "tunnel": b"CONNECT quiet.org:443 HTTP/1.1\r\n\r\n",
+    "plain": b"GET http://quiet.org/ HTTP/1.1\r\nHost: quiet.org\r\n\r\n",
+}
+
+
+@pytest.mark.parametrize("kind", HELLO)
+def test_a_browser_that_hangs_up_leaves_no_connection_behind(proxy, quiet_site, kind):
+    """F-37: the website's side stayed open until Python threw the task away, with
+    "Task was destroyed but it is pending!" in the log."""
+    said = []
+    proxy._loop.call_soon_threadsafe(
+        proxy._loop.set_exception_handler, lambda _loop, about: said.append(about["message"])
+    )
+    with socket.create_connection(("127.0.0.1", proxy.port), 10) as s:
+        s.sendall(HELLO[kind])
+        site = quiet_site.get(timeout=10)
+        site.settimeout(5)
+        if kind == "plain":
+            assert site.recv(1000).startswith(b"GET / HTTP/1.1")
+        else:
+            assert b"200" in s.recv(1000)
+    with site:
+        assert site.recv(1000) == b""  # the browser's end is passed on
+        until = time.monotonic() + 5
+        while proxy._open and time.monotonic() < until:
+            time.sleep(0.02)
+        proxy._loop.call_soon_threadsafe(gc.collect)
+        time.sleep(0.3)
+        assert said == []
+        assert not proxy._open
+
+
+def test_a_slow_website_keeps_its_connection(proxy, quiet_site):
+    with socket.create_connection(("127.0.0.1", proxy.port), 10) as s:
+        s.sendall(HELLO["tunnel"])
+        assert b"200" in s.recv(1000)
+        with quiet_site.get(timeout=10) as site:
+            proxy._loop.call_soon_threadsafe(gc.collect)
+            time.sleep(0.3)
+            site.sendall(b"late")
+            s.settimeout(5)
+            assert s.recv(1000) == b"late"
 
 
 @real
