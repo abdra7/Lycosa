@@ -54,6 +54,10 @@ const INHERITED: &[&str] = &[
     "LC_CTYPE",
     "TZ",
     "XDG_RUNTIME_DIR",
+    // Linux: where the window of the agent's browser shows (ADR-075)
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XAUTHORITY",
     "PATH",
 ];
 
