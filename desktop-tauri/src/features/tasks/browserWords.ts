@@ -14,12 +14,16 @@ export function ruleName(rule: string): string {
   return tool && RULES[tool] ? `${RULES[tool]} ${site}` : rule;
 }
 
+/** The page's own roles, as a person says them: `textbox "Name"` is the field "Name". */
+const ROLES: Record<string, string> = { textbox: "field", searchbox: "field", spinbutton: "number", combobox: "choice", listbox: "choice", radio: "option", generic: "text" };
+export const inWords = (what: string) => what.replace(/^[a-z]+(?= (?:"|without a name))/, (role) => ROLES[role] ?? role);
+
 export interface Field { name: string; text: string }
 /** The fields of a `browser_fill` call: what the page calls them, and the text for each. */
 export function fieldsOf(args: Record<string, unknown>): Field[] {
   const names = Array.isArray(args["what"]) ? args["what"] : [];
   const fields = Array.isArray(args["fields"]) ? args["fields"] as Record<string, unknown>[] : [];
-  return fields.map((field, i) => ({ name: String(names[i] ?? field["ref"]), text: String(field["text"] ?? "") }));
+  return fields.map((field, i) => ({ name: inWords(String(names[i] ?? field["ref"])), text: String(field["text"] ?? "") }));
 }
 
 /** One line for the timeline; null for every other tool. */
@@ -32,6 +36,6 @@ export function browserStep(tool: unknown, args: Record<string, unknown>): strin
     case "browser_wait": return `“${String(args["text"] ?? "")}”`;
     case "browser_fill": return fieldsOf(args).map((f) => f.name).join(", ").slice(0, 200) + at;
     case "browser_picture": return at.trim();
-    default: return `${String(args["what"] ?? "")}${at}`;
+    default: return `${inWords(String(args["what"] ?? ""))}${at}`;
   }
 }

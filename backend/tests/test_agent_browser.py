@@ -247,6 +247,22 @@ async def test_stop_closes_the_browser(web, client, setup):  # noqa: F811
     assert ids == [f"browser.{uuid.UUID(web.sid).hex[:12]}"]
 
 
+@pytest.mark.parametrize(("ends", "sent"), [(True, "browser"), (False, "browser-rest")])
+async def test_the_end_closes_a_workflows_browser_and_lets_the_others_rest(
+    web,
+    db_session,
+    ends,
+    sent,
+):
+    _, _, asked = await web.run(click(), reply("done"))
+    row = await db_session.get(AgentSession, uuid.UUID(web.sid))
+    row.state = {**row.state, "browser_ends": ends}
+    await db_session.commit()
+    session, _, _ = await web.decide(asked[0])
+    ids = [json.loads(c.request.content)["call_id"] for c in web.cancel.calls]
+    assert session["status"] == "idle" and ids == [f"{sent}.{uuid.UUID(web.sid).hex[:12]}"]
+
+
 async def test_an_agent_of_a_workflow_has_a_browser_only_when_it_is_turned_on(
     client,
     setup,  # noqa: F811

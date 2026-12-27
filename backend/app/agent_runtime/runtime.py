@@ -811,8 +811,9 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
 
             await db.commit()
             await worktrees.save(db, session)
-            if session.state.get("browser_ends"):  # an agent of a workflow is done here
-                await close_browser(db, session)
+            # an agent of a workflow is done here; another one's page waits for the next
+            # message, until a different agent needs the browser
+            await close_browser(db, session, rest=not session.state.get("browser_ends"))
             session.status = "idle"
             _set_state(session, iterations=0)
             await emit(db, session, "finish")
@@ -963,11 +964,11 @@ async def _seen_in_browser(
         return {"refuse": f"the browser gave no answer ({str(exc)[:200]})"}
 
 
-def _browser_id(session: AgentSession) -> str:
-    return f"browser.{session.id.hex[:12]}"
+def _browser_id(session: AgentSession, name: str = "browser") -> str:
+    return f"{name}.{session.id.hex[:12]}"
 
 
-async def close_browser(db: AsyncSession, session: AgentSession) -> None:
+async def close_browser(db: AsyncSession, session: AgentSession, *, rest: bool = False) -> None:
     """Stop, Delete and the end of a workflow's agent leave no browser open."""
     if not session.state.get("browser_used"):
         return
@@ -977,13 +978,14 @@ async def close_browser(db: AsyncSession, session: AgentSession) -> None:
             node,
             "POST",
             "/tools/cancel",
-            json={"call_id": _browser_id(session)},
+            json={"call_id": _browser_id(session, "browser-rest" if rest else "browser")},
             answer_seconds=20.0,
         )
     except (RuntimeError_, NodeLinkError) as exc:
         logger.warning("could not close the browser of session %s: %s", session.id, exc)
         return
-    _set_state(session, browser_used=False)
+    if not rest:
+        _set_state(session, browser_used=False)
 
 
 async def _tool_rules(db: AsyncSession, session: AgentSession, tool: str) -> set[str]:

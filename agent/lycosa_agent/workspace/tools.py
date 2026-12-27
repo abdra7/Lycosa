@@ -1194,7 +1194,10 @@ class ToolRunner:
     def cancel(self, call_id: str) -> bool:
         if self.browsers is not None and call_id.startswith("browser"):
             # also when nothing runs: an agent that is stopped or deleted keeps no browser
-            return self.browsers.close(_agent_of(call_id))
+            agent = _agent_of(call_id)
+            if call_id.startswith("browser-rest."):
+                return self.browsers.rest(agent)
+            return self.browsers.close(agent)
         if self.mcp is not None and self.mcp.cancel(call_id):
             return True
         return self.commands.cancel(call_id) if self.commands is not None else False

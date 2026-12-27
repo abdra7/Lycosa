@@ -79,9 +79,9 @@ describe("the timeline", () => {
     const long = `${"a".repeat(300)}\nthe end`;
     await steps(asks("browser_fill", { fields: [{ ref: "e1", text: "Sara" }, { ref: "e2", text: long }, { ref: "e3", text: "" }], what: ['textbox "Name"', 'textbox "Message"', 'textbox "Note"'] }));
     const card = screen.getByRole("group", { name: "Approve fill in" });
-    expect(card).toHaveTextContent('Fill in these fields on github.com?textbox "Name"Sara');
+    expect(card).toHaveTextContent('Fill in these fields on github.com?field "Name"Sara');
     expect(card).toHaveTextContent("the end");
-    expect(card).toHaveTextContent('textbox "Note"(empty)');
+    expect(card).toHaveTextContent('field "Note"(empty)');
   });
 
   it("asks with the whole address before another website, and sends the answer", async () => {

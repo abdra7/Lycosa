@@ -9,7 +9,7 @@ import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
-import { BROWSER_TOOLS, browserStep, fieldsOf, ruleName } from "./browserWords";
+import { BROWSER_TOOLS, browserStep, fieldsOf, inWords, ruleName } from "./browserWords";
 
 export const AGENT_MODES = [
   { value: "chat", label: "Chat", help: "No tools; plain answers through the selected route." },
@@ -135,11 +135,11 @@ function Decision({ p, open, disabled, onDecide }: { p: Record<string, unknown>;
 function BrowserApproval({ p, open, disabled, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; onDecide: Decide }) {
   const args = (p["arguments"] ?? {}) as Record<string, unknown>;
   const site = <strong>{String(args["site"] ?? p["site"] ?? "")}</strong>;
-  const what = String(args["what"] ?? "");
+  const what = inWords(String(args["what"] ?? ""));
   const always = !((p["suggestions"] as string[] | undefined) ?? []).length;
   const tool = String(p["tool"]);
   return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(tool)}`}>
-    <p><Icon name="shield" size={14} /> {tool === "browser_open" ? <>Open {site}?</> : tool === "browser_fill" ? <>Fill in these fields on {site}?</> : tool === "browser_download" ? <>Download a file from {site}?</> : <>Click this on {site}?</>}</p>
+    <p><Icon name="shield" size={14} /> <span>{tool === "browser_open" ? <>Open {site}?</> : tool === "browser_fill" ? <>Fill in these fields on {site}?</> : tool === "browser_download" ? <>Download a file from {site}?</> : <>Click this on {site}?</>}</span></p>
     {tool === "browser_open" ? <pre className="cli-command">{String(args["url"] ?? "")}</pre>
       : tool === "browser_fill" ? <dl className="cli-args small">{fieldsOf(args).map((f, i) => <div key={i}><dt>{f.name}</dt><dd><pre>{f.text || "(empty)"}</pre></dd></div>)}</dl>
       : <pre className="cli-command">{what}</pre>}

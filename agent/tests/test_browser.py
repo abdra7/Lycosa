@@ -650,6 +650,38 @@ def test_a_fourth_browser_waits(net, browsers, monkeypatch):
 
 
 @real
+def test_an_agent_that_has_finished_makes_room_and_one_that_works_does_not(browsers, monkeypatch):
+    monkeypatch.setattr(browser, "WAIT_FOR_BROWSER", 8.0)
+    test = "http://test.lycosa.invalid/"
+    for agent in "abc":
+        use(browsers, "browser_open", agent, url=test)
+    assert browsers.rest("b") and browsers.rest("c") and not browsers.rest("x")
+    assert "Lycosa test page" in browsers.act("b", "browser_read", {})  # works again
+    use(browsers, "browser_open", "d", url=test)
+    with pytest.raises(BrowserError, match="No page is open"):
+        browsers.act("c", "browser_read", {})
+    for agent in "ab":
+        assert "Lycosa test page" in browsers.act(agent, "browser_read", {})
+
+    # two agents that want one at the same time get the two places that are free
+    assert browsers.rest("a") and browsers.rest("d")
+    failed = []
+
+    def wants(agent):
+        try:
+            use(browsers, "browser_open", agent, url=test)
+        except BrowserError as exc:
+            failed.append(str(exc))
+
+    both = [threading.Thread(target=wants, args=(agent,)) for agent in "ef"]
+    for one in both:
+        one.start()
+    for one in both:
+        one.join(30)
+    assert failed == [] and "Lycosa test page" in browsers.act("b", "browser_read", {})
+
+
+@real
 def test_a_crash_of_the_agent_leaves_no_browser(tmp_path):
     code = (
         "import sys,time\nfrom lycosa_agent.browser import Browsers\nimport psutil\n"

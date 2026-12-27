@@ -331,6 +331,8 @@ class Session:
         self.used = time.monotonic()
         self.sites: set[str] = set()  # opened with the user's yes
         self.closed = False
+        self.leaves = False
+        self.rests = False  # its agent has finished; it stays for the next message
         self._jobs: queue.Queue[_Job | None] = queue.Queue()
         self._driver: psutil.Process | None = None
         self._playwright: Any = None
@@ -347,7 +349,7 @@ class Session:
     def do(self, work: Callable[[], Any], seconds: float = CALL_SECONDS) -> Any:
         if self.closed:
             raise BrowserError("The browser was closed. Open the page again.", "closed")
-        self.used = time.monotonic()
+        self.used, self.rests = time.monotonic(), False
         job = _Job(work)
         self._jobs.put(job)
         if not job.done.wait(seconds):
@@ -406,6 +408,7 @@ class Session:
         return BrowserError(_one_line(text.split("Call log")[0], 300), "browser")
 
     def close(self) -> None:
+        self.leaves = True
         self._jobs.put(None)
 
     def kill(self) -> None:
@@ -803,10 +806,19 @@ class Browsers:
                 return found
             if not new:
                 raise BrowserError("No page is open. Use browser_open first.", "no_page")
-            if not self._lock.wait_for(
-                lambda: len(self._sessions) < MAX_BROWSERS or key in self._sessions,
-                WAIT_FOR_BROWSER,
-            ):
+            sent_away: list[Session] = []
+
+            def free() -> bool:
+                if len(self._sessions) < MAX_BROWSERS or key in self._sessions:
+                    return True
+                # each agent that waits sends one away, so two of them get two places
+                resting = [s for s in self._sessions.values() if s.rests and not s.leaves]
+                if resting and not sent_away:
+                    sent_away.append(min(resting, key=lambda s: s.used))
+                    sent_away[0].close()
+                return False
+
+            if not self._lock.wait_for(free, WAIT_FOR_BROWSER):
                 raise BrowserError(
                     f"{MAX_BROWSERS} agents use a browser on this computer now. Try again later.",
                     "busy",
@@ -862,6 +874,16 @@ class Browsers:
         if tool == "browser_picture":
             return session.do(session.picture)
         raise BrowserError(f"unknown tool: {tool}")
+
+    def rest(self, key: str) -> bool:
+        """The agent has finished. Its page stays open for the next message, and
+        makes room when another agent needs a browser."""
+        with self._lock:
+            session = self._sessions.get(key)
+            if session is not None:
+                session.rests = True
+                self._lock.notify_all()
+            return session is not None
 
     def close(self, key: str) -> bool:
         """Stop and Delete: at once, also in the middle of an action."""
