@@ -19,6 +19,8 @@ export function useWebSearch(computer: string | null) {
   const offer = useQuery({ queryKey: ["agent", "workspaces", id], queryFn: () => api.agentNodeWorkspaces(id!), enabled: !!id, retry: false });
   return {
     on: !!offer.data?.tools.some((t) => t.id === TOOL),
+    /** Whether its browser is on too (ADR-075). */
+    browser: !!offer.data?.browser?.available,
     loading: nodes.isPending || (!!id && offer.isPending),
     /** Opens the page with the switch; missing where the app has no such page. */
     turnOn: info?.standaloneAvailable ? () => nav.go("local") : null,
@@ -26,4 +28,5 @@ export function useWebSearch(computer: string | null) {
 }
 export type WebSearchState = ReturnType<typeof useWebSearch>;
 
+export const BROWSER_WHERE = "This computer → Local node → Browser";
 export const WHERE = "This computer → Local node → Web search";

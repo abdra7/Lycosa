@@ -86,7 +86,7 @@ export function NewBotDialog({ template, bots, onClose, onCreated }: { template:
         <details className="expander">
           <summary><Icon name="shield" size={18} /><span className="grow">Tools and permissions</span><span className="small muted">{AGENT_MODES.find((m) => m.value === mode)?.label}</span></summary>
           <div className="expander-body stack-8">
-            {mayDo(settings ?? DEFAULT_CLI_SETTINGS, web.on).map((line) => <p key={line} className="small">{line}</p>)}
+            {mayDo(settings ?? DEFAULT_CLI_SETTINGS, web.on, web.browser).map((line) => <p key={line} className="small">{line}</p>)}
             <Button variant="outlined" icon="settings" disabled={loading} onClick={() => setChoosing(true)}>Change tools and permissions</Button>
           </div>
         </details>

@@ -45,7 +45,7 @@ export function modelText(bot: ModelChoice, nodes: NodeInfo[] | undefined): stri
 
 /** What a bot may do, in plain words. The four modes and their rules are the
  * agent's own (ADR-047, 049, 059); this only says them. */
-export function mayDo(settings: CliSettings, web = false): string[] {
+export function mayDo(settings: CliSettings, web = false, browser = false): string[] {
   const { mode, workspace, cloud_consent } = settings.agent;
   if (mode === "chat" || !workspace) return ["It only answers in text. It can't open files, run commands or change anything on a computer."];
   const folder = displayPath(workspace);
@@ -58,6 +58,7 @@ export function mayDo(settings: CliSettings, web = false): string[] {
         ? [`It works with the files in ${folder}, and asks you before every change.`, asks, "You can undo its changes to files, but not what a command did."]
         : [`It changes files in ${folder} without asking. Before it deletes or overwrites something, it asks.`, asks, "You can undo its changes to files, but not what a command did."]),
     ...search,
+    ...(browser && settings.agent.browser !== false ? [mode === "plan" ? "It can open and read the websites on this computer's list." : "It can use a browser. It opens the websites on this computer's list, and asks you before every other website, click, text and download."] : []),
     ...(cloud_consent ? ["Its model may run in the cloud: what it reads can be sent to the provider."] : []),
   ];
 }

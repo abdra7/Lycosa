@@ -1,5 +1,5 @@
 // What a user reads in the timeline of an agent (Sprint 21, F-13).
-import { screen, waitFor } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -55,5 +55,59 @@ describe("the timeline", () => {
     expect(log).toHaveTextContent('create issue (github) title: Bug · labels: ["a","b"] · body: first…');
     expect(log).toHaveTextContent("create issue (github): no access");
     expect(log).toHaveTextContent("read_file notes.txt");
+  });
+
+  const asks = (tool: string, args: Record<string, unknown>, suggestions: string[] = []) =>
+    ({ kind: "approval_requested", payload: { tool, approval_id: "p1", arguments: { site: "github.com", ...args }, site: "github.com", risk: "browser", suggestions } });
+
+  it("asks for a click with the website and the button, and offers not to ask again only when that is allowed", async () => {
+    await steps(asks("browser_click", { ref: "e5", what: 'button "Star"' }, ["browser_click@github.com"]));
+    const card = screen.getByRole("group", { name: "Approve click" });
+    expect(card).toHaveTextContent('Click this on github.com?button "Star"');
+    expect(card).not.toHaveTextContent(/e5|browser_/);
+    expect(within(card).getByRole("button", { name: "Yes, and don't ask again for clicks on github.com" })).toBeEnabled();
+  });
+
+  it("has no such offer for a button that buys", async () => {
+    await steps(asks("browser_click", { ref: "e5", what: 'button "Buy now"' }));
+    const card = screen.getByRole("group", { name: "Approve click" });
+    expect(card).toHaveTextContent("this always asks");
+    expect(within(card).getAllByRole("button").map((b) => b.textContent)).toEqual(["Yes", "No…"]);
+  });
+
+  it("shows every field with its whole text in one question", async () => {
+    const long = `${"a".repeat(300)}\nthe end`;
+    await steps(asks("browser_fill", { fields: [{ ref: "e1", text: "Sara" }, { ref: "e2", text: long }, { ref: "e3", text: "" }], what: ['textbox "Name"', 'textbox "Message"', 'textbox "Note"'] }));
+    const card = screen.getByRole("group", { name: "Approve fill in" });
+    expect(card).toHaveTextContent('Fill in these fields on github.com?textbox "Name"Sara');
+    expect(card).toHaveTextContent("the end");
+    expect(card).toHaveTextContent('textbox "Note"(empty)');
+  });
+
+  it("asks with the whole address before another website, and sends the answer", async () => {
+    let sent: unknown;
+    const settings = { ...DEFAULT_CLI_SETTINGS, agent: { mode: "agent" as const, node_id: "n1", workspace: "/lab", cloud_consent: false } };
+    const url = `https://example.org/${"x".repeat(200)}?secret=1`;
+    const { user } = await open(session({ settings, agent: { session_id: "a1", mode: "agent", status: "awaiting_approval", last_error: null } }), (fake) =>
+      fake.route("GET /api/v1/agent/sessions/a1/events", [{ ...asks("browser_open", { url, site: "example.org", what: url }, ["browser_open@example.org"]), seq: 1, created_at: NOW }])
+        .route("POST /api/v1/agent/sessions/:id/approvals/:approval", (request: { body?: unknown }) => { sent = request.body; return {}; }));
+    const card = await screen.findByRole("group", { name: "Approve open website" });
+    expect(card).toHaveTextContent("Open example.org?");
+    expect(card).toHaveTextContent(url);
+    await user.click(within(card).getByRole("button", { name: "Yes, and don't ask again for opening pages on example.org" }));
+    await waitFor(() => expect(JSON.stringify(sent)).toContain('"remember":true'));
+  });
+
+  it("says the steps in the browser in words", async () => {
+    const log = await steps(
+      { kind: "tool_call", payload: { tool: "browser_open", arguments: { url: "https://github.com/x", site: "github.com", what: "https://github.com/x" }, risk: "browser" } },
+      { kind: "tool_call", payload: { tool: "browser_click", arguments: { ref: "e5", site: "github.com", what: 'link "Issues"' }, risk: "browser" } },
+      { kind: "tool_result", payload: { tool: "browser_click", status: "succeeded", affected_paths: [] } },
+      { kind: "approval_decided", payload: { decision: "approve", saved_rules: ["browser_click@github.com"] } },
+    );
+    expect(log).toHaveTextContent("open website https://github.com/x");
+    expect(log).toHaveTextContent('click link "Issues" on github.com');
+    expect(log).toHaveTextContent("won't ask again for clicks on github.com");
+    expect(log).not.toHaveTextContent(/browser_|e5/);
   });
 });

@@ -12,6 +12,9 @@ export interface CliAgentSettings {
   cloud_consent: boolean;
   /** An agent of a workflow works in its own copy of the project (ADR-061). */
   worktree?: boolean;
+  /** The browser of its computer (ADR-075). An agent of a workflow has it only
+   * with true; a bot and a CLI session have it unless it is false. */
+  browser?: boolean | null;
 }
 
 export interface CliAgentStatus {

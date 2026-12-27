@@ -35,6 +35,7 @@
     "allow-standalone-set-agent-commands",
     "allow-standalone-set-claude-owner",
     "allow-standalone-set-web-search",
+    "allow-standalone-set-browser",
     "allow-pick-folder",
     "allow-standalone-status",
     "allow-standalone-enable",

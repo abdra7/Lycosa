@@ -31,6 +31,21 @@ pub struct WebSearch {
     pub searxng_url: Option<String>,
 }
 
+/// A browser for agents on this computer (ADR-075): the websites that may be
+/// opened and read without a question, one per line, and whether its window shows.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Browser {
+    #[serde(default)]
+    pub sites: String,
+    #[serde(default = "shown")]
+    pub visible: bool,
+}
+
+fn shown() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StandaloneConfig {
@@ -55,6 +70,8 @@ pub struct StandaloneConfig {
     pub claude_owner: Option<String>,
     /// None, the default, keeps web search off.
     pub web_search: Option<WebSearch>,
+    /// None, the default, keeps the browser off.
+    pub browser: Option<Browser>,
     pub ports: Ports,
     /// App version that last started these services; a change triggers a
     /// database backup before migrations run.
@@ -72,6 +89,7 @@ impl Default for StandaloneConfig {
             agent_commands: false,
             claude_owner: None,
             web_search: None,
+            browser: None,
             ports: Ports::default(),
             last_app_version: None,
         }
@@ -229,6 +247,21 @@ mod tests {
             "terminal commands stay off unless chosen"
         );
         assert_eq!(partial.claude_owner, None, "Claude stays off unless chosen");
+    }
+
+    #[test]
+    fn the_browser_stays_off_until_it_is_chosen_and_shows_its_window_first() {
+        let old: StandaloneConfig = serde_json::from_str("{\"enabled\":true}").unwrap();
+        assert_eq!(old.browser, None);
+        let on: StandaloneConfig =
+            serde_json::from_str("{\"browser\":{\"sites\":\"github.com\"}}").unwrap();
+        assert_eq!(
+            on.browser,
+            Some(Browser {
+                sites: "github.com".into(),
+                visible: true
+            })
+        );
     }
 
     #[test]

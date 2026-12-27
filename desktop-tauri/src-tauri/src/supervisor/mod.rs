@@ -23,7 +23,7 @@ use serde::Serialize;
 use tokio::sync::{watch, Mutex};
 use tokio::task::JoinHandle;
 
-use config::{Secrets, StandaloneConfig, WebSearch};
+use config::{Browser, Secrets, StandaloneConfig, WebSearch};
 use logs::{LogBook, LogLine};
 use paths::{DataLayout, RuntimeInfo, RuntimeLayout};
 use postgres::Postgres;
@@ -149,12 +149,15 @@ pub struct Status {
     pub enabled: bool,
     pub expose_on_lan: bool,
     pub local_node: bool,
+    /// What the local node is called among the nodes.
+    pub local_node_name: String,
     pub workspace_folders: Vec<String>,
     pub agent_commands: bool,
     /// Who the local node runs this computer's Claude Code for, if anyone.
     pub claude_owner: Option<String>,
     /// Web search on this computer; None is off.
     pub web_search: Option<WebSearch>,
+    pub browser: Option<Browser>,
     pub data_dir: String,
     pub runtime: Option<RuntimeInfo>,
     pub admin_email: String,
@@ -232,10 +235,12 @@ impl Supervisor {
             enabled: config.enabled,
             expose_on_lan: config.expose_on_lan,
             local_node: config.local_node,
+            local_node_name: services::node_name(),
             workspace_folders: config.workspace_folders.clone(),
             agent_commands: config.agent_commands,
             claude_owner: config.claude_owner.clone(),
             web_search: config.web_search.clone(),
+            browser: config.browser.clone(),
             data_dir: data.root.to_string_lossy().into_owned(),
             runtime: runtime_info.as_ref().ok().cloned(),
             admin_email: config::ADMIN_EMAIL.to_string(),
@@ -341,6 +346,7 @@ impl Supervisor {
             s.agent_commands = config.agent_commands;
             s.claude_owner = config.claude_owner.clone();
             s.web_search = config.web_search.clone();
+            s.browser = config.browser.clone();
         });
     }
 
@@ -463,6 +469,26 @@ impl Supervisor {
         let mut config = self.config();
         config.local_node = config.local_node || web.is_some();
         config.web_search = web;
+        config
+            .save(&self.inner.data.config_file())
+            .map_err(|e| format!("cannot save settings: {e}"))?;
+        self.sync_config_flags(&config);
+        if self.status().phase == Phase::Running && config.local_node {
+            let _guard = self.inner.ops.lock().await;
+            self.stop_service(ServiceName::Agent).await;
+            self.start_agent().await?;
+        }
+        Ok(self.status())
+    }
+
+    /// Let agents use a browser on this computer (ADR-075), or not. Like web search:
+    /// it needs the local node, which restarts to pick the change up.
+    pub async fn set_browser(&self, browser: Option<Browser>) -> Result<Status, String> {
+        let browser = browser.map(validate_browser).transpose()?;
+        std::fs::create_dir_all(&self.inner.data.root).map_err(|e| e.to_string())?;
+        let mut config = self.config();
+        config.local_node = config.local_node || browser.is_some();
+        config.browser = browser;
         config
             .save(&self.inner.data.config_file())
             .map_err(|e| format!("cannot save settings: {e}"))?;
@@ -970,6 +996,7 @@ impl Supervisor {
             },
         );
         services::with_web_search(&mut cmd, config.web_search.as_ref());
+        services::with_browser(&mut cmd, config.browser.as_ref());
         let proc = process::spawn_service(cmd, "agent", &inner.logs)
             .map_err(|e| format!("the local node could not start: {e}"))?;
         let pid = proc.pid;
@@ -1542,6 +1569,60 @@ fn validate_web_search(web: WebSearch) -> Result<WebSearch, String> {
     })
 }
 
+/// The websites as the agent reads them (agent/lycosa_agent/browser.py, sites_of).
+/// A wrong one would keep the local node from starting, so it is refused here.
+fn validate_browser(browser: Browser) -> Result<Browser, String> {
+    let mut sites: Vec<String> = Vec::new();
+    for word in browser
+        .sites
+        .split(|c: char| c.is_whitespace() || c == ',')
+        .filter(|w| !w.is_empty())
+    {
+        let lower = word.to_lowercase();
+        let name = lower
+            .strip_prefix("https://")
+            .or_else(|| lower.strip_prefix("http://"))
+            .unwrap_or(&lower)
+            .trim_end_matches('/');
+        let (host, port) = match name.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (name, None),
+        };
+        let labels: Vec<&str> = host.strip_prefix("*.").unwrap_or(host).split('.').collect();
+        let label = |l: &&str| {
+            !l.is_empty()
+                && l.len() <= 63
+                && l.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+                && l.starts_with(|c: char| c.is_ascii_alphanumeric())
+                && l.ends_with(|c: char| c.is_ascii_alphanumeric())
+        };
+        let last = labels.last().copied().unwrap_or_default();
+        let good = labels.len() >= 2
+            && labels.iter().all(label)
+            && last.len() >= 2
+            && last.starts_with(|c: char| c.is_ascii_alphabetic())
+            && !last.contains('_')
+            && port.is_none_or(|p| (1..=5).contains(&p.len()) && p.parse::<u16>().is_ok());
+        if !good {
+            let shown: String = word.chars().take(100).collect();
+            return Err(format!(
+                "{shown} is not the name of a website. Write it like example.com or *.example.com"
+            ));
+        }
+        if !sites.iter().any(|s| s == name) {
+            sites.push(name.to_string());
+        }
+    }
+    if sites.len() > 200 {
+        return Err("the list can have 200 websites at most".into());
+    }
+    Ok(Browser {
+        sites: sites.join("\n"),
+        visible: browser.visible,
+    })
+}
+
 fn dirs_home() -> Option<std::path::PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .map(std::path::PathBuf::from)
@@ -1863,6 +1944,44 @@ mod tests {
         let off = sup.set_claude_owner(None).await.unwrap();
         assert_eq!(off.claude_owner, None);
         assert!(off.local_node, "the node itself stays on");
+    }
+
+    #[tokio::test]
+    async fn the_browser_takes_names_of_websites_and_turns_the_local_node_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let sup = Supervisor::new(dir.path().join("rt"), dir.path().join("data"), "0.0.1");
+        let with = |sites: &str| Browser {
+            sites: sites.into(),
+            visible: false,
+        };
+        for bad in [
+            "*",
+            "com",
+            "10.0.0.1",
+            "a b$.com",
+            "example.com/a",
+            "*.*.com",
+            "x.com:99999",
+        ] {
+            assert!(sup.set_browser(Some(with(bad))).await.is_err(), "{bad}");
+        }
+        assert_eq!(sup.config().browser, None);
+        let on = sup
+            .set_browser(Some(with(
+                "https://GitHub.com/, *.example.com github.com\nx.org:8443",
+            )))
+            .await
+            .unwrap();
+        assert_eq!(
+            on.browser,
+            Some(with("github.com\n*.example.com\nx.org:8443"))
+        );
+        assert!(on.local_node);
+        assert_eq!(
+            sup.set_browser(Some(with(""))).await.unwrap().browser,
+            Some(with(""))
+        );
+        assert_eq!(sup.set_browser(None).await.unwrap().browser, None);
     }
 
     #[tokio::test]

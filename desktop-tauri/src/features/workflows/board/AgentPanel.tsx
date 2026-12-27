@@ -14,8 +14,10 @@ import { Button, IconButton, SelectField, Spinner, TextField } from "../../../co
 import { useToast } from "../../../state/toast";
 import { CredentialAction } from "../../llm/UpdateKey";
 import { AGENT_MODES, AgentEventRow, BackgroundCommands, editsOf, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "../../tasks/AgentTimeline";
+import { ruleName } from "../../tasks/browserWords";
 import { agentIcon, StateChip } from "./AgentCard";
 import { CopyFiles, CopySetting } from "./AgentCopy";
+import { BrowserSetting } from "./BrowserSetting";
 import { ColorPicker, colorStyle } from "./color";
 import { After, Before } from "./Connections";
 import { useAsk } from "./useBoard";
@@ -303,8 +305,8 @@ export function Rules({ sessionId }: { sessionId: string }) {
       {rules.isPending ? <Spinner small /> : rules.isError ? <p className="error-text small">{friendly(rules.error)}</p> : !rules.data.length ? <p className="small muted">Nothing yet. "Yes, and don't ask again" adds a command or a tool here, for this folder.</p> : <ul className="wf-list">
         {rules.data.map((r) => (
           <li key={r.id}>
-            <span className="wf-row"><Icon name={r.kind === "deny" ? "stop" : "shield"} size={16} /><code className="grow ellipsis" title={r.pattern}>{r.pattern}</code>{r.kind === "deny" && <span className="small error-text">never runs</span>}</span>
-            <IconButton icon="close" label={`Ask again before ${r.pattern}`} onClick={() => { if (!remove.isPending) remove.mutate(r.id); }} />
+            <span className="wf-row"><Icon name={r.kind === "deny" ? "stop" : "shield"} size={16} /><code className="grow ellipsis" title={ruleName(r.pattern)}>{ruleName(r.pattern)}</code>{r.kind === "deny" && <span className="small error-text">never runs</span>}</span>
+            <IconButton icon="close" label={`Ask again before ${ruleName(r.pattern)}`} onClick={() => { if (!remove.isPending) remove.mutate(r.id); }} />
           </li>
         ))}
       </ul>}
@@ -333,6 +335,7 @@ function SettingsTab({ agent, computer, modelOn, working, alone, others, onUpdat
         {working && <p className="small muted">You can change these when the agent has finished.</p>}
       </section>
       <CopySetting {...{ agent, others, working, onUpdate }} onForAll={onCopyForAll} />
+      <BrowserSetting {...{ agent, computer, working, onUpdate }} />
       {agent.agent && usesTools(agent) && <Rules sessionId={agent.agent.session_id} />}
       <section><Button variant="outlined" icon="delete" className="wf-wide error-text" disabled={working} onClick={onDelete}>Delete this agent</Button></section>
     </>

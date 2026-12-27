@@ -23,7 +23,7 @@ use crate::error::{AppError, AppResult};
 use crate::firewall;
 use crate::links;
 use crate::oauth::{self, Receivers};
-use crate::supervisor::config::WebSearch;
+use crate::supervisor::config::{Browser, WebSearch};
 use crate::supervisor::logs::LogLine;
 use crate::supervisor::{ServiceName, Status, Supervisor};
 
@@ -648,6 +648,19 @@ pub async fn standalone_set_web_search(
     state
         .supervisor
         .set_web_search(web)
+        .await
+        .map_err(AppError::supervisor)
+}
+
+/// Give agents on this computer a browser (ADR-075); None turns it off.
+#[tauri::command]
+pub async fn standalone_set_browser(
+    state: State<'_, AppState>,
+    browser: Option<Browser>,
+) -> AppResult<Status> {
+    state
+        .supervisor
+        .set_browser(browser)
         .await
         .map_err(AppError::supervisor)
 }

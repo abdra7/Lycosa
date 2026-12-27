@@ -32,6 +32,7 @@ const COMMANDS: &[&str] = &[
     "standalone_set_agent_commands",
     "standalone_set_claude_owner",
     "standalone_set_web_search",
+    "standalone_set_browser",
     "pick_folder",
     "standalone_status",
     "standalone_enable",

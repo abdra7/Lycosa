@@ -27,6 +27,7 @@ export interface StandaloneStatus {
   enabled: boolean;
   exposeOnLan: boolean;
   localNode: boolean;
+  localNodeName?: string;
   /** Folders the local node's agent may work in (ADR-046). */
   workspaceFolders: string[];
   /** The local node's agent may run terminal commands (ADR-049). */
@@ -35,6 +36,8 @@ export interface StandaloneStatus {
   claudeOwner?: string | null;
   /** Web search on this computer (ADR-071); null is off. */
   webSearch?: { engines: string; searxngUrl: string | null } | null;
+  /** A browser for agents on this computer (ADR-075); null is off. */
+  browser?: { sites: string; visible: boolean } | null;
   dataDir: string;
   runtime: { target: string; python: string; postgres: string; qdrant: string; backend: string } | null;
   adminEmail: string;

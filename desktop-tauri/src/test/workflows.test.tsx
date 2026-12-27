@@ -334,6 +334,30 @@ it("shows what an agent does without asking, and takes it back", async () => {
   expect(screen.getByText("mcp__docs__search")).toBeInTheDocument();
 });
 
+describe("the browser of an agent of a workflow", () => {
+  const tools = { mode: "agent" as const, node_id: "n1", workspace: "C:\\lab\\shop", cloud_consent: true };
+  const status = { session_id: "as1", mode: "agent" as const, status: "idle" as const, last_error: null };
+
+  it("is off until it is turned on, says that a schedule waits for an answer, and why it can't work", async () => {
+    const { fake, state } = controller([agent("chat", "Planner"), agent("be", "Reader", { settings: { ...DEFAULT_CLI_SETTINGS, agent: tools }, agent: status })]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", []).route("GET /api/v1/agent/sessions/:id/rules", [{ id: "r1", kind: "allow", pattern: "browser_click@github.com" }])
+      .route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: [], tools: [], commands: {}, browser: { available: false, reason: "The browser is off on this computer." } });
+    const user = await openBoard(fake);
+    await user.click(within(await card("Planner")).getByText("Planner"));
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    expect(screen.queryByRole("checkbox", { name: /use a browser/ })).toBeNull();
+    await user.click(within(await card("Reader")).getByText("Reader"));
+    await user.click(screen.getByRole("tab", { name: "Settings" }));
+    const box = screen.getByRole("checkbox", { name: "Let it use a browser" });
+    expect(box).not.toBeChecked();
+    expect(screen.getByText(/also when a schedule or a webhook starts the workflow/)).toBeInTheDocument();
+    expect(await screen.findByText("clicks on github.com")).toBeInTheDocument();
+    await user.click(box);
+    expect(await screen.findByText("The browser is off on this computer.")).toBeInTheDocument();
+    expect(state.agents[1]!.settings.agent).toEqual({ ...tools, browser: true });
+  });
+});
+
 describe("an agent's own copy of the project", () => {
   const tools = { mode: "agent" as const, node_id: "n1", workspace: "C:\\lab\\shop", cloud_consent: true };
   const status = (more = {}) => ({ session_id: "as1", mode: "agent" as const, status: "idle" as const, last_error: null, ...more });
