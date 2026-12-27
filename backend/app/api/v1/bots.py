@@ -309,6 +309,15 @@ async def stop_bot(bot_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> BotO
     for agent_id in list(working):
         if (agent := await db.get(AgentSession, agent_id)) is not None:
             await agent_runtime.stop(db, agent, Actor.from_principal(principal))
+    # a chat that rests can still have its browser open
+    resting = await db.scalars(
+        select(AgentSession)
+        .join(CliSession, CliSession.id == AgentSession.cli_session_id)
+        .where(CliSession.workspace_id == bot_id)
+    )
+    for agent in list(resting):
+        await agent_runtime.close_browser(db, agent)
+    await db.commit()
     workspace, bot = await _owned(db, bot_id, principal)
     return (await _out(db, [(workspace, bot)]))[0]
 

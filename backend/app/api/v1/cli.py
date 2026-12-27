@@ -346,6 +346,10 @@ async def _sync_agent(
         model_node=str(session.node_id) if own_model else None,
         model_runtime=settings.model_runtime if own_model else None,
     )
+    place = await db.get(CliWorkspace, session.workspace_id)
+    in_workflow = place is not None and place.kind == "workflow"
+    state["browser"] = config.browser is True if in_workflow else config.browser is not False
+    state["browser_ends"] = in_workflow
     bot, purpose = await _role(db, session)
     for key, value in (("bot", bot), ("purpose", purpose)):
         if value:
@@ -392,6 +396,7 @@ async def _delete_agent(db: AsyncSession, session_id: uuid.UUID) -> None:
             await worktrees.remove(db, agent)
         except agent_runtime.RuntimeError_ as exc:  # its computer is off: the copy stays there
             logger.warning("the copy of agent %s was not removed: %s", session_id, exc)
+    await agent_runtime.close_browser(db, agent)
     # explicit, so SQLite without enforced foreign keys leaves no orphans
     await db.execute(delete(AgentEvent).where(AgentEvent.session_id == agent.id))
     await db.execute(delete(AgentApproval).where(AgentApproval.session_id == agent.id))

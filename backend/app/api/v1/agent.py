@@ -92,6 +92,8 @@ async def node_workspaces(node_id: uuid.UUID, principal: OperatorDep, db: DbDep)
         raise _http(exc) from None
     return {
         "workspaces": listing.get("workspaces", []),
+        # None: an agent from before the browser (ADR-075)
+        "browser": listing.get("browser"),
         "tools": [{"id": t.get("id"), "risk": t.get("risk")} for t in listing["tools"]],
         "commands": listing.get("commands", {}),
     }

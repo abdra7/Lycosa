@@ -396,6 +396,7 @@ async def test_a_copy_gets_no_folder_no_tools_and_no_consent(worker):
         "workspace": None,
         "cloud_consent": False,
         "worktree": False,
+        "browser": None,
     }
     assert copy["last_chat"] is None and copy["stopped"] is False
     # its name stays unique, and never gets too long
