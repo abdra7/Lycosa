@@ -241,6 +241,29 @@ def _fitted(value: Any, kind: str) -> Any:
     return value
 
 
+def _into_the_list(arguments: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+    """`{"path": "a.txt", "edits": [{"old_text": …}]}`: the file named once beside
+    its edits, or a single edit without the list around it. Only for a tool that
+    takes one list of objects and nothing else, and would refuse the call."""
+    properties = schema["properties"]
+    if len(properties) != 1 or schema.get("additionalProperties") is not False:
+        return arguments
+    name, spec = next(iter(properties.items()))
+    item = spec.get("items") if isinstance(spec, dict) else None
+    if not isinstance(item, dict) or not isinstance(item.get("properties"), dict):
+        return arguments
+    beside = {k: v for k, v in arguments.items() if k != name}
+    if name not in arguments:
+        whole = set(item.get("required") or []) <= set(beside) <= set(item["properties"])
+        return {name: [beside]} if beside and whole else arguments
+    listed = _fitted(arguments[name], "array")
+    if set(beside) != {"path"} or "path" not in item["properties"]:
+        return arguments
+    if not isinstance(listed, list) or not all(isinstance(one, dict) for one in listed):
+        return arguments
+    return {name: [{**beside, **one} for one in listed]}
+
+
 def fit(arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
     """Small models write `"false"` for false, or name an optional argument and
     leave it empty. Such a call was refused although its meaning is plain. This
@@ -248,6 +271,7 @@ def fit(arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
     properties = (schema or {}).get("properties") if isinstance(schema, dict) else None
     if not isinstance(properties, dict):
         return arguments
+    arguments = _into_the_list(arguments, schema)
     required = set(schema.get("required") or [])
     out: dict[str, Any] = {}
     for name, value in arguments.items():
@@ -258,7 +282,11 @@ def fit(arguments: dict[str, Any], schema: Any) -> dict[str, Any]:
         empty = value is None or (kind != "string" and value == "")
         if empty and name not in required and kind != "null":
             continue
-        out[name] = _fitted(value, kind)
+        value = _fitted(value, kind)
+        items = properties[name].get("items")
+        if kind == "array" and isinstance(value, list) and isinstance(items, dict):
+            value = [fit(item, items) if isinstance(item, dict) else item for item in value]
+        out[name] = value
     return out
 
 

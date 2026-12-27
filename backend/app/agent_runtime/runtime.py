@@ -1107,6 +1107,17 @@ async def _process(
                 continue
             needs_approval = "allow" not in rules
             extra = {"suggestions": [call.name]}
+        if needs_approval and approval is None and risk != EXTERNAL:
+            # no question about something that can't run: the model corrects it first
+            wrong = prompt_tools.schema_error(tool.get("parameters"), call.arguments, "arguments")
+            if wrong:
+                await _tool_message(
+                    db, session, call, {"status": "failed", "error": f"Nothing was run: {wrong}"}
+                )
+                await emit(
+                    db, session, "tool_denied", call_id=call.id, tool=call.name, reason=wrong
+                )
+                continue
         if needs_approval and approval is None:
             record = AgentApproval(
                 session_id=session.id,
