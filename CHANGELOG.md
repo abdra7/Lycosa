@@ -13,6 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 - An agent reads a part of a file by its lines, also of a file larger than 1 MB, and gets the
   lines around what it searched for. When a text to change isn't found, it is shown the most
   similar place instead of guessing.
+- **A browser for agents and bots**, in the Edge or Chrome of your computer. Off until you turn
+  it on under *This computer → Local node → Browser*; an agent of a workflow has it only when
+  you turn it on for that agent. Websites on your list are read without a question. Every other
+  website, every click, text and download asks, with the website and the button in words. It
+  never types a password and never reaches your network at home. See
+  [docs/BROWSER.md](docs/BROWSER.md). The installer is larger because of it.
 
 ### Fixed
 

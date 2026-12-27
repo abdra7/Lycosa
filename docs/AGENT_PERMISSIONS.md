@@ -14,6 +14,7 @@ folder there are no tools at all.
 | Terminal commands in those folders | *Let the agent run terminal commands in these folders* | `LYCOSA_AGENT_COMMANDS=true` |
 | Tools of your MCP servers | the file `.lycosa-agent/mcp.json` in your user folder | the same file, or `LYCOSA_MCP_FILE` |
 | Web search | *This computer → Local node → Web search* | `LYCOSA_WEB_SEARCH=exa,parallel` |
+| A browser | *This computer → Local node → Browser* | `LYCOSA_BROWSER=true` |
 
 A Lycosa user or administrator can't turn these on from the controller.
 
@@ -50,6 +51,8 @@ You choose a mode for each session or workflow agent.
 | Read-only commands (`ls`, `cat`, `git log` …) | – | runs | runs | runs |
 | Other commands | – | – | **asks** | **asks** |
 | MCP tools, web search, reading a web page | – | – | **asks** | **asks** |
+| Browser: open and read a website on your list | – | runs | runs | runs |
+| Browser: another website, fill in, click, download | – | – | **asks** | **asks** |
 
 - You can change the mode in the middle of a chat. The model gets what you and it said
   before, in every mode, but not the files that an agent read.
@@ -105,6 +108,11 @@ You choose a mode for each session or workflow agent.
 The search words go to the engine you chose, and only public pages are read. More:
 [Bots, and what they may do](BOTS.md#web-search).
 
+## The browser
+
+It names the website and the button before each action, never types a password, and never
+reaches your network at home. More: [The browser of an agent](BROWSER.md).
+
 ## MCP servers
 
 `mcp.json` has the format other MCP clients use:
@@ -157,7 +165,8 @@ agent of a workflow can have **its own copy** (a Git worktree on its own branch)
 
 A *Schedule* or a *Webhook* on the board starts a workflow while you are away. It does
 what a click on *Run workflow* does, with your rights and the same modes and approvals:
-an agent that has to ask waits for you.
+an agent that has to ask waits for you. An agent has the browser only when you turned it on
+in its *Settings*.
 
 - **A schedule** goes by the clock of the computer that runs the controller (in a
   container that is often UTC). A time that passed while Lycosa was off, or while the

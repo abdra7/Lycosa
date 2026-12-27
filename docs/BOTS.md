@@ -75,3 +75,10 @@ this computer in the modes Agent and Autonomous, with an allowed folder.
 
 `lycosa-agent mcp` shows whether it runs. `lycosa-agent web-search` is the same search as
 an MCP server, for another program.
+
+## The browser
+
+A bot with a folder can use the browser of its computer, once you turned it on under *This
+computer → Local node → Browser*. It opens the websites on your list, and asks before every
+other website, every click, text and download. You can take it from one bot in its *Settings*.
+More: [The browser of an agent](BROWSER.md).
