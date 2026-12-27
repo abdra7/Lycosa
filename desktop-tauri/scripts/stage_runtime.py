@@ -168,9 +168,10 @@ def stdlib_dir(python_root: Path) -> Path:
     return next((python_root / "lib").glob("python3.*"))
 
 
-def project_dependencies(pyproject: Path) -> list[str]:
-    data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
-    return list(data["project"]["dependencies"])
+def project_dependencies(pyproject: Path, *extras: str) -> list[str]:
+    project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
+    optional = [d for extra in extras for d in project["optional-dependencies"][extra]]
+    return [*project["dependencies"], *optional]
 
 
 def stage_python(spec: dict, cache: Path, work: Path, out: Path) -> Path:
@@ -208,7 +209,7 @@ def prune_python(python_root: Path) -> None:
 
 def install_dependencies(python_root: Path) -> None:
     requirements = project_dependencies(REPO / "backend" / "pyproject.toml")
-    requirements += project_dependencies(REPO / "agent" / "pyproject.toml")
+    requirements += project_dependencies(REPO / "agent" / "pyproject.toml", "browser")
     command = [
         str(python_exe(python_root)),
         "-m",

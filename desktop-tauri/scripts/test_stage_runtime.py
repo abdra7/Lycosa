@@ -170,3 +170,16 @@ def test_unresolved_libraries_are_all_reported(
     (tmp_path / "bad.so").write_bytes(b"\x7fELF" + bytes(12))
     with pytest.raises(SystemExit, match="1 shared libraries"):
         stage.check_linked_libraries(tmp_path)
+
+
+def test_the_agent_comes_with_its_browser_part(tmp_path: Path) -> None:
+    pyproject = tmp_path / "pyproject.toml"
+    pyproject.write_text(
+        '[project]\ndependencies = ["a>=1"]\n'
+        '[project.optional-dependencies]\ndev = ["b"]\nbrowser = ["playwright>=1.60"]\n',
+        encoding="utf-8",
+    )
+    assert stage.project_dependencies(pyproject) == ["a>=1"]
+    assert stage.project_dependencies(pyproject, "browser") == ["a>=1", "playwright>=1.60"]
+    # the version that the tests passed with, and nothing newer by itself
+    assert "\nplaywright==" in stage.CONSTRAINTS.read_text(encoding="utf-8")
