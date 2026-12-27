@@ -272,6 +272,24 @@ async def test_a_step_repeats_the_one_before_it_word_for_word(record) -> None:
         assert not any("cache_control" in b for b in blocks[:-1])
 
 
+async def test_all_marks_of_a_plan_are_for_the_same_time(record) -> None:
+    """F-41: on a plan Claude Code marks its own parts for an hour, and Anthropic
+    refuses a mark for an hour after one for five minutes, which is ours."""
+    await collect(runtime(), [*user("a"), ChatMessage(role="assistant", content="b"), *user("c")])
+    assert json.loads(record.read_text(encoding="utf-8"))["short_cache"] == "1"
+
+
+async def test_a_refused_mark_costs_the_saving_and_not_the_answer(record, monkeypatch) -> None:
+    """Another Claude Code may set its marks differently: then it goes without ours."""
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "refuses_marks")
+    said = [*user("a"), ChatMessage(role="assistant", content="b"), *user("c")]
+    rt = runtime()
+    for _ in range(2):
+        events = await collect(rt, said)
+        assert events[-1]["type"] == "finish" and not any(e["type"] == "error" for e in events)
+    assert rt.marks is False  # the next step doesn't try it again
+
+
 def test_classify_failure() -> None:
     assert classify_failure("Invalid API key · Please run /login") == "not_signed_in"
     assert classify_failure("", 429) == "usage_limit"

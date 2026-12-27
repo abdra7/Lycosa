@@ -20,6 +20,7 @@ credentials. So this runtime:
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -178,6 +179,7 @@ class ClaudeCodeRuntime:
         self._timeout = timeout_seconds
         self._slots = asyncio.Semaphore(max(1, max_concurrency))
         self.last_plan_usage: dict[str, Any] | None = None
+        self.marks = True  # False once this Claude Code answered only without ours
 
     def _command(self) -> list[str]:
         if self._command_override is not None:
@@ -352,7 +354,37 @@ class ClaudeCodeRuntime:
         model: str,
         effort: str | None,
     ) -> AsyncIterator[dict[str, Any]]:
+        """The call, and once more without our mark if that is what was refused:
+        then an agent pays more for its steps, but it goes on (F-41)."""
         system, blocks = render_prompt(messages)
+        marked = "cache_control" in blocks[-1]
+        if marked and self.marks:
+            begun = False
+            once = self._once(command, workdir, system, blocks, model, effort)
+            async with contextlib.aclosing(once) as events:
+                async for event in events:
+                    if event["type"] == "error" and event["code"] == "failed" and not begun:
+                        break
+                    begun = begun or event["type"] in ("text", "reasoning")
+                    yield event
+                else:
+                    return
+            logger.warning("claude refused a step with a mark for the cache; asking without it")
+        blocks[-1].pop("cache_control", None)
+        async for event in self._once(command, workdir, system, blocks, model, effort):
+            if marked and event["type"] == "finish":
+                self.marks = False
+            yield event
+
+    async def _once(
+        self,
+        command: list[str],
+        workdir: str,
+        system: str,
+        blocks: list[dict[str, Any]],
+        model: str,
+        effort: str | None,
+    ) -> AsyncIterator[dict[str, Any]]:
         said = {"type": "user", "message": {"role": "user", "content": blocks}}
         prompt = json.dumps(said, ensure_ascii=False) + "\n"
         system_file = Path(workdir) / "system-prompt.txt"
@@ -373,6 +405,9 @@ class ClaudeCodeRuntime:
         if model != "default":
             argv += ["--model", model]
         env = self._env()
+        # On a plan Claude Code marks its own parts for an hour. Ours is for five
+        # minutes, and Anthropic refuses a longer one after a shorter one
+        env["FORCE_PROMPT_CACHING_5M"] = "1"
         if effort is not None:
             argv += ["--effort", effort]
             env.pop("CLAUDE_CODE_EFFORT_LEVEL", None)  # it would win over the choice
@@ -485,6 +520,8 @@ class ClaudeCodeRuntime:
     ) -> list[dict[str, Any]]:
         result_text = event.get("result") if isinstance(event.get("result"), str) else ""
         if event.get("is_error") or event.get("subtype") != "success":
+            # stays on this machine's log; never forwarded to the controller
+            logger.warning("claude answered with an error: %s", result_text[:300])
             return [_error(classify_failure(result_text, event.get("api_error_status")))]
         out: list[dict[str, Any]] = []
         if not seen_text and result_text:

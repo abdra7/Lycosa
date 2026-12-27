@@ -91,6 +91,7 @@ def main() -> None:
                     "stdin": prompt,
                     "api_key_in_env": "ANTHROPIC_API_KEY" in os.environ,
                     "effort_in_env": "CLAUDE_CODE_EFFORT_LEVEL" in os.environ,
+                    "short_cache": os.environ.get("FORCE_PROMPT_CACHING_5M"),
                     "system_prompt": open(
                         args[args.index("--system-prompt-file") + 1], encoding="utf-8"
                     ).read(),
@@ -116,6 +117,17 @@ def main() -> None:
                 "subtype": "success",
                 "is_error": True,
                 "result": "Not logged in · Please run /login",
+            }
+        )
+        return
+    if MODE == "refuses_marks" and "cache_control" in prompt:
+        emit(
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": True,
+                "api_error_status": 400,
+                "result": "API Error: 400 a ttl='1h' cache_control block must not come after …",
             }
         )
         return
