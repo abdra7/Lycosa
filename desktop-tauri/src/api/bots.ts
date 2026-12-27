@@ -2,9 +2,10 @@
 // those of the CLI page, so its messages, approvals, stop and undo use the calls
 // in cli.ts and client.ts. Here are only the bots themselves.
 
-import { transport, type ApiCall } from "../ipc/transport";
+import type { ApiCall } from "../ipc/transport";
 import { agentState, type AgentState, type WorkflowAgent } from "./agentWorkflows";
 import type { CliSession, CliSettings } from "./cli";
+import { send } from "./send";
 
 export interface Bot {
   id: string;
@@ -37,7 +38,7 @@ export interface BotPage { bot: Bot; chats: BotChat[]; chat: CliSession | null }
 
 const enc = encodeURIComponent;
 const request = <T>(method: ApiCall["method"], path: string, body?: unknown, extra: Partial<ApiCall> = {}) =>
-  transport().invoke<T>("api_request", { call: { method, path: `/api/v1${path}`, body, ...extra } });
+  send<T>({ method, path: `/api/v1${path}`, body, ...extra });
 
 export const botApi = {
   list: () => request<Bot[]>("GET", "/bots"),

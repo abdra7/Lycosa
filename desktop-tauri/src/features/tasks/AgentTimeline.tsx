@@ -29,7 +29,8 @@ export function useAgentEvents(session: CliSession, atWork = 1) {
     queryKey: ["agent", "events", id],
     queryFn: () => api.agentEvents(id!),
     enabled: !!id,
-    refetchInterval: busy ? 1000 * Math.max(1, atWork) : false,
+    // while it waits for the user, nothing new comes before his answer (F-38)
+    refetchInterval: busy ? Math.max(session.agent?.status === "awaiting_approval" ? 4000 : 0, 1000 * Math.max(1, atWork)) : false,
   });
   const { refetch } = events;
   useEffect(() => { if (id) void refetch(); }, [id, session.agent?.status, refetch]);

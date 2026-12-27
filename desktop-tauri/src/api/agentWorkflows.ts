@@ -3,10 +3,11 @@
 // chat, tools and approvals, plus a job, a color, a place and connections. A
 // card can also be a block, which does something else than ask a model (ADR-062).
 
-import { transport, type ApiCall } from "../ipc/transport";
+import type { ApiCall } from "../ipc/transport";
 import { localTime } from "./format";
 import { sessionIsRunning, type CliSession, type CliSettings, type CliWorkspace } from "./cli";
 import { taskStopped, type TaskInfo } from "./types";
+import { send } from "./send";
 
 export interface Point { x: number; y: number }
 
@@ -88,7 +89,7 @@ export type AgentFields = Pick<WorkflowAgent, "name" | "settings" | "node_id" | 
 
 const enc = encodeURIComponent;
 const request = <T>(method: ApiCall["method"], path: string, body?: unknown, extra: Partial<ApiCall> = {}) =>
-  transport().invoke<T>("api_request", { call: { method, path: `/api/v1/cli${path}`, body, ...extra } });
+  send<T>({ method, path: `/api/v1/cli${path}`, body, ...extra });
 
 export const agentWorkflowApi = {
   list: () => request<CliWorkspace[]>("GET", "/workspaces", undefined, { query: [["kind", "workflow"]] }),

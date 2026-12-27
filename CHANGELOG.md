@@ -28,6 +28,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 - An agent asked for a yes to a change that then couldn't run, because the model had written it
   wrongly. The model corrects it first now, and small mistakes are put right.
 - A Python program that an agent started in the background showed nothing until its end.
+- With quick answers to an agent's questions, a *Yes* could be refused with "Rate limit
+  exceeded", because the page itself had asked too often. What you do is sent again now, and
+  the page asks less often while an agent waits for you.
 - An agent couldn't read or change a text file in UTF-16 or Windows-1252. The file keeps its
   encoding.
 

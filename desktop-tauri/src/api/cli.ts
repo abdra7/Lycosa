@@ -1,7 +1,8 @@
 import type { TokenTotals } from "../components/tokens";
-import { transport, type ApiCall } from "../ipc/transport";
+import type { ApiCall } from "../ipc/transport";
 import { api } from "./client";
 import type { AgentMode, Effort, TaskInfo } from "./types";
+import { send } from "./send";
 
 /** Where the session's agent works (Sprint 17 §13). Chat keeps the plain
  * task path; the other modes run the agent loop with workspace tools. */
@@ -66,7 +67,7 @@ export const DEFAULT_CLI_SETTINGS: CliSettings = {
 
 const enc = encodeURIComponent;
 const request = <T>(method: ApiCall["method"], path: string, body?: unknown, timeoutMs?: number) =>
-  transport().invoke<T>("api_request", { call: { method, path: `/api/v1/cli${path}`, body, timeoutMs } });
+  send<T>({ method, path: `/api/v1/cli${path}`, body, timeoutMs });
 
 export const cliApi = {
   workspaces: () => request<CliWorkspace[]>("GET", "/workspaces"),
