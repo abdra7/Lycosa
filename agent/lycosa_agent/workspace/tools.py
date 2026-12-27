@@ -25,7 +25,7 @@ import uuid
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from itertools import islice
+from itertools import chain, islice
 from pathlib import Path
 from typing import Any
 
@@ -51,8 +51,10 @@ MAX_LIST_ENTRIES = 2000
 MAX_SEARCH_ENTRIES = 200_000  # files and folders
 MAX_SEARCH_SECONDS = 30
 MAX_SEARCH_MATCHES = 500
-SEARCH_THREADS = 16  # Windows looks into each file that is opened, which takes time
-SEARCH_BATCH = 128  # files; for so long a folder counts as checked
+SEARCH_THREADS = 16  # for files that are slow to open: Windows looks into new ones first
+SLOW_FILE_SECONDS = 0.001
+SEARCH_BATCH = 256  # files
+SEARCH_CHUNK = 16  # files that a thread takes at once; for so long a folder counts as checked
 # the controller gives a model 20,000 characters of an answer and cuts off the rest.
 # What a tool says about its own answer has to be true for what the model gets
 ANSWER_CHARS = 18_000
@@ -845,7 +847,7 @@ def _search_file(
     literal: str | None,
     context: int,
     survey: Survey,
-    checked: set[str],
+    checked: dict[str, str],
 ) -> _Searched:
     out, guessed = _Searched(), texts.Guessed()
     before: list[str] = []  # the last lines of the part before
@@ -1543,8 +1545,12 @@ class ToolRunner:
 
         literal = None if a.get("regex") else query
 
-        def look(path: str) -> _Searched:
-            return _search_file(ws, path, pattern, literal, a.get("context", 0), survey, checked)
+        def look(paths: list[str]) -> list[_Searched]:
+            checked: dict[str, str] = {}
+            return [
+                _search_file(ws, path, pattern, literal, a.get("context", 0), survey, checked)
+                for path in paths
+            ]
 
         matches = _Matches()
         searched = 0
@@ -1552,8 +1558,15 @@ class ToolRunner:
         todo = files()
         with ThreadPoolExecutor(SEARCH_THREADS) as pool:
             while not matches.full and (batch := list(islice(todo, SEARCH_BATCH))):
-                checked: set[str] = set()
-                for path, one in zip(batch, pool.map(look, batch), strict=True):
+                chunks = [batch[i : i + SEARCH_CHUNK] for i in range(0, len(batch), SEARCH_CHUNK)]
+                # files that Windows has looked into before are quicker one after the
+                # other: threads would only take the turn from each other
+                started = time.perf_counter()
+                first = look(chunks[0])
+                slow = time.perf_counter() - started > SLOW_FILE_SECONDS * len(first)
+                rest = pool.map(look, chunks[1:]) if slow else map(look, chunks[1:])
+                looked = chain(first, chain.from_iterable(rest))
+                for path, one in zip(batch, looked, strict=True):
                     if one.problem:
                         why.setdefault(one.problem, []).append(path)
                     else:

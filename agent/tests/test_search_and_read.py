@@ -427,10 +427,27 @@ def test_on_windows_a_folder_is_checked_once_and_a_link_is_still_refused(
     monkeypatch.setattr(fs.os, "lstat", lambda p, **k: looked.append(str(p)) or real(p, **k))
     assert len(found(ask("search_content", query="NEEDLE", path="a/b"))) == 20
     folder = str((root / "a" / "b").resolve())
-    assert sum(p.endswith(folder) for p in looked) < 20  # threads may start together
+    assert sum(p.endswith(folder) for p in looked) < 10
     ws = ask.runner.workspace(str(root.resolve()))
     if sys.platform != "win32":
         os.symlink(tmp_path, root / "out")
         (tmp_path / "secret.txt").write_text("x")
-        with pytest.raises(fs.PathRefused), ws.open_file("out/secret.txt", set()):
+        with pytest.raises(fs.PathRefused), ws.open_file("out/secret.txt", {}):
             pass
+        # in a folder that counts as checked, each file is still looked at
+        os.symlink(tmp_path / "secret.txt", root / "a" / "link.txt")
+        checked = {"a": str(root / "a")}
+        with pytest.raises(fs.PathRefused), ws.open_file("a/link.txt", checked):
+            pass
+        with pytest.raises(fs.PathRefused), ws.open_file("a/..", checked):
+            pass
+
+
+@pytest.mark.parametrize("slow", [0, 10])
+def test_the_answer_is_the_same_with_and_without_threads(ask, root, monkeypatch, slow):
+    for i in range(600):
+        (root / f"f{i:03}.txt").write_text("NEEDLE" if i % 50 == 0 else "x")
+    monkeypatch.setattr(tools, "SLOW_FILE_SECONDS", slow)
+    result = ask("search_content", query="NEEDLE")
+    assert found(result) == [(f"f{i:03}.txt", 1) for i in range(0, 600, 50)]
+    assert result.result["searched_files"] == 600

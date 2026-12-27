@@ -26,7 +26,7 @@ from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import BinaryIO
 
 MAX_PATH_CHARS = 1024
@@ -73,7 +73,7 @@ def parts_of(relative: str) -> tuple[str, ...]:
     text = relative.replace("\\", "/")
     if text.startswith("/") or (len(text) >= 2 and text[1] == ":") or text.startswith("//"):
         raise PathRefused("absolute paths are not allowed; use a path inside the workspace")
-    parts = tuple(p for p in PurePosixPath(text).parts if p not in ("", "."))
+    parts = tuple(p for p in text.split("/") if p not in ("", "."))
     if len(parts) > MAX_DEPTH:
         raise PathRefused("path is too deep")
     for part in parts:
@@ -84,7 +84,7 @@ def parts_of(relative: str) -> tuple[str, ...]:
         stem = part.split(".")[0].upper()
         if stem in _WINDOWS_RESERVED or part.endswith((" ", ".")):
             raise PathRefused(f"{part!r} is not a valid file name")
-        if any(ord(c) < 32 for c in part):
+        if min(part) < " ":
             raise PathRefused("control characters are not allowed in a path")
     return parts
 
@@ -130,12 +130,9 @@ class Workspace:
     # --- low-level, race-resistant access ------------------------------------------
 
     @contextmanager
-    def _parent(
-        self, parts: tuple[str, ...], checked: set[str] | None = None
-    ) -> Iterator[tuple[int | None, Path]]:
+    def _parent(self, parts: tuple[str, ...]) -> Iterator[tuple[int | None, Path]]:
         """Yield (dir_fd or None, parent path) for the parent of `parts`; every
-        component must be a real directory (never a link). `checked`: folders that
-        needn't be looked at again on Windows, for reading many files at once."""
+        component must be a real directory (never a link)."""
         parent_parts = parts[:-1]
         if POSIX_DIR_FD:
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
@@ -159,10 +156,6 @@ class Workspace:
                 os.close(fd)
         else:
             current = self.root
-            folder = display(parent_parts)
-            if checked is not None and folder in checked:
-                yield None, self.root.joinpath(*parent_parts)
-                return
             for name in parent_parts:
                 current = current / name
                 try:
@@ -171,8 +164,6 @@ class Workspace:
                     raise FsError("not_found", f"folder not found: {name}") from None
                 if _is_link(st) or not stat.S_ISDIR(st.st_mode):
                     raise PathRefused(f"{name!r} is not a folder (links are not followed)")
-            if checked is not None:
-                checked.add(folder)
             yield None, current
 
     @contextmanager
@@ -218,22 +209,42 @@ class Workspace:
 
     @contextmanager
     def open_file(
-        self, relative: str, checked: set[str] | None = None
+        self, relative: str, checked: dict[str, str] | None = None
     ) -> Iterator[tuple[BinaryIO, int]]:
-        """A regular file, opened for reading, and its size."""
-        parts = self._target(relative)
-        with self._parent(parts, checked) as (fd, parent):
-            st = self._lstat(fd, parent, parts[-1])
-            if st is None:
-                raise FsError("not_found", f"file not found: {display(parts)}")
-            if _is_link(st) or not stat.S_ISREG(st.st_mode):
-                raise PathRefused("not a regular file (links are not followed)")
-            if fd is not None:
-                f = os.fdopen(os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb")
-            else:
-                f = open(parent / parts[-1], "rb")  # noqa: SIM115 — closed below
+        """A regular file, opened for reading, and its size. `checked`: for reading
+        many files at once on Windows, the folders that were looked at just now and
+        where they are; the file itself is looked at every time."""
+        folder, _, name = relative.rpartition("/")
+        if checked is not None and not POSIX_DIR_FD and folder in checked:
+            parts = parts_of(name)
+            if len(parts) != 1:
+                raise PathRefused("not a file of this folder")
+            place = checked[folder] + os.sep + parts[0]
+            try:
+                f, size = self._open_here(None, place)
+            except FileNotFoundError:
+                raise FsError("not_found", f"file not found: {relative}") from None
+        else:
+            parts = self._target(relative)
+            with self._parent(parts) as (fd, parent):
+                if checked is not None and fd is None:
+                    checked[folder] = str(parent)
+                place = parts[-1] if fd is not None else str(parent / parts[-1])
+                try:
+                    f, size = self._open_here(fd, place)
+                except FileNotFoundError:
+                    raise FsError("not_found", f"file not found: {display(parts)}") from None
         with f:
-            yield f, st.st_size
+            yield f, size
+
+    @staticmethod
+    def _open_here(fd: int | None, place: str) -> tuple[BinaryIO, int]:
+        st = os.lstat(place) if fd is None else os.stat(place, dir_fd=fd, follow_symlinks=False)
+        if _is_link(st) or not stat.S_ISREG(st.st_mode):
+            raise PathRefused("not a regular file (links are not followed)")
+        if fd is None:
+            return open(place, "rb"), st.st_size
+        return os.fdopen(os.open(place, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb"), st.st_size
 
     def read_bytes(self, relative: str, limit: int) -> bytes:
         with self.open_file(relative) as (f, size):
