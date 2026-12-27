@@ -349,7 +349,7 @@ async def _sync_agent(
     place = await db.get(CliWorkspace, session.workspace_id)
     in_workflow = place is not None and place.kind == "workflow"
     state["browser"] = config.browser is True if in_workflow else config.browser is not False
-    state["browser_ends"] = in_workflow
+    state["browser_ends"] = state["in_workflow"] = in_workflow
     bot, purpose = await _role(db, session)
     for key, value in (("bot", bot), ("purpose", purpose)):
         if value:

@@ -769,6 +769,8 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
             system += f"\nYou are {bot or session.title}. Your job: {purpose}"
         elif bot:
             system += f"\nYou are {bot}."
+        elif session.state.get("in_workflow"):
+            system += f"\nYou are {session.title}."
         if copy := session.state.get("worktree"):
             system += "\n" + COPY_NOTE.format(branch=copy["branch"])
         if specs and tool_strategy(session, target.account) == PROMPT_JSON:

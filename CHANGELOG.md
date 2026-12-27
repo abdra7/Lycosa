@@ -36,6 +36,7 @@ adheres to [Semantic Versioning](https://semver.org/).
   them again, and the timeline keeps everything. With a Claude plan or an Anthropic key, what a
   step repeats is read from Anthropic's cache, for a small part of the price.
 - Gemini 3 refused to go on with an agent's chat that another model had begun.
+- An agent of a workflow with tools but without a job didn't know its own name.
 - An agent couldn't read or change a text file in UTF-16 or Windows-1252. The file keeps its
   encoding.
 

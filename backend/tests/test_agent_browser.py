@@ -285,3 +285,26 @@ async def test_an_agent_of_a_workflow_has_a_browser_only_when_it_is_turned_on(
         assert made.status_code == 201, made.text
         row = await db_session.get(AgentSession, uuid.UUID(made.json()["agent"]["session_id"]))
         assert (row.state["browser"], row.state["browser_ends"]) == (has, True)
+
+
+async def test_an_agent_without_a_job_knows_its_name(client, setup, monkeypatch):  # noqa: F811
+    """F-42: two agents that were asked to write their own names didn't know them."""
+    model = ScriptedModel(monkeypatch, reply("I am Sara."))
+    flow = await client.post(
+        "/api/v1/cli/workspaces", headers=setup.headers, json={"name": "F", "kind": "workflow"}
+    )
+    with respx.mock(assert_all_called=False) as mock:
+        mock.get(f"{AGENT}/tools").mock(return_value=httpx.Response(200, json=TOOLS))
+        made = await client.post(
+            f"/api/v1/cli/workspaces/{flow.json()['id']}/sessions",
+            headers=setup.headers,
+            json={"name": "Sara", "settings": agent_settings(setup)},
+        )
+        sid = made.json()["agent"]["session_id"]
+        setup.cli[sid] = made.json()["id"]
+        await say(client, setup, sid, "who are you?")
+        assert "You are Sara." in model.requests[0].system
+        # a session of the CLI page has a title, not a name
+        plain = (await new_session(client, setup, mock)).json()["id"]
+        await say(client, setup, plain)
+    assert "You are Lab" not in model.requests[1].system
