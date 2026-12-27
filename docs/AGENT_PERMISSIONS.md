@@ -53,6 +53,8 @@ You choose a mode for each session or workflow agent.
 
 - You can change the mode in the middle of a chat. The model gets what you and it said
   before, in every mode, but not the files that an agent read.
+- **A change to several files at once** (`edit_files`) is one question that shows every edit,
+  and one *Undo*. All edits are made, or none.
 - "Asks" shows you the exact action. Your *yes* is signed for that action only: the
   same tool with other arguments, another folder or a second run needs a new one.
   A question stays open for 10 minutes; after that, a yes no longer counts.
@@ -73,6 +75,10 @@ You choose a mode for each session or workflow agent.
 
 - **Files:** only inside the allowed folder. Links and Windows junctions are never
   followed. `git` runs without the repository's hooks and filters.
+- **Search:** text files of any size, in UTF-8, UTF-16 and Windows-1252. The agent is told
+  what a search left out: Word, Excel, PDF and pictures, links, what couldn't be read, the
+  folders `.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build` and `target` unless
+  it names one, and everything after 200,000 files and folders or 30 seconds.
 - **Commands:** a real shell that starts in the folder. No Lycosa keys and nothing
   that looks like a secret is in its environment. 2 minutes by default, 10 at most;
   in the background 30 minutes by default, 2 hours at most.

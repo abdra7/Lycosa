@@ -209,6 +209,21 @@ def test_background_commands_run_report_and_stop(runner, root):
     assert {t["task_id"] for t in listed} >= {task, server.result["task_id"]}
 
 
+def test_a_python_program_in_the_background_shows_each_line_at_once(runner, root):
+    (root / "job.py").write_text("import time\nprint('step 1')\ntime.sleep(30)\nprint('step 2')\n")
+    command = f"'{sys.executable}' job.py"
+    started = run(runner, root, command=command, run_in_background=True)
+    task_id = started.result["task_id"]
+    output, deadline = "", time.time() + 10
+    while "step 1" not in output and time.time() < deadline:
+        time.sleep(0.2)
+        read = run(runner, root, "read_command_output", approve=False, task_id=task_id)
+        output += read.result["output"]
+        assert read.result["status"] == "running"
+    run(runner, root, "stop_command", approve=False, task_id=task_id)
+    assert "step 1" in output and "step 2" not in output
+
+
 def test_unknown_background_tasks_are_refused(runner, root):
     result = run(runner, root, tool="read_command_output", approve=False, task_id="bg-000000000000")
     assert result.status == "failed" and result.error_code == "not_found"

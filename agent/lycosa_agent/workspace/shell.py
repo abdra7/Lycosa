@@ -417,6 +417,8 @@ class CommandRunner:
             )
         limit = min(max(int(timeout_ms or BACKGROUND_DEFAULT_MS), 1000), BACKGROUND_MAX_MS)
         env = {**clean_environment(), "LYC_START": _posix(start), "LYC_CWD": os.devnull}
+        # Python keeps what it prints until its end when no person watches (F-14)
+        env["PYTHONUNBUFFERED"] = "1"
         if self.shell.kind == "powershell":
             env["LYC_START"] = str(start)
             env["LYC_CWD"] = str(Path(tempfile.gettempdir()) / f"lycosa-bg-{uuid.uuid4().hex}")

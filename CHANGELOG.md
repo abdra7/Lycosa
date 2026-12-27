@@ -6,6 +6,25 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **An agent can change several files as one change** (`edit_files`): one question that shows
+  every edit, one *Undo*, and all edits or none. `edit_file` can change every place at once.
+- An agent reads a part of a file by its lines, also of a file larger than 1 MB, and gets the
+  lines around what it searched for. When a text to change isn't found, it is shown the most
+  similar place instead of guessing.
+
+### Fixed
+
+- **An agent said "it isn't there" of a text that was.** Its search left out files over 1 MB,
+  files that aren't UTF-8 (Notepad and Excel write such files) and everything behind the first
+  5,000 files, and didn't say so. It searches them now, and names what it left out.
+- An agent asked for a yes to a change that then couldn't run, because the model had written it
+  wrongly. The model corrects it first now, and small mistakes are put right.
+- A Python program that an agent started in the background showed nothing until its end.
+- An agent couldn't read or change a text file in UTF-16 or Windows-1252. The file keeps its
+  encoding.
+
 ## [0.9.1] - 2026-12-27
 
 **Repairs from a test of the whole app.** Among them three critical ones: commands that ran

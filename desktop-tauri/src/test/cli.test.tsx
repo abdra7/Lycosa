@@ -381,6 +381,23 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
 
+  it("shows each edit of a question about several files, with its real lines", async () => {
+    const { fake } = setupCli([agentSession("awaiting_approval")]);
+    const edits = [{ path: "menu.txt", old_text: "tea\ncoffee", new_text: "tea\nespresso" }, { path: "prices.txt", old_text: "3", new_text: "4", replace_all: true }];
+    fake.route("GET /api/v1/agent/sessions/:id/events", [
+      { seq: 1, kind: "approval_requested", payload: { approval_id: "ap1", call_id: "c1", tool: "edit_files", arguments: { edits }, risk: "write" }, created_at: at(1) },
+      { seq: 2, kind: "tool_call", payload: { call_id: "c0", tool: "edit_files", arguments: { edits }, risk: "write" }, created_at: at(2) },
+    ]);
+    renderApp(fake); await openCli();
+    const card = await screen.findByRole("group", { name: "Approve edit_files" });
+    expect(within(card).getByText("edit 1 of 2")).toBeInTheDocument();
+    expect(within(card).getByText((_, el) => el?.tagName === "PRE" && el.textContent === "tea\nespresso")).toBeInTheDocument();
+    expect(within(card).getByText("prices.txt")).toBeInTheDocument();
+    expect(within(card).getByRole("button", { name: "Approve" })).toBeEnabled();
+    expect(card.textContent).not.toContain('{"');
+    expect(screen.getByText("2 edits: menu.txt, prices.txt")).toBeInTheDocument();
+  });
+
   it("shows which knowledge files the agent's turn started with", async () => {
     const { fake } = setupCli([agentSession("idle")]);
     fake.route("GET /api/v1/agent/sessions/:id/events", [

@@ -21,9 +21,13 @@ but cannot fully close that race; this is a documented limitation.
 import hashlib
 import os
 import stat
+import time
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
-from pathlib import Path, PurePosixPath
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import BinaryIO
 
 MAX_PATH_CHARS = 1024
 MAX_DEPTH = 64
@@ -56,9 +60,10 @@ class PathRefused(Exception):
 
 
 class FsError(Exception):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(self, code: str, message: str, detail: dict[str, object] | None = None) -> None:
         super().__init__(message)
         self.code = code
+        self.detail = detail  # more for the model, not shown to the user
 
 
 def parts_of(relative: str) -> tuple[str, ...]:
@@ -68,7 +73,7 @@ def parts_of(relative: str) -> tuple[str, ...]:
     text = relative.replace("\\", "/")
     if text.startswith("/") or (len(text) >= 2 and text[1] == ":") or text.startswith("//"):
         raise PathRefused("absolute paths are not allowed; use a path inside the workspace")
-    parts = tuple(p for p in PurePosixPath(text).parts if p not in ("", "."))
+    parts = tuple(p for p in text.split("/") if p not in ("", "."))
     if len(parts) > MAX_DEPTH:
         raise PathRefused("path is too deep")
     for part in parts:
@@ -79,7 +84,7 @@ def parts_of(relative: str) -> tuple[str, ...]:
         stem = part.split(".")[0].upper()
         if stem in _WINDOWS_RESERVED or part.endswith((" ", ".")):
             raise PathRefused(f"{part!r} is not a valid file name")
-        if any(ord(c) < 32 for c in part):
+        if min(part) < " ":
             raise PathRefused("control characters are not allowed in a path")
     return parts
 
@@ -97,6 +102,17 @@ def _is_link(st: os.stat_result) -> bool:
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+@dataclass
+class Survey:
+    """What a walk through a folder didn't look at, so that a search can say it."""
+
+    skip: frozenset[str] = frozenset()  # names of folders that aren't entered
+    deadline: float = float("inf")
+    skipped: list[str] = field(default_factory=list)
+    unread: list[str] = field(default_factory=list)
+    stopped: str | None = None  # "entries" or "time": the walk ended before the folder did
 
 
 class Workspace:
@@ -191,22 +207,50 @@ class Workspace:
             return "file"
         raise PathRefused("only regular files and folders are supported")
 
+    @contextmanager
+    def open_file(
+        self, relative: str, checked: dict[str, str] | None = None
+    ) -> Iterator[tuple[BinaryIO, int]]:
+        """A regular file, opened for reading, and its size. `checked`: for reading
+        many files at once on Windows, the folders that were looked at just now and
+        where they are; the file itself is looked at every time."""
+        folder, _, name = relative.rpartition("/")
+        if checked is not None and not POSIX_DIR_FD and folder in checked:
+            parts = parts_of(name)
+            if len(parts) != 1:
+                raise PathRefused("not a file of this folder")
+            place = checked[folder] + os.sep + parts[0]
+            try:
+                f, size = self._open_here(None, place)
+            except FileNotFoundError:
+                raise FsError("not_found", f"file not found: {relative}") from None
+        else:
+            parts = self._target(relative)
+            with self._parent(parts) as (fd, parent):
+                if checked is not None and fd is None:
+                    checked[folder] = str(parent)
+                place = parts[-1] if fd is not None else str(parent / parts[-1])
+                try:
+                    f, size = self._open_here(fd, place)
+                except FileNotFoundError:
+                    raise FsError("not_found", f"file not found: {display(parts)}") from None
+        with f:
+            yield f, size
+
+    @staticmethod
+    def _open_here(fd: int | None, place: str) -> tuple[BinaryIO, int]:
+        st = os.lstat(place) if fd is None else os.stat(place, dir_fd=fd, follow_symlinks=False)
+        if _is_link(st) or not stat.S_ISREG(st.st_mode):
+            raise PathRefused("not a regular file (links are not followed)")
+        if fd is None:
+            return open(place, "rb"), st.st_size
+        return os.fdopen(os.open(place, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd), "rb"), st.st_size
+
     def read_bytes(self, relative: str, limit: int) -> bytes:
-        parts = self._target(relative)
-        with self._parent(parts) as (fd, parent):
-            st = self._lstat(fd, parent, parts[-1])
-            if st is None:
-                raise FsError("not_found", f"file not found: {display(parts)}")
-            if _is_link(st) or not stat.S_ISREG(st.st_mode):
-                raise PathRefused("not a regular file (links are not followed)")
-            if st.st_size > limit:
+        with self.open_file(relative) as (f, size):
+            if size > limit:
                 raise FsError("too_large", f"file is larger than {limit} bytes")
-            if fd is not None:
-                ffd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)
-                with os.fdopen(ffd, "rb") as f:
-                    return f.read(limit + 1)[:limit]
-            with open(parent / parts[-1], "rb") as f:
-                return f.read(limit + 1)[:limit]
+            return f.read(limit + 1)[:limit]
 
     def iter_dir(self, relative: str) -> list[tuple[str, str, int | None]]:
         """(name, kind, size) for entries of a folder; links reported, not followed."""
@@ -332,18 +376,40 @@ class Workspace:
             else:
                 os.rename(sparent / src[-1], dparent / dst[-1])
 
-    def walk(self, relative: str, max_entries: int) -> Iterator[tuple[str, str, int | None]]:
-        """Breadth-first (relative path, kind, size); links listed, never entered."""
+    def walk(
+        self, relative: str, max_entries: int, survey: Survey | None = None
+    ) -> Iterator[tuple[str, str, int | None]]:
+        """Breadth-first (relative path, kind, size); links listed, never entered.
+        With a `survey`, a folder that can't be read doesn't end the walk, and what
+        wasn't looked at is written down there."""
         start = self._target(relative, allow_root=True)
-        queue = [start]
+        queue = deque([start])
         seen = 0
         while queue:
-            current = queue.pop(0)
-            for name, kind, size in self.iter_dir(display(current)):
+            current = queue.popleft()
+            if survey is not None and time.monotonic() > survey.deadline:
+                survey.stopped = "time"
+                return
+            try:
+                entries = self.iter_dir(display(current))
+            except (FsError, PathRefused, OSError):
+                if survey is None or current == start:
+                    raise
+                survey.unread.append(display(current))
+                continue
+            for name, kind, size in entries:
                 seen += 1
                 if seen > max_entries:
+                    if survey is not None:
+                        survey.stopped = "entries"
                     return
                 path = (*current, name)
                 yield display(path), kind, size
-                if kind == "dir" and len(path) < MAX_DEPTH:
+                if kind != "dir":
+                    continue
+                if survey is not None and name in survey.skip:
+                    survey.skipped.append(display(path))
+                elif len(path) < MAX_DEPTH:
                     queue.append(path)
+                elif survey is not None:
+                    survey.unread.append(display(path))

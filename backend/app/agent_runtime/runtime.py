@@ -111,7 +111,9 @@ SYSTEM_PROMPT = (
     "inspect and change files; never claim a change you did not make with a tool. Paths "
     "are relative to the workspace root. Prefer small, exact edits (edit_file) over "
     "rewriting files. Destructive actions may need the user's approval; if one is "
-    "rejected, do not retry it. When done, summarise exactly what you changed.\n"
+    "rejected, do not retry it. When done, summarise exactly what you changed. A search "
+    "names in left_out what it didn't look at: say so instead of claiming that something "
+    "isn't there.\n"
     "If run_command is available, use it for terminal work (running programs, tests, "
     "builds, installs, opening files) instead of asking the user to do it. Read-only "
     "commands run directly; others ask the user. If the user rejects a command and says "
@@ -1105,6 +1107,17 @@ async def _process(
                 continue
             needs_approval = "allow" not in rules
             extra = {"suggestions": [call.name]}
+        if needs_approval and approval is None and risk != EXTERNAL:
+            # no question about something that can't run: the model corrects it first
+            wrong = prompt_tools.schema_error(tool.get("parameters"), call.arguments, "arguments")
+            if wrong:
+                await _tool_message(
+                    db, session, call, {"status": "failed", "error": f"Nothing was run: {wrong}"}
+                )
+                await emit(
+                    db, session, "tool_denied", call_id=call.id, tool=call.name, reason=wrong
+                )
+                continue
         if needs_approval and approval is None:
             record = AgentApproval(
                 session_id=session.id,
