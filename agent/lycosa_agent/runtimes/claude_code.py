@@ -14,6 +14,7 @@ credentials. So this runtime:
 - runs every call as a plain model call: safe mode (no CLAUDE.md, hooks,
   plugins, skills or MCP servers), no tools, no saved session, an empty
   temporary working directory, the prompt on stdin
+- marks what an agent's next step sends again, so it is read from the cache
 - asks Claude Code which models and effort levels it offers (ADR-069), without
   a prompt, so nothing of the plan is used
 """
@@ -113,21 +114,25 @@ def classify_failure(text: str, status: Any = None) -> str:
     return "failed"
 
 
-def render_prompt(messages: list[ChatMessage]) -> tuple[str, str]:
-    """(system prompt, stdin prompt). Claude Code takes one prompt per run, so
-    a multi-turn conversation is passed as a transcript."""
+def render_prompt(messages: list[ChatMessage]) -> tuple[str, list[dict[str, Any]]]:
+    """(system prompt, the blocks of the one prompt). Claude Code takes one prompt
+    per run, so a multi-turn conversation is passed as a transcript.
+
+    Each message is a block of its own and the last one is marked: an agent sends
+    its whole conversation again at every step, and what stands before a mark is
+    read from Anthropic's cache the next time, for a tenth of the price. Claude
+    Code's own mark comes after the name of the temporary folder, which changes
+    with every run, so with that one alone nothing was ever found again (F-40)."""
     given = "\n\n".join(m.content for m in messages if m.role == "system").strip()
     system = f"{given or DEFAULT_SYSTEM_PROMPT}\n\n{SCOPE_NOTE}"
     turns = [m for m in messages if m.role != "system"]
     if len(turns) == 1 and turns[0].role == "user":
-        return system, turns[0].content
-    parts = [
-        "Below is the conversation so far. Reply to the last user message as the assistant.",
-        "",
-    ]
-    for message in turns:
-        parts.append(f"<{message.role}>\n{message.content}\n</{message.role}>")
-    return system, "\n".join(parts)
+        return system, [{"type": "text", "text": turns[0].content}]
+    texts = ["Below is the conversation so far. Reply to the last user message as the assistant."]
+    texts += [f"\n<{m.role}>\n{m.content}\n</{m.role}>" for m in turns]
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": text} for text in texts]
+    blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    return system, blocks
 
 
 def _count(value: Any) -> int:
@@ -347,13 +352,17 @@ class ClaudeCodeRuntime:
         model: str,
         effort: str | None,
     ) -> AsyncIterator[dict[str, Any]]:
-        system, prompt = render_prompt(messages)
+        system, blocks = render_prompt(messages)
+        said = {"type": "user", "message": {"role": "user", "content": blocks}}
+        prompt = json.dumps(said, ensure_ascii=False) + "\n"
         system_file = Path(workdir) / "system-prompt.txt"
         system_file.write_text(system, encoding="utf-8")
         argv = [
             *command,
             "-p",
             *LOCKED_DOWN,
+            "--input-format",
+            "stream-json",
             "--output-format",
             "stream-json",
             "--verbose",
@@ -487,6 +496,7 @@ class ClaudeCodeRuntime:
                 "input_tokens": _count(usage.get("input_tokens"))
                 + _count(usage.get("cache_creation_input_tokens"))
                 + _count(usage.get("cache_read_input_tokens")),
+                "cached_tokens": _count(usage.get("cache_read_input_tokens")),
                 "output_tokens": _count(usage.get("output_tokens")),
             }
         )

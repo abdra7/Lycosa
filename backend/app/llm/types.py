@@ -190,6 +190,8 @@ class Usage(BaseModel):
     completion_tokens: int | None = None
     total_tokens: int | None = None
     reasoning_tokens: int | None = None
+    # of the prompt: read from the provider's cache, for a small part of the price
+    cached_tokens: int | None = None
     # Lycosa estimated a count that a local program didn't give (ADR-066)
     estimated: bool = False
     # cost reported by the provider itself (e.g. OpenRouter), never estimated here
@@ -205,7 +207,9 @@ class Usage(BaseModel):
     def counts(self) -> dict[str, int | bool]:
         """What a task keeps of it: the known counts, and whether Lycosa
         estimated any of them."""
-        kept = self.model_dump(exclude_none=True, exclude={"reported_cost", "estimated"})
+        kept = self.model_dump(
+            exclude_none=True, exclude={"reported_cost", "estimated", "cached_tokens"}
+        )
         return {**kept, "estimated": True} if self.estimated else kept
 
 

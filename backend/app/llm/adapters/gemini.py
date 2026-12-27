@@ -33,6 +33,10 @@ from app.llm.types import (
 
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 MAX_MODEL_PAGES = 5
+# Gemini 3 and later refuse a tool call of the running turn without its signature.
+# Google's word for one that comes from another model (F-39)
+NOT_OURS = "skip_thought_signature_validator"
+_WITHOUT_SIGNATURES = re.compile(r"(models/)?gemini-[12]([.-]|$)")
 _FILTERED = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"}
 
 
@@ -50,6 +54,7 @@ class GeminiAdapter(LLMAdapter):
     def convert_contents(self, request: LLMRequest) -> list[dict[str, Any]]:
         names_by_call = {call.id: call.name for m in request.messages for call in m.tool_calls}
         contents: list[dict[str, Any]] = []
+        signs = _WITHOUT_SIGNATURES.match(request.model or "") is None
 
         def push(role: str, parts: list[dict[str, Any]]) -> None:
             if not parts:
@@ -83,13 +88,15 @@ class GeminiAdapter(LLMAdapter):
                         )
                     elif part.text:
                         parts.append({"text": part.text})
-            for call in message.tool_calls:
+            for index, call in enumerate(message.tool_calls):
                 function_call: dict[str, Any] = {"name": call.name, "args": call.arguments}
                 if not call.id.startswith("call_"):
                     function_call["id"] = call.id
                 item: dict[str, Any] = {"functionCall": function_call}
                 if call.extra.get("thought_signature"):
                     item["thoughtSignature"] = call.extra["thought_signature"]
+                elif index == 0 and signs:
+                    item["thoughtSignature"] = NOT_OURS
                 parts.append(item)
             push("model" if message.role == Role.ASSISTANT else "user", parts)
         return contents
@@ -150,6 +157,7 @@ class GeminiAdapter(LLMAdapter):
             completion_tokens=as_count(raw.get("candidatesTokenCount")),
             total_tokens=as_count(raw.get("totalTokenCount")),
             reasoning_tokens=as_count(raw.get("thoughtsTokenCount")),
+            cached_tokens=as_count(raw.get("cachedContentTokenCount")),
         ).with_total()
 
     def _parts(

@@ -91,7 +91,7 @@ async def test_anthropic_request_translation():
 
     assert call.headers["x-api-key"] == KEY and call.headers["anthropic-version"] == "2023-06-01"
     assert "authorization" not in call.headers
-    assert sent["system"] == "sys\n\nmore sys"
+    assert [b["text"] for b in sent["system"]] == ["sys\n\nmore sys"]
     assert sent["max_tokens"] == 4096  # required by the API; default applied
     assert "temperature" not in sent  # newer models reject non-default temperature
     assert sent["messages"][0]["content"][1] == {
@@ -599,3 +599,61 @@ async def test_public_only_policy_blocks_a_cloud_account_pointed_at_loopback():
     )
     with pytest.raises(errors.EndpointNotAllowedError):
         await catalog.get("openai").generate(conn, LLMRequest(model="m", messages=[user()]))
+
+
+# --- F-39, F-40 ---------------------------------------------------------------------
+
+
+def _steps(*calls):
+    """A turn whose tool calls came from other models, up to the last result."""
+    out = [Message(role="user", content="go")]
+    for n, extra in enumerate(calls):
+        call = ToolCall(id=f"call_{n}", name="lookup", arguments={"q": "a"}, extra=extra)
+        second = ToolCall(id=f"call_{n}b", name="lookup", arguments={"q": "b"})
+        out.append(Message(role="assistant", tool_calls=[call, second]))
+        out += [Message(role="tool", tool_call_id=c.id, content="A") for c in (call, second)]
+    return out
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("gemini-3.1-flash-lite-preview", ["skip_thought_signature_validator", "own=="]),
+        ("models/gemini-3.8-flash", ["skip_thought_signature_validator", "own=="]),
+        ("gemini-2.5-flash", [None, "own=="]),
+    ],
+)
+def test_gemini_goes_on_with_a_chat_that_another_model_began(model, expected):
+    """F-39: Gemini 3 refuses a tool call without its signature, and only its own
+    calls have one. Google's documents name this word for calls from elsewhere."""
+    request = LLMRequest(model=model, messages=_steps({}, {"thought_signature": "own=="}))
+    sent = catalog.get("gemini").build_payload(request)["contents"]
+    calls = [[p for p in c["parts"] if "functionCall" in p] for c in sent if c["role"] == "model"]
+    assert [step[0].get("thoughtSignature") for step in calls] == expected
+    assert not any("thoughtSignature" in step[1] for step in calls)  # only the first of a step
+
+
+def test_anthropic_marks_what_an_agent_sends_again():
+    agent = LLMRequest(model="claude-x", system="sys", messages=_steps({}, {}), tools=[TOOL])
+    sent = catalog.get("anthropic").build_payload(agent, stream=False)
+    mark = {"type": "ephemeral"}
+    assert sent["system"] == [{"type": "text", "text": "sys", "cache_control": mark}]
+    assert sent["messages"][-1]["content"][-1]["cache_control"] == mark
+    assert json.dumps(sent).count("cache_control") == 2
+    # one question that isn't asked again: writing the cache would only cost more
+    chat = LLMRequest(model="claude-x", system="sys", messages=[Message(role="user", content="a")])
+    assert "cache_control" not in json.dumps(
+        catalog.get("anthropic").build_payload(chat, stream=False)
+    )
+
+
+def test_what_came_from_the_cache_is_counted():
+    raw = {"input_tokens": 5, "cache_creation_input_tokens": 10, "cache_read_input_tokens": 85}
+    usage = catalog.get("anthropic")._usage({**raw, "output_tokens": 1})
+    assert (usage.prompt_tokens, usage.cached_tokens) == (100, 85)
+    usage = catalog.get("gemini")._usage({"promptTokenCount": 100, "cachedContentTokenCount": 60})
+    assert (usage.prompt_tokens, usage.cached_tokens) == (100, 60)
+    details = {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 40}}
+    usage = catalog.get("openrouter").parse_usage({**details, "completion_tokens": 1})
+    assert (usage.prompt_tokens, usage.cached_tokens) == (100, 40)
+    assert "cached_tokens" not in usage.counts()

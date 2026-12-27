@@ -203,6 +203,7 @@ class ClaudeSubscriptionAdapter(LLMAdapter):
                         usage=Usage(
                             prompt_tokens=as_count(event.get("input_tokens")),
                             completion_tokens=as_count(event.get("output_tokens")),
+                            cached_tokens=as_count(event.get("cached_tokens")),
                         ).with_total(),
                     )
                 elif kind == "finish":

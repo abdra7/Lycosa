@@ -31,7 +31,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.agent_runtime import commands, prompt_tools
+from app.agent_runtime import commands, context, prompt_tools
 from app.core.config import get_settings
 from app.db.base import storable
 from app.db.session import get_runtime_sessionmaker
@@ -382,6 +382,19 @@ def _messages(session: AgentSession) -> list[Message]:
             open_calls = [c for c in message.tool_calls if c.id not in answered]
         whole.append(message)
     return whole + [_not_run(call) for call in open_calls]
+
+
+def _sent(session: AgentSession, tools: list[ToolSpec]) -> tuple[list[Message], list[ToolSpec]]:
+    """The conversation as this step sends it, and the tools: long results from
+    before go short (ADR-076). Without tools nobody could ask for them again."""
+    messages = _messages(session)
+    if not tools:
+        return messages, tools
+    before = list(session.state.get("short") or [])
+    messages, short = context.shorten(messages, before)
+    if short != before:
+        _set_state(session, short=short)
+    return messages, [*tools, context.SPEC] if short else tools
 
 
 def _not_run(call: ToolCall) -> Message:
@@ -762,11 +775,12 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
             await _announce(db, session, PROMPT_JSON)
             content, calls = await _prompt_json_step(db, ctx, session, target, system, specs)
         else:
+            sent, given = _sent(session, specs)
             request = LLMRequest(
                 model=target.model,
                 system=system,
-                messages=_messages(session),
-                tools=specs,
+                messages=sent,
+                tools=given,
                 reasoning_effort=session.state.get("effort"),
             )
             try:
@@ -782,7 +796,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
             _count_usage(session, result)
             content = result.response.content or ""
             calls = list(result.response.tool_calls)
-            named = {s.name: s for s in specs}
+            named = {s.name: s for s in given}
             if not calls and (said := prompt_tools.spoken_call(content, named)) is not None:
                 content, calls = "", [said]
             if not calls and _tools_unseen(target, request, result.response.usage):
@@ -1028,8 +1042,9 @@ async def _prompt_json_step(
 ) -> tuple[str, list[ToolCall]]:
     """One step in prompt-JSON: at most MAX_REPAIRS repairs. Returns the final
     text, or exactly one validated tool call. The model's text is never run."""
+    sent, specs = _sent(session, specs)
     by_name = {s.name: s for s in specs}
-    messages = prompt_tools.render(_messages(session))
+    messages = prompt_tools.render(sent)
     # where the provider can bind an answer to a JSON schema, the model can't miss
     # the format; a model that refuses it gets the plain protocol from then on
     bound = provider_spec(target.account.provider).capabilities.structured_output is True
@@ -1120,6 +1135,30 @@ async def _process(
             done = index + len(reads)
             continue
         call = ToolCall.model_validate(raw)
+        if call.name == context.EARLIER and session.state.get("short"):
+            # Lycosa has it itself: no computer and no question
+            await _announce_call(db, session, call, READ)
+            text, error = context.earlier(
+                _messages(session), session.state["short"], call.arguments.get("number")
+            )
+            if text is None:
+                await _tool_message(db, session, call, {"status": "failed", "error": error})
+            else:  # word for word: packed once more, a long one would lose its end
+                _append(
+                    session,
+                    Message(role="tool", tool_call_id=call.id, name=call.name, content=text),
+                )
+            await emit(
+                db,
+                session,
+                "tool_result",
+                call_id=call.id,
+                tool=call.name,
+                status="failed" if error else "succeeded",
+                error=error,
+                affected_paths=[],
+            )
+            continue
         tool = by_id.get(call.name)
         if tool is None:
             await _tool_message(

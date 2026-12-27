@@ -36,6 +36,13 @@ def user(text: str) -> list[ChatMessage]:
     return [ChatMessage(role="user", content=text)]
 
 
+def blocks_of(stdin: str) -> list[dict]:
+    """What Claude Code was given to read: one user message of blocks."""
+    line = json.loads(stdin)
+    assert line["type"] == "user" and line["message"]["role"] == "user"
+    return line["message"]["content"]
+
+
 async def collect(rt: ClaudeCodeRuntime, messages, model: str = "default") -> list[dict]:
     return [event async for event in rt.stream(messages, model)]
 
@@ -53,7 +60,12 @@ async def test_stream_yields_normalized_events(record) -> None:
     assert events[0] == {"type": "start", "model": "claude-test-5"}
     assert [e["text"] for e in events if e["type"] == "text"] == ["Hel", "lo"]
     usage = next(e for e in events if e["type"] == "usage")
-    assert usage == {"type": "usage", "input_tokens": 712, "output_tokens": 4}
+    assert usage == {
+        "type": "usage",
+        "input_tokens": 712,
+        "cached_tokens": 10,  # of these; they cost the plan a tenth
+        "output_tokens": 4,
+    }
     assert events[-1] == {"type": "finish", "reason": "stop", "model": "claude-test-5"}
 
 
@@ -67,7 +79,8 @@ async def test_call_runs_locked_down_in_an_empty_directory(record, monkeypatch) 
     assert argv[argv.index("--tools") + 1] == ""  # every tool disabled
     assert argv[argv.index("--output-format") + 1] == "stream-json"
     assert argv[argv.index("--model") + 1] == "sonnet"
-    assert seen["stdin"] == "the prompt"  # the prompt never goes on the command line
+    # the prompt never goes on the command line
+    assert blocks_of(seen["stdin"]) == [{"type": "text", "text": "the prompt"}]
     assert "the prompt" not in " ".join(argv)
     assert seen["cwd_entries"] == ["system-prompt.txt"]
     assert seen["api_key_in_env"] is False  # the plan is used, not an API key
@@ -217,13 +230,13 @@ async def test_status_signed_out(record, monkeypatch) -> None:
 
 
 def test_render_prompt_single_and_multi_turn() -> None:
-    system, prompt = render_prompt([ChatMessage(role="system", content="Be brief."), *user("Hi")])
-    assert prompt == "Hi"
+    system, blocks = render_prompt([ChatMessage(role="system", content="Be brief."), *user("Hi")])
+    assert blocks == [{"type": "text", "text": "Hi"}]
     assert system.startswith("Be brief.")
     assert "own tools are turned off" in system and "working directory" in system
     # Lycosa's prompt-JSON tools (Sprint 17 §13) must not be contradicted
     assert "no tools" not in system and "described above" in system
-    system, prompt = render_prompt(
+    system, blocks = render_prompt(
         [
             ChatMessage(role="user", content="Hi"),
             ChatMessage(role="assistant", content="Hello!"),
@@ -231,11 +244,32 @@ def test_render_prompt_single_and_multi_turn() -> None:
         ]
     )
     assert system.startswith("You are a helpful assistant.")
+    prompt = "".join(b["text"] for b in blocks)
     assert (
         prompt.index("<user>\nHi")
         < prompt.index("<assistant>\nHello!")
         < prompt.index("<user>\nAnd now?")
     )
+
+
+async def test_a_step_repeats_the_one_before_it_word_for_word(record) -> None:
+    """F-40: each step sent the whole conversation as one text, with a changing
+    folder name behind it. Nothing of it was ever found in the cache again, so an
+    agent paid the full price for everything at every step."""
+    said = [
+        ChatMessage(role="user" if i % 2 == 0 else "assistant", content=f"message {i} " * 50)
+        for i in range(9)
+    ]
+    steps = []
+    for length in (3, 5, 7, 9):
+        await collect(runtime(), said[:length])
+        steps.append(blocks_of(json.loads(record.read_text(encoding="utf-8"))["stdin"]))
+    for before, after in zip(steps, steps[1:], strict=False):
+        assert [b["text"] for b in after[: len(before)]] == [b["text"] for b in before]
+        assert len(after) - len(before) <= 20  # the cache looks back this far
+    for blocks in steps:  # the end of what comes again is marked, and nothing else
+        assert blocks[-1]["cache_control"] == {"type": "ephemeral"}
+        assert not any("cache_control" in b for b in blocks[:-1])
 
 
 def test_classify_failure() -> None:

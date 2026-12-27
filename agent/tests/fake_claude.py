@@ -77,7 +77,7 @@ def main() -> None:
             )
         )
         return
-    if "--input-format" in args:
+    if "--input-format" in args and "--system-prompt-file" not in args:
         control(args)
         return
     prompt = sys.stdin.read()

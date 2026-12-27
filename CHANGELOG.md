@@ -31,6 +31,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 - With quick answers to an agent's questions, a *Yes* could be refused with "Rate limit
   exceeded", because the page itself had asked too often. What you do is sent again now, and
   the page asks less often while an agent waits for you.
+- **An agent used far too many tokens in a long chat.** Every step sent every page and file of
+  the whole chat again. Long results of earlier work go short now; the model can ask for one of
+  them again, and the timeline keeps everything. With a Claude plan or an Anthropic key, what a
+  step repeats is read from Anthropic's cache, for a small part of the price.
+- Gemini 3 refused to go on with an agent's chat that another model had begun.
 - An agent couldn't read or change a text file in UTF-16 or Windows-1252. The file keeps its
   encoding.
 
