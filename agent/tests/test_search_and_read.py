@@ -124,7 +124,7 @@ def test_a_file_that_cannot_be_read_is_named(ask, root, monkeypatch):
     (root / "b.csv").write_text("NEEDLE")
     real = tools.Workspace.open_file
 
-    def locked(self, path):
+    def locked(self, path, checked=None):
         if path == "open-in-excel.csv":
             raise PermissionError(13, "in use")
         return real(self, path)
@@ -245,7 +245,8 @@ def test_a_match_at_the_end_of_a_long_line_is_shown(ask, root):
 
 
 def test_context_goes_over_the_parts_of_a_big_file(ask, root, monkeypatch):
-    monkeypatch.setattr("lycosa_agent.workspace.text.BLOCK", 64, raising=False)
+    monkeypatch.setattr("lycosa_agent.workspace.text.BLOCK", 64)
+    monkeypatch.setattr("lycosa_agent.workspace.text.HEAD", 16)
     lines = [f"line number {i}" for i in range(1, 61)]
     (root / "a.txt").write_text("\n".join(lines))
     result = ask("search_content", query="number", context=3)
@@ -371,3 +372,65 @@ def test_twenty_thousand_files_are_searched_in_time(ask, root):
     took = time.monotonic() - started
     assert found(result) == [("d099/f199.txt", 1)] and result.result["searched_files"] == 20_000
     assert took < 30, took  # 10 s on PC 1; a busy machine of GitHub is slower
+
+
+def test_a_small_file_is_read_once_and_takes_little_memory(ask, root, monkeypatch):
+    """4 MB for each small file cost 3 ms on Windows: 20,000 files took over 30 s."""
+    from contextlib import contextmanager
+
+    (root / "d").mkdir()
+    for i in range(40):
+        (root / "d" / f"f{i}.txt").write_text("a line\nNEEDLE\n")
+    real, asked = tools.Workspace.open_file, []
+
+    class Counted:
+        def __init__(self, file):
+            self._file = file
+
+        def read(self, size=-1):
+            asked.append(size)
+            return self._file.read(size)
+
+        def __getattr__(self, name):
+            return getattr(self._file, name)
+
+    @contextmanager
+    def counting(self, *args, **more):
+        with real(self, *args, **more) as (file, size):
+            yield Counted(file), size
+
+    monkeypatch.setattr(tools.Workspace, "open_file", counting)
+    assert len(found(ask("search_content", query="NEEDLE", path="d"))) == 40
+    assert len(asked) == 40 and max(asked) <= 64 * 1024
+
+
+def test_a_file_longer_than_its_head_is_read_to_its_end(root):
+    from lycosa_agent.workspace import text
+
+    (root / "a.log").write_bytes(b"x\n" * 40_000 + b"NEEDLE\n")
+    with open(root / "a.log", "rb") as file:
+        head = file.read(text.HEAD)
+        parts = "".join(text.blocks(file, text.UTF8, text.Guessed(), head))
+    assert parts.endswith("NEEDLE\n") and parts.count("\n") == 40_001
+
+
+def test_on_windows_a_folder_is_checked_once_and_a_link_is_still_refused(
+    ask, root, monkeypatch, tmp_path
+):
+    from lycosa_agent.workspace import fs
+
+    (root / "a" / "b").mkdir(parents=True)
+    for i in range(20):
+        (root / "a" / "b" / f"f{i}.txt").write_text("NEEDLE")
+    monkeypatch.setattr(fs, "POSIX_DIR_FD", False)
+    real, looked = os.lstat, []
+    monkeypatch.setattr(fs.os, "lstat", lambda p, **k: looked.append(str(p)) or real(p, **k))
+    assert len(found(ask("search_content", query="NEEDLE", path="a/b"))) == 20
+    folder = str((root / "a" / "b").resolve())
+    assert sum(p.endswith(folder) for p in looked) < 20  # threads may start together
+    ws = ask.runner.workspace(str(root.resolve()))
+    if sys.platform != "win32":
+        os.symlink(tmp_path, root / "out")
+        (tmp_path / "secret.txt").write_text("x")
+        with pytest.raises(fs.PathRefused), ws.open_file("out/secret.txt", set()):
+            pass

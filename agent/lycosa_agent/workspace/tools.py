@@ -51,7 +51,8 @@ MAX_LIST_ENTRIES = 2000
 MAX_SEARCH_ENTRIES = 200_000  # files and folders
 MAX_SEARCH_SECONDS = 30
 MAX_SEARCH_MATCHES = 500
-SEARCH_THREADS = 4  # Windows looks into each file that is opened, which takes time
+SEARCH_THREADS = 16  # Windows looks into each file that is opened, which takes time
+SEARCH_BATCH = 128  # files; for so long a folder counts as checked
 # the controller gives a model 20,000 characters of an answer and cuts off the rest.
 # What a tool says about its own answer has to be true for what the model gets
 ANSWER_CHARS = 18_000
@@ -844,17 +845,19 @@ def _search_file(
     literal: str | None,
     context: int,
     survey: Survey,
+    checked: set[str],
 ) -> _Searched:
     out, guessed = _Searched(), texts.Guessed()
     before: list[str] = []  # the last lines of the part before
     waiting: list[dict[str, Any]] = []  # matches whose next lines are in the part after
     number = 0
     try:
-        with ws.open_file(path) as (file, _):
-            encoding = texts.encoding_of(file.read(texts.HEAD))
+        with ws.open_file(path, checked) as (file, _):
+            head = file.read(texts.HEAD)
+            encoding = texts.encoding_of(head)
             if encoding is None:
                 return _Searched(problem="not_text")
-            for block in texts.blocks(file, encoding, guessed):
+            for block in texts.blocks(file, encoding, guessed, head):
                 if time.monotonic() > survey.deadline:
                     survey.stopped = "time"
                     break
@@ -1538,17 +1541,18 @@ class ToolRunner:
                 else:
                     links.append(path)
 
+        literal = None if a.get("regex") else query
+
         def look(path: str) -> _Searched:
-            return _search_file(
-                ws, path, pattern, None if a.get("regex") else query, a.get("context", 0), survey
-            )
+            return _search_file(ws, path, pattern, literal, a.get("context", 0), survey, checked)
 
         matches = _Matches()
         searched = 0
         why: dict[str, list[str]] = {}
         todo = files()
         with ThreadPoolExecutor(SEARCH_THREADS) as pool:
-            while not matches.full and (batch := list(islice(todo, 32))):
+            while not matches.full and (batch := list(islice(todo, SEARCH_BATCH))):
+                checked: set[str] = set()
                 for path, one in zip(batch, pool.map(look, batch), strict=True):
                     if one.problem:
                         why.setdefault(one.problem, []).append(path)

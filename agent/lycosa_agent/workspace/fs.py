@@ -130,9 +130,12 @@ class Workspace:
     # --- low-level, race-resistant access ------------------------------------------
 
     @contextmanager
-    def _parent(self, parts: tuple[str, ...]) -> Iterator[tuple[int | None, Path]]:
+    def _parent(
+        self, parts: tuple[str, ...], checked: set[str] | None = None
+    ) -> Iterator[tuple[int | None, Path]]:
         """Yield (dir_fd or None, parent path) for the parent of `parts`; every
-        component must be a real directory (never a link)."""
+        component must be a real directory (never a link). `checked`: folders that
+        needn't be looked at again on Windows, for reading many files at once."""
         parent_parts = parts[:-1]
         if POSIX_DIR_FD:
             flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
@@ -156,6 +159,10 @@ class Workspace:
                 os.close(fd)
         else:
             current = self.root
+            folder = display(parent_parts)
+            if checked is not None and folder in checked:
+                yield None, self.root.joinpath(*parent_parts)
+                return
             for name in parent_parts:
                 current = current / name
                 try:
@@ -164,6 +171,8 @@ class Workspace:
                     raise FsError("not_found", f"folder not found: {name}") from None
                 if _is_link(st) or not stat.S_ISDIR(st.st_mode):
                     raise PathRefused(f"{name!r} is not a folder (links are not followed)")
+            if checked is not None:
+                checked.add(folder)
             yield None, current
 
     @contextmanager
@@ -208,10 +217,12 @@ class Workspace:
         raise PathRefused("only regular files and folders are supported")
 
     @contextmanager
-    def open_file(self, relative: str) -> Iterator[tuple[BinaryIO, int]]:
+    def open_file(
+        self, relative: str, checked: set[str] | None = None
+    ) -> Iterator[tuple[BinaryIO, int]]:
         """A regular file, opened for reading, and its size."""
         parts = self._target(relative)
-        with self._parent(parts) as (fd, parent):
+        with self._parent(parts, checked) as (fd, parent):
             st = self._lstat(fd, parent, parts[-1])
             if st is None:
                 raise FsError("not_found", f"file not found: {display(parts)}")

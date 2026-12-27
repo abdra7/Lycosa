@@ -92,13 +92,24 @@ def _lenient(data: bytes, guessed: Guessed) -> str:
     return "\n".join(out)
 
 
-def blocks(file: BinaryIO, encoding: Encoding, guessed: Guessed) -> Iterator[str]:
-    """The text in parts of whole lines, so a file of any size can be searched."""
+def _pieces(file: BinaryIO, encoding: Encoding, head: bytes) -> Iterator[bytes]:
+    """The bytes behind the mark. A file that ended within `head` isn't read again:
+    a block for each small file costs Windows more time than the file itself."""
+    if len(head) < HEAD:
+        yield head[len(encoding.mark) :]
+        return
     file.seek(len(encoding.mark))
+    while data := file.read(BLOCK):
+        yield data
+
+
+def blocks(file: BinaryIO, encoding: Encoding, guessed: Guessed, head: bytes) -> Iterator[str]:
+    """The text in parts of whole lines, so a file of any size can be searched.
+    `head`: the first `HEAD` bytes, already read."""
     if encoding.width == 2:
         decoder = codecs.getincrementaldecoder(encoding.codec)("replace")
         rest = ""
-        while data := file.read(BLOCK):
+        for data in _pieces(file, encoding, head):
             rest += decoder.decode(data)
             cut = rest.rfind("\n") + 1
             if cut:
@@ -111,7 +122,7 @@ def blocks(file: BinaryIO, encoding: Encoding, guessed: Guessed) -> Iterator[str
             yield rest
         return
     left = b""
-    while data := file.read(BLOCK):
+    for data in _pieces(file, encoding, head):
         left += data
         cut = left.rfind(b"\n") + 1
         if cut:
