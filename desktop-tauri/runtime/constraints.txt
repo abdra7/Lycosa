@@ -51,6 +51,7 @@ pydantic-settings==2.15.0
 pydantic_core==2.46.5
 PyJWT==2.13.0
 pypdf==6.17.0
+pypdfium2==5.16.1
 python-docx==1.2.0
 python-dotenv==1.2.3
 python-multipart==0.0.32
@@ -67,5 +68,12 @@ urllib3==2.7.0
 uvicorn==0.52.4
 watchfiles==1.2.0
 websockets==17.1
+winrt-runtime==4.2.1
+winrt-Windows.Foundation==4!10.0.28000.3231
+winrt-Windows.Foundation.Collections==4!10.0.28000.3231
+winrt-Windows.Globalization==4!10.0.28000.3231
+winrt-Windows.Graphics.Imaging==4!10.0.28000.3231
+winrt-Windows.Media.Ocr==4!10.0.28000.3231
+winrt-Windows.Storage.Streams==4!10.0.28000.3231
 zeroconf==0.151.3; sys_platform != "darwin" or platform_machine != "x86_64"
 zeroconf==0.148.0; sys_platform == "darwin" and platform_machine == "x86_64"

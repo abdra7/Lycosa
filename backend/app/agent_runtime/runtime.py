@@ -31,7 +31,7 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.agent_runtime import commands, context, prompt_tools
+from app.agent_runtime import commands, context, documents, prompt_tools
 from app.core.config import get_settings
 from app.db.base import storable
 from app.db.session import get_runtime_sessionmaker
@@ -79,13 +79,15 @@ EXTERNAL = "external"
 # an action in the agent's browser (ADR-075). Only its computer sees the page, so it is
 # asked first which website and which button this is, and whether that needs the user
 BROWSER = "browser"
+# a document's bytes, made into text here (documents.py). It only reads
+DOCUMENT = "document"
 # which risks a mode exposes, and which of those need the user's approval
 ALLOWED = {
     "chat": set(),
     # read-only commands only (commands.decide), and websites on the owner's list
-    "plan": {READ, COMMAND, BROWSER},
-    "agent": {READ, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
-    "autonomous": {READ, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
+    "plan": {READ, DOCUMENT, COMMAND, BROWSER},
+    "agent": {READ, DOCUMENT, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
+    "autonomous": {READ, DOCUMENT, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
 }
 NEEDS_APPROVAL = {
     "chat": set(),
@@ -1345,7 +1347,7 @@ def _leading_reads(by_id: dict[str, dict[str, Any]], calls: list[dict[str, Any]]
     for raw in calls[:PARALLEL_READS]:
         call = ToolCall.model_validate(raw)
         tool = by_id.get(call.name)  # only the tools this mode permits
-        if tool is None or risk_of(tool, call.arguments) != READ:
+        if tool is None or risk_of(tool, call.arguments) not in (READ, DOCUMENT):
             break
         reads.append(call)
     return reads
@@ -1402,11 +1404,12 @@ async def _execute_reads(
         async def ask(call: ToolCall) -> dict[str, Any]:
             body = _tool_body(session, call, call.arguments)
             try:
-                return await node_link.call(
+                result = await node_link.call(
                     node, "POST", "/tools/execute", json=body, answer_seconds=TOOL_ANSWER_SECONDS
                 )
             except NodeLinkError as exc:
                 return _unreachable(exc)
+            return await _read_out(session, call, result)
 
         results = await asyncio.gather(*(ask(call) for call in calls))
     for call, result in zip(calls, results, strict=True):
@@ -1456,11 +1459,23 @@ async def _execute(
         _running_commands[session.id] = (await _node_target(db, session.node_id), running)
     try:
         result = await _node_post(db, session.node_id, "/tools/execute", body, answer_seconds)
+        if risk == DOCUMENT:
+            await db.commit()  # nothing stays open while the file is read
+            result = await _read_out(session, call, result)
     except RuntimeError_ as exc:
         result = _unreachable(exc)
     finally:
         _running_commands.pop(session.id, None)
     await _record_result(db, session, actor, call, risk, arguments, result)
+
+
+async def _read_out(
+    session: AgentSession, call: ToolCall, result: dict[str, Any]
+) -> dict[str, Any]:
+    """A document's text in the place of the file that its computer sent."""
+    if call.name != documents.TOOL:
+        return result
+    return await documents.answer(session.id, result, call.arguments.get("part"))
 
 
 async def _record_result(
@@ -1782,6 +1797,7 @@ async def _halt(session_id: uuid.UUID) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + STOP_WAIT_SECONDS
     while not task.done() and loop.time() < deadline:
+        documents.stop(session_id)
         if (call := _model_calls.get(session_id)) is not None:
             call.cancel()  # the turn sees CancelledError and rolls back that step
         await asyncio.wait({task}, timeout=0.1)

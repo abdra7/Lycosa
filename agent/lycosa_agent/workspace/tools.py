@@ -9,6 +9,7 @@ Terminal commands (shell.py) and the tools of the owner's MCP servers
 rolled back, and neither runs in a sandbox.
 """
 
+import base64
 import difflib
 import fnmatch
 import glob
@@ -78,6 +79,29 @@ EXTERNAL = "external"
 # An action in the agent's browser (ADR-075). Whether it asks depends on the page,
 # so the controller looks first (/tools/look-browser) and signs what it was told.
 BROWSER = "browser"
+# A document's bytes, which the controller makes into text with the reader of its knowledge
+# base (ADR-077). A kind of its own: a controller from before it doesn't offer the tool,
+# or a model would get the bytes.
+DOCUMENT = "document"
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024  # as for an upload to the knowledge base
+DOCUMENTS = {
+    ".pdf": "a PDF file",
+    ".docx": "a Word file",
+    ".doc": "a Word file",
+    ".xlsx": "an Excel file",
+    ".xlsm": "an Excel file",
+    ".xls": "an Excel file",
+    ".pptx": "a PowerPoint file",
+    ".ppt": "a PowerPoint file",
+    ".odt": "an OpenDocument file",
+    ".ods": "an OpenDocument file",
+    ".odp": "an OpenDocument file",
+    ".epub": "an EPUB book",
+    ".rtf": "an RTF file",
+    ".html": "an HTML page",
+    ".htm": "an HTML page",
+    ".xhtml": "an HTML page",
+}
 
 
 @dataclass(frozen=True)
@@ -139,6 +163,14 @@ TOOLS: dict[str, ToolDef] = {
                 ["path"],
             ),
             READ,
+            idempotent=True,
+        ),
+        ToolDef(
+            "read_document",
+            "Read the text of a Word, Excel, PowerPoint, PDF, OpenDocument, RTF, EPUB or HTML "
+            "file, in parts: next says where to go on. In your answer, name the file it is from.",
+            _obj({"path": _PATH, "part": {"type": "integer", "minimum": 1}}, ["path"]),
+            DOCUMENT,
             idempotent=True,
         ),
         ToolDef(
@@ -724,10 +756,18 @@ def _free_name(ws: Workspace, name: str) -> str:
     raise FsError("exists", f"there are too many files named {name}")
 
 
+def _kind_of(path: str) -> str | None:
+    """Which document a file is, by its name."""
+    return DOCUMENTS.get(os.path.splitext(path)[1].lower())
+
+
 def _not_text(path: str) -> FsError:
-    return FsError(
-        "not_text", f"{path} isn't a text file (Word, Excel, PDF, pictures and programs aren't)"
-    )
+    if kind := _kind_of(path):
+        return FsError(
+            "not_text",
+            f"{path} is {kind}: read_document gives its text. It can't be changed here",
+        )
+    return FsError("not_text", f"{path} isn't a text file (pictures and programs aren't)")
 
 
 def _decode(data: bytes, path: str) -> tuple[str, texts.Encoding]:
@@ -915,11 +955,16 @@ def _left_out(
         say.append(
             f"folders not looked into: {_some(survey.skipped, 8)}. To search one, name it in path"
         )
-    if not_text:
+    documents = [path for path in not_text or [] if _kind_of(path)]
+    if documents:
         say.append(
-            f"{_many(len(not_text), 'file')} left out that "
-            f"{'is' if len(not_text) == 1 else 'are'}n't text (Word, Excel, PDF, pictures, "
-            f"programs): {_some(not_text)}"
+            f"{_many(len(documents), 'document')} (Word, Excel, PDF …) not searched; "
+            f"read_document reads one: {_some(documents)}"
+        )
+    if other := [path for path in not_text or [] if not _kind_of(path)]:
+        say.append(
+            f"{_many(len(other), 'file')} left out that {'is' if len(other) == 1 else 'are'}n't "
+            f"text (pictures, programs): {_some(other)}"
         )
     if links:
         say.append(f"{_many(len(links), 'link')}, which are not followed: {_some(links)}")
@@ -1456,6 +1501,8 @@ class ToolRunner:
     def _dispatch(self, ws: Workspace, tool: str, a: dict[str, Any]):
         if tool == "read_file":
             return self._read_file(ws, a)
+        if tool == "read_document":
+            return self._read_document(ws, a["path"])
         if tool == "list_directory":
             depth = a.get("depth", 1)
             base = parts_of(a.get("path", ""))
@@ -1628,6 +1675,26 @@ class ToolRunner:
             except texts.OutOfRange as exc:
                 raise FsError("out_of_range", str(exc)) from None
         return value, [], None, more
+
+    def _read_document(self, ws: Workspace, path: str):
+        """The file as it is. `part` counts parts of its text, which is made elsewhere."""
+        if _kind_of(path) is None:
+            raise FsError(
+                "not_a_document",
+                f"{path} isn't a document that read_document knows (Word, Excel, PowerPoint, PDF, "
+                "OpenDocument, RTF, EPUB, HTML). For a text file use read_file",
+            )
+        try:
+            data = ws.read_bytes(path, MAX_DOCUMENT_BYTES)
+        except FsError as exc:
+            if exc.code != "too_large":
+                raise
+            most = MAX_DOCUMENT_BYTES // (1024 * 1024)
+            raise FsError(
+                "too_large", f"{path} is larger than {most} MB, the most for one"
+            ) from None
+        value = {"path": display(parts_of(path)), "base64": base64.b64encode(data).decode()}
+        return value, [], None, False
 
     def _edit(
         self,

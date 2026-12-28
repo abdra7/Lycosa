@@ -12,6 +12,14 @@ Lycosa itself is under the [MIT License](LICENSE). These parts come from others.
 
 The app shows this credit under **This computer → Data**.
 
+## Reading scanned PDF files on Windows
+
+**pypdfium2** by geisserml, with **PDFium** by the PDFium authors, and **PyWinRT** by Microsoft and David Lechner
+
+- Source: <https://github.com/pypdfium2-team/pypdfium2>, <https://pdfium.googlesource.com/pdfium/>, <https://github.com/pywinrt/pywinrt>
+- License: pypdfium2 names the [BSD 3-Clause License](https://opensource.org/license/bsd-3-clause) and the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), PDFium is under the BSD 3-Clause License, PyWinRT under the [MIT License](https://opensource.org/license/mit). Their full texts are in the installed folders `pypdfium2-*.dist-info` and `winrt_*.dist-info`.
+- Changes: none. The text recognition itself is the one of Windows; Lycosa brings none.
+
 ## The browser of the agent
 
 **Playwright for Python** by Microsoft, with the **Node.js** program that it brings

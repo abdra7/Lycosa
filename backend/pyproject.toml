@@ -31,6 +31,15 @@ dependencies = [
     # AES-GCM for LLM account credentials (ADR-031); already a transitive
     # dependency of keyring on Linux, now declared directly
     "cryptography>=42",
+    # scanned PDFs: draws the page, and Windows' own text recognition reads it
+    # (ADR-077). Other systems have no such part, so nothing is installed there
+    "pypdfium2>=5; sys_platform == 'win32'",
+    "winrt-Windows.Foundation>=4!10; sys_platform == 'win32'",
+    "winrt-Windows.Foundation.Collections>=4!10; sys_platform == 'win32'",
+    "winrt-Windows.Globalization>=4!10; sys_platform == 'win32'",
+    "winrt-Windows.Graphics.Imaging>=4!10; sys_platform == 'win32'",
+    "winrt-Windows.Media.Ocr>=4!10; sys_platform == 'win32'",
+    "winrt-Windows.Storage.Streams>=4!10; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -47,6 +56,7 @@ dev = [
     "fakeredis>=2.23",
     "mypy>=1.10",
     "types-PyYAML>=6.0",
+    "pypdfium2>=5",  # draws a page for a test, also where scans can't be read
 ]
 
 [tool.hatch.build.targets.wheel]

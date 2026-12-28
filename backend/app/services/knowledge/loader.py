@@ -4,12 +4,17 @@ import csv
 import io
 import json
 from collections.abc import Iterator
+from dataclasses import dataclass, field
 from io import BytesIO
 from typing import Any
 
 
 class ExtractionError(ValueError):
     """The document's text could not be extracted; message is operator-facing."""
+
+
+class NoTextLayer(ExtractionError):
+    """A PDF that is only pictures, and nothing here reads text from a picture."""
 
 
 # Extracted text may not exceed what a plain-text upload could carry (the raw
@@ -62,8 +67,26 @@ def _ocr_pdf(filename: str, reader: Any) -> str | None:
     return "\n\n".join(p for p in pages if p)
 
 
-def _extract_pdf(filename: str, data: bytes) -> str:
+@dataclass
+class PdfPages:
+    texts: list[str]
+    recognised: list[int] = field(default_factory=list)  # pages read from their picture
+    unread: list[int] = field(default_factory=list)  # pages that are a picture, not read
+
+
+def _shows_a_picture(page: Any) -> bool:
+    try:
+        return bool(page.images.keys())
+    except Exception:  # a page that can't be looked into isn't called empty
+        return True
+
+
+def pdf_pages(filename: str, data: bytes, seconds: float | None = None) -> PdfPages:
+    """The text of each page. Pages that are only a picture are read by text
+    recognition where this computer has one, for at most `seconds`, and named."""
     from pypdf import PdfReader
+
+    from app.services.knowledge import scanned
 
     try:
         reader = PdfReader(BytesIO(data))
@@ -78,19 +101,30 @@ def _extract_pdf(filename: str, data: bytes) -> str:
                     f"PDF {filename!r} is password-protected — upload a decrypted copy"
                 )
         budget = _TextBudget(filename)
-        text = "\n\n".join(budget.take(page.extract_text() or "") for page in reader.pages)
+        found = PdfPages([budget.take(page.extract_text() or "") for page in reader.pages])
+        empty = [i for i, text in enumerate(found.texts) if not text.strip()]
+        no_text = len(empty) == len(found.texts)
+        scans = empty if no_text else [i for i in empty if _shows_a_picture(reader.pages[i])]
     except ExtractionError:
         raise
     except Exception as exc:
         raise ExtractionError(
             f"could not parse PDF {filename!r} (corrupt or unsupported file): {exc}"
         ) from exc
-    if text.strip() or not len(reader.pages):
-        return text
-    # pages but no text layer: a scanned/image-only PDF (issue #29)
-    ocr_text = _ocr_pdf(filename, reader)
+    if not scans:
+        return found
+    # pages without a text layer: scanned, or only a picture (issue #29)
+    texts = scanned.read(data, scans, seconds)
+    for index, text in (texts or {}).items():
+        found.texts[index] = budget.take(text)
+        if text.strip():
+            found.recognised.append(index + 1)
+    found.unread = [i + 1 for i in scans if i not in (texts or {})]
+    if not no_text or found.recognised:
+        return found
+    ocr_text = "" if texts is not None else _ocr_pdf(filename, reader)
     if ocr_text is None:
-        raise ExtractionError(
+        raise NoTextLayer(
             f"PDF {filename!r} has no text layer — it looks like a scanned/image-only "
             "document. OCR support is not installed on this controller (install the "
             "backend's [ocr] extra plus the tesseract binary), or upload a text-layer PDF"
@@ -99,7 +133,11 @@ def _extract_pdf(filename: str, data: bytes) -> str:
         raise ExtractionError(
             f"PDF {filename!r} has no text layer and OCR found no readable text in its pages"
         )
-    return ocr_text
+    return PdfPages([ocr_text])
+
+
+def _extract_pdf(filename: str, data: bytes) -> str:
+    return "\n\n".join(pdf_pages(filename, data).texts)
 
 
 def _extract_docx(filename: str, data: bytes) -> str:
@@ -108,6 +146,7 @@ def _extract_docx(filename: str, data: bytes) -> str:
     import zipfile
 
     import docx
+    from docx.table import Table
 
     try:
         with zipfile.ZipFile(BytesIO(data)) as archive:
@@ -125,12 +164,15 @@ def _extract_docx(filename: str, data: bytes) -> str:
             f"could not parse DOCX {filename!r} (corrupt or unsupported file): {exc}"
         ) from exc
     budget = _TextBudget(filename)
-    blocks = [budget.take(p.text.strip()) for p in document.paragraphs if p.text.strip()]
-    for table in document.tables:
-        for row in table.rows:
-            cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
-            if cells:
-                blocks.append(budget.take(" | ".join(cells)))
+    blocks = []
+    for part in document.iter_inner_content():  # in the order of the file (F-46)
+        if isinstance(part, Table):
+            for row in part.rows:
+                cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                if cells:
+                    blocks.append(budget.take(" | ".join(cells)))
+        elif part.text.strip():
+            blocks.append(budget.take(part.text.strip()))
     if not blocks:
         raise ExtractionError(f"DOCX {filename!r} contained no extractable text")
     return "\n\n".join(blocks)
