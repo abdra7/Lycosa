@@ -3,8 +3,10 @@ file, its text is made here with the knowledge base's reader, in a process of it
 
 import base64
 import json
+import sys
 import time
 import uuid
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -316,3 +318,31 @@ def test_a_table_of_a_word_file_stays_where_it_stands():
     out = loader.BytesIO()
     document.save(out)
     assert loader.extract_text("p.docx", out.getvalue()) == "Drinks\n\n17\n\nCakes\n\n21"
+
+
+@pytest.mark.parametrize(
+    "seen, read",
+    [  # as Windows gives the words: from left to right, in every script
+        ("12 الملك طريق الزعفران، بلاط مقهى", "مقهى بلاط الزعفران، طريق الملك 12"),
+        ("اليوم Low 2 Tide قهوة", "قهوة Low 2 Tide اليوم"),
+        ("SAR 7400 السعر", "السعر 7400 SAR"),
+        ("The word سلام صباح is Arabic", "The word صباح سلام is Arabic"),
+        ("Warranty until 30 June 2027", "Warranty until 30 June 2027"),
+    ],
+)
+def test_a_scanned_line_from_right_to_left_keeps_its_order(monkeypatch, seen, read):
+    """F-51: every Arabic line of a scan was read backwards, word by word."""
+    imaging = SimpleNamespace(
+        BitmapAlphaMode=SimpleNamespace(IGNORE=0),
+        BitmapPixelFormat=SimpleNamespace(BGRA8=0),
+        SoftwareBitmap=SimpleNamespace(create_copy_from_buffer=lambda *_: None),
+    )
+    monkeypatch.setitem(sys.modules, "winrt.windows.graphics.imaging", imaging)
+    words = [
+        SimpleNamespace(text=word, bounding_rect=SimpleNamespace(x=100.0 * n))
+        for n, word in enumerate(seen.split())
+    ]
+    page = SimpleNamespace(lines=[SimpleNamespace(text=seen, words=words)])
+    waiting = SimpleNamespace(get=lambda: page)
+    engine = SimpleNamespace(recognize_async=lambda _: waiting)
+    assert scanned._recognise(engine, b"", 1, 1) == read

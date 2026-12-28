@@ -9,6 +9,7 @@ import contextlib
 import re
 import sys
 import time
+import unicodedata
 from collections.abc import Iterator, Sequence
 from typing import Any
 
@@ -70,13 +71,52 @@ def best_of(texts: Sequence[str]) -> str:
     return max(texts, key=lambda text: sum(len(word) for word in _WORD.findall(text)))
 
 
+def _side(word: str) -> str | None:
+    """Which way a word is written, by its first letter: "R", "L", or None for a number."""
+    for char in word:
+        if (kind := unicodedata.bidirectional(char)) in ("R", "AL"):
+            return "R"
+        if kind == "L":
+            return "L"
+    return None
+
+
+def _in_order(words: Sequence[tuple[float, str]]) -> str:
+    """A line's words (where each begins, the word) as a person reads them. Windows
+    gives them from left to right in every script, so an Arabic line came out backwards."""
+    placed = [word for _, word in sorted(words, key=lambda w: w[0])]
+    sides = [_side(word) for word in placed]
+    line = "R" if sides.count("R") >= sides.count("L") else "L"
+    if line == "R":
+        placed.reverse()
+        sides.reverse()
+    start = 0
+    while start < len(placed):  # words of the other direction, with the numbers between them
+        end = start + 1
+        if sides[start] not in (None, line):
+            for at in range(start + 1, len(placed)):
+                if sides[at] == line:
+                    break
+                if sides[at] is not None:
+                    end = at + 1
+            placed[start:end] = placed[start:end][::-1]
+        start = end
+    return " ".join(placed)
+
+
+def _line(line: Any) -> str:
+    if not any(_side(word) == "R" for word in line.text.split()):
+        return line.text
+    return _in_order([(word.bounding_rect.x, word.text) for word in line.words])
+
+
 def _recognise(engine: Any, pixels: bytes, width: int, height: int) -> str:
     from winrt.windows.graphics.imaging import BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap
 
     bitmap = SoftwareBitmap.create_copy_from_buffer(
         pixels, BitmapPixelFormat.BGRA8, width, height, BitmapAlphaMode.IGNORE
     )
-    return "\n".join(line.text for line in engine.recognize_async(bitmap).get().lines)
+    return "\n".join(_line(line) for line in engine.recognize_async(bitmap).get().lines)
 
 
 def read(data: bytes, pages: Sequence[int], seconds: float | None = None) -> dict[int, str] | None:
