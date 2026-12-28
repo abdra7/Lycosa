@@ -146,7 +146,9 @@ async def test_the_model_runs_there_and_the_tools_run_here(client, setup, db_ses
     assert {t["function"]["name"] for t in sent["tools"]} >= {"read_file", "create_file"}
     # its real counts, kept like those of any account, and no cost
     rows = (await db_session.scalars(select(LLMUsage))).all()
-    assert [(r.provider, r.account_id, r.total_tokens) for r in rows] == [("ollama", None, 1010)] * 2
+    assert [(r.provider, r.account_id, r.total_tokens) for r in rows] == [
+        ("ollama", None, 1010)
+    ] * 2
     assert all(r.estimated_cost is None for r in rows)
     saved = await db_session.scalar(select(AgentSession))
     await db_session.refresh(saved)
