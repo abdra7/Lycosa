@@ -223,12 +223,26 @@ export const api = {
   // --- the agent inside CLI sessions (ADR-047, Sprint 17 §13): created and
   // prompted through cliApi; its timeline, approvals, stop and undo are here
   agentNodeWorkspaces: (nodeId: string) => get<AgentNodeWorkspaces>(`/api/v1/agent/nodes/${enc(nodeId)}/workspaces`),
-  agentEvents: (id: string, after = 0) => get<AgentEvent[]>(`/api/v1/agent/sessions/${enc(id)}/events`, { query: [["after", String(after)]] }),
+  /** An agent's timeline: what is `known`, and what came since. The controller gives
+   * 500 entries at a time, so a long one was never shown to its end (F-47). */
+  agentEvents: async (id: string, known: AgentEvent[] = []) => {
+    let all = known;
+    for (;;) {
+      const last = all[all.length - 1]?.seq ?? 0;
+      const next = await get<AgentEvent[]>(`/api/v1/agent/sessions/${enc(id)}/events`, { query: [["after", String(last)]] });
+      const more = next.filter((e) => e.seq > last);
+      if (more.length) all = [...all, ...more];
+      if (!more.length || next.length < 500) return all;
+    }
+  },
   getAgentSession: (id: string) => get<AgentSession>(`/api/v1/agent/sessions/${enc(id)}`),
   /** For commands (ADR-049): remember = "Yes, and don't ask again"; feedback
    * goes to the agent with a rejection. */
   decideAgentApproval: (id: string, approvalId: string, decision: "approve" | "reject", extra: { remember?: boolean; feedback?: string } = {}) =>
     post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/approvals/${enc(approvalId)}`, { decision, ...extra }),
+  /** The user's answer to an agent's question (ADR-078). It allows nothing. */
+  answerAgentQuestion: (id: string, questionId: string, answer: string) =>
+    post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/questions/${enc(questionId)}`, { answer }),
   agentBackgroundCommands: (id: string) => get<AgentBackgroundCommand[]>(`/api/v1/agent/sessions/${enc(id)}/commands`),
   stopAgentBackgroundCommand: (id: string, taskId: string) => post<Record<string, unknown>>(`/api/v1/agent/sessions/${enc(id)}/commands/${enc(taskId)}/stop`, {}),
   stopAgentSession: (id: string) => post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/stop`, {}),

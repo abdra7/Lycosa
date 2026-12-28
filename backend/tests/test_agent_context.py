@@ -12,6 +12,7 @@ from app.models.agent_session import AgentSession
 from tests.test_agent_long_chat import fault
 from tests.test_agent_sessions import (
     AGENT,
+    OWN,
     TOOLS,
     ScriptedModel,
     new_session,
@@ -117,4 +118,4 @@ async def test_an_agent_without_long_results_gets_no_other_tool(client, setup, m
     with respx.mock(assert_all_called=False) as mock:
         sid = (await new_session(client, setup, mock)).json()["id"]
         await say(client, setup, sid)
-    assert {t.name for t in model.requests[0].tools} == {t["id"] for t in TOOLS["tools"]}
+    assert {t.name for t in model.requests[0].tools} == {t["id"] for t in TOOLS["tools"]} | OWN

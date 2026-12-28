@@ -15,6 +15,7 @@ from sqlalchemy import select
 
 from app.agent_runtime import commands, runtime
 from app.api.deps import DbDep, Principal, require_roles
+from app.db.base import storable
 from app.llm.accounts import Actor
 from app.models.agent_session import AgentCommandRule, AgentSession
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
@@ -31,6 +32,14 @@ class DecisionIn(BaseModel):
     # again" saves allow rules; "No" can tell the agent what to do instead
     remember: bool = False
     feedback: str | None = Field(default=None, max_length=2000)
+
+
+class AnswerIn(BaseModel):
+    """What the user says to an agent's question: one of its answers, or own words."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    answer: str = Field(min_length=1, max_length=2000)
 
 
 class RollbackIn(BaseModel):
@@ -138,6 +147,24 @@ async def decide_approval(
             remember=body.remember,
             feedback=body.feedback,
         )
+    except runtime.RuntimeError_ as exc:
+        raise _http(exc) from None
+    await db.refresh(session)
+    return _out(session)
+
+
+@router.post("/sessions/{session_id}/questions/{question_id}", response_model=SessionOut)
+async def answer_question(
+    session_id: uuid.UUID,
+    question_id: uuid.UUID,
+    body: AnswerIn,
+    principal: OperatorDep,
+    db: DbDep,
+) -> SessionOut:
+    actor = _actor(principal)
+    session = await _owned(db, session_id, actor)
+    try:
+        await runtime.answer_question(db, session, actor, question_id, storable(body.answer))
     except runtime.RuntimeError_ as exc:
         raise _http(exc) from None
     await db.refresh(session)

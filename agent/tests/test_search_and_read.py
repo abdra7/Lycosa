@@ -98,7 +98,7 @@ def test_files_that_are_not_text_are_named(ask, root):
     (root / "bill.pdf").write_bytes(b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\nstream")
     result = ask("search_content", query="espresso")
     assert found(result) == []
-    assert "2 files left out that aren't text" in left_out(result)
+    assert "2 documents (Word, Excel, PDF …) not searched" in left_out(result)
     assert "menu.docx" in left_out(result) and "bill.pdf" in left_out(result)
 
 

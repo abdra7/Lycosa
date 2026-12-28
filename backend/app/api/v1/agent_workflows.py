@@ -164,10 +164,11 @@ async def _ask(
     prompt: str,
     again: bool,
     without: set[Link],
+    alone: bool,
 ) -> str | None:
     """One card's part of a run; an agent gets the same prompt its own input box
     sends. `again`: its model had too many requests the last time. `without`: the
-    connections the run doesn't use."""
+    connections the run doesn't use. `alone`: a schedule or a webhook started it."""
     async with get_runtime_sessionmaker()() as db:
         session = await db.get(CliSession, session_id)
         if session is None:
@@ -180,7 +181,7 @@ async def _ask(
         try:
             if not chat:
                 _, agent = await start_agent_prompt(
-                    db, principal, session_id, prompt, again, without
+                    db, principal, session_id, prompt, again, without, alone
                 )
                 agent_id = agent.id
             elif again:
@@ -366,7 +367,9 @@ async def launch(
         agents,
         agent_workflow.plan(agents, start_at),
         {a.id: await _place(db, a) for a in agents},
-        lambda card, again, without: _ask(principal, card, text, again, without | unused),
+        lambda card, again, without: _ask(
+            principal, card, text, again, without | unused, alone=started_by is not None
+        ),
         _look,
         started_by,
     )

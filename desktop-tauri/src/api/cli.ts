@@ -22,6 +22,8 @@ export interface CliAgentStatus {
   session_id: string;
   mode: AgentMode;
   status: "idle" | "running" | "awaiting_approval" | "stopped" | "failed";
+  /** What it waits for, while it does. */
+  asks?: "approval" | "question" | null;
   last_error: string | null;
   /** Tokens of the agent's model calls in this session. */
   tokens?: Partial<TokenTotals> & { total: number } | null;
@@ -86,6 +88,8 @@ export const cliApi = {
 };
 
 export const taskIsRunning = (task: TaskInfo) => ["queued", "assigned", "running"].includes(task.status);
+/** In a composer, while the agent waits for its user. */
+export const waitsFor = (session: Pick<CliSession, "agent">) => session.agent?.asks === "question" ? "Waiting for your answer…" : "Waiting for your approval…";
 export const agentIsBusy = (session: CliSession) => !!session.agent && ["running", "awaiting_approval"].includes(session.agent.status);
 export const sessionIsRunning = (session: CliSession) => session.tasks.some(taskIsRunning) || agentIsBusy(session);
 export const usesTools = (session: CliSession) => (session.settings.agent?.mode ?? "chat") !== "chat";

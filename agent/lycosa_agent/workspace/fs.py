@@ -207,6 +207,15 @@ class Workspace:
             return "file"
         raise PathRefused("only regular files and folders are supported")
 
+    def is_dir(self, relative: str) -> bool:
+        """False too when a folder above it isn't there."""
+        try:
+            return self.kind(relative) == "dir"
+        except FsError as exc:
+            if exc.code != "not_found":
+                raise
+            return False
+
     @contextmanager
     def open_file(
         self, relative: str, checked: dict[str, str] | None = None

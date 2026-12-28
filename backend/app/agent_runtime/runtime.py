@@ -25,13 +25,13 @@ import re
 import uuid
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.agent_runtime import commands, context, prompt_tools
+from app.agent_runtime import commands, context, documents, own_tools, prompt_tools
 from app.core.config import get_settings
 from app.db.base import storable
 from app.db.session import get_runtime_sessionmaker
@@ -79,13 +79,15 @@ EXTERNAL = "external"
 # an action in the agent's browser (ADR-075). Only its computer sees the page, so it is
 # asked first which website and which button this is, and whether that needs the user
 BROWSER = "browser"
+# a document's bytes, made into text here (documents.py). It only reads
+DOCUMENT = "document"
 # which risks a mode exposes, and which of those need the user's approval
 ALLOWED = {
     "chat": set(),
     # read-only commands only (commands.decide), and websites on the owner's list
-    "plan": {READ, COMMAND, BROWSER},
-    "agent": {READ, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
-    "autonomous": {READ, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
+    "plan": {READ, DOCUMENT, COMMAND, BROWSER},
+    "agent": {READ, DOCUMENT, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
+    "autonomous": {READ, DOCUMENT, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
 }
 NEEDS_APPROVAL = {
     "chat": set(),
@@ -104,6 +106,7 @@ PARALLEL_READS = 4  # calls that only read run side by side
 MAX_MESSAGES = 200
 MAX_TOOL_RESULT_CHARS = 20_000
 APPROVAL_TTL = timedelta(minutes=10)
+QUESTION_TTL = timedelta(days=3650)  # an answer allows nothing, so it is never too late
 TOOL_ANSWER_SECONDS = 90.0
 EXTERNAL_ANSWER_SECONDS = 150.0  # the agent gives an MCP server 120
 BROWSER_ANSWER_SECONDS = 150.0  # waiting for a free browser, and a slow website
@@ -159,9 +162,9 @@ BROWSER_NOTE = (
 )
 
 STOPPED_NOTE = (
-    "Before this message the user pressed Stop. The task before it is over: don't go on with "
-    "it and don't do its open steps, unless this message asks for that. Do only what this "
-    "message says."
+    "Do now what the user's message above says, from its beginning, even when it is the same "
+    "task again. Do only that: before it, the user pressed Stop, and the work of that time is "
+    "over. Don't go on with steps of it that this message doesn't ask for."
 )
 
 COPY_NOTE = (
@@ -393,7 +396,7 @@ def _messages(session: AgentSession) -> list[Message]:
 def _sent(session: AgentSession, tools: list[ToolSpec]) -> tuple[list[Message], list[ToolSpec]]:
     """The conversation as this step sends it, and the tools: long results from
     before go short (ADR-076). Without tools nobody could ask for them again."""
-    messages = _messages(session)
+    messages = _with_plan(session, _messages(session))
     if not tools:
         return messages, tools
     before = list(session.state.get("short") or [])
@@ -401,6 +404,19 @@ def _sent(session: AgentSession, tools: list[ToolSpec]) -> tuple[list[Message], 
     if short != before:
         _set_state(session, short=short)
     return messages, [*tools, context.SPEC] if short else tools
+
+
+def _with_plan(session: AgentSession, messages: list[Message]) -> list[Message]:
+    """In a very long task the model's own call with its list falls out of the
+    conversation. Then the list stands in the first message, the same at every step."""
+    steps = session.state.get("plan")
+    if not steps or not messages:
+        return messages
+    if any(c.name == own_tools.PLAN for m in messages for c in m.tool_calls):
+        return messages
+    first = messages[0]
+    content = f"{first.text()}\n\n{own_tools.reminder(steps)}"
+    return [first.model_copy(update={"content": content}), *messages[1:]]
 
 
 def _not_run(call: ToolCall) -> Message:
@@ -452,13 +468,15 @@ async def start_turn(
     answers: str | None = None,
     note: str | None = None,
     said: Sequence[Turn] = (),
+    alone: bool = False,
 ) -> None:
     """`knowledge` (a RetrievalResult) adds the retrieved excerpts to what the
     model reads; the timeline shows the prompt and which files they came from.
     `answers` are those of the agents this one builds on (ADR-058). They stay in
     the conversation, so the same ones are sent once. `note` is what Lycosa has
     to say about the agent's copy of the project (ADR-061). `said` are the plain
-    answers of the same chat; the agent hears each one once (F-06)."""
+    answers of the same chat; the agent hears each one once (F-06). `alone`: a
+    schedule or another program began this, so nobody waits for a question."""
     if session.status in ("running", "awaiting_approval"):
         raise RuntimeError_(409, "The agent is busy; wait for it or stop it first")
     await _hear(db, session, said)
@@ -477,10 +495,15 @@ async def start_turn(
     if note:
         content = f"{content}\n\n<lycosa>\n{note}\n</lycosa>"
     _append(session, Message(role="user", content=content))
+    plan = session.state.get("plan")
+    over = bool(plan) and (session.status == "stopped" or own_tools.finished(plan))
     # a turn that ended early must not eat the budget of this one
     _set_state(
         session,
         iterations=0,
+        questions=0,
+        alone=alone,
+        plan=None if over else plan,
         turn_tokens=0,
         turn_cost=0.0,
         turn_uncounted=False,
@@ -488,6 +511,8 @@ async def start_turn(
     )
     _begin(session)
     await emit(db, session, "user", text=text)
+    if over:  # the list of a task that is done or stopped goes from the page
+        await emit(db, session, "plan", steps=[])
     if knowledge is not None:
         sources = [
             {"collection": c.collection, "file": c.source, "score": round(c.score, 2)}
@@ -758,6 +783,8 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         )
         for t in tools
     ]
+    if tools:
+        specs += own_tools.specs(alone=bool(session.state.get("alone")))
     ctx = gateway.CallContext(actor=actor, purpose="agent")
     budget = step_budget(target.account)
     iterations = int(session.state.get("iterations", 0))
@@ -781,6 +808,8 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
             system += f"\nYou are {session.title}."
         if copy := session.state.get("worktree"):
             system += "\n" + COPY_NOTE.format(branch=copy["branch"])
+        if session.state.get("alone"):
+            system += f"\n{own_tools.ALONE_NOTE}"
         if specs and tool_strategy(session, target.account) == PROMPT_JSON:
             await _announce(db, session, PROMPT_JSON)
             content, calls = await _prompt_json_step(db, ctx, session, target, system, specs)
@@ -1169,6 +1198,12 @@ async def _process(
                 affected_paths=[],
             )
             continue
+        if by_id and call.name in (own_tools.ASK, own_tools.PLAN):
+            if not await _own_tool(db, session, call, answered=call.id in decided):
+                _set_state(session, pending=calls[index:])
+                await db.commit()
+                return False
+            continue
         tool = by_id.get(call.name)
         if tool is None:
             await _tool_message(
@@ -1329,6 +1364,51 @@ async def _process(
     return True
 
 
+async def _own_tool(
+    db: AsyncSession, session: AgentSession, call: ToolCall, *, answered: bool
+) -> bool:
+    """A question to the user, or the agent's task list. False: it waits for the
+    user now. Nothing runs meanwhile and no model is asked."""
+    if answered:
+        said = session.state.get("answer") or {}
+        await _tool_message(db, session, call, own_tools.answered(str(said.get("text"))))
+        return True
+    arguments, wrong = own_tools.cleaned(call.name, call.arguments)
+    if call.name == own_tools.ASK and not wrong:
+        asked = int(session.state.get("questions") or 0)
+        if session.state.get("alone"):
+            wrong = own_tools.ALONE_NOTE
+        elif asked >= own_tools.MAX_QUESTIONS:
+            wrong = own_tools.TOO_MANY
+        else:
+            record = AgentApproval(
+                session_id=session.id,
+                call_id=call.id,
+                tool=call.name,
+                args_sha256=args_sha256(call.arguments),
+                arguments=arguments,
+                risk=own_tools.QUESTION,
+                status="pending",
+                expires_at=datetime.now(UTC) + QUESTION_TTL,
+            )
+            db.add(record)
+            await db.flush()
+            _set_state(session, questions=asked + 1)
+            session.status = "awaiting_approval"
+            await emit(
+                db, session, "question", question_id=str(record.id), call_id=call.id, **arguments
+            )
+            return False
+    if wrong:
+        await _tool_message(db, session, call, {"status": "failed", "error": wrong})
+        await emit(db, session, "tool_denied", call_id=call.id, tool=call.name, reason=wrong)
+        return True
+    _set_state(session, plan=arguments["steps"])
+    await emit(db, session, "plan", steps=arguments["steps"])
+    await _tool_message(db, session, call, {"status": "succeeded"})
+    return True
+
+
 async def _stopped(db: AsyncSession, session: AgentSession) -> bool:
     """Whether a Stop was saved meanwhile, by whichever worker. The row stays
     locked until the next commit, so none can come between this and the action."""
@@ -1345,7 +1425,7 @@ def _leading_reads(by_id: dict[str, dict[str, Any]], calls: list[dict[str, Any]]
     for raw in calls[:PARALLEL_READS]:
         call = ToolCall.model_validate(raw)
         tool = by_id.get(call.name)  # only the tools this mode permits
-        if tool is None or risk_of(tool, call.arguments) != READ:
+        if tool is None or risk_of(tool, call.arguments) not in (READ, DOCUMENT):
             break
         reads.append(call)
     return reads
@@ -1402,11 +1482,12 @@ async def _execute_reads(
         async def ask(call: ToolCall) -> dict[str, Any]:
             body = _tool_body(session, call, call.arguments)
             try:
-                return await node_link.call(
+                result = await node_link.call(
                     node, "POST", "/tools/execute", json=body, answer_seconds=TOOL_ANSWER_SECONDS
                 )
             except NodeLinkError as exc:
                 return _unreachable(exc)
+            return await _read_out(session, call, result)
 
         results = await asyncio.gather(*(ask(call) for call in calls))
     for call, result in zip(calls, results, strict=True):
@@ -1456,11 +1537,23 @@ async def _execute(
         _running_commands[session.id] = (await _node_target(db, session.node_id), running)
     try:
         result = await _node_post(db, session.node_id, "/tools/execute", body, answer_seconds)
+        if risk == DOCUMENT:
+            await db.commit()  # nothing stays open while the file is read
+            result = await _read_out(session, call, result)
     except RuntimeError_ as exc:
         result = _unreachable(exc)
     finally:
         _running_commands.pop(session.id, None)
     await _record_result(db, session, actor, call, risk, arguments, result)
+
+
+async def _read_out(
+    session: AgentSession, call: ToolCall, result: dict[str, Any]
+) -> dict[str, Any]:
+    """A document's text in the place of the file that its computer sent."""
+    if call.name != documents.TOOL:
+        return result
+    return await documents.answer(session.id, result, call.arguments.get("part"))
 
 
 async def _record_result(
@@ -1563,16 +1656,18 @@ async def _tool_message(
 # --- user decisions ---------------------------------------------------------------
 
 
-async def decide(
-    db: AsyncSession,
-    session: AgentSession,
-    actor: Actor,
-    approval_id: uuid.UUID,
-    approve: bool,
-    *,
-    remember: bool = False,
-    feedback: str | None = None,
-) -> None:
+def asks_for(session: AgentSession) -> Literal["approval", "question"] | None:
+    """What an agent that stands still wants from its user."""
+    if session.status != "awaiting_approval":
+        return None
+    pending = (session.state or {}).get("pending") or [{}]
+    return "question" if pending[0].get("name") == own_tools.ASK else "approval"
+
+
+async def _waited_for(
+    db: AsyncSession, session: AgentSession, approval_id: uuid.UUID
+) -> tuple[AgentApproval, ToolCall]:
+    """What the agent waits for right now, with the session's row locked."""
     approval = await db.get(AgentApproval, approval_id)
     if approval is None or approval.session_id != session.id:
         raise RuntimeError_(404, "Approval not found")
@@ -1588,6 +1683,46 @@ async def decide(
     first = ToolCall.model_validate(pending[0])
     if args_sha256(first.arguments) != approval.args_sha256 or first.name != approval.tool:
         raise RuntimeError_(409, "The action changed; it was not approved")
+    return approval, first
+
+
+async def answer_question(
+    db: AsyncSession, session: AgentSession, actor: Actor, question_id: uuid.UUID, text: str
+) -> None:
+    """The user's answer. It goes to the model and allows nothing (ADR-078)."""
+    question, _ = await _waited_for(db, session, question_id)
+    if question.risk != own_tools.QUESTION:
+        raise RuntimeError_(409, "This asks for your permission: approve or reject it")
+    question.status = "answered"
+    question.decided_by_user_id, question.decided_at = actor.user_id, datetime.now(UTC)
+    _set_state(session, answer={"text": text})
+    session.status = "running"
+    session.heartbeat_at = datetime.now(UTC)  # a fresh lease, as after an approval
+    await emit(
+        db,
+        session,
+        "answer",
+        question_id=str(question.id),
+        call_id=question.call_id,
+        answer=text,
+    )
+    await db.commit()
+    spawn_resume(session.id, actor, question.id)
+
+
+async def decide(
+    db: AsyncSession,
+    session: AgentSession,
+    actor: Actor,
+    approval_id: uuid.UUID,
+    approve: bool,
+    *,
+    remember: bool = False,
+    feedback: str | None = None,
+) -> None:
+    approval, first = await _waited_for(db, session, approval_id)
+    if approval.risk == own_tools.QUESTION:
+        raise RuntimeError_(409, "This is a question of the agent; answer it")
     expires = (
         approval.expires_at
         if approval.expires_at.tzinfo
@@ -1782,6 +1917,7 @@ async def _halt(session_id: uuid.UUID) -> None:
     loop = asyncio.get_running_loop()
     deadline = loop.time() + STOP_WAIT_SECONDS
     while not task.done() and loop.time() < deadline:
+        documents.stop(session_id)
         if (call := _model_calls.get(session_id)) is not None:
             call.cancel()  # the turn sees CancelledError and rolls back that step
         await asyncio.wait({task}, timeout=0.1)

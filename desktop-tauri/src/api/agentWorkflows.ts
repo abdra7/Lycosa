@@ -148,7 +148,7 @@ const STATES: Record<AgentState["key"], string> = {
 /** What an agent is doing, or how its last work ended. */
 export function agentState(agent: WorkflowAgent, run: AgentRun | null | undefined): AgentState {
   const is = (key: AgentState["key"]): AgentState => ({ key, label: STATES[key] });
-  if (agent.agent?.status === "awaiting_approval") return is("approval");
+  if (agent.agent?.status === "awaiting_approval") return agent.agent.asks === "question" ? { key: "approval", label: "Needs an answer" } : is("approval");
   if (isTrigger(agent)) return { key: "ready", label: "enabled" in agent.block!.config && !agent.block!.config.enabled ? "Off" : "On" };
   const step = run?.steps[agent.id];
   const last = agent.tasks[agent.tasks.length - 1];

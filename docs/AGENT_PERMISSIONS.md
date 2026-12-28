@@ -46,6 +46,8 @@ You choose a mode for each session or workflow agent.
 | | Chat | Plan | Agent | Autonomous |
 |---|---|---|---|---|
 | Read, list and search files, git status and diff | – | runs | runs | runs |
+| Read a Word, Excel, PowerPoint or PDF file | – | runs | runs | runs |
+| Ask you a question, keep a task list | – | runs | runs | runs |
 | Create, edit, move, copy | – | – | **asks** | runs |
 | Delete, overwrite | – | – | **asks** | **asks** |
 | Read-only commands (`ls`, `cat`, `git log` …) | – | runs | runs | runs |
@@ -70,6 +72,11 @@ You choose a mode for each session or workflow agent.
   whose output goes into a file (`> report.txt`) asks each time. To take
   one back: *Workflows* → the agent → *Settings* → *Doesn't ask before*.
 - **No** can carry a note, which the agent reads.
+- **Your answer to an agent's question is not a permission** either. An agent can put a
+  question with a few answers into its chat when it needs your choice, at most three in one
+  task. If you answer "yes, delete it", the delete still asks. It waits until you answer or
+  press *Stop*; while it waits no model is called, so that costs no tokens. In a run that a
+  schedule or a webhook started, nobody is there: the agent decides, and says what it assumed.
 - What a file, a web page, a command, another agent or an MCP server says is never a
   permission. If such a text tells the model to delete something and the model
   tries, you are still asked.
@@ -78,6 +85,12 @@ You choose a mode for each session or workflow agent.
 
 - **Files:** only inside the allowed folder. Links and Windows junctions are never
   followed. `git` runs without the repository's hooks and filters.
+- **Documents:** Word, Excel, PowerPoint, PDF, OpenDocument, RTF, EPUB and HTML up to 20 MB,
+  only to read. The text is made on the controller, by the same reader as for *Knowledge*, in a
+  process of its own that is ended after a minute. **A scanned PDF** is read with the text
+  recognition of Windows, in the languages you have installed there (*Settings → Time &
+  language → Language & region*). The agent is told that letters and numbers from it can be
+  wrong, and which pages weren't read. On macOS and Linux it says that it can't read a scan.
 - **Search:** text files of any size, in UTF-8, UTF-16 and Windows-1252. The agent is told
   what a search left out: Word, Excel, PDF and pictures, links, what couldn't be read, the
   folders `.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build` and `target` unless

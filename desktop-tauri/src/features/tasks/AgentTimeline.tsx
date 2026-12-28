@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
 import { agentIsBusy, type CliSession } from "../../api/cli";
@@ -9,6 +9,7 @@ import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
+import { Question } from "./AgentAsks";
 import { BROWSER_TOOLS, browserStep, fieldsOf, inWords, ruleName } from "./browserWords";
 
 export const AGENT_MODES = [
@@ -25,9 +26,10 @@ export const AGENT_MODES = [
 export function useAgentEvents(session: CliSession, atWork = 1) {
   const id = session.agent?.session_id;
   const busy = agentIsBusy(session);
+  const queries = useQueryClient();
   const events = useQuery({
     queryKey: ["agent", "events", id],
-    queryFn: () => api.agentEvents(id!),
+    queryFn: () => api.agentEvents(id!, queries.getQueryData<AgentEvent[]>(["agent", "events", id])),
     enabled: !!id,
     // while it waits for the user, nothing new comes before his answer (F-38)
     refetchInterval: busy ? Math.max(session.agent?.status === "awaiting_approval" ? 4000 : 0, 1000 * Math.max(1, atWork)) : false,
@@ -41,7 +43,7 @@ export function useAgentEvents(session: CliSession, atWork = 1) {
  * question, the page's state follows at once. */
 export function useTurn(session: CliSession, events: AgentEvent[] | undefined, refresh: () => unknown) {
   const latest = events?.[events.length - 1];
-  const turned = !!latest && ["finish", "stopped", "error", "approval_requested"].includes(latest.kind) && session.agent?.status === "running" ? latest.seq : null;
+  const turned = !!latest && ["finish", "stopped", "error", "approval_requested", "question"].includes(latest.kind) && session.agent?.status === "running" ? latest.seq : null;
   useEffect(() => { if (turned !== null) void refresh(); }, [turned, refresh]);
 }
 
@@ -195,14 +197,17 @@ function callText(args: unknown): string {
   return given.length === 1 ? short(given[0]![1]) : given.map(([key, value]) => `${key}: ${short(value)}`).join(" · ");
 }
 
-export function AgentEventRow({ event: e, decided, waiting, undone, disabled, onDecide, onUndo }: {
+export function AgentEventRow({ event: e, decided, waiting, answers, undone, disabled, onDecide, onAnswer, onUndo }: {
   event: AgentEvent;
   decided: boolean;
-  /** The agent is waiting for an approval right now. */
+  /** The agent is waiting for its user right now. */
   waiting: boolean;
+  /** The user's answers, by question. */
+  answers: Map<string, string>;
   undone: boolean;
   disabled: boolean;
   onDecide: Decide;
+  onAnswer: (questionId: string, text: string) => void;
   onUndo?: (checkpointId: string) => void;
 }) {
   const p = e.payload;
@@ -242,6 +247,8 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
           <Button variant="outlined" disabled={disabled} onClick={() => onDecide(String(p["approval_id"]), "reject")}>Reject</Button>
         </div>}
       </div>;
+    case "question":
+      return <Question p={p} answer={answers.get(String(p["question_id"]))} open={waiting} disabled={disabled} onAnswer={onAnswer} />;
     case "approval_decided": {
       const saved = (p["saved_rules"] as string[] | undefined) ?? [];
       return <p className="small muted">Decision: {String(p["decision"])}{saved.length ? ` · won't ask again for ${saved.map(ruleName).join(", ")}` : ""}{p["feedback"] ? ` · “${String(p["feedback"])}”` : ""}</p>;

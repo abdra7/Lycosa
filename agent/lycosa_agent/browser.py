@@ -487,6 +487,7 @@ class Session:
         browser = self._playwright.chromium.launch(
             executable_path=path,
             downloads_path=self._folders[0],
+            artifacts_dir=self._folders[0],  # else a folder of its own stays after a Stop
             headless=not self._owner.visible,
             chromium_sandbox=not root,
             proxy={"server": f"http://127.0.0.1:{proxy.port}"},

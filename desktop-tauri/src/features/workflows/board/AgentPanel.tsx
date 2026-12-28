@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { agentProblem, agentState, answersFrom, modelLabel, type AgentFields, type AgentRun, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
-import { agentIsBusy, sessionIsRunning, stopOf, usesTools } from "../../../api/cli";
+import { agentIsBusy, sessionIsRunning, stopOf, usesTools, waitsFor } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { credentialProblem, friendly } from "../../../api/errors";
 import { displayPath, localTime } from "../../../api/format";
@@ -13,6 +13,7 @@ import { Icon } from "../../../components/icons";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
 import { CredentialAction } from "../../llm/UpdateKey";
+import { TaskList, useAnswers } from "../../tasks/AgentAsks";
 import { AGENT_MODES, AgentEventRow, BackgroundCommands, editsOf, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "../../tasks/AgentTimeline";
 import { ruleName } from "../../tasks/browserWords";
 import { agentIcon, StateChip } from "./AgentCard";
@@ -106,6 +107,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   const busy = pending || sessionIsRunning(agent);
   const decided = useDecidedApprovals(events.data);
   const undone = useUndoneCheckpoints(events.data);
+  const answers = useAnswers(events.data);
   const background = useBackgroundCommands(agent, events.data);
   const agentId = agent.agent?.session_id;
   const waiting = agent.agent?.status === "awaiting_approval";
@@ -113,8 +115,9 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   const talk = [
     ...agent.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn key={`t:${t.id}`} agent={agent} task={t} /> })),
     ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), key: `e:${e.seq}`, node: (
-      <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
+      <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
         onDecide={(approval, decision, extra) => void act(() => api.decideAgentApproval(agentId!, approval, decision, extra))}
+        onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
         onUndo={agentIsBusy(agent) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />
     ) })),
   ].sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -132,6 +135,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   return (
     <>
       <section className="wf-chat">
+        <TaskList key={agentId} events={agentId ? events.data : undefined} />
         <div className="wf-log" ref={log} role="log" aria-label={`Chat with ${agent.name}`} aria-live="polite">
           {!talk.length && !sent && <p className="muted small wf-empty-chat">Nothing here yet. Write to this agent below, or run the workflow.</p>}
           {talk.map((t) => t.node)}
@@ -145,7 +149,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
           {problem.again && <Button variant="outlined" icon="refresh" onClick={onAgain}>Run again from here</Button>}
         </div>}
         <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-          <textarea aria-label={`Message to ${agent.name}`} rows={2} maxLength={10000} value={draft} disabled={busy} placeholder={waiting ? "Waiting for your approval…" : busy ? "Working…" : "Ask the agent to continue, modify, or provide more details…"}
+          <textarea aria-label={`Message to ${agent.name}`} rows={2} maxLength={10000} value={draft} disabled={busy} placeholder={waiting ? waitsFor(agent) : busy ? "Working…" : "Ask the agent to continue, modify, or provide more details…"}
             onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
           <div className="row">
             <span className="small muted grow">{before.length ? `Also gets the latest answers of ${before.map((b) => b.name).join(", ")}.` : "Shift + Enter for a new line."}</span>

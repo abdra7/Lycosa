@@ -684,10 +684,13 @@ def test_a_file_that_nobody_asked_for_is_not_saved(net, browsers):
 
 @real
 @pytest.mark.parametrize("end", ["stop", "hangs", "leaves"])
-def test_nothing_of_a_browser_stays_on_the_disk(net, browsers, monkeypatch, end):
+def test_nothing_of_a_browser_stays_on_the_disk(net, browsers, monkeypatch, tmp_path, end):
     """Its cookies too: a browser ended by force doesn't tidy up."""
     from playwright.sync_api import Browser
 
+    for name in ("TMPDIR", "TEMP", "TMP"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
     net.pages["shop.test-web.org/"] = (
         "<script>document.cookie='secret=1;max-age=9999'</script>"
         "<a href='data:text/plain,x' download='a.txt'>File</a>"
@@ -707,6 +710,8 @@ def test_nothing_of_a_browser_stays_on_the_disk(net, browsers, monkeypatch, end)
         session.join(20)
     assert not session._thread.is_alive()
     assert [f for f in folders if f.exists()] == []
+    left = [f.name for f in tmp_path.iterdir() if f.name.startswith(("playwright", "lycosa-"))]
+    assert left == []
 
 
 @real

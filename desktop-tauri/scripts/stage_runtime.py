@@ -376,6 +376,11 @@ def smoke_check(python_root: Path, out: Path) -> None:
         "assert '/api/v1/cli/sessions/{session_id}/tasks' in paths, 'Bundled backend is missing CLI execution'; "
         "print('imports and CLI routes ok, backend', APP_VERSION)"
     )
+    if os.name == "nt":  # what reads a scanned PDF there (ADR-077)
+        code = (
+            "import pypdfium2, winrt.windows.media.ocr, winrt.windows.graphics.imaging, "
+            "winrt.windows.globalization, winrt.windows.storage.streams; " + code
+        )
     subprocess.run(
         [str(python_exe(python_root)), "-c", code],
         check=True, env=env, cwd=out / "backend",

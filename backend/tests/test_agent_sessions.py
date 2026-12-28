@@ -58,6 +58,9 @@ TOOLS = {
 }
 
 
+OWN = {"ask_user", "update_plan"}  # of every agent, without a computer (ADR-078)
+
+
 def reply(text="", calls=()):
     return LLMResponse(
         content=text,
@@ -243,6 +246,7 @@ async def test_autonomous_writes_run_and_results_go_back_to_the_model(
         "list_directory",
         "create_file",
         "delete_file",
+        *OWN,
     }
     assert (
         (await db_session.execute(select(AuditLog).where(AuditLog.action == "agent.tool.execute")))
@@ -355,7 +359,7 @@ async def test_plan_mode_never_exposes_or_runs_writes(client, setup, monkeypatch
         execute = mock.post(f"{AGENT}/tools/execute")
         await say(client, setup, sid)
     _, events = await state(client, setup, sid)
-    assert {t.name for t in model.requests[0].tools} == {"read_file", "list_directory"}
+    assert {t.name for t in model.requests[0].tools} == {"read_file", "list_directory", *OWN}
     assert any(e["kind"] == "tool_denied" for e in events) and not execute.called
 
 

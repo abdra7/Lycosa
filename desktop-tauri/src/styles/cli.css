@@ -99,3 +99,34 @@
 .cli-approval textarea { width: 100%; resize: vertical; font: inherit; }
 .cli-background { border: 1px dashed var(--border); border-radius: 7px; padding: 6px 10px; margin: 6px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; overflow-wrap: anywhere; }
 .cli-background p { margin: 0; }
+/* a question of the agent, and its task list above the timeline (ADR-078) */
+.cli-ask { flex: none; border: 1px solid var(--border); border-radius: 7px; padding: 10px 12px; margin: 6px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.cli-ask.open { border-color: var(--link); }
+.cli-ask p { margin: 0; overflow-wrap: anywhere; }
+.cli-ask-title { display: flex; align-items: center; gap: 6px; color: var(--text-2); }
+.cli-ask.open .cli-ask-title { color: var(--link); }
+.cli-ask-question { color: var(--text); font-weight: 600; unicode-bidi: plaintext; text-align: start; }
+.cli-ask-options { display: grid; gap: 6px; }
+.cli-ask-options button { display: grid; gap: 1px; padding: 8px 11px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-2); color: var(--text); font: inherit; text-align: start; unicode-bidi: plaintext; overflow-wrap: anywhere; cursor: pointer; }
+.cli-ask-options button:hover:not(:disabled) { border-color: var(--link); }
+.cli-ask-options button:disabled { opacity: .5; cursor: default; }
+.cli-ask-options span { color: var(--text-2); font-size: 12px; unicode-bidi: plaintext; text-align: start; }
+.cli-ask form { display: flex; align-items: center; gap: 8px; }
+.cli-ask input { flex: 1; min-width: 0; padding: 7px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg); color: var(--text); font: inherit; }
+.cli-ask-answer { display: flex; align-items: baseline; gap: 6px; }
+.cli-ask-answer svg { flex: none; align-self: center; }
+.cli-ask-answer strong { color: var(--text); font-weight: 600; }
+.cli-tasks { flex: none; padding: 6px 16px; border-bottom: 1px solid var(--border); background: var(--bg-2); color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.cli-tasks-head { display: flex; align-items: center; gap: 6px; width: 100%; padding: 2px 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 12px; text-align: start; cursor: pointer; }
+.cli-tasks-head svg { flex: none; }
+.cli-tasks-head strong { color: var(--text); font-weight: 600; }
+.cli-tasks-head .ellipsis { flex: 1; min-width: 0; }
+.cli-tasks-head .cli-up { transform: rotate(180deg); }
+.cli-tasks ol { list-style: none; margin: 2px 0 4px; padding: 0; display: grid; gap: 2px; max-height: 11em; overflow: auto; }
+.cli-tasks li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 7px; overflow-wrap: anywhere; }
+.cli-tasks li > span { unicode-bidi: plaintext; text-align: start; }
+.cli-tasks li.working { color: var(--text); font-weight: 600; }
+.cli-tasks li i { display: inline-flex; align-items: center; justify-content: center; height: 1.6em; }
+.cli-tasks li b { width: 11px; height: 11px; border: 1.5px solid var(--text-2); border-radius: 50%; }
+.cli-tasks li.working b { border-color: var(--link); background: linear-gradient(90deg, var(--link) 50%, transparent 50%); }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
