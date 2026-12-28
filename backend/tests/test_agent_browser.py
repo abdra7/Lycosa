@@ -308,3 +308,20 @@ async def test_an_agent_without_a_job_knows_its_name(client, setup, monkeypatch)
         plain = (await new_session(client, setup, mock)).json()["id"]
         await say(client, setup, plain)
     assert "You are Lab" not in model.requests[1].system
+
+
+async def test_after_a_stop_the_model_hears_that_the_task_is_over(web, client, setup):  # noqa: F811
+    """F-43: it only read that its last action was cancelled, and did the task again
+    when it was asked for something else."""
+    await web.run(click(), reply("The title is X."), reply("Bye."))
+    stopped = await client.post(f"/api/v1/agent/sessions/{web.sid}/stop", headers=setup.headers)
+    assert stopped.status_code == 200, stopped.text
+    await say(client, setup, web.sid, "tell me only the title")
+    prompt = web.told()
+    assert prompt.startswith("tell me only the title") and "pressed Stop" in prompt
+    _, events, _ = await web.now()
+    assert [e["payload"]["text"] for e in events if e["kind"] == "user"][-1] == (
+        "tell me only the title"  # the timeline shows what the user wrote
+    )
+    await say(client, setup, web.sid, "thanks")  # and it is said once
+    assert web.told() == "thanks"

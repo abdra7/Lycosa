@@ -158,6 +158,12 @@ BROWSER_NOTE = (
     "sign in anywhere and never type a password: say so and stop there."
 )
 
+STOPPED_NOTE = (
+    "Before this message the user pressed Stop. The task before it is over: don't go on with "
+    "it and don't do its open steps, unless this message asks for that. Do only what this "
+    "message says."
+)
+
 COPY_NOTE = (
     "You work in your own copy of the project, on the Git branch {branch}. Lycosa brings in "
     "the work of others and commits yours. Don't switch branches, merge or push."
@@ -466,6 +472,8 @@ async def start_turn(
         if session.state.get("answers_seen") != seen:
             content = f"{content}\n\n<answers>\n{answers}\n</answers>"
             _set_state(session, answers_seen=seen)
+    if session.status == "stopped":  # else it takes the task up again (F-43)
+        note = f"{STOPPED_NOTE}\n\n{note}" if note else STOPPED_NOTE
     if note:
         content = f"{content}\n\n<lycosa>\n{note}\n</lycosa>"
     _append(session, Message(role="user", content=content))
