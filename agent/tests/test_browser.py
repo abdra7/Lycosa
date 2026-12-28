@@ -629,12 +629,13 @@ def test_the_downloads_tab_of_the_browser_is_left_alone(net, browsers, monkeypat
     """Edge opens a tab of its own after a download, and closing that one never ends."""
     from playwright.sync_api import Page
 
+    own = ("chrome://", "edge://")  # Edge calls chrome://downloads edge://downloads
     touched = []
     for name in ("close", "goto"):
         real_one = getattr(Page, name)
 
         def watched(page, *args, _name=name, _real=real_one, **more):
-            if page.url.startswith("chrome://"):
+            if page.url.startswith(own):
                 touched.append(_name)  # on Windows it would wait here for ever
                 raise RuntimeError("this never ends")
             return _real(page, *args, **more)
@@ -654,11 +655,12 @@ def test_the_downloads_tab_of_the_browser_is_left_alone(net, browsers, monkeypat
         )
         for _ in range(50):
             session._page.wait_for_timeout(100)
-            if any(p.url.startswith("chrome://") for p in context.pages):
-                return len(context.pages)
-        return 0
+            if any(p.url.startswith(own) for p in context.pages):
+                break
+        return [p.url for p in context.pages]
 
-    assert session.do(downloads_tab) == 2
+    tabs = session.do(downloads_tab)
+    assert len(tabs) == 2 and any(t.startswith(own) for t in tabs), tabs
     if then == "browser_picture":
         assert use(browsers, then).data.startswith(b"\x89PNG")
     elif then == "browser_open":
