@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use super::config::{Secrets, WebSearch};
+use super::config::{Browser, Secrets, WebSearch};
 use super::paths::{DataLayout, RuntimeLayout};
 use super::postgres::{DB_NAME, DB_USER};
 use super::process::{self, Env};
@@ -233,6 +233,18 @@ pub fn with_web_search(cmd: &mut tokio::process::Command, web: Option<&WebSearch
     }
 }
 
+/// Give the local agent a browser (ADR-075).
+pub fn with_browser(cmd: &mut tokio::process::Command, browser: Option<&Browser>) {
+    if let Some(browser) = browser {
+        cmd.env("LYCOSA_BROWSER", "true");
+        cmd.env("LYCOSA_BROWSER_SITES", &browser.sites);
+        cmd.env(
+            "LYCOSA_BROWSER_VISIBLE",
+            if browser.visible { "true" } else { "false" },
+        );
+    }
+}
+
 pub fn node_name() -> String {
     let host = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -319,6 +331,27 @@ mod tests {
             "commands need an allowed workspace folder"
         );
     }
+    #[test]
+    fn the_browser_reaches_the_agent_only_when_it_is_on() {
+        let given = |browser: Option<Browser>| {
+            let mut cmd = tokio::process::Command::new("x");
+            with_browser(&mut cmd, browser.as_ref());
+            env_of(&cmd)
+        };
+        assert!(given(None).is_empty());
+        let on = given(Some(Browser {
+            sites: "github.com".into(),
+            visible: false,
+        }));
+        for (key, value) in [
+            ("LYCOSA_BROWSER", "true"),
+            ("LYCOSA_BROWSER_SITES", "github.com"),
+            ("LYCOSA_BROWSER_VISIBLE", "false"),
+        ] {
+            assert!(on.contains(&(key.to_string(), value.to_string())), "{key}");
+        }
+    }
+
     #[test]
     fn web_search_reaches_the_agent_only_when_it_is_on() {
         let web = |on: Option<WebSearch>| {

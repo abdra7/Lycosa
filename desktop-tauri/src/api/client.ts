@@ -42,6 +42,7 @@ import type {
   WorkflowInfo,
   WorkflowRun,
 } from "./types";
+import { send } from "./send";
 
 const MINUTE = 60_000;
 
@@ -53,7 +54,7 @@ function compact(body: Record<string, unknown>): Record<string, unknown> {
 const enc = encodeURIComponent;
 
 function request<T>(call: ApiCall): Promise<T> {
-  return transport().invoke<T>("api_request", { call });
+  return send<T>(call);
 }
 
 const get = <T>(path: string, extra: Partial<ApiCall> = {}) => request<T>({ method: "GET", path, ...extra });

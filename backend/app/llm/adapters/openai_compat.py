@@ -180,11 +180,14 @@ class OpenAICompatibleAdapter(LLMAdapter):
             return Usage()
         details = raw.get("completion_tokens_details")
         reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+        details = raw.get("prompt_tokens_details")
+        cached = details.get("cached_tokens") if isinstance(details, dict) else None
         return Usage(
             prompt_tokens=as_count(raw.get("prompt_tokens")),
             completion_tokens=as_count(raw.get("completion_tokens")),
             total_tokens=as_count(raw.get("total_tokens")),
             reasoning_tokens=as_count(reasoning),
+            cached_tokens=as_count(cached),
         ).with_total()
 
     @staticmethod

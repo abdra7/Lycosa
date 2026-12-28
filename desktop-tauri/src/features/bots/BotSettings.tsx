@@ -13,7 +13,7 @@ import { Rules } from "../workflows/board/AgentPanel";
 import { ColorPicker } from "../workflows/board/color";
 import { asSession, BOT_ICONS, botIcon, mayDo, modelText } from "./look";
 import { MAX_DESCRIPTION, MAX_INSTRUCTIONS, tooLong } from "./text";
-import { useWebSearch, WHERE } from "./useWebSearch";
+import { BROWSER_WHERE, useWebSearch, WHERE } from "./useWebSearch";
 
 /** Everything here counts from the next message on, in open chats too. */
 export function BotSettings({ bot, busy, refresh, onDuplicate, onDelete }: { bot: Bot; busy: boolean; refresh: () => Promise<void>; onDuplicate: () => Promise<void>; onDelete: () => Promise<void> }) {
@@ -53,12 +53,14 @@ export function BotSettings({ bot, busy, refresh, onDuplicate, onDelete }: { bot
         </Card>
         <Card title="Tools and permissions" icon="shield">
           <p><strong>{mode?.label}</strong></p>
-          <ul className="bots-may">{mayDo(settings, web.on).map((line) => <li key={line}>{line}</li>)}</ul>
+          <ul className="bots-may">{mayDo(settings, web.on, web.browser).map((line) => <li key={line}>{line}</li>)}</ul>
           <Button variant="outlined" icon="settings" onClick={() => setChoosing(true)}>Change folder and permissions</Button>
           {!web.loading && (
             <div className="bots-web">
               <p className="small"><strong>Web search:</strong> {web.on ? "on for this computer" : "off"}{web.on && !["agent", "autonomous"].includes(settings.agent.mode) ? `, but not in the mode ${mode?.label}` : ""}</p>
               {!web.on && (web.turnOn ? <button type="button" className="link-button small" onClick={web.turnOn}>Turn it on under {WHERE}</button> : <p className="small muted">Turn it on in the app on that computer, under {WHERE}.</p>)}
+              {!web.browser ? <p className="small"><strong>Browser:</strong> off. <span className="muted">You turn it on under {BROWSER_WHERE}.</span></p>
+                : <label className="row small"><input type="checkbox" checked={settings.agent.browser !== false} disabled={change.isPending || settings.agent.mode === "chat"} onChange={(e) => change.mutate({ settings: { ...settings, agent: { ...settings.agent, browser: e.target.checked } } })} />Let this bot use the browser of its computer</label>}
             </div>
           )}
           {agentId && settings.agent.mode !== "chat" && <div className="bots-rules"><Rules sessionId={agentId} /></div>}

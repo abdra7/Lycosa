@@ -13,6 +13,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 - An agent reads a part of a file by its lines, also of a file larger than 1 MB, and gets the
   lines around what it searched for. When a text to change isn't found, it is shown the most
   similar place instead of guessing.
+- **A browser for agents and bots**, in the Edge or Chrome of your computer. Off until you turn
+  it on under *This computer → Local node → Browser*; an agent of a workflow has it only when
+  you turn it on for that agent. Websites on your list are read without a question. Every other
+  website, every click, text and download asks, with the website and the button in words. It
+  never types a password and never reaches your network at home. See
+  [docs/BROWSER.md](docs/BROWSER.md). The installer is larger because of it.
 
 ### Fixed
 
@@ -22,6 +28,16 @@ adheres to [Semantic Versioning](https://semver.org/).
 - An agent asked for a yes to a change that then couldn't run, because the model had written it
   wrongly. The model corrects it first now, and small mistakes are put right.
 - A Python program that an agent started in the background showed nothing until its end.
+- With quick answers to an agent's questions, a *Yes* could be refused with "Rate limit
+  exceeded", because the page itself had asked too often. What you do is sent again now, and
+  the page asks less often while an agent waits for you.
+- **An agent used far too many tokens in a long chat.** Every step sent every page and file of
+  the whole chat again. Long results of earlier work go short now; the model can ask for one of
+  them again, and the timeline keeps everything. With a Claude plan or an Anthropic key, what a
+  step repeats is read from Anthropic's cache, for a small part of the price.
+- Gemini 3 refused to go on with an agent's chat that another model had begun.
+- An agent of a workflow with tools but without a job didn't know its own name.
+- After *Stop*, an agent could do the stopped task again when it was asked for something else.
 - An agent couldn't read or change a text file in UTF-16 or Windows-1252. The file keeps its
   encoding.
 

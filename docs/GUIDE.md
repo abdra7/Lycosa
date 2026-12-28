@@ -44,6 +44,9 @@ More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMIS
   without any tool. See [Bots](BOTS.md).
 - **Web search, off by default** — bots and agents can search the web and read public
   pages, and ask you before each one. No key needed.
+- **A browser, off by default** — agents read the websites on your list in your own Edge
+  or Chrome, fill in forms and click, and ask you before each of these actions. See
+  [the browser of an agent](BROWSER.md).
 - **Best models for this computer** — vendor-neutral hardware detection
   (NVIDIA, AMD, Intel, Apple, APUs, containers/WSL) and a memory-fit estimate
   pick the models that fit each machine, each with its official download

@@ -19,7 +19,7 @@ export function BotOverview({ bot, chats, onSettings, onOpen }: { bot: Bot; chat
         <p className="bots-text">{bot.instructions || "It has no instructions yet, so it only knows its name."}</p>
       </Card>
       <Card title="What it may do" icon="shield" actions={<Button variant="text" onClick={onSettings}>Change</Button>}>
-        <ul className="bots-may">{mayDo(settings, web.on).map((line) => <li key={line}>{line}</li>)}</ul>
+        <ul className="bots-may">{mayDo(settings, web.on, web.browser).map((line) => <li key={line}>{line}</li>)}</ul>
       </Card>
       <Card title="Works with" icon="memory">
         <dl className="kv">
@@ -29,6 +29,7 @@ export function BotOverview({ bot, chats, onSettings, onOpen }: { bot: Bot; chat
           <dt>Computer</dt><dd>{tools ? nameOf(nodes.data, node_id) : "None"}</dd>
           <dt>Folder</dt><dd>{tools ? displayPath(workspace) : "None"}</dd>
           <dt>Web search</dt><dd>{web.on && tools && mode !== "plan" ? "On" : "Off"}</dd>
+          <dt>Browser</dt><dd>{web.browser && tools && settings.agent.browser !== false ? "On" : "Off"}</dd>
           <dt>Knowledge</dt><dd>{settings.knowledge_collection ?? (settings.knowledge_query ? "All collections" : "None")}</dd>
         </dl>
       </Card>

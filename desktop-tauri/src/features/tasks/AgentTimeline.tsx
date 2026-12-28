@@ -9,6 +9,7 @@ import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
+import { BROWSER_TOOLS, browserStep, fieldsOf, inWords, ruleName } from "./browserWords";
 
 export const AGENT_MODES = [
   { value: "chat", label: "Chat", help: "No tools; plain answers through the selected route." },
@@ -28,7 +29,8 @@ export function useAgentEvents(session: CliSession, atWork = 1) {
     queryKey: ["agent", "events", id],
     queryFn: () => api.agentEvents(id!),
     enabled: !!id,
-    refetchInterval: busy ? 1000 * Math.max(1, atWork) : false,
+    // while it waits for the user, nothing new comes before his answer (F-38)
+    refetchInterval: busy ? Math.max(session.agent?.status === "awaiting_approval" ? 4000 : 0, 1000 * Math.max(1, atWork)) : false,
   });
   const { refetch } = events;
   useEffect(() => { if (id) void refetch(); }, [id, session.agent?.status, refetch]);
@@ -101,24 +103,51 @@ function CommandResult({ p }: { p: Record<string, unknown> }) {
 }
 
 function CommandApproval({ p, open, disabled, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; onDecide: Decide }) {
-  const [noting, setNoting] = useState(false);
-  const [note, setNote] = useState("");
   const args = (p["arguments"] ?? {}) as Record<string, unknown>;
-  const suggestions = (p["suggestions"] as string[] | undefined) ?? [];
-  const id = String(p["approval_id"]);
   return <div className="cli-approval" role="group" aria-label="Approve command">
     <p><Icon name="shield" size={14} /> <strong>Run this command?</strong>{args["run_in_background"] ? <span className="muted"> (in the background)</span> : null}</p>
     <pre className="cli-command">$ {String(args["command"] ?? "")}</pre>
     <p className="small muted">in {String(p["cwd"] ?? ".")} · {shellName(p["shell"])}. Runs with your account's permissions. Not sandboxed. Can't be undone.</p>
+    <Decision p={p} open={open} disabled={disabled} onDecide={onDecide} />
+  </div>;
+}
+
+/** Yes, yes for the next times too when that is allowed, or no with a reason. */
+function Decision({ p, open, disabled, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; onDecide: Decide }) {
+  const [noting, setNoting] = useState(false);
+  const [note, setNote] = useState("");
+  const suggestions = (p["suggestions"] as string[] | undefined) ?? [];
+  const id = String(p["approval_id"]);
+  return <>
     {open && !noting && <div className="row wrap">
       <Button disabled={disabled} onClick={() => onDecide(id, "approve")}>Yes</Button>
-      {suggestions.length > 0 && <Button variant="outlined" disabled={disabled} onClick={() => onDecide(id, "approve", { remember: true })}>Yes, and don't ask again for {suggestions.join(", ")}</Button>}
+      {suggestions.length > 0 && <Button variant="outlined" disabled={disabled} onClick={() => onDecide(id, "approve", { remember: true })}>Yes, and don't ask again for {suggestions.map(ruleName).join(", ")}</Button>}
       <Button variant="outlined" disabled={disabled} onClick={() => setNoting(true)}>No…</Button>
     </div>}
     {open && noting && <form className="stack-8" onSubmit={(e) => { e.preventDefault(); onDecide(id, "reject", note.trim() ? { feedback: note.trim() } : {}); }}>
       <textarea aria-label="Tell the agent what to do differently" placeholder="Tell the agent what to do differently (optional)" value={note} maxLength={2000} rows={2} onChange={(e) => setNote(e.target.value)} />
       <div className="row"><Button type="submit" disabled={disabled}>Send</Button><Button variant="text" onClick={() => setNoting(false)}>Cancel</Button></div>
     </form>}
+  </>;
+}
+
+/** What the agent wants to do in its browser: the website, the button or the
+ * fields in the page's own words, and every text it wants to write (ADR-075). */
+function BrowserApproval({ p, open, disabled, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; onDecide: Decide }) {
+  const args = (p["arguments"] ?? {}) as Record<string, unknown>;
+  const site = <strong>{String(args["site"] ?? p["site"] ?? "")}</strong>;
+  const what = inWords(String(args["what"] ?? ""));
+  const always = !((p["suggestions"] as string[] | undefined) ?? []).length;
+  const tool = String(p["tool"]);
+  return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(tool)}`}>
+    <p><Icon name="shield" size={14} /> <span>{tool === "browser_open" ? <>Open {site}?</> : tool === "browser_fill" ? <>Fill in these fields on {site}?</> : tool === "browser_download" ? <>Download a file from {site}?</> : <>Click this on {site}?</>}</span></p>
+    {tool === "browser_open" ? <pre className="cli-command">{String(args["url"] ?? "")}</pre>
+      : tool === "browser_fill" ? <dl className="cli-args small">{fieldsOf(args).map((f, i) => <div key={i}><dt>{f.name}</dt><dd><pre>{f.text || "(empty)"}</pre></dd></div>)}</dl>
+      : <pre className="cli-command">{what}</pre>}
+    {tool === "browser_download" && <p className="small muted">It is saved in the agent's folder{args["path"] ? <> as <code>{String(args["path"])}</code></> : null}. Lycosa doesn't open it.</p>}
+    {tool === "browser_fill" && <p className="small muted">The website can read a text as soon as it is in a field. The button to send it is a question of its own.</p>}
+    {tool === "browser_click" && <p className="small muted">Lycosa can't undo what a website does after a click.{always ? " It looks like something that sends, buys, signs up or deletes, so this always asks." : ""}</p>}
+    <Decision p={p} open={open} disabled={disabled} onDecide={onDecide} />
   </div>;
 }
 
@@ -150,7 +179,7 @@ const WEB_TOOLS: Record<string, string> = { mcp__lycosa_web__web_search: "web se
 export function toolName(tool: unknown): string {
   const id = String(tool);
   const [, server, name] = /^mcp__(.+?)__(.+)$/.exec(id) ?? [];
-  return WEB_TOOLS[id] ?? (name ? `${name.replaceAll("_", " ")} (${server})` : id);
+  return WEB_TOOLS[id] ?? BROWSER_TOOLS[id] ?? (name ? `${name.replaceAll("_", " ")} (${server})` : id);
 }
 
 /** What a call works with, in one line: its only value, or each with its name. */
@@ -191,7 +220,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
         const args = (p["arguments"] ?? {}) as Record<string, unknown>;
         return <pre className="cli-command small">$ {String(args["command"] ?? "")}</pre>;
       }
-      return <p className="cli-agent-call small"><Icon name="play" size={12} /> {toolName(p["tool"])} <code>{callText(p["arguments"])}</code></p>;
+      return <p className="cli-agent-call small"><Icon name="play" size={12} /> {toolName(p["tool"])} <code>{browserStep(p["tool"], (p["arguments"] ?? {}) as Record<string, unknown>) ?? callText(p["arguments"])}</code></p>;
     case "tool_result": {
       if (p["command"] || ["run_command", "read_command_output", "stop_command"].includes(String(p["tool"]))) return <CommandResult p={p} />;
       const paths = (p["affected_paths"] as { path: string; change: string }[] | undefined) ?? [];
@@ -204,6 +233,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
     }
     case "approval_requested":
       if (p["tool"] === "run_command") return <CommandApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
+      if (p["risk"] === "browser") return <BrowserApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
       return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(p["tool"])}`}>
         <p><Icon name="shield" size={14} /> <strong>Approve {toolName(p["tool"])}?</strong> ({String(p["risk"])})</p>
         <Arguments args={(p["arguments"] ?? {}) as Record<string, unknown>} />
@@ -214,7 +244,7 @@ export function AgentEventRow({ event: e, decided, waiting, undone, disabled, on
       </div>;
     case "approval_decided": {
       const saved = (p["saved_rules"] as string[] | undefined) ?? [];
-      return <p className="small muted">Decision: {String(p["decision"])}{saved.length ? ` · won't ask again for ${saved.join(", ")}` : ""}{p["feedback"] ? ` · “${String(p["feedback"])}”` : ""}</p>;
+      return <p className="small muted">Decision: {String(p["decision"])}{saved.length ? ` · won't ask again for ${saved.map(ruleName).join(", ")}` : ""}{p["feedback"] ? ` · “${String(p["feedback"])}”` : ""}</p>;
     }
     case "command_stopped":
       return <p className="small muted">Stopped a background command.</p>;

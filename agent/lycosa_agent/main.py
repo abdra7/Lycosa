@@ -24,6 +24,7 @@ import uvicorn
 from pydantic import ValidationError
 
 from lycosa_agent import __version__, netcheck, settings_file, web_search
+from lycosa_agent.browser import Browsers
 from lycosa_agent.client import ControllerClient
 from lycosa_agent.config import AgentSettings
 from lycosa_agent.discovery import DiscoveryAdvertiser
@@ -59,6 +60,7 @@ def _with_capabilities(profile: dict, settings: AgentSettings) -> dict:
             files=files,
             commands=files and settings.agent_commands,
             mcp=files and (bool(settings.web_search) or _mcp_servers(settings).file.is_file()),
+            browser=files and settings.browser,
         ),
         "claude_subscription": settings.claude_subscription,
         # whether this computer's owner allowed workspace folders (ADR-042)
@@ -130,6 +132,9 @@ def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None
             checkpoints,
             commands=settings.agent_commands,
             mcp=_mcp_servers(settings),
+            browsers=Browsers(settings.browser_sites, visible=settings.browser_visible)
+            if settings.browser
+            else None,
         )
     except (OSError, ValueError) as exc:
         raise Problem(
@@ -140,6 +145,8 @@ def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None
     logger.info("workspace tools enabled for: %s", ", ".join(sorted(runner.workspaces)))
     if runner.commands is not None:
         logger.info("terminal commands enabled: %s", runner.commands_info())
+    if runner.browsers is not None:
+        logger.info("browser enabled: %s", runner.browser_info())
     return runner
 
 

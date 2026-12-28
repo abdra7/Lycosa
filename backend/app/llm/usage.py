@@ -138,6 +138,7 @@ async def record(
             "latency_ms": latency_ms,
             "prompt_tokens": usage.prompt_tokens,
             "completion_tokens": usage.completion_tokens,
+            "cached_tokens": usage.cached_tokens,
             "tokens_estimated": usage.estimated,
         },
     )

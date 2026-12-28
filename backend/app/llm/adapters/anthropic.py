@@ -141,6 +141,13 @@ class AnthropicAdapter(LLMAdapter):
                     choice["disable_parallel_tool_use"] = True
             if choice is not None:
                 payload["tool_choice"] = choice
+            # an agent sends all of this again at its next step: what stands before a
+            # mark is then read from the cache, for a tenth of the price (F-40)
+            mark = {"type": "ephemeral"}
+            if system:
+                payload["system"] = [{"type": "text", "text": system, "cache_control": mark}]
+            if payload["messages"]:
+                payload["messages"][-1]["content"][-1]["cache_control"] = mark
         output_config: dict[str, Any] = {}
         rf = request.response_format
         if rf is not None and rf.type == "json_schema":
@@ -169,7 +176,12 @@ class AnthropicAdapter(LLMAdapter):
         completion = as_count(raw.get("output_tokens"))
         if completion is None and prior is not None:
             completion = prior.completion_tokens
-        return Usage(prompt_tokens=prompt, completion_tokens=completion).with_total()
+        cached = as_count(raw.get("cache_read_input_tokens"))
+        if cached is None and prior is not None:
+            cached = prior.cached_tokens
+        return Usage(
+            prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached
+        ).with_total()
 
     def parse_response(self, data: Any, request: LLMRequest) -> LLMResponse:
         blocks = data.get("content") if isinstance(data, dict) else None

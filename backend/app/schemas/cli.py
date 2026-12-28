@@ -36,6 +36,9 @@ class CliAgentSettings(BaseModel):
     cloud_consent: bool = False
     # work in a copy of its own, a Git worktree, instead of the folder (ADR-061)
     worktree: bool = False
+    # the browser of that computer, if its owner turned it on (ADR-075). Not said:
+    # an agent of a workflow has none, sessions and bots have it
+    browser: bool | None = None
 
     @model_validator(mode="after")
     def target_for_tools(self) -> "CliAgentSettings":

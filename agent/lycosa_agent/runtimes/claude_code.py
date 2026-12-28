@@ -14,11 +14,13 @@ credentials. So this runtime:
 - runs every call as a plain model call: safe mode (no CLAUDE.md, hooks,
   plugins, skills or MCP servers), no tools, no saved session, an empty
   temporary working directory, the prompt on stdin
+- marks what an agent's next step sends again, so it is read from the cache
 - asks Claude Code which models and effort levels it offers (ADR-069), without
   a prompt, so nothing of the plan is used
 """
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -113,21 +115,25 @@ def classify_failure(text: str, status: Any = None) -> str:
     return "failed"
 
 
-def render_prompt(messages: list[ChatMessage]) -> tuple[str, str]:
-    """(system prompt, stdin prompt). Claude Code takes one prompt per run, so
-    a multi-turn conversation is passed as a transcript."""
+def render_prompt(messages: list[ChatMessage]) -> tuple[str, list[dict[str, Any]]]:
+    """(system prompt, the blocks of the one prompt). Claude Code takes one prompt
+    per run, so a multi-turn conversation is passed as a transcript.
+
+    Each message is a block of its own and the last one is marked: an agent sends
+    its whole conversation again at every step, and what stands before a mark is
+    read from Anthropic's cache the next time, for a tenth of the price. Claude
+    Code's own mark comes after the name of the temporary folder, which changes
+    with every run, so with that one alone nothing was ever found again (F-40)."""
     given = "\n\n".join(m.content for m in messages if m.role == "system").strip()
     system = f"{given or DEFAULT_SYSTEM_PROMPT}\n\n{SCOPE_NOTE}"
     turns = [m for m in messages if m.role != "system"]
     if len(turns) == 1 and turns[0].role == "user":
-        return system, turns[0].content
-    parts = [
-        "Below is the conversation so far. Reply to the last user message as the assistant.",
-        "",
-    ]
-    for message in turns:
-        parts.append(f"<{message.role}>\n{message.content}\n</{message.role}>")
-    return system, "\n".join(parts)
+        return system, [{"type": "text", "text": turns[0].content}]
+    texts = ["Below is the conversation so far. Reply to the last user message as the assistant."]
+    texts += [f"\n<{m.role}>\n{m.content}\n</{m.role}>" for m in turns]
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": text} for text in texts]
+    blocks[-1]["cache_control"] = {"type": "ephemeral"}
+    return system, blocks
 
 
 def _count(value: Any) -> int:
@@ -173,6 +179,7 @@ class ClaudeCodeRuntime:
         self._timeout = timeout_seconds
         self._slots = asyncio.Semaphore(max(1, max_concurrency))
         self.last_plan_usage: dict[str, Any] | None = None
+        self.marks = True  # False once this Claude Code answered only without ours
 
     def _command(self) -> list[str]:
         if self._command_override is not None:
@@ -347,13 +354,47 @@ class ClaudeCodeRuntime:
         model: str,
         effort: str | None,
     ) -> AsyncIterator[dict[str, Any]]:
-        system, prompt = render_prompt(messages)
+        """The call, and once more without our mark if that is what was refused:
+        then an agent pays more for its steps, but it goes on (F-41)."""
+        system, blocks = render_prompt(messages)
+        marked = "cache_control" in blocks[-1]
+        if marked and self.marks:
+            begun = False
+            once = self._once(command, workdir, system, blocks, model, effort)
+            async with contextlib.aclosing(once) as events:
+                async for event in events:
+                    if event["type"] == "error" and event["code"] == "failed" and not begun:
+                        break
+                    begun = begun or event["type"] in ("text", "reasoning")
+                    yield event
+                else:
+                    return
+            logger.warning("claude refused a step with a mark for the cache; asking without it")
+        blocks[-1].pop("cache_control", None)
+        async for event in self._once(command, workdir, system, blocks, model, effort):
+            if marked and event["type"] == "finish":
+                self.marks = False
+            yield event
+
+    async def _once(
+        self,
+        command: list[str],
+        workdir: str,
+        system: str,
+        blocks: list[dict[str, Any]],
+        model: str,
+        effort: str | None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        said = {"type": "user", "message": {"role": "user", "content": blocks}}
+        prompt = json.dumps(said, ensure_ascii=False) + "\n"
         system_file = Path(workdir) / "system-prompt.txt"
         system_file.write_text(system, encoding="utf-8")
         argv = [
             *command,
             "-p",
             *LOCKED_DOWN,
+            "--input-format",
+            "stream-json",
             "--output-format",
             "stream-json",
             "--verbose",
@@ -364,6 +405,9 @@ class ClaudeCodeRuntime:
         if model != "default":
             argv += ["--model", model]
         env = self._env()
+        # On a plan Claude Code marks its own parts for an hour. Ours is for five
+        # minutes, and Anthropic refuses a longer one after a shorter one
+        env["FORCE_PROMPT_CACHING_5M"] = "1"
         if effort is not None:
             argv += ["--effort", effort]
             env.pop("CLAUDE_CODE_EFFORT_LEVEL", None)  # it would win over the choice
@@ -476,6 +520,8 @@ class ClaudeCodeRuntime:
     ) -> list[dict[str, Any]]:
         result_text = event.get("result") if isinstance(event.get("result"), str) else ""
         if event.get("is_error") or event.get("subtype") != "success":
+            # stays on this machine's log; never forwarded to the controller
+            logger.warning("claude answered with an error: %s", result_text[:300])
             return [_error(classify_failure(result_text, event.get("api_error_status")))]
         out: list[dict[str, Any]] = []
         if not seen_text and result_text:
@@ -487,6 +533,7 @@ class ClaudeCodeRuntime:
                 "input_tokens": _count(usage.get("input_tokens"))
                 + _count(usage.get("cache_creation_input_tokens"))
                 + _count(usage.get("cache_read_input_tokens")),
+                "cached_tokens": _count(usage.get("cache_read_input_tokens")),
                 "output_tokens": _count(usage.get("output_tokens")),
             }
         )

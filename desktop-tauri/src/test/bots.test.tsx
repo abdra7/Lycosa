@@ -369,3 +369,41 @@ describe("web search", () => {
     expect(fake.called("standalone_set_web_search")[3]!.args).toEqual({ web: null });
   });
 });
+
+describe("the browser of a computer (ADR-075)", () => {
+  const PC = { id: "n1", name: "PC1", status: "online" };
+  const listing = (browser: unknown) => ({ workspaces: [FOLDER], tools: [], commands: {}, browser });
+
+  it("has a switch that is off at first, a list of websites and a window that shows", async () => {
+    const running = { ...STANDALONE_OFF, phase: "running", enabled: true, localNode: true, localNodeName: PC.name };
+    const fake = signedIn().on("standalone_status", running).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", listing({ available: false, reason: "This computer has no Microsoft Edge and no Google Chrome." }));
+    fake.on("standalone_set_browser", (args: { browser?: { sites: string; visible: boolean } | null }) => fake.emit("lycosa://standalone", { ...running, browser: args.browser }));
+    renderApp(fake);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "This computer" }));
+    const box = await screen.findByRole("checkbox", { name: /use a browser on this computer/ });
+    expect(box).not.toBeChecked();
+    expect(screen.queryByLabelText(/Websites to open/)).toBeNull();
+    expect(screen.queryByText(/no Microsoft Edge/)).toBeNull();
+    const sent = () => fake.called("standalone_set_browser").map((c) => (c.args as { browser: unknown }).browser);
+    await user.click(box);
+    expect(sent()).toEqual([{ sites: "", visible: true }]);
+    expect(await screen.findByText(/no Microsoft Edge and no Google Chrome/)).toBeInTheDocument();
+    await user.type(await screen.findByLabelText(/Websites to open/), "github.com");
+    await user.click(screen.getByRole("button", { name: "Save websites" }));
+    await user.click(await screen.findByRole("checkbox", { name: /Show its window/ }));
+    await user.click(screen.getByRole("checkbox", { name: /use a browser on this computer/ }));
+    expect(sent().slice(1)).toEqual([{ sites: "github.com", visible: true }, { sites: "github.com", visible: false }, null]);
+  });
+
+  it("is said in what a bot may do, and can be taken from one bot", async () => {
+    let saved: unknown;
+    const fake = withBots(bot({ settings: AGENT })).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", listing({ available: true }))
+      .route("PATCH /api/v1/bots/:id", (request: { body?: unknown }) => { saved = request.body; return bot({ settings: AGENT }); });
+    const user = await openBots(fake);
+    await user.click(within(await card("Support")).getByRole("button", { name: "Settings of Support" }));
+    expect(await screen.findByText(/It can use a browser/)).toBeInTheDocument();
+    await user.click(screen.getByRole("checkbox", { name: /Let this bot use the browser/ }));
+    await waitFor(() => expect(JSON.stringify(saved)).toContain('"browser":false'));
+  });
+});

@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response, 
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
+from lycosa_agent.browser import BrowserError
 from lycosa_agent.knowledge import GroundedRequest, GroundedResponse, answer, capabilities
 from lycosa_agent.runtimes.base import LocalRuntimeAdapter
 from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest
@@ -30,7 +31,7 @@ from lycosa_agent.runtimes.passthrough import (
 )
 from lycosa_agent.runtimes.registry import provider_registry, with_model_details
 from lycosa_agent.workspace.fs import FsError, PathRefused
-from lycosa_agent.workspace.tools import ApprovalError, ToolRunner
+from lycosa_agent.workspace.tools import ApprovalError, ToolInputError, ToolRunner
 
 AGENT_TOKEN_HEADER = "X-Agent-Token"
 # the Lycosa user a Claude subscription call is made for (ADR-032)
@@ -113,6 +114,15 @@ class LookRequest(BaseModel):
     folders: list[Annotated[str, Field(max_length=1024)]] = Field(min_length=1, max_length=20)
     paths: list[Annotated[str, Field(max_length=20_000)]] = Field(max_length=2_000)
     git: bool = False
+
+
+class BrowserLookRequest(BaseModel):
+    """What an action in an agent's browser would touch, before the user is asked."""
+
+    call_id: str = Field(pattern=r"^[A-Za-z0-9_.:-]{1,120}$")
+    tool: str = Field(min_length=1, max_length=64)
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    workspace: str = Field(min_length=1, max_length=1024)
 
 
 class WorktreeRequest(BaseModel):
@@ -206,6 +216,7 @@ def create_app(
             files=tools is not None and bool(tools.workspaces),
             commands=tools is not None and tools.commands is not None,
             mcp=tools is not None and bool(tools.mcp_info()),
+            browser=tools is not None and tools.browser_info()["available"],
         )
 
     @app.post("/rag/answer", response_model=GroundedResponse, dependencies=[Depends(check_token)])
@@ -286,6 +297,7 @@ def create_app(
             "tools": tool_defs,
             "commands": runner.commands_info(),
             "mcp": runner.mcp_info(),
+            "browser": runner.browser_info(),
             "worktrees": shutil.which("git") is not None,
         }
 
@@ -331,6 +343,17 @@ def create_app(
             )
         except (FsError, PathRefused, OSError, ValueError) as exc:
             raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from None
+
+    @app.post("/tools/look-browser", dependencies=[Depends(check_token)])
+    async def look_browser(body: BrowserLookRequest) -> dict[str, Any]:
+        runner = require_tools()
+        try:
+            return await asyncio.to_thread(
+                runner.look_browser, body.workspace, body.call_id, body.tool, body.arguments
+            )
+        except (BrowserError, ToolInputError, PathRefused) as exc:
+            detail = {"code": getattr(exc, "code", "failed"), "message": str(exc)}
+            raise HTTPException(status.HTTP_409_CONFLICT, detail) from None
 
     @app.post("/tools/background", dependencies=[Depends(check_token)])
     async def background_commands(body: WorkspaceRequest) -> dict[str, Any]:

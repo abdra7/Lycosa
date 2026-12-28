@@ -186,6 +186,7 @@ A session is a chat that can also work. Choose a model, a folder and how much it
 - ⌨️ **A real terminal**: Git Bash or PowerShell on Windows, bash elsewhere, also in the background.
 - ✅ **"Yes, and don't ask again"**: your answer becomes a rule for that folder, and you can take it back.
 - 🌐 **Web search, off until you turn it on**: you see the exact words before they are sent.
+- 🖱️ **[A browser](docs/BROWSER.md), off until you turn it on**: it reads the websites on your list, and asks before each click, text and download.
 - 🧰 **Your own MCP servers**: each call asks first, like a command.
 
 See [what an agent may do](docs/AGENT_PERMISSIONS.md) and [which models work](docs/SUPPORTED_MODELS.md).

@@ -192,6 +192,7 @@ class OpenAIResponsesAdapter(LLMAdapter):
             completion_tokens=as_count(raw.get("output_tokens")),
             total_tokens=as_count(raw.get("total_tokens")),
             reasoning_tokens=as_count(details.get("reasoning_tokens")),
+            cached_tokens=as_count(as_dict(raw.get("input_tokens_details")).get("cached_tokens")),
         ).with_total()
 
     def _failure(self, payload: Any) -> LLMError:
