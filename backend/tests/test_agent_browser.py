@@ -326,3 +326,16 @@ async def test_after_a_stop_the_model_hears_that_the_task_is_over(web, client, s
     )
     await say(client, setup, web.sid, "thanks")  # and it is said once
     assert web.told() == "thanks"
+
+
+async def test_after_a_stop_the_same_task_is_done_when_it_is_sent_again(web, client, setup):  # noqa: F811
+    """F-48: "The task before it is over: don't go on with it" also fitted the new
+    message when it was the same one. Gemini answered "OK. I will wait"."""
+    await web.run(click(), reply("The title is X."))
+    stopped = await client.post(f"/api/v1/agent/sessions/{web.sid}/stop", headers=setup.headers)
+    assert stopped.status_code == 200, stopped.text
+    await say(client, setup, web.sid, "open the page and click")
+    note = web.told().split("<lycosa>")[1]
+    first = note.strip().split(". ")[0]
+    assert first.startswith("Do now what the user's message above says") and "same" in first
+    assert note.index("Do now") < note.index("pressed Stop")  # what to do comes first

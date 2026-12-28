@@ -162,9 +162,9 @@ BROWSER_NOTE = (
 )
 
 STOPPED_NOTE = (
-    "Before this message the user pressed Stop. The task before it is over: don't go on with "
-    "it and don't do its open steps, unless this message asks for that. Do only what this "
-    "message says."
+    "Do now what the user's message above says, from its beginning, even when it is the same "
+    "task again. Do only that: before it, the user pressed Stop, and the work of that time is "
+    "over. Don't go on with steps of it that this message doesn't ask for."
 )
 
 COPY_NOTE = (
