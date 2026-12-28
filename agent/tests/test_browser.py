@@ -624,12 +624,75 @@ def test_our_own_test_page_from_start_to_end(browsers):
 
 
 @real
+@pytest.mark.parametrize("then", ["browser_picture", "browser_read", "browser_open"])
+def test_the_downloads_tab_of_the_browser_is_left_alone(net, browsers, monkeypatch, then):
+    """Edge opens a tab of its own after a download, and closing that one never ends."""
+    from playwright.sync_api import Page
+
+    touched = []
+    for name in ("close", "goto"):
+        real_one = getattr(Page, name)
+
+        def watched(page, *args, _name=name, _real=real_one, **more):
+            if page.url.startswith("chrome://"):
+                touched.append(_name)  # on Windows it would wait here for ever
+                raise RuntimeError("this never ends")
+            return _real(page, *args, **more)
+
+        monkeypatch.setattr(Page, name, watched)
+    net.pages["shop.test-web.org/"] = "<title>Shop</title><button>Tea</button>"
+    use(browsers, "browser_open", url="http://shop.test-web.org/")
+    session = browsers._sessions["a"]
+
+    def downloads_tab():
+        context = session._context
+        line = context.new_cdp_session(session._page)
+        info = line.send("Target.getTargetInfo")["targetInfo"]
+        line.send(
+            "Target.createTarget",
+            {"url": "chrome://downloads/", "browserContextId": info["browserContextId"]},
+        )
+        for _ in range(50):
+            session._page.wait_for_timeout(100)
+            if any(p.url.startswith("chrome://") for p in context.pages):
+                return len(context.pages)
+        return 0
+
+    assert session.do(downloads_tab) == 2
+    if then == "browser_picture":
+        assert use(browsers, then).data.startswith(b"\x89PNG")
+    elif then == "browser_open":
+        assert "Tea" in use(browsers, then, url="http://shop.test-web.org/")
+    text = use(browsers, "browser_read")
+    assert "Tea" in use(browsers, "browser_click", ref=ref(text, "Tea"))
+    assert touched == []
+
+
+@real
 def test_a_file_that_nobody_asked_for_is_not_saved(net, browsers):
     net.pages["shop.test-web.org/"] = """<a id=a href="data:text/plain,x" download="virus.exe">x</a>
       <script>a.click(); alert('Call us!')</script>"""
     text = use(browsers, "browser_open", url="http://shop.test-web.org/")
-    text += use(browsers, "browser_read")
+    until = time.monotonic() + 30  # Edge on Windows says it some seconds later
+    while "virus.exe" not in text and time.monotonic() < until:
+        browsers._sessions["a"].do(lambda: browsers._sessions["a"]._page.wait_for_timeout(500))
+        text += use(browsers, "browser_read")
     assert "virus.exe" in text and "wasn't saved" in text and "Call us!" in text
+
+
+@real
+def test_a_browser_that_hangs_at_its_end_is_ended(net, browsers, monkeypatch):
+    from playwright.sync_api import Browser
+
+    monkeypatch.setattr("lycosa_agent.browser.CLOSE_SECONDS", 1.0)
+    net.pages["shop.test-web.org/"] = "Tea"
+    use(browsers, "browser_open", url="http://shop.test-web.org/")
+    session = browsers._sessions["a"]
+    page = session._page
+    monkeypatch.setattr(Browser, "close", lambda self: page.wait_for_timeout(25_000))
+    session.close()
+    session.join(12)
+    assert not session._thread.is_alive() and "a" not in browsers._sessions
 
 
 @real
