@@ -47,6 +47,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Gemini 3 refused to go on with an agent's chat that another model had begun.
 - An agent of a workflow with tools but without a job didn't know its own name.
 - After *Stop*, an agent could do the stopped task again when it was asked for something else.
+- After *Stop*, an agent sometimes didn't do the same task when you sent it again: it only said
+  that it waits.
+- An agent couldn't list a folder with a file named `nul`, which a command can leave there. One
+  such name hid the whole folder.
+- "Create a folder" for a folder that was there already copied everything in it first, and so
+  failed after 90 seconds in a large one. It says at once now that the folder is there.
 - **A very long chat of an agent stopped showing anything new** after 500 entries, also its
   questions, so it could wait for a *yes* that nobody was asked for.
 - In a Word file, all tables came after all of the text, so a table was read under the wrong

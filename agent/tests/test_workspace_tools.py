@@ -153,6 +153,69 @@ def test_read_list_and_search(runner, root):
     assert bad_regex.status == "failed" and bad_regex.error_code == "invalid_arguments"
 
 
+def odd_name(folder, name):
+    """A file whose name no tool may use. Windows makes `nul` only by its long path."""
+    path = str(folder.resolve() / name)
+    with open("\\\\?\\" + path if sys.platform == "win32" else path, "w") as file:
+        file.write("hello")
+
+
+def test_a_file_with_an_odd_name_does_not_hide_the_folder(runner, root):
+    """`command > nul` in Git Bash leaves such a file. The whole list failed with it."""
+    odd_name(root, "nul")
+    odd_name(root / "src", "aux.txt")
+    listed = call(runner, root, "list_directory", depth=2)
+    assert listed.status == "succeeded", listed.error
+    paths = [e["path"] for e in listed.result["entries"]]
+    assert sorted(paths) == ["README.md", "nul", "src", "src/app.py", "src/aux.txt"]
+    assert call(runner, root, "read_file", path="nul").error_code == "path_refused"
+    found = call(runner, root, "search_content", query="hello")
+    assert [m["path"] for m in found.result["matches"]] == ["src/app.py"]
+    assert "2 that couldn't be read: nul, src/aux.txt" in found.result["left_out"]
+
+
+def test_a_list_goes_as_deep_as_asked(runner, root):
+    (root / "src/a/b").mkdir(parents=True)
+    (root / "src/a/b/c.txt").write_text("x")
+
+    def paths(**more):
+        listed = call(runner, root, "list_directory", **more).result
+        assert "not_read" not in listed
+        return sorted(e["path"] for e in listed["entries"])
+
+    assert paths() == ["README.md", "src"]
+    assert paths(path="src") == ["src/a", "src/app.py"]
+    assert paths(path="src", depth=2) == ["src/a", "src/a/b", "src/app.py"]
+
+
+@posix_only
+def test_a_list_names_a_folder_that_no_tool_may_enter(runner, root):
+    (root / "a:b").mkdir()
+    (root / "a:b" / "x.txt").write_text("x")
+    listed = call(runner, root, "list_directory", depth=2)
+    assert listed.status == "succeeded", listed.error
+    assert "src/app.py" in {e["path"] for e in listed.result["entries"]}
+    assert listed.result["not_read"] == ["a:b"]
+    assert "not_read" not in call(runner, root, "list_directory").result
+
+
+@pytest.mark.parametrize(
+    "tool, more, code",
+    [
+        ("create_directory", {"path": "src"}, "exists"),
+        ("create_directory", {"path": "src", "parents": True}, "exists"),
+        ("create_file", {"path": "src", "content": "x"}, "path_refused"),
+    ],
+)
+def test_a_folder_that_is_there_is_not_copied_first(
+    runner, root, tmp_path, monkeypatch, tool, more, code
+):
+    """With 20,000 files in it, that took longer than the tool may take."""
+    monkeypatch.setattr(runner.checkpoints, "take", lambda *_: pytest.fail("copied the folder"))
+    refused = call(runner, root, tool, **more)
+    assert refused.status == "failed" and refused.error_code == code, refused.error
+
+
 def test_create_edit_move_copy_and_directories(runner, root):
     created = call(runner, root, "create_file", path="notes/todo.txt", content="a\n")
     assert created.status == "failed" and created.error_code == "not_found"  # no parent

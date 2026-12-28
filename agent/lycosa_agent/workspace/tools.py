@@ -1504,18 +1504,22 @@ class ToolRunner:
         if tool == "read_document":
             return self._read_document(ws, a["path"])
         if tool == "list_directory":
-            depth = a.get("depth", 1)
-            base = parts_of(a.get("path", ""))
+            depth = a.get("depth", 1) + len(parts_of(a.get("path", "")))
+            survey = Survey()  # one folder that can't be read doesn't hide the others
             entries = []
             truncated = False
-            for path, kind, size in ws.walk(a.get("path", ""), MAX_LIST_ENTRIES + 1):
-                if len(parts_of(path)) - len(base) > depth:
-                    continue
+            for path, kind, size in ws.walk(a.get("path", ""), MAX_LIST_ENTRIES + 1, survey):
+                # not by parts_of: a name on the disk may be one that no tool may use
+                if path.count("/") >= depth:
+                    break  # the walk goes level by level
                 if len(entries) >= MAX_LIST_ENTRIES:
                     truncated = True
                     break
                 entries.append({"path": path, "kind": kind, "size": size})
-            return {"entries": entries}, [], None, truncated
+            value: dict[str, Any] = {"entries": entries}
+            if unread := [path for path in survey.unread if path.count("/") + 1 < depth]:
+                value["not_read"] = unread
+            return value, [], None, truncated
         if tool == "search_files":
             return self._search_files(ws, a)
         if tool == "search_content":
@@ -1547,7 +1551,10 @@ class ToolRunner:
             data = a["content"].encode("utf-8")
             if len(data) > MAX_WRITE_BYTES:
                 raise FsError("too_large", f"content is larger than {MAX_WRITE_BYTES} bytes")
-            existed = ws.kind(a["path"]) == "file"
+            kind = ws.kind(a["path"])
+            if kind == "dir":  # said before a copy of all that is in it is made
+                raise PathRefused("can only overwrite a regular file")
+            existed = kind == "file"
             checkpoint = self.checkpoints.take(ws, [a["path"]])
             ws.write_bytes(a["path"], data, overwrite=bool(a.get("overwrite")))
             self.checkpoints.record_after(ws, checkpoint, [] if existed else [a["path"]])
@@ -1571,6 +1578,8 @@ class ToolRunner:
             replaced, affected, checkpoint = self._edit(ws, a["edits"], several=True)
             return {"replaced": replaced, "files": len(affected)}, affected, checkpoint, False
         if tool == "create_directory":
+            if ws.is_dir(a["path"]):  # else all that is in it would be copied first
+                raise FsError("exists", f"already exists: {display(parts_of(a['path']))}")
             checkpoint = self.checkpoints.take(ws, [a["path"]])
             created = ws.make_dir(a["path"], parents=bool(a.get("parents")))
             self.checkpoints.record_after(ws, checkpoint, created)
