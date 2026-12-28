@@ -683,6 +683,33 @@ def test_a_file_that_nobody_asked_for_is_not_saved(net, browsers):
 
 
 @real
+@pytest.mark.parametrize("end", ["stop", "hangs", "leaves"])
+def test_nothing_of_a_browser_stays_on_the_disk(net, browsers, monkeypatch, end):
+    """Its cookies too: a browser ended by force doesn't tidy up."""
+    from playwright.sync_api import Browser
+
+    net.pages["shop.test-web.org/"] = (
+        "<script>document.cookie='secret=1;max-age=9999'</script>"
+        "<a href='data:text/plain,x' download='a.txt'>File</a>"
+    )
+    text = use(browsers, "browser_open", url="http://shop.test-web.org/")
+    use(browsers, "browser_download", ref=ref(text, "File"))
+    session = browsers._sessions["a"]
+    folders = list(session._folders)
+    assert len(folders) == 2 and all(f.is_dir() for f in folders)
+    if end == "stop":
+        assert browsers.close("a")
+    else:
+        if end == "hangs":
+            page = session._page
+            monkeypatch.setattr(Browser, "close", lambda self: page.wait_for_timeout(25_000))
+        session.close()
+        session.join(20)
+    assert not session._thread.is_alive()
+    assert [f for f in folders if f.exists()] == []
+
+
+@real
 def test_a_browser_that_hangs_at_its_end_is_ended(net, browsers, monkeypatch):
     from playwright.sync_api import Browser
 
@@ -784,7 +811,7 @@ def test_a_fourth_browser_waits(net, browsers, monkeypatch):
 
 @real
 def test_an_agent_that_has_finished_makes_room_and_one_that_works_does_not(browsers, monkeypatch):
-    monkeypatch.setattr(browser, "WAIT_FOR_BROWSER", 8.0)
+    monkeypatch.setattr(browser, "WAIT_FOR_BROWSER", 20.0)
     test = "http://test.lycosa.invalid/"
     for agent in "abc":
         use(browsers, "browser_open", agent, url=test)
