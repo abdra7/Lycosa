@@ -187,6 +187,8 @@ A session is a chat that can also work. Choose a model, a folder and how much it
 - ✅ **"Yes, and don't ask again"**: your answer becomes a rule for that folder, and you can take it back.
 - 🌐 **Web search, off until you turn it on**: you see the exact words before they are sent.
 - 🖱️ **[A browser](docs/BROWSER.md), off until you turn it on**: it reads the websites on your list, and asks before each click, text and download.
+- 📄 **Reads Word, Excel, PowerPoint and PDF files** in its folder, on Windows scanned PDFs too, and names the file it used.
+- 💬 **Asks you when it needs a choice**, and shows its task list during longer work.
 - 🧰 **Your own MCP servers**: each call asks first, like a command.
 
 See [what an agent may do](docs/AGENT_PERMISSIONS.md) and [which models work](docs/SUPPORTED_MODELS.md).

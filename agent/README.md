@@ -104,6 +104,8 @@ that connection is encrypted; the models of this computer work either way.
 **Tools:**
 - read and list: `read_file` (a part of it by lines or bytes, in files of any size),
   `list_directory`;
+- documents: `read_document` gives a Word, Excel, PowerPoint, PDF, OpenDocument, RTF, EPUB
+  or HTML file of up to 20 MB to the controller, which makes the text;
 - search: `search_files`, `search_content`. An answer names in `left_out` what wasn't
   looked at;
 - git (read-only): `git_status`, `git_diff`;

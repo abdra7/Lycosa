@@ -19,6 +19,15 @@ adheres to [Semantic Versioning](https://semver.org/).
   website, every click, text and download asks, with the website and the button in words. It
   never types a password and never reaches your network at home. See
   [docs/BROWSER.md](docs/BROWSER.md). The installer is larger because of it.
+- **An agent reads Word, Excel, PowerPoint and PDF files** in its folder, also OpenDocument, RTF,
+  EPUB and HTML, and names the file its answer is from. It only reads them. On Windows it reads
+  **scanned PDFs** too, with the text recognition that Windows brings; *Knowledge* does the same
+  now. Pages that couldn't be read are named.
+- **An agent can ask you a question** in its chat, with a few answers to choose from and a field
+  for your own words. It waits until you answer or press *Stop*, and uses no tokens meanwhile.
+  Your answer is never a permission: what asks before, still asks.
+- **An agent shows its task list** above its chat during longer work, with what is done and what
+  it works on. You can fold it to one line.
 
 ### Fixed
 
@@ -38,6 +47,10 @@ adheres to [Semantic Versioning](https://semver.org/).
 - Gemini 3 refused to go on with an agent's chat that another model had begun.
 - An agent of a workflow with tools but without a job didn't know its own name.
 - After *Stop*, an agent could do the stopped task again when it was asked for something else.
+- **A very long chat of an agent stopped showing anything new** after 500 entries, also its
+  questions, so it could wait for a *yes* that nobody was asked for.
+- In a Word file, all tables came after all of the text, so a table was read under the wrong
+  heading. This counts for *Knowledge* too, for files you add from now on.
 - An agent couldn't read or change a text file in UTF-16 or Windows-1252. The file keeps its
   encoding.
 
