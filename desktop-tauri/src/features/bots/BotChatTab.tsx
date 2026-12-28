@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { Bot, BotChat } from "../../api/bots";
-import { agentIsBusy, cliApi, sessionIsRunning, stopOf, type CliSession } from "../../api/cli";
+import { agentIsBusy, cliApi, sessionIsRunning, stopOf, waitsFor, type CliSession } from "../../api/cli";
 import { api } from "../../api/client";
 import { credentialProblem, friendly } from "../../api/errors";
 import { heartbeatAge, localTime } from "../../api/format";
@@ -11,6 +11,7 @@ import { Icon } from "../../components/icons";
 import { Button, IconButton, Spinner, useConfirm } from "../../components/ui";
 import { useToast } from "../../state/toast";
 import { CredentialAction } from "../llm/UpdateKey";
+import { TaskList, useAnswers } from "../tasks/AgentAsks";
 import { AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints } from "../tasks/AgentTimeline";
 import { asSession, botIcon } from "./look";
 import { NEW } from "./text";
@@ -27,6 +28,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const events = useAgentEvents(session);
   const decided = useDecidedApprovals(events.data);
   const undone = useUndoneCheckpoints(events.data);
+  const answers = useAnswers(events.data);
   const background = useBackgroundCommands(session, events.data);
   const [acting, setActing] = useState(false);
   const agentId = chat?.agent?.session_id;
@@ -44,8 +46,9 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const talk = [
     ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn key={`t:${t.id}`} bot={bot} task={t} /> })),
     ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), key: `e:${e.seq}`, node: e.kind === "user" ? <You key={`e:${e.seq}`} text={String(e.payload["text"])} at={e.created_at} /> : e.kind === "assistant" ? <Said key={`e:${e.seq}`} bot={bot}><Answer className="wf-text" text={String(e.payload["text"])} /></Said> : (
-      <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
+      <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
         onDecide={(approval, decision, extra) => void act(() => api.decideAgentApproval(agentId!, approval, decision, extra))}
+        onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
         onUndo={agentIsBusy(session) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />
     ) })),
   ].sort((a, b) => (a.at || 0) - (b.at || 0));
@@ -80,6 +83,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
           {stop && <Button variant="outlined" icon="stop" disabled={acting} aria-label="Stop this chat" onClick={() => void act(stop)}>Stop</Button>}
           {chat && <IconButton icon="delete" label="Delete this chat" disabled={busy || acting} onClick={() => void remove()} />}
         </header>
+        <TaskList key={open} events={agentId ? events.data : undefined} />
         <div className="wf-log" ref={log} role="log" aria-label={`Chat with ${bot.name}`} aria-live="polite">
           {loading && !sent ? <Spinner /> : !talk.length && !sent && (
             <div className="bots-hello">
@@ -96,7 +100,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
         </div>
         {bot.stopped ? (
           <div className="bots-off" role="status"><p className="grow">This bot is off. It takes no messages until you start it.</p><Button icon="play" busy={starting} onClick={onStart}>Start</Button></div>
-        ) : <Composer key={open} name={bot.name} value={sending.drafts[open] ?? ""} onChange={(text) => sending.draft(open, text)} busy={busy} hint={waiting ? "Waiting for your approval…" : busy ? "Working…" : `Write to ${bot.name}…`} onSend={(text) => void sending.send(bot, open, text)} />}
+        ) : <Composer key={open} name={bot.name} value={sending.drafts[open] ?? ""} onChange={(text) => sending.draft(open, text)} busy={busy} hint={waiting ? waitsFor(session) : busy ? "Working…" : `Write to ${bot.name}…`} onSend={(text) => void sending.send(bot, open, text)} />}
       </section>
       {element}
     </div>

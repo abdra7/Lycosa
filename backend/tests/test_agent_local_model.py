@@ -30,7 +30,7 @@ MODEL = "llama3.2:1b"
 
 
 def ollama_says(
-    text: str = "", calls: list[dict] | None = None, *, prompt: int = 100
+    text: str = "", calls: list[dict] | None = None, *, prompt: int = 1000
 ) -> httpx.Response:
     message = {"role": "assistant", "content": text}
     if calls:
@@ -60,7 +60,7 @@ def openai_says(text: str = "", calls: list[dict] | None = None) -> httpx.Respon
             for c in calls
         ]
     choice = {"index": 0, "message": message, "finish_reason": "stop"}
-    usage = {"prompt_tokens": 100, "completion_tokens": 10, "total_tokens": 110}
+    usage = {"prompt_tokens": 1000, "completion_tokens": 10, "total_tokens": 1010}
     return httpx.Response(200, json={"choices": [choice], "usage": usage})
 
 
@@ -146,11 +146,11 @@ async def test_the_model_runs_there_and_the_tools_run_here(client, setup, db_ses
     assert {t["function"]["name"] for t in sent["tools"]} >= {"read_file", "create_file"}
     # its real counts, kept like those of any account, and no cost
     rows = (await db_session.scalars(select(LLMUsage))).all()
-    assert [(r.provider, r.account_id, r.total_tokens) for r in rows] == [("ollama", None, 110)] * 2
+    assert [(r.provider, r.account_id, r.total_tokens) for r in rows] == [("ollama", None, 1010)] * 2
     assert all(r.estimated_cost is None for r in rows)
     saved = await db_session.scalar(select(AgentSession))
     await db_session.refresh(saved)
-    assert saved.state["usage"]["total"] == 220
+    assert saved.state["usage"]["total"] == 2020
 
 
 @pytest.mark.parametrize("spoken", [False, True])

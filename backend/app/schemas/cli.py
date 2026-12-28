@@ -161,6 +161,8 @@ class AgentStatusOut(BaseModel):
     session_id: uuid.UUID
     mode: str
     status: str
+    # what it waits for while it is `awaiting_approval`: a permission, or an answer
+    asks: Literal["approval", "question"] | None = None
     last_error: str | None
     # tokens of the agent's model calls in this session
     tokens: TokenTotals | None = None

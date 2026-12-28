@@ -409,6 +409,7 @@ async def test_switching_modes_keeps_one_agent_and_its_transcript(
         "session_id": sid,
         "mode": "plan",
         "status": "idle",
+        "asks": None,
         "last_error": None,
         # the scripted model gives no counts: one turn is missing from the sum
         "tokens": {
@@ -550,8 +551,8 @@ async def test_agent_token_usage_is_counted_for_the_session(
 
     ScriptedModel(
         monkeypatch,
-        used(reply("", [("c1", "read_file", {"path": "a"})]), 100, 20),
-        used(reply("Read it."), 150, 30),
+        used(reply("", [("c1", "read_file", {"path": "a"})]), 1000, 20),
+        used(reply("Read it."), 1150, 30),
     )
     with respx.mock(assert_all_called=False) as mock:
         sid = (await new_session(client, setup, mock, mode="plan")).json()["id"]
@@ -563,7 +564,7 @@ async def test_agent_token_usage_is_counted_for_the_session(
         f"/api/v1/cli/workspaces/{setup.workspace}/sessions", headers=setup.headers
     )
     session = listed.json()[0]
-    whole = {"prompt": 250, "completion": 50, "total": 300, "estimated": False}
+    whole = {"prompt": 2150, "completion": 50, "total": 2200, "estimated": False}
     assert session["agent"]["tokens"] == session["tokens"] == {**whole, "uncounted_turns": 0}
 
 

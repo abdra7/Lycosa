@@ -424,6 +424,7 @@ def _agent_out(agent: AgentSession | None) -> AgentStatusOut | None:
         session_id=agent.id,
         mode=agent.mode,
         status=agent.status,
+        asks=agent_runtime.asks_for(agent),
         last_error=agent.last_error,
         tokens=(agent.state or {}).get("usage"),
         worktree=(agent.state or {}).get("worktree"),
@@ -1045,9 +1046,10 @@ async def start_agent_prompt(
     prompt: str,
     again: bool = False,
     without: Collection[Link] = (),
+    alone: bool = False,
 ) -> tuple[CliSession, AgentSession]:
     """`again`: the model had too many requests; go on with that turn if it is
-    still the last one."""
+    still the last one. `alone`: nobody is there to answer a question."""
     if principal.type != "user":
         raise HTTPException(403, "Agent modes need a user session")
     session = await _locked_session(db, session_id, principal)
@@ -1087,6 +1089,7 @@ async def start_agent_prompt(
             answers=await _others_answers(db, session, without),
             note=note,
             said=said,
+            alone=alone,
         )
     except agent_runtime.RuntimeError_ as exc:
         raise HTTPException(exc.status, str(exc)) from None

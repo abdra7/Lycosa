@@ -13,6 +13,7 @@ from app.agent_runtime import runtime
 from app.models.agent_session import AgentCommandRule, AgentSession
 from tests.test_agent_sessions import (
     AGENT,
+    OWN,
     TOOLS,
     ScriptedModel,
     agent_settings,
@@ -234,7 +235,7 @@ async def test_no_answer_from_the_browser_means_nothing_happens(web):
 async def test_an_agent_without_the_browser_has_the_same_tools_as_before(web):
     await web.run(reply("hello"), browser=False)
     request = web.model.requests[0]
-    assert {t.name for t in request.tools} == {t["id"] for t in TOOLS["tools"]}
+    assert {t.name for t in request.tools} == {t["id"] for t in TOOLS["tools"]} | OWN
     assert "browser" not in str(request)
 
 

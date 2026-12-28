@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Keyb
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
-import { agentIsBusy, cliApi, DEFAULT_CLI_SETTINGS, sessionIsRunning, sessionTokens, stopOf, usesTools, type CliSession } from "../../api/cli";
+import { agentIsBusy, cliApi, DEFAULT_CLI_SETTINGS, sessionIsRunning, sessionTokens, stopOf, usesTools, waitsFor, type CliSession } from "../../api/cli";
 import { credentialProblem, friendly, isUnreachable } from "../../api/errors";
 import { displayPath, statusColor } from "../../api/format";
 import { useLlmRouting, useNodes } from "../../api/queries";
@@ -11,6 +11,7 @@ import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
+import { TaskList, useAnswers } from "./AgentAsks";
 import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints } from "./AgentTimeline";
 import { CredentialAction } from "../llm/UpdateKey";
 import { PhantomDialog } from "./PhantomDialog";
@@ -162,6 +163,7 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   const events = useAgentEvents(session, atWork);
   const decided = useDecidedApprovals(events.data);
   const undone = useUndoneCheckpoints(events.data);
+  const answers = useAnswers(events.data);
   const onTurn = useCallback(() => queries.invalidateQueries({ queryKey: ["cli", scope, "sessions", session.workspace_id] }), [queries, scope, session.workspace_id]);
   useTurn(session, events.data, onTurn);
   const background = useBackgroundCommands(session, events.data, atWork);
@@ -179,7 +181,7 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   // chat turns (tasks) and agent events, in the order they happened
   const timeline = [
     ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), order: 0, key: `t:${t.id}`, node: <TaskTranscript key={`t:${t.id}`} task={t} /> })),
-    ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), order: 1, key: `e:${e.seq}`, node: <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={agentWorking} onDecide={(approval, decision, extra) => void agentAct(() => api.decideAgentApproval(agentId!, approval, decision, extra))} onUndo={agentBusy ? undefined : (checkpoint) => void agentAct(() => api.rollbackAgentChange(agentId!, checkpoint))} /> })),
+    ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), order: 1, key: `e:${e.seq}`, node: <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={agentWorking} onDecide={(approval, decision, extra) => void agentAct(() => api.decideAgentApproval(agentId!, approval, decision, extra))} onAnswer={(question, text) => void agentAct(() => api.answerAgentQuestion(agentId!, question, text))} onUndo={agentBusy ? undefined : (checkpoint) => void agentAct(() => api.rollbackAgentChange(agentId!, checkpoint))} /> })),
   ].sort((a, b) => (a.at || 0) - (b.at || 0) || a.order - b.order);
   const modeLabel = AGENT_MODES.find((m) => m.value === session.settings.agent?.mode)?.label ?? "Chat";
   const running = pending || sessionIsRunning(session);
@@ -199,9 +201,10 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   };
   return <section className={`cli-card ${selected ? "selected" : ""}`} aria-label={session.name}>
     <header className="cli-card-header">
-      <div className="cli-card-title"><button className="cli-session-select" aria-pressed={selected} title={`Select ${session.name}`} onClick={onSelect}>{session.name}</button><span className="cli-token" title={tokens === null ? "The provider has not reported token usage" : "Reported token usage across this session"}>Tokens {tokens === null ? "—" : tokens.toLocaleString()}</span>{tools && <Chip small title={session.settings.agent.workspace ? displayPath(session.settings.agent.workspace) : undefined}>{modeLabel}{session.agent ? ` · ${session.agent.status.replace("_", " ")}` : ""}</Chip>}</div>
+      <div className="cli-card-title"><button className="cli-session-select" aria-pressed={selected} title={`Select ${session.name}`} onClick={onSelect}>{session.name}</button><span className="cli-token" title={tokens === null ? "The provider has not reported token usage" : "Reported token usage across this session"}>Tokens {tokens === null ? "—" : tokens.toLocaleString()}</span>{tools && <Chip small title={session.settings.agent.workspace ? displayPath(session.settings.agent.workspace) : undefined}>{modeLabel}{session.agent ? ` · ${session.agent.asks === "question" ? "waiting for your answer" : session.agent.status.replace("_", " ")}` : ""}</Chip>}</div>
       <div className="cli-card-actions"><div className="cli-node-picker"><span className="cli-node-label"><StatusDot color={node?.status === "online" ? "var(--success)" : session.node_id ? "var(--warning)" : "var(--text-2)"} />Node</span><select aria-label={`Node for ${session.name}`} title={viaLlm || controllerProvider ? "The selected route or provider determines execution. Change it in session settings." : "Run on this node, or let Lycosa choose"} value={session.node_id ?? ""} disabled={running || session.archived || viaLlm || controllerProvider || nodeBusy || nodesError} onChange={async (e) => { setNodeBusy(true); try { await onNode(e.target.value || null); } finally { setNodeBusy(false); } }}><option value="">{viaLlm ? "From route / account" : controllerProvider ? "Controller" : nodesError ? "Nodes unavailable" : "Auto-select"}</option>{session.node_id && !node && <option value={session.node_id}>Unavailable node</option>}{nodes.map((n) => <option key={n.id} value={n.id} disabled={n.status !== "online"}>{n.name}{n.status !== "online" ? ` (${n.status})` : ""}</option>)}</select></div>{stop && <IconButton icon="stop" label={`Stop ${session.name}`} disabled={agentWorking} onClick={() => void agentAct(stop)} />}<IconButton icon="settings" label={`Settings for ${session.name}`} disabled={running || session.archived} onClick={onSettings} /><IconButton icon="close" label={`Delete ${session.name}`} disabled={running} onClick={onDelete} /></div>
     </header>
+    <TaskList key={agentId} events={agentId ? events.data : undefined} />
     <div className="cli-terminal" ref={transcript} role="log" aria-label={`Transcript for ${session.name}`} aria-live="polite">
       <p className="cli-terminal-label">LYCOSA / {workspaceName}{tools && session.settings.agent.workspace ? ` · ${modeLabel} in ${displayPath(session.settings.agent.workspace)}` : ""}</p>
       {!timeline.length && !submitted && <><p className="cli-welcome">A fresh session. A clear workspace.</p><p>Your conversation starts here. Send an instruction to your connected model.</p><p className="cli-ready">› Ready when you are.</p></>}
@@ -214,7 +217,7 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
       {send.isError && !discoveredTask && <p className="error-text" role="alert">{friendly(send.error)}{isUnreachable(send.error) ? " — the task may still be running. This session will refresh when the controller reconnects." : ""}</p>}
     </div>
     {session.archived ? <div className="cli-composer cli-archive-note"><Icon name="archive" size={14} />Archived · restore this session to continue.</div> : <form className="cli-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <div className="cli-input-wrap"><span aria-hidden="true">›</span><input aria-label={`Command for ${session.name}`} placeholder={session.agent?.status === "awaiting_approval" ? "Waiting for your approval…" : running ? "Session is running…" : tools ? "Tell the agent what to do in the folder…" : "Ask a question or enter an instruction…"} value={draft} maxLength={10000} autoComplete="off" disabled={running || nodeBusy} onChange={(e) => setDraft(e.target.value)} /><button type="submit" aria-label={`Send to ${session.name}`} title={`Send to ${session.name}`} disabled={!draft.trim() || running || nodeBusy}>{running ? <Spinner small /> : <Icon name="send" size={15} />}</button></div>
+      <div className="cli-input-wrap"><span aria-hidden="true">›</span><input aria-label={`Command for ${session.name}`} placeholder={waiting ? waitsFor(session) : running ? "Session is running…" : tools ? "Tell the agent what to do in the folder…" : "Ask a question or enter an instruction…"} value={draft} maxLength={10000} autoComplete="off" disabled={running || nodeBusy} onChange={(e) => setDraft(e.target.value)} /><button type="submit" aria-label={`Send to ${session.name}`} title={`Send to ${session.name}`} disabled={!draft.trim() || running || nodeBusy}>{running ? <Spinner small /> : <Icon name="send" size={15} />}</button></div>
     </form>}
   </section>;
 }

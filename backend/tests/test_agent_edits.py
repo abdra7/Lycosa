@@ -10,6 +10,7 @@ import respx
 from app.agent_runtime import prompt_tools, runtime
 from tests.test_agent_sessions import (
     AGENT,
+    OWN,
     TOOLS,
     ScriptedModel,
     new_session,
@@ -71,7 +72,7 @@ async def test_a_model_is_offered_only_what_the_computers_agent_has(
     with respx.mock(assert_all_called=False) as mock:
         sid = (await new_session(client, setup, mock)).json()["id"]
         await say(client, setup, sid)
-    offered = {t.name: t.parameters for t in model.requests[0].tools}
+    offered = {t.name: t.parameters for t in model.requests[0].tools if t.name not in OWN}
     assert offered == {t["id"]: t["parameters"] for t in TOOLS["tools"]}
 
 
