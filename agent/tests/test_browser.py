@@ -868,6 +868,21 @@ def test_an_agent_that_has_finished_makes_room_and_one_that_works_does_not(brows
     assert failed == [] and "Lycosa test page" in browsers.act("b", "browser_read", {})
 
 
+def still_runs(pid):
+    try:
+        return psutil.Process(pid).status() != "zombie"
+    except psutil.NoSuchProcess:  # also when it ends between the two calls
+        return False
+
+
+def test_a_process_that_ends_while_it_is_looked_at_is_gone(monkeypatch):
+    def ended(self):
+        raise psutil.NoSuchProcess(self.pid)
+
+    monkeypatch.setattr(psutil.Process, "status", ended)
+    assert not still_runs(os.getpid())
+
+
 @real
 def test_a_crash_of_the_agent_leaves_no_browser(tmp_path):
     code = (
@@ -887,7 +902,7 @@ def test_a_crash_of_the_agent_leaves_no_browser(tmp_path):
     left = pids
     while left and time.monotonic() < deadline:
         time.sleep(0.3)
-        left = [p for p in left if psutil.pid_exists(p) and psutil.Process(p).status() != "zombie"]
+        left = [p for p in left if still_runs(p)]
     assert left == []
 
 
