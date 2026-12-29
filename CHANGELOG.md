@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-29
+
+**Better tools for agents.** An agent can use websites in a browser of its own, read Word,
+Excel, PowerPoint and PDF files, ask you a question and show its task list. Its search finds
+what it missed before, and long chats need far fewer tokens. No change of the database.
+
 ### Added
 
 - **An agent can change several files as one change** (`edit_files`): one question that shows
@@ -1164,7 +1170,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.9.1...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/abdra7/Lycosa/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/abdra7/Lycosa/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/abdra7/Lycosa/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/abdra7/Lycosa/compare/v0.7.0...v0.8.0

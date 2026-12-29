@@ -39,7 +39,7 @@
 </div>
 
 > [!NOTE]
-> **Lycosa is under active development.** Bots and web search are new in v0.9.0. Ideas, bug reports and pull requests are welcome.
+> **Lycosa is under active development.** A browser for agents, reading Word and PDF files, and questions with a task list are new in v0.10.0. Ideas, bug reports and pull requests are welcome.
 
 ---
 
