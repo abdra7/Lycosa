@@ -1,6 +1,9 @@
 from collections.abc import AsyncIterator
 from functools import lru_cache
+from typing import Any
 
+import asyncpg
+from sqlalchemy import Dialect, event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -11,9 +14,33 @@ from sqlalchemy.ext.asyncio import (
 from app.core.config import get_settings
 
 
+class DatabaseUnavailableError(ConnectionError):
+    """No connection to the database: it is off, starting, or full."""
+
+
+def make_engine(url: str) -> AsyncEngine:
+    engine = create_async_engine(url, pool_pre_ping=True)
+
+    @event.listens_for(engine.sync_engine, "do_connect")
+    def _connect(dialect: Dialect, record: Any, args: Any, options: Any) -> Any:
+        # only here is it certain that a refused connection is the database's, and
+        # not the one of a provider or of another computer
+        try:
+            return dialect.connect(*args, **options)
+        except (
+            OSError,
+            TimeoutError,
+            asyncpg.CannotConnectNowError,
+            asyncpg.TooManyConnectionsError,
+        ) as exc:
+            raise DatabaseUnavailableError("no connection to the database") from exc
+
+    return engine
+
+
 @lru_cache
 def get_engine() -> AsyncEngine:
-    return create_async_engine(get_settings().database_url, pool_pre_ping=True)
+    return make_engine(get_settings().database_url)
 
 
 @lru_cache
