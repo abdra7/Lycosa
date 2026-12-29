@@ -14,7 +14,7 @@ const SOURCES: [CostKind, string][] = [
   ["reported", "Billed, reported by the provider"],
   ["own", "From your own prices"],
   ["list", "From public prices"],
-  ["plan", "In your plan, at public prices"],
+  ["plan", "In your plan"],
   ["local", "Your own computer, no bill"],
   ["unknown", "Unknown"],
 ];

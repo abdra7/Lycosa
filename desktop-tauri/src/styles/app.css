@@ -268,8 +268,9 @@ details.expander > .expander-body { padding: 12px 14px; }
 /* the weight stays the same: a bolder label took a second line and moved its neighbors */
 .nav-item[aria-current="page"] { color: var(--link); background: var(--primary-light); }
 .nav-item[aria-expanded="true"] { color: var(--link); background: var(--primary-light); }
-/* always in reach: in a low window the menu scrolls behind it */
-.nav-settings { position: sticky; bottom: -14px; margin: auto -8px -14px; padding: 0 8px 14px; background: var(--bg); }
+/* always in reach: in a low window the menu scrolls behind it. The z-index is the
+   panel's: a sticky element is a layer of its own, and the page lay over it */
+.nav-settings { position: sticky; z-index: 45; bottom: -14px; margin: auto -8px -14px; padding: 0 8px 14px; background: var(--bg); }
 .nav-settings > .nav-item { width: 100%; }
 .main { overflow: auto; min-width: 0; position: relative; }
 .page { padding: 16px 20px; }

@@ -41,7 +41,7 @@ const NOTE: Record<CostKind, string> = {
 
 /** A cost and where it comes from. An unknown one says so: it is never $0.00. */
 export function costOf({ kind, cost, tokens, priced_tokens }: UsageSums): { text: string; note: string; known: boolean } {
-  if (cost !== null) return { text: money(cost), note: priced_tokens < tokens ? `for ${share(priced_tokens, tokens)} of the tokens` : NOTE[kind], known: true };
+  if (cost !== null) return { text: money(cost), note: priced_tokens < tokens ? `for ${share(priced_tokens, tokens)} of them` : NOTE[kind], known: true };
   if (kind === "local") return { text: "no bill", note: NOTE.local, known: false };
   if (kind === "plan") return { text: "in your plan", note: "price unknown", known: false };
   return { text: "unknown", note: kind === "own" ? "in another currency" : "no price known", known: false };

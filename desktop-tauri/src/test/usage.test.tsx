@@ -75,7 +75,7 @@ describe("the Usage page", () => {
   it("never shows an unknown cost as nothing, and says where each cost comes from", async () => {
     await open();
     expect(row(/gemini-model/)).toHaveTextContent("$1.50public price");
-    expect(row(/Plan default/)).toHaveTextContent("$4.00for 50.0% of the tokens");
+    expect(row(/Plan default/)).toHaveTextContent("$4.00for 50.0% of them");
     expect(row(/ollama-model/)).toHaveTextContent("estimated8.0%no billyour computer");
     expect(row(/groq-model/)).toHaveTextContent("unknownno price known");
     expect(row(/openrouter-model/)).toHaveTextContent("$0.25billed");
