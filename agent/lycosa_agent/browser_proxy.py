@@ -95,11 +95,31 @@ async def _connect(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.
     raise Refused(last)
 
 
-async def _pass(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+def _body_length(rest: bytes) -> int | None:
+    """How much of a request comes after its head; None when only its end says so."""
+    length = 0
+    for line in rest.split(b"\r\n"):
+        name, _, value = line.partition(b":")
+        name = name.strip().lower()
+        if name == b"transfer-encoding":
+            return None
+        if name == b"content-length" and value.strip().isdigit():
+            length = int(value)
+    return length
+
+
+async def _pass(
+    reader: asyncio.StreamReader, writer: asyncio.StreamWriter, at_most: int | None = None
+) -> None:
+    """Until the reader's end. What comes after `at_most` bytes is read and dropped."""
     with contextlib.suppress(OSError, asyncio.IncompleteReadError):
         while data := await reader.read(65536):
-            writer.write(data)
-            await writer.drain()
+            if at_most is not None:
+                data = data[:at_most]
+                at_most -= len(data)
+            if data:
+                writer.write(data)
+                await writer.drain()
     with contextlib.suppress(OSError, RuntimeError):
         if writer.can_write_eof():
             writer.write_eof()
@@ -193,6 +213,7 @@ class Proxy:
         except Refused as exc:
             return await self._refuse(writer, host, str(exc))
         self._why.pop(host.lower(), None)
+        body = None  # a tunnel and a WebSocket go on in both directions
         try:
             if method == "CONNECT":
                 writer.write(b"HTTP/1.1 200 Connection established\r\n\r\n")
@@ -209,13 +230,14 @@ class Proxy:
                 path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
                 if not upgrade:
                     lines.append(b"Connection: close")
+                    body = _body_length(rest)
                 up_writer.write(
                     f"{method} {path} HTTP/1.1\r\n".encode("latin-1")
                     + b"\r\n".join(lines)
                     + b"\r\n\r\n"
                 )
                 await up_writer.drain()
-            there = asyncio.ensure_future(_pass(reader, up_writer))
+            there = asyncio.ensure_future(_pass(reader, up_writer, body))
             back = asyncio.ensure_future(_pass(up_reader, writer))
             try:
                 await asyncio.wait((there, back), return_when=asyncio.FIRST_COMPLETED)

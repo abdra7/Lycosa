@@ -278,6 +278,28 @@ def test_a_second_request_on_one_connection_goes_nowhere_else(net, proxy):
     assert net.home_seen == []
 
 
+@pytest.mark.parametrize("body", [b"", b"a=b&c"], ids=["page", "form"])
+def test_a_website_gets_one_request_and_nothing_after_it(proxy, quiet_site, body):
+    """F-52: what came after the request went to the same website. One that closed with it
+    unread broke off its own answer, so the page could arrive without its text."""
+    head = b"POST http://quiet.org/ HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % len(body)
+    with socket.create_connection(("127.0.0.1", proxy.port), 10) as s:
+        s.sendall(head + body + b"GET http://127.0.0.1/second HTTP/1.1\r\nHost: x\r\n\r\n")
+        with quiet_site.get(timeout=10) as site:
+            site.settimeout(0.5)
+            got = b""
+            with contextlib.suppress(TimeoutError):
+                while chunk := site.recv(65536):
+                    got += chunk
+            assert got.partition(b"\r\n\r\n")[2] == body
+            site.sendall(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nthe text")
+        s.settimeout(5)
+        answer = b""
+        while chunk := s.recv(65536):
+            answer += chunk
+        assert answer.endswith(b"the text")
+
+
 # --- breaking out, with a real browser ----------------------------------------------
 
 ATTACK = """<!doctype html><title>Shop</title><h1>Shop</h1>
