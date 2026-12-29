@@ -6,6 +6,7 @@ from collections.abc import Callable
 from typing import Any
 
 from qdrant_client import AsyncQdrantClient
+from qdrant_client.http.exceptions import ResponseHandlingException
 from qdrant_client.models import (
     Distance,
     FieldCondition,
@@ -25,9 +26,14 @@ class KnowledgeStoreError(RuntimeError):
     """A Qdrant operation failed; message names the service and URL to check."""
 
 
+class KnowledgeStoreUnavailableError(KnowledgeStoreError):
+    """Qdrant didn't answer at all."""
+
+
 def _store_error(operation: str, exc: Exception) -> KnowledgeStoreError:
     url = get_settings().qdrant_url
-    return KnowledgeStoreError(
+    away = isinstance(exc, ResponseHandlingException)  # what the client makes of no answer
+    return (KnowledgeStoreUnavailableError if away else KnowledgeStoreError)(
         f"Qdrant {operation} failed (url {url}): {exc} — is the qdrant service running?"
     )
 
@@ -90,12 +96,15 @@ async def upsert_chunks(
 
 async def search(name: str, vector: list[float], top_k: int) -> list[ScoredPoint]:
     client = get_qdrant()
-    # a collection with no ingested documents has no Qdrant collection yet
-    if not await client.collection_exists(name):
-        return []
-    response = await client.query_points(
-        collection_name=name, query=vector, limit=top_k, with_payload=True
-    )
+    try:
+        # a collection with no ingested documents has no Qdrant collection yet
+        if not await client.collection_exists(name):
+            return []
+        response = await client.query_points(
+            collection_name=name, query=vector, limit=top_k, with_payload=True
+        )
+    except Exception as exc:
+        raise _store_error(f"search in {name!r}", exc) from exc
     return list(response.points)
 
 

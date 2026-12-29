@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 logger = logging.getLogger("lycosa.errors")
@@ -47,7 +48,9 @@ def error_response(
 
 
 def register_error_handlers(app: FastAPI) -> None:
+    from app.db.session import DatabaseUnavailableError
     from app.llm.errors import LLMError
+    from app.services.knowledge.store import KnowledgeStoreUnavailableError
 
     @app.exception_handler(LLMError)
     async def llm_exception_handler(request: Request, exc: LLMError) -> JSONResponse:
@@ -84,6 +87,37 @@ def register_error_handlers(app: FastAPI) -> None:
         ]
         return error_response(
             status.HTTP_422_UNPROCESSABLE_ENTITY, "Request validation failed", details
+        )
+
+    @app.exception_handler(DatabaseUnavailableError)
+    async def database_away_handler(
+        request: Request, exc: DatabaseUnavailableError
+    ) -> JSONResponse:
+        logger.error("%s %s: %s", request.method, request.url.path, exc.__cause__ or exc)
+        return error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The database can't be reached. Check that PostgreSQL is running, then try again.",
+            code="database_unavailable",
+        )
+
+    @app.exception_handler(DBAPIError)
+    async def database_error_handler(request: Request, exc: DBAPIError) -> JSONResponse:
+        if not exc.connection_invalidated:
+            raise exc  # a statement that failed is a fault of ours: the 500 below
+        # the connection broke while it was used
+        return await database_away_handler(
+            request, DatabaseUnavailableError("the connection to the database broke")
+        )
+
+    @app.exception_handler(KnowledgeStoreUnavailableError)
+    async def vector_store_handler(
+        request: Request, exc: KnowledgeStoreUnavailableError
+    ) -> JSONResponse:
+        logger.error("%s %s: %s", request.method, request.url.path, exc)
+        return error_response(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The vector store can't be reached. Check that Qdrant is running, then try again.",
+            code="vector_store_unavailable",
         )
 
     @app.exception_handler(Exception)
