@@ -192,10 +192,17 @@ class Usage(BaseModel):
     reasoning_tokens: int | None = None
     # of the prompt: read from the provider's cache, for a small part of the price
     cached_tokens: int | None = None
+    # of the prompt: written into the cache, which some providers charge more for
+    cache_write_tokens: int | None = None
     # Lycosa estimated a count that a local program didn't give (ADR-066)
     estimated: bool = False
     # cost reported by the provider itself (e.g. OpenRouter), never estimated here
     reported_cost: float | None = None
+    # what the provider's own program says that the tokens cost at the public
+    # price, where nobody pays it: Claude Code on a plan (ADR-079)
+    list_cost: float | None = None
+    # the model that answered, where only a name such as "default" was asked for
+    answered_model: str | None = None
 
     def with_total(self) -> "Usage":
         if self.total_tokens is None and None not in (self.prompt_tokens, self.completion_tokens):
@@ -208,7 +215,8 @@ class Usage(BaseModel):
         """What a task keeps of it: the known counts, and whether Lycosa
         estimated any of them."""
         kept = self.model_dump(
-            exclude_none=True, exclude={"reported_cost", "estimated", "cached_tokens"}
+            exclude_none=True,
+            include={"prompt_tokens", "completion_tokens", "total_tokens", "reasoning_tokens"},
         )
         return {**kept, "estimated": True} if self.estimated else kept
 

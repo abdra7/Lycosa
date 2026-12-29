@@ -75,6 +75,7 @@ def ndjson(*events: dict) -> bytes:
     return "".join(json.dumps(e) + "\n" for e in events).encode()
 
 
+MESSAGES = [{"role": "user", "content": "Say hello"}]
 HELLO = ndjson(
     {"type": "start", "model": "claude-sonnet-5-5"},
     {"type": "text", "text": "Hel"},
@@ -216,6 +217,31 @@ async def test_chat_runs_on_the_node_for_the_owner(client, tokens, db_session):
     usage = (await db_session.execute(select(LLMUsage))).scalar_one()
     assert usage.provider == "claude_subscription" and usage.status == "succeeded"
     assert usage.prompt_tokens == 12 and usage.completion_tokens == 3
+    # an agent from before 0.10.1 names no cost: the public price of that model
+    assert usage.model == "sonnet" and usage.answered_model == "claude-sonnet-5-5"
+    assert float(usage.list_cost) == pytest.approx((12 * 2 + 3 * 10) / 1e6)
+    assert usage.estimated_cost is None  # a plan bills nothing for it
+
+
+@respx.mock
+async def test_what_claude_code_says_about_the_cost_is_kept_apart(client, tokens, db_session):
+    node = await claude_node(db_session)
+    account_id = (await connect(client, tokens["operator"], node.id)).json()["id"]
+    counts = {"input_tokens": 12, "cached_tokens": 4, "cache_write_tokens": 5, "output_tokens": 3}
+    said = ndjson(
+        {"type": "text", "text": "Hello"},
+        {"type": "usage", **counts, "list_cost_usd": 0.0123},
+        {"type": "finish", "reason": "stop", "model": "claude-new-9"},
+    )
+    respx.post(COMPLETE).mock(return_value=httpx.Response(200, content=said))
+    body = {"account_id": account_id, "model": "default", "messages": MESSAGES}
+    response = await client.post("/api/v1/llm/chat", headers=tokens["operator"], json=body)
+    assert response.status_code == 200, response.text
+    assert response.json()["estimated_cost"] is None
+    usage = (await db_session.execute(select(LLMUsage))).scalar_one()
+    assert (usage.model, usage.answered_model) == ("default", "claude-new-9")
+    assert float(usage.list_cost) == 0.0123 and usage.cached_tokens == 4
+    assert usage.estimated_cost is None and usage.cost_source is None
 
 
 @respx.mock

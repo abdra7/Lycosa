@@ -1,12 +1,14 @@
 import functools
 import shutil
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -25,6 +27,17 @@ from app.models.user import ALL_ROLES, ROLE_ADMIN, ROLE_NODE, ROLE_OPERATOR
 ADMIN_EMAIL = "admin@test.local"
 OPERATOR_EMAIL = "operator@test.local"
 PASSWORD = "test-password-123"
+
+
+def _as_postgres(connection, _record) -> None:
+    """Two functions that Lycosa's real database has and SQLite doesn't."""
+
+    def timezone(name: str, moment: str) -> str:
+        utc = datetime.fromisoformat(moment).replace(tzinfo=UTC)
+        return utc.astimezone(ZoneInfo(name)).replace(tzinfo=None).isoformat(" ")
+
+    connection.create_function("timezone", 2, timezone)
+    connection.create_function("to_char", 2, lambda moment, _format: moment[:10])
 
 
 @pytest.fixture(scope="session")
@@ -46,6 +59,7 @@ async def db_engine(tmp_path, empty_database: Path) -> AsyncIterator[AsyncEngine
         f"sqlite+aiosqlite:///{tmp_path}/test.db",
         connect_args={"timeout": 15},
     )
+    event.listen(engine.sync_engine, "connect", _as_postgres)
     yield engine
     await engine.dispose()
 

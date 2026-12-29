@@ -4,6 +4,7 @@ The orchestrator stays provider-agnostic: it hands over the (grounded)
 prompt and gets back the same outcome dict shape as the legacy routes.
 """
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -67,6 +68,11 @@ async def complete_task(
     )
     try:
         result = await gateway.generate(db, ctx, request, targets)
+    except asyncio.CancelledError:
+        await db.rollback()
+        await gateway.record_stopped(db, ctx)
+        await db.commit()
+        raise
     except LLMError as exc:
         tried = len(getattr(exc, "skipped", []) or [1])
         return {

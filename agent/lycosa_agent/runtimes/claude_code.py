@@ -23,6 +23,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -134,6 +135,16 @@ def render_prompt(messages: list[ChatMessage]) -> tuple[str, list[dict[str, Any]
     blocks: list[dict[str, Any]] = [{"type": "text", "text": text} for text in texts]
     blocks[-1]["cache_control"] = {"type": "ephemeral"}
     return system, blocks
+
+
+def _dollars(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
+
+
+def _written(used: Any) -> int:
+    return _count(used.get("outputTokens")) if isinstance(used, dict) else 0
 
 
 def _count(value: Any) -> int:
@@ -534,12 +545,17 @@ class ClaudeCodeRuntime:
                 + _count(usage.get("cache_creation_input_tokens"))
                 + _count(usage.get("cache_read_input_tokens")),
                 "cached_tokens": _count(usage.get("cache_read_input_tokens")),
+                "cache_write_tokens": _count(usage.get("cache_creation_input_tokens")),
+                # what the same tokens cost with an API key, as Claude Code says it;
+                # on a plan nobody pays it
+                "list_cost_usd": _dollars(event.get("total_cost_usd")),
                 "output_tokens": _count(usage.get("output_tokens")),
             }
         )
         model_usage = event.get("modelUsage")
         if isinstance(model_usage, dict) and model_usage:
-            name = next(iter(model_usage))
+            # a small model can help beside it: the one that wrote the answer counts
+            name = max(model_usage, key=lambda m: _written(model_usage[m]))
             if isinstance(name, str):
                 model = name[:100]
         out.append(

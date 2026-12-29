@@ -175,6 +175,7 @@ def main() -> None:
                 "cache_read_input_tokens": 10,
                 "output_tokens": 4,
             },
+            "total_cost_usd": 0.0123,
             "modelUsage": {"claude-test-5": {"inputTokens": 2}},
         }
     )

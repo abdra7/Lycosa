@@ -82,6 +82,14 @@ def _provider(program: dict) -> str:
     return kind if known and kind != "ollama" else "openai_compatible"
 
 
+def provider_of(node: Node, runtime: str | None) -> str:
+    """The same for the program with this name on a computer."""
+    for program in node_models.programs(node):
+        if program["name"] == runtime:
+            return _provider(program)
+    return "ollama" if runtime in (None, "ollama") else "openai_compatible"
+
+
 def _info(provider: str, chosen: node_models.InstalledModel) -> ModelInfo:
     return ModelInfo(
         provider=provider,

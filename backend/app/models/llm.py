@@ -103,7 +103,7 @@ class LLMUsage(UUIDPkMixin, Base):
     purpose: Mapped[str | None] = mapped_column(String(30))
     task_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     workflow_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
-    status: Mapped[str] = mapped_column(String(20))  # succeeded | failed
+    status: Mapped[str] = mapped_column(String(20))  # succeeded | failed | stopped
     error_code: Mapped[str | None] = mapped_column(String(40))
     attempts: Mapped[int] = mapped_column(Integer, default=1)
     fallback_index: Mapped[int] = mapped_column(Integer, default=0)
@@ -113,7 +113,15 @@ class LLMUsage(UUIDPkMixin, Base):
     total_tokens: Mapped[int | None] = mapped_column(Integer)
     # any of the three is Lycosa's own estimate, for a local program that gave none
     tokens_estimated: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
+    # of the prompt and of the output, where the provider says it (ADR-079); empty
+    # before migration 0025
+    cached_tokens: Mapped[int | None] = mapped_column(Integer)
+    reasoning_tokens: Mapped[int | None] = mapped_column(Integer)
+    # the model that answered, where `model` is a name such as "default"
+    answered_model: Mapped[str | None] = mapped_column(String(200))
     latency_ms: Mapped[int] = mapped_column(Integer)
     estimated_cost: Mapped[float | None] = mapped_column(Numeric(18, 8))
     cost_source: Mapped[str | None] = mapped_column(String(20))  # provider | configured
     currency: Mapped[str | None] = mapped_column(String(3))
+    # US dollars at the provider's public price: never a bill (ADR-079)
+    list_cost: Mapped[float | None] = mapped_column(Numeric(18, 8))

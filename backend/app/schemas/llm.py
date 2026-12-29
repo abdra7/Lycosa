@@ -2,7 +2,7 @@
 has a field that could carry one."""
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
@@ -278,6 +278,68 @@ class UsageOut(BaseModel):
     estimated_cost: float | None
     cost_source: str | None
     currency: str | None
+
+
+# where a cost comes from: the provider's bill, the user's own price, the public
+# price (also inside a plan), the user's own computer, or nowhere (ADR-079)
+CostKind = Literal["reported", "own", "list", "plan", "local", "unknown"]
+
+
+class UsageSums(BaseModel):
+    requests: int
+    tokens: int
+    estimated_tokens: int  # of them, counted by Lycosa from the text (ADR-066)
+    priced_tokens: int  # of them, the ones that `cost` is for
+    cost: float | None  # US dollars; None: unknown, never 0
+    kind: CostKind  # where most of its cost comes from
+
+
+class UsageTotals(UsageSums):
+    failed: int
+    stopped: int
+    uncounted: int  # requests whose provider gave no count
+    input: int
+    output: int
+    input_since: int  # the input since `details_since`, which `cached` is a part of
+    cached: int
+    reasoning: int
+    billed: float | None  # what the providers themselves reported
+    billed_by: list[str]
+
+
+class UsageProvider(UsageSums):
+    provider: str
+    name: str
+
+
+class UsageModel(UsageProvider):
+    model: str
+
+
+class UsageDayProvider(BaseModel):
+    provider: str
+    tokens: int
+    cost: float | None
+
+
+class UsageDay(UsageSums):
+    day: date
+    providers: list[UsageDayProvider]
+
+
+class UsageSummary(BaseModel):
+    days: int
+    time_zone: str  # "UTC" when the one that was asked for isn't known
+    first_day: date
+    last_day: date
+    totals: UsageTotals
+    providers: list[UsageProvider]
+    models: list[UsageModel]
+    by_day: list[UsageDay]
+    sources: dict[CostKind, int]  # tokens
+    other_currencies: dict[str, float]  # own prices that aren't in dollars
+    details_since: date | None  # cached and reasoning tokens are counted from here
+    prices_checked: date | None
 
 
 class OAuthStartIn(BaseModel):

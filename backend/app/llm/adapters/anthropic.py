@@ -179,8 +179,14 @@ class AnthropicAdapter(LLMAdapter):
         cached = as_count(raw.get("cache_read_input_tokens"))
         if cached is None and prior is not None:
             cached = prior.cached_tokens
+        written = as_count(raw.get("cache_creation_input_tokens"))
+        if written is None and prior is not None:
+            written = prior.cache_write_tokens
         return Usage(
-            prompt_tokens=prompt, completion_tokens=completion, cached_tokens=cached
+            prompt_tokens=prompt,
+            completion_tokens=completion,
+            cached_tokens=cached,
+            cache_write_tokens=written,
         ).with_total()
 
     def parse_response(self, data: Any, request: LLMRequest) -> LLMResponse:

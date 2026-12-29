@@ -12,9 +12,10 @@ renews it on a timer; the leader reaps unfinished tasks whose lease lapsed
 
 import asyncio
 import logging
+import time
 import uuid
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -26,6 +27,8 @@ from app.core.events import get_event_bus
 from app.core.logging import task_id_var
 from app.core.metrics import TASK_DURATION, TASK_FAILOVERS, TASKS_TOTAL
 from app.llm import token_estimate
+from app.llm import usage as llm_usage
+from app.llm.local_model import provider_of
 from app.llm.task_bridge import complete_task as complete_llm_task
 from app.llm.types import Usage
 from app.models import ExecutionStatus, Node, Task, TaskExecution, TaskStatus
@@ -119,9 +122,16 @@ def node_usage(outcome: dict[str, Any]) -> Usage:
     ).with_total()
 
 
-def _local_usage(
-    decision: RoutingDecision, outcome: dict[str, Any], prompt: str
-) -> dict[str, int | bool]:
+def reported_usage(outcome: dict[str, Any]) -> Usage:
+    """The same of an older provider route, with the cost OpenRouter reported."""
+    usage, raw = node_usage(outcome), outcome.get("usage")
+    cost = raw.get("cost") if isinstance(raw, dict) else None
+    if isinstance(cost, bool) or not isinstance(cost, int | float):
+        return usage
+    return usage.model_copy(update={"reported_cost": float(cost)})
+
+
+def _local_usage(decision: RoutingDecision, outcome: dict[str, Any], prompt: str) -> Usage:
     """A node's own counts, and an estimate of the ones its program left out.
     A cloud call sent through a node, or a model that answers on somebody else's
     servers, keeps only what was reported (ADR-066)."""
@@ -129,7 +139,50 @@ def _local_usage(
     model = node_models.find(decision.node, decision.model, decision.runtime)
     if decision.provider == "ollama" and not (model is not None and model.remote):
         usage = token_estimate.for_text(usage, prompt, str(outcome.get("output") or ""))
-    return usage.counts()
+    return usage
+
+
+@asynccontextmanager
+async def _counted(
+    db: AsyncSession, task: Task, provider: str, model: str
+) -> AsyncIterator[Callable[[Usage | None], Awaitable[None]]]:
+    """A model call that doesn't go through the gateway, for the Usage page
+    (ADR-079). The caller says at the end what it used, None when it failed. A Stop
+    is written down too; its tokens stay unknown."""
+    task_id, user_id, api_key_id = task.id, task.created_by_user_id, task.created_by_api_key_id
+    started = time.monotonic()
+
+    async def write(status: str, used: Usage | None) -> None:
+        await llm_usage.record(
+            db,
+            request_id=task_id.hex[:16],
+            user_id=user_id,
+            api_key_id=api_key_id,
+            account_id=None,
+            provider=provider,
+            model=model,
+            purpose=None,
+            task_id=task_id,
+            workflow_run_id=None,
+            status=status,
+            error_code=None if status != "failed" else "failed",
+            attempts=1,
+            fallback_index=0,
+            stream=False,
+            latency_ms=int((time.monotonic() - started) * 1000),
+            usage=used,
+        )
+        await db.commit()
+
+    async def done(used: Usage | None) -> None:
+        await write("failed" if used is None else "succeeded", used)
+
+    try:
+        yield done
+    except asyncio.CancelledError:
+        await db.rollback()
+        await write("stopped", None)
+        raise
 
 
 def knowledge_query_for(body: TaskCreate, task_type: TaskType, *, implicit: bool) -> str | None:
@@ -485,11 +538,13 @@ async def _execute(
         task.status = TaskStatus.RUNNING
         task.started_at = datetime.now(UTC)
         await db.commit()
-        outcome = await (
-            complete_openrouter(body, prompt)
-            if body.provider == "openrouter"
-            else complete_provider(body, prompt)
-        )
+        async with _counted(db, task, body.provider, body.model or "openrouter/auto") as done:
+            outcome = await (
+                complete_openrouter(body, prompt)
+                if body.provider == "openrouter"
+                else complete_provider(body, prompt)
+            )
+            await done(None if "error" in outcome else reported_usage(outcome))
         if "error" in outcome:
             return await _finish(db, task, TaskStatus.FAILED, error=outcome["error"])
         await audit(
@@ -572,18 +627,29 @@ async def _execute(
                 options["temperature"] = body.temperature
             if decision.cpu_only:
                 options["num_gpu"] = 0
-            outcome = (
-                await _dispatch_cloud(node, body, prompt)
-                if body.provider != "ollama"
-                else await _dispatch(node, model, prompt, options, decision.runtime)
-            )
+            provider = body.provider
+            if provider == "ollama":
+                provider = provider_of(node, decision.runtime)
+            async with _counted(db, task, provider, model) as done:
+                try:
+                    outcome = (
+                        await _dispatch_cloud(node, body, prompt)
+                        if body.provider != "ollama"
+                        else await _dispatch(node, model, prompt, options, decision.runtime)
+                    )
+                except NodeLinkError:
+                    await done(None)
+                    raise
+                good = outcome.get("status") == "succeeded"
+                used = _local_usage(decision, outcome, prompt)
+                await done(used if good else None)
         except NodeLinkError as exc:
             last_error = str(exc)
             logger.warning("dispatch attempt %d failed: %s", attempt, last_error)
             await _finish_execution(db, execution, ExecutionStatus.FAILED, error=last_error)
             continue
 
-        if outcome.get("status") == "succeeded":
+        if good:
             await _finish_execution(
                 db, execution, ExecutionStatus.SUCCEEDED, output=outcome.get("output")
             )
@@ -598,11 +664,7 @@ async def _execute(
                     "node": str(node.id),
                     "node_name": node.name,
                     "routing": routing,
-                    **(
-                        {"usage": usage}
-                        if (usage := _local_usage(decision, outcome, prompt))
-                        else {}
-                    ),
+                    **({"usage": counts} if (counts := used.counts()) else {}),
                 },
             )
 

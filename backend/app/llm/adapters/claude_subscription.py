@@ -7,6 +7,7 @@ the unmodified Claude Code binary under the sign-in its owner made with
 `claude auth login`.
 """
 
+import math
 import re
 import time
 from collections.abc import AsyncIterator
@@ -91,8 +92,8 @@ def _extra_cost(model: str, plan: Any, told: bool = False) -> str:
 
 
 NOT_ENABLED = (
-    "Claude isn't turned on for this computer. In its Lycosa app: This computer, Local node, "
-    "Claude plan. Without the app: LYCOSA_CLAUDE_SUBSCRIPTION=true for its agent"
+    "Claude isn't turned on for this computer. In its Lycosa app: Settings, This computer, "
+    "Local node, Claude plan. Without the app: LYCOSA_CLAUDE_SUBSCRIPTION=true for its agent"
 )
 SIGN_IN_HINT = "Claude Code on the node is not signed in; run `claude auth login` on that machine"
 
@@ -101,6 +102,12 @@ class _NodeTimeout(LLMTimeoutError):
     # the node already waited its own timeout; repeating the run would only
     # spend more of the user's plan
     retryable = False
+
+
+def _dollars(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value) if math.isfinite(value) and value >= 0 else None
 
 
 def _agent_error(code: Any, provider: str) -> LLMError:
@@ -182,6 +189,7 @@ class ClaudeSubscriptionAdapter(LLMAdapter):
         if request.reasoning_effort is not None:
             body["effort"] = request.reasoning_effort
         finished = False
+        counted: Usage | None = None  # sent on with the model that answered, at the end
         try:
             async for line in stream_lines(
                 conn, "POST", "/claude/complete", headers=self.headers(conn), json_body=body
@@ -198,16 +206,22 @@ class ClaudeSubscriptionAdapter(LLMAdapter):
                 elif kind == "reasoning" and isinstance(text, str):
                     yield StreamEvent(type=StreamEventType.REASONING, text=text)
                 elif kind == "usage":
-                    yield StreamEvent(
-                        type=StreamEventType.USAGE,
-                        usage=Usage(
-                            prompt_tokens=as_count(event.get("input_tokens")),
-                            completion_tokens=as_count(event.get("output_tokens")),
-                            cached_tokens=as_count(event.get("cached_tokens")),
-                        ).with_total(),
-                    )
+                    counted = Usage(
+                        prompt_tokens=as_count(event.get("input_tokens")),
+                        completion_tokens=as_count(event.get("output_tokens")),
+                        cached_tokens=as_count(event.get("cached_tokens")),
+                        cache_write_tokens=as_count(event.get("cache_write_tokens")),
+                        list_cost=_dollars(event.get("list_cost_usd")),
+                    ).with_total()
                 elif kind == "finish":
                     finished = True
+                    if counted is not None:
+                        name = event.get("model")
+                        answered = name if isinstance(name, str) and name else None
+                        yield StreamEvent(
+                            type=StreamEventType.USAGE,
+                            usage=counted.model_copy(update={"answered_model": answered}),
+                        )
                     reason = event.get("reason")
                     yield StreamEvent(
                         type=StreamEventType.FINISH,
