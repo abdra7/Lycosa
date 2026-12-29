@@ -452,6 +452,20 @@ and the [Agent capability/MCP guide](../agent/CAPABILITIES.md).
 
 ## Roadmap
 
+**Sprint 22 — better tools for agents** (v0.10.0):
+
+- ✅ A search that finds large files and other encodings, and says what it left out; several
+  edits as one change.
+- ✅ A browser for agents and bots, off until you turn it on. See [Browser](BROWSER.md).
+- ✅ Agents read Word, Excel, PowerPoint and PDF files, on Windows scanned PDFs too.
+- ✅ An agent asks you a question with answers to choose from, and shows its task list.
+- ✅ Far fewer tokens in long chats.
+
+**Sprint 21 — repairs from a test of the whole app** (v0.9.1):
+
+- ✅ Commands that ran without a question, Undo that took your own work with it, and an
+  approval that counted twice are repaired.
+
 **Sprint 20 — bots and web search** (v0.9.0):
 
 - ✅ Bots: assistants with their own instructions, model and permissions, from nothing or
