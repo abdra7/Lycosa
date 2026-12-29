@@ -202,7 +202,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
     {modal?.kind === "agent" && flow && <AgentDialog agents={agents} after={modal.after} side={modal.side ?? null} onClose={() => setModal(null)} onSave={(made) => addAgent(made, modal.at)} />}
     {modal?.kind === "run" && flow && <RunDialog count={(modal.from ? bots.filter((a) => following(agents, modal.from!).has(a.id)) : bots).length} from={modal.from ? byId.get(modal.from)?.name ?? null : null} text={triggerText(modal.from ? [byId.get(modal.from)] : agents)} onClose={() => setModal(null)} onRun={async (input) => { await agentWorkflowApi.run(flow.id, input, modal.from); setModal(null); await refresh(); }} />}
     {modal?.kind === "runs" && <RunsDialog queryKey={keys.runs(scope, flow!.id)} workflowId={flow!.id} onClose={() => setModal(null)} onOpen={(id) => { setModal(null); if (byId.has(id)) select(id); }} />}
-    {modal?.kind === "model" && byId.get(modal.id) && <SessionSettings ownModels session={byId.get(modal.id)!} onClose={() => setModal(null)} onSave={async (changes) => { await agentWorkflowApi.updateAgent(modal.id, changes as Partial<AgentFields>); await refresh(); setModal(null); }} />}
+    {modal?.kind === "model" && byId.get(modal.id) && <SessionSettings session={byId.get(modal.id)!} onClose={() => setModal(null)} onSave={async (changes) => { await agentWorkflowApi.updateAgent(modal.id, changes as Partial<AgentFields>); await refresh(); setModal(null); }} />}
     {element}
   </>;
 

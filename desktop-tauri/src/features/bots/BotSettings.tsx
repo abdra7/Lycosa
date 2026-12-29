@@ -77,7 +77,7 @@ export function BotSettings({ bot, busy, refresh, onDuplicate, onDelete }: { bot
           </div>
         </Card>
       </div>
-      {choosing && <SessionSettings bot ownModels session={asSession(bot)} onClose={() => setChoosing(false)} onSave={async ({ settings: next, node_id }) => { await botApi.update(bot.id, { settings: next, node_id }); await refresh(); setChoosing(false); }} />}
+      {choosing && <SessionSettings bot session={asSession(bot)} onClose={() => setChoosing(false)} onSave={async ({ settings: next, node_id }) => { await botApi.update(bot.id, { settings: next, node_id }); await refresh(); setChoosing(false); }} />}
     </div>
   );
 }

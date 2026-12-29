@@ -6,6 +6,12 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **An agent on the CLI page can use a model of your own computer,** such as one in Ollama,
+  without an account or a route. *Settings* of the session → *Mode: Agent* → *Provider: Ollama
+  (local)*, then the computer that runs the model. Workflows and bots could do this already.
+
 ## [0.10.1] - 2026-12-29
 
 **A Settings menu, a Usage page and a new Knowledge page.** See what each of your models used

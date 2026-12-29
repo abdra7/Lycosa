@@ -361,8 +361,8 @@ The agent lives in your **CLI** sessions; there is no separate screen.
      `lycosa-agent run --workspace /path/to/folder` and, for commands,
      `LYCOSA_AGENT_COMMANDS=true`. A controller in Docker needs one more setting; see
      [What a Lycosa agent may do](AGENT_PERMISSIONS.md).
-2. In a CLI session's settings, pick the model (any connected account or a
-   route), the computer, the folder and a mode:
+2. In a CLI session's settings, pick the model (any connected account, a
+   route, or a model of your own computer), the computer, the folder and a mode:
    - **Chat:** no tools;
    - **Plan:** read-only (files, search, git status/diff and read-only
      commands);
@@ -371,6 +371,11 @@ The agent lives in your **CLI** sessions; there is no separate screen.
      follow your rules.
 3. Type the task. Each tool call, command output and approval request appears
    inline in the session.
+
+**With a model on your own computer** (Ollama, LM Studio and others): choose *Route:
+Selected provider / node* and *Provider: Ollama (local)*, then the computer that runs the
+model and the model. No account is needed. Take one that says *tools* in the list; small
+models often miss steps.
 
 **Tools** (Local Agent, ADR-046): read, list, search, create, edit, move,
 copy and delete files; git status and diff. They run only on the chosen

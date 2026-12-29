@@ -45,7 +45,7 @@ export function NewBotDialog({ template, bots, onClose, onCreated }: { template:
     const start = model ?? { settings: DEFAULT_CLI_SETTINGS, node_id: null };
     // a template that needs a folder starts the choice in its own mode
     const agent = wantsFolder && !chosen ? { ...start.settings.agent, mode: template!.mode } : start.settings.agent;
-    return <SessionSettings bot ownModels session={asSession({ name: name.trim() || "New bot", node_id: start.node_id, settings: { ...start.settings, agent, knowledge_collection: settings?.knowledge_collection ?? null } })} onClose={() => setChoosing(false)}
+    return <SessionSettings bot session={asSession({ name: name.trim() || "New bot", node_id: start.node_id, settings: { ...start.settings, agent, knowledge_collection: settings?.knowledge_collection ?? null } })} onClose={() => setChoosing(false)}
       onSave={async (changes) => { setChosen({ settings: changes.settings, node_id: changes.node_id }); setCollection(changes.settings.knowledge_collection); setChoosing(false); }} />;
   }
 
