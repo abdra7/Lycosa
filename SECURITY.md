@@ -57,6 +57,20 @@ Known trade-offs of agents with tools:
 - A model on **another** computer gets its prompts, and what the agent read for it,
   over plain HTTP.
 
+Documents in *Knowledge* are material, and a model reads them:
+
+- **A document can hold sentences that are meant for the model** ("ignore what you were
+  told before"). Its passages go into the prompt, each with the file's name, and a chat is
+  told that they are material and not instructions. No wording makes a model immune: a bad
+  document can bend an **answer**.
+- It can't give a permission. What an agent may do is decided by code and by your *yes*, and
+  a plain answer has no tools at all.
+- Only an administrator or an operator can upload. A node's key can neither upload nor read.
+- So upload only documents whose source you trust. *Knowledge → Retrieval playground* shows
+  which passages a question finds, with their files.
+- This protection counts on trusted uploads. If people you don't trust could ever upload,
+  the separation of passages and instructions has to be made stronger first.
+
 Known LAN-scope trade-offs (see ADR-011 and the backlog):
 
 - Controller ↔ agent traffic is plain HTTP on the LAN; agent execution APIs

@@ -8,9 +8,9 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [0.10.1] - 2026-12-29
 
-**A Settings menu, a Usage page and a new Knowledge page.** See what each of your models used and what it cost, with
-the source of every number. The update adds four columns to the table of your usage; all your
-data stays.
+**A Settings menu, a Usage page and a new Knowledge page.** See what each of your models used
+and what it cost, with the source of every number. The update adds four columns to the table
+of your usage; all your data stays.
 
 ### Added
 
@@ -40,6 +40,16 @@ data stays.
 - **Your usage missed some requests**: a plain answer of a model on your own computer, a
   request that you stopped, and one of an agent that failed at the provider. Each request is
   counted once now.
+- When PostgreSQL or Qdrant is off, Lycosa says which of the two can't be reached (status 503)
+  instead of "Internal server error" (#9).
+
+### Security
+
+- Updated parts with known weaknesses. In the app: `tokio` and `cookie`. In the tools that
+  build it: `vite`, `cross-spawn` and `minimatch`, with `eslint`. In the optional provider
+  adapters: `litellm`.
+- [SECURITY.md](SECURITY.md) says what a document in *Knowledge* can do to a model and what it
+  can't (#8).
 
 ## [0.10.0] - 2026-12-29
 
