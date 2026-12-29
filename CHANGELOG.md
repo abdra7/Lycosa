@@ -6,6 +6,37 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-29
+
+**A Settings menu and a Usage page.** See what each of your models used and what it cost, with
+the source of every number. The update adds four columns to the table of your usage; all your
+data stays.
+
+### Added
+
+- **Usage page**, under *Settings → Usage*: the tokens of all your models for 7, 30 or 90 days,
+  by provider, model and day, with a chart. Then the cost, and where it comes from: billed by
+  the provider, your own price, the public price, in your plan, or no bill for a model on your
+  own computer. **A cost that Lycosa doesn't know says "unknown"**, never $0.00.
+- **Public prices of nine providers**, each from the provider's own page and with the day it
+  was looked up. They show what your tokens would cost with a normal API key. They are never a
+  bill, and never stop an agent. See [Usage and costs](docs/GUIDE.md#usage-and-costs).
+- **Appearance** and **About** pages: dark or light, the version, the license and the links.
+
+### Changed
+
+- **Settings at the bottom of the left menu** opens a panel with *Usage*, *Appearance*, *About*,
+  *Providers*, *Admin* and *This computer*. The last three were in the left menu before. The
+  pages themselves are the same. Esc or a click beside the panel closes it, and the keyboard
+  works in it.
+- Input from a provider's cache and reasoning are kept with your usage from now on.
+
+### Fixed
+
+- **Your usage missed some requests**: a plain answer of a model on your own computer, a
+  request that you stopped, and one of an agent that failed at the provider. Each request is
+  counted once now.
+
 ## [0.10.0] - 2026-12-29
 
 **Better tools for agents.** An agent can use websites in a browser of its own, read Word,

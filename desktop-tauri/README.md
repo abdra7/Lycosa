@@ -136,7 +136,10 @@ UI code is under `src/`, Rust code under `src-tauri/src/`.
 | OpenRouter PKCE sign-in (loopback receiver) | `oauth.rs`, `ConnectAccountDialog.tsx` | |
 | Claude subscription connect (ADR-032) | `ClaudeSubscriptionDialog.tsx` | |
 | Admin: API keys + revoke, audit log, legacy provider keys | `features/admin` | |
-| Light/dark theme without a flash | `theme-boot.ts`, `state/theme.tsx` | Stored in local storage (it is not a secret) |
+| Settings: a panel at the bottom of the left menu with Usage, Appearance, About, Providers, Admin and This computer (ADR-079) | `features/settings/SettingsMenu.tsx`, `styles/settings.css` | The list is `SETTINGS` there; a page stays a section of `state/nav.tsx` |
+| Usage: tokens and costs for 7, 30 or 90 days, by provider, model and day (ADR-079) | `features/usage` | The controller adds up, the page only shows. Logos in `public/provider-logos`, named like the provider's id |
+| About: version, license, links (fixed addresses in `links.rs`) | `features/settings/AboutScreen.tsx` | |
+| Light/dark theme without a flash, also under Settings → Appearance | `theme-boot.ts`, `state/theme.tsx` | Stored in local storage (it is not a secret) |
 | Run the controller on this computer | `supervisor/`, `features/local` | See *Standalone mode in detail* above |
 | Acceptance tests against the real bundled services | `src-tauri/tests/standalone.rs`, `--smoke-test` | The UI is covered by fake-IPC flow tests; a live UI harness is on the backlog |
 

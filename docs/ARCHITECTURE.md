@@ -61,6 +61,10 @@ flowchart LR
 
 ## The LLM layer
 
+- **Usage** (ADR-079). One row in `llm_usage` for each request that reached a provider, also
+  for one that failed or was stopped. `app/llm/usage_summary.py` adds them up for
+  `GET /api/v1/llm/usage/summary`, in the user's time zone. A cost the provider reported, one
+  at your own price and one at a public price (`config/llm_prices.yml`) stay apart.
 - **Catalog as data** (ADR-051). `backend/config/llm_providers.yml` lists 48
   providers. `app/llm/provider_catalog.py` validates it when the controller
   starts; any bad entry stops startup. Each entry names one of the
