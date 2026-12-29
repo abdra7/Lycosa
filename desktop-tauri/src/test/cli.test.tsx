@@ -225,7 +225,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     renderApp(fake); await openCli(); const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Settings for Session 1" }));
     await user.selectOptions(screen.getByLabelText("Mode"), "agent");
-    expect(screen.getByText(/Agent modes need an account or an LLM route/)).toBeInTheDocument();
+    expect(screen.getByText(/Choose the computer whose own model the agent uses/)).toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Route"), "account:c1");
     expect(screen.getByText(/Your Claude plan works through JSON tool calls/)).toBeInTheDocument();
     expect(await screen.findByDisplayValue(LAB)).toBeInTheDocument();

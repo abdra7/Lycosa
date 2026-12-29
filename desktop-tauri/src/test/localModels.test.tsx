@@ -195,14 +195,39 @@ describe("an agent in Workflows on a computer's own model", () => {
 });
 
 describe("the CLI page", () => {
-  it("stays as it was: its agents need an account or a route", async () => {
+  it("offers a computer's own model to an agent too, on one computer or two", async () => {
+    const fake = withAgent();
+    const { user, dialog } = await agentSettings("CLI");
+    expect(dialog.queryByText(/Agent modes need/)).toBeNull();
+    await user.selectOptions(dialog.getByLabelText("Computer (runs the tools)"), "n1");
+    await user.click(dialog.getByRole("button", { name: "Save settings" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Choose the computer that runs the model.");
+    await user.selectOptions(dialog.getByLabelText("Computer (runs the model)"), "n1");
+    expect(dialog.getByText("The model and the tools run on Desk. Nothing leaves it.")).toBeInTheDocument();
+    await waitFor(() => expect(names(dialog.getByLabelText("Model"))).toContain("small:1b · tools"));
+    await user.selectOptions(dialog.getByLabelText("Model"), "small:1b");
+    await user.click(dialog.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/a1")[0]!.body).toMatchObject({
+      node_id: "n1",
+      settings: { provider: "ollama", route: null, llm_account_id: null, model: "small:1b", agent: { mode: "agent", node_id: "n1", workspace: "C:\\lab" } },
+    }));
+  });
+
+  it("asks before files go to a model that can answer elsewhere", async () => {
     const fake = withAgent({}, "n2");
     const { user, dialog } = await agentSettings("CLI");
-    expect(dialog.getByText("Agent modes need an account or an LLM route. Choose one above.")).toBeInTheDocument();
-    expect(dialog.getByLabelText("Computer")).toBeInTheDocument();
-    expect(dialog.queryByText(/without encryption/)).toBeNull();
+    await waitFor(() => expect(names(dialog.getByLabelText("Model")).some((n) => n?.startsWith("away"))).toBe(true));
+    await user.selectOptions(dialog.getByLabelText("Model"), "away");
     await user.click(dialog.getByRole("button", { name: "Save settings" }));
-    expect(await dialog.findByRole("alert")).toHaveTextContent("The provider/node option is chat only.");
+    expect(await dialog.findByRole("alert")).toHaveTextContent("somebody else's servers");
+    expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/a1")).toHaveLength(0);
+  });
+
+  it("still refuses an agent without a model that can use tools", async () => {
+    const fake = withAgent({ provider: "anthropic" }, "n2");
+    const { user, dialog } = await agentSettings("CLI");
+    await user.click(dialog.getByRole("button", { name: "Save settings" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Choose the provider Ollama (local) for that.");
     expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/a1")).toHaveLength(0);
   });
 });

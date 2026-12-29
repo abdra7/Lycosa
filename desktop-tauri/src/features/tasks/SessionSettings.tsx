@@ -22,11 +22,8 @@ const ROUTES = [
   ...["auto", "default", "coding", "reasoning", "vision", "cheap", "private", "offline"].map((r) => ({ value: r, label: `LLM route: ${r}` })),
 ];
 
-export function SessionSettings({ session, ownModels = false, bot = false, onClose, onSave }: {
+export function SessionSettings({ session, bot = false, onClose, onSave }: {
   session: CliSession;
-  /** An agent may use a computer's own model (Workflows). The CLI page keeps
-   * the choice it has. */
-  ownModels?: boolean;
   /** A bot's settings (ADR-070), which has its name on its own page. */
   bot?: boolean;
   onClose: () => void;
@@ -46,8 +43,7 @@ export function SessionSettings({ session, ownModels = false, bot = false, onClo
   const toolMode = agent.mode !== "chat";
   const nodes = useNodes();
   const online = (nodes.data ?? []).filter((n) => n.status === "online");
-  // on the CLI page the choice stays as it is: the folder list below it says why
-  const refused = (n: NodeInfo) => ownModels && !!n.tools_refused;
+  const refused = (n: NodeInfo) => !!n.tools_refused;
   const agentNode = agent.node_id ?? online.find((n) => !refused(n))?.id ?? online[0]?.id ?? null;
   const folders = useQuery({ queryKey: ["agent", "workspaces", agentNode], queryFn: () => api.agentNodeWorkspaces(agentNode!), enabled: toolMode && !!agentNode, retry: false });
   const allowed = folders.data?.workspaces ?? [];
@@ -92,7 +88,7 @@ export function SessionSettings({ session, ownModels = false, bot = false, onClo
     ...installed,
   ];
   // an agent on a computer's own model: the model there, the tools maybe elsewhere
-  const ownModel = ownModels && toolMode && onNode && settings.provider === "ollama";
+  const ownModel = toolMode && onNode && settings.provider === "ollama";
   const nameOf = (id: string | null) => nodes.data?.find((n) => n.id === id)?.name ?? "that computer";
   const leaves = ownModel && !!nodeModels.data?.runtimes.some((r) => (!settings.model_runtime || r.name === settings.model_runtime) && r.models.some((m) => m.name === savedModel && m.remote));
   const model = savedModel ?? (pickModel ? startModel(modelList) : null);
@@ -109,7 +105,6 @@ export function SessionSettings({ session, ownModels = false, bot = false, onClo
   const save = useMutation({ mutationFn: async () => {
     if (route.startsWith("account:") && !account) throw new Error("This account is unavailable. Choose another route or account.");
     if (account && !accountIsNodeRun(account) && !model) throw new Error(`Enter the model to use with ${account.label}.`);
-    if (toolMode && route === "node" && !ownModels) throw new Error("Agent modes need an account or an LLM route. The provider/node option is chat only.");
     if (toolMode && route === "node" && !ownModel) throw new Error("Agent modes need an account, an LLM route, or a computer's own model. Choose the provider Ollama (local) for that.");
     if (ownModel && !nodeId) throw new Error("Choose the computer that runs the model.");
     if (toolMode && (!agentNode || !folder)) throw new Error("Choose the computer and the folder the agent may work in.");
@@ -141,7 +136,6 @@ export function SessionSettings({ session, ownModels = false, bot = false, onClo
       {accountsQuery.isError && <p className="error-text small">Could not load accounts: {friendly(accountsQuery.error)}</p>}
       <SelectField label="Mode" value={agent.mode} onChange={(mode) => setAgent((previous) => ({ ...previous, mode: mode as AgentMode }))} disabled={save.isPending} options={AGENT_MODES.map((m) => ({ value: m.value, label: `${m.label}: ${m.help}` }))} />
       {toolMode && <div className="stack-12 cli-agent-settings">
-        {route === "node" && !ownModels && <p className="error-text small">Agent modes need an account or an LLM route. Choose one above.</p>}
         {account && accountIsNodeRun(account) && <p className="small muted">Your Claude plan works through JSON tool calls: Lycosa checks each one, asks you where the mode requires it, and runs it on the computer below. Claude Code's own tools stay off. Each step is one Claude Code run on your plan (at most 12 per prompt).</p>}
         <SelectField label="Computer (runs the tools)" value={agentNode ?? ""} onChange={(id) => setAgent((previous) => ({ ...previous, node_id: id || null, workspace: null }))} disabled={save.isPending} options={online.length ? online.map((n) => ({ value: n.id, label: refused(n) ? `${n.name} (not encrypted yet: only its models)` : n.name, disabled: refused(n) })) : [{ value: "", label: nodes.isPending ? "Loading computers…" : "No computer is online" }]} />
         {agentNode && (folders.isPending ? <Spinner small /> : folders.isError ? <p className="error-text small">{friendly(folders.error)}</p> : allowed.length ? <SelectField label="Workspace folder" value={folder ?? ""} onChange={(workspace) => setAgent((previous) => ({ ...previous, workspace }))} disabled={save.isPending} options={allowed.map((w) => ({ value: w, label: displayPath(w) }))} /> : <p className="small muted">No folder is allowed on this computer yet. Add one under Settings → This computer → Local node → Agent workspace folders.</p>)}
