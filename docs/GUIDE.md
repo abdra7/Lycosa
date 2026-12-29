@@ -490,6 +490,7 @@ and the [Agent capability/MCP guide](../agent/CAPABILITIES.md).
 
 - ✅ *Settings* at the bottom of the left menu, with Usage, Appearance, About, Providers,
   Admin and This computer.
+- ✅ A new Knowledge page: a card for each collection, with its documents and state.
 - ✅ A page with the tokens and costs of all your models. See
   [Usage and costs](#usage-and-costs).
 

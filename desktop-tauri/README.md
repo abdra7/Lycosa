@@ -131,12 +131,12 @@ UI code is under `src/`, Rust code under `src-tauri/src/`.
 | Phantom (HTTPS/loopback only, no history, 60 s clear) | `PhantomDialog.tsx` (+ Rust transport check) | |
 | Chat (SSE streaming, stop, target picker) | `features/chat`, `controller/http.rs` | No icon for now: `SECTIONS` in `Shell.tsx` |
 | Workflows: create (templates), view, run, approve/reject, delete | `WorkflowsScreen.tsx`, `RunView.tsx` | |
-| Knowledge: collections, upload, retrieval playground | `KnowledgeScreen.tsx` (file picker in Rust) | |
+| Knowledge: collections with a search, their documents and state, upload, retrieval playground | `features/knowledge/KnowledgeScreen.tsx`, `styles/knowledge.css` (file picker in Rust) | |
 | Providers: accounts, capabilities, test, models, routing & fallback, prompt test | `features/llm` | |
 | OpenRouter PKCE sign-in (loopback receiver) | `oauth.rs`, `ConnectAccountDialog.tsx` | |
 | Claude subscription connect (ADR-032) | `ClaudeSubscriptionDialog.tsx` | |
 | Admin: API keys + revoke, audit log, legacy provider keys | `features/admin` | |
-| Settings: a panel at the bottom of the left menu with Usage, Appearance, About, Providers, Admin and This computer (ADR-079) | `features/settings/SettingsMenu.tsx`, `styles/settings.css` | The list is `SETTINGS` there; a page stays a section of `state/nav.tsx` |
+| Settings: a panel at the bottom of the left menu with Usage, Appearance, About, Providers, Admin and This computer (ADR-079) | `features/settings/SettingsMenu.tsx`, `styles/settings.css` | The rows are `OWN` and `SYSTEM` there; a page stays a section of `state/nav.tsx` |
 | Usage: tokens and costs for 7, 30 or 90 days, by provider, model and day (ADR-079) | `features/usage` | The controller adds up, the page only shows. Logos in `public/provider-logos`, named like the provider's id |
 | About: version, license, links (fixed addresses in `links.rs`) | `features/settings/AboutScreen.tsx` | |
 | Light/dark theme without a flash, also under Settings → Appearance | `theme-boot.ts`, `state/theme.tsx` | Stored in local storage (it is not a secret) |

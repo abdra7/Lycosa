@@ -4,7 +4,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, status
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
 from app.api.deps import DbDep, Principal, require_roles
 from app.db.session import get_runtime_sessionmaker
@@ -13,6 +13,7 @@ from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
 from app.schemas.knowledge import (
     CollectionCreate,
     CollectionOut,
+    CollectionUpdate,
     DocumentOut,
     RetrieveRequest,
     RetrieveResponse,
@@ -39,6 +40,12 @@ async def _get_collection(db: DbDep, collection_id: uuid.UUID) -> KnowledgeColle
     if collection is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found")
     return collection
+
+
+def _out(collection: KnowledgeCollection, documents: int) -> CollectionOut:
+    out = CollectionOut.model_validate(collection)
+    out.document_count = documents
+    return out
 
 
 @router.post("/collections", response_model=CollectionOut, status_code=status.HTTP_201_CREATED)
@@ -79,12 +86,39 @@ async def create_collection(
 
 @router.get("/collections", response_model=list[CollectionOut])
 async def list_collections(db: DbDep, _principal: OperatorDep) -> list[CollectionOut]:
-    collections = (
-        (await db.execute(select(KnowledgeCollection).order_by(KnowledgeCollection.name)))
-        .scalars()
-        .all()
+    collections = await db.scalars(select(KnowledgeCollection).order_by(KnowledgeCollection.name))
+    counted = await db.execute(
+        select(Document.collection_id, func.count()).group_by(Document.collection_id)
     )
-    return [CollectionOut.model_validate(c) for c in collections]
+    documents = {collection_id: count for collection_id, count in counted}
+    return [_out(c, documents.get(c.id, 0)) for c in collections]
+
+
+@router.patch("/collections/{collection_id}", response_model=CollectionOut)
+async def update_collection(
+    collection_id: uuid.UUID,
+    body: CollectionUpdate,
+    principal: OperatorDep,
+    request: Request,
+    db: DbDep,
+) -> CollectionOut:
+    collection = await _get_collection(db, collection_id)
+    collection.description = (body.description or "").strip() or None
+    await audit(
+        db,
+        action="knowledge.collection.update",
+        **principal.audit_actor(),
+        resource_type="knowledge_collection",
+        resource_id=str(collection.id),
+        detail={"name": collection.name},
+        ip_address=request.client.host if request.client else None,
+    )
+    documents = await db.scalar(
+        select(func.count()).select_from(Document).where(Document.collection_id == collection_id)
+    )
+    await db.commit()
+    await db.refresh(collection)
+    return _out(collection, documents or 0)
 
 
 @router.delete("/collections/{collection_id}", status_code=status.HTTP_204_NO_CONTENT)

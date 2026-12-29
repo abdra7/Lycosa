@@ -8,7 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [0.10.1] - 2026-12-29
 
-**A Settings menu and a Usage page.** See what each of your models used and what it cost, with
+**A Settings menu, a Usage page and a new Knowledge page.** See what each of your models used and what it cost, with
 the source of every number. The update adds four columns to the table of your usage; all your
 data stays.
 
@@ -21,6 +21,10 @@ data stays.
 - **Public prices of nine providers**, each from the provider's own page and with the day it
   was looked up. They show what your tokens would cost with a normal API key. They are never a
   bill, and never stop an agent. See [Usage and costs](docs/GUIDE.md#usage-and-costs).
+- **A new Knowledge page.** Each collection is a card with its number of documents, and you can
+  search your collections and change a description. The page says at once whether a collection
+  is ready, empty or has documents that couldn't be read, and a question can show up to 20
+  passages instead of 5.
 - **Appearance** and **About** pages: dark or light, the version, the license and the links.
 
 ### Changed

@@ -166,6 +166,7 @@ export const api = {
   listCollections: () => get<CollectionInfo[]>("/api/v1/knowledge/collections"),
   createCollection: (name: string, description: string | null) =>
     post<CollectionInfo>("/api/v1/knowledge/collections", compact({ name, description })),
+  describeCollection: (id: string, description: string) => patch<CollectionInfo>(`/api/v1/knowledge/collections/${enc(id)}`, { description: description || null }),
   deleteCollection: (id: string) => del(`/api/v1/knowledge/collections/${enc(id)}`),
   listDocuments: (id: string) => get<DocumentInfo[]>(`/api/v1/knowledge/collections/${enc(id)}/documents`),
   /** Opens the OS file picker in Rust (several files at once); null when the

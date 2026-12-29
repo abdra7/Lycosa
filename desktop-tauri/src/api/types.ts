@@ -205,6 +205,8 @@ export interface CollectionInfo {
   name: string;
   description?: string | null;
   embedding_backend: string;
+  /** an older controller doesn't count them */
+  document_count?: number;
 }
 
 /** One picked file's upload: the stored document, or why it failed. */

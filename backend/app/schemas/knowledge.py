@@ -12,6 +12,12 @@ class CollectionCreate(BaseModel):
     description: str | None = None
 
 
+class CollectionUpdate(BaseModel):
+    """Only the description: bots, agents and workflows find a collection by its name."""
+
+    description: str | None = Field(max_length=2000)
+
+
 class CollectionOut(BaseModel):
     model_config = {"from_attributes": True}
 
@@ -20,6 +26,7 @@ class CollectionOut(BaseModel):
     description: str | None
     embedding_backend: str
     embedding_dim: int
+    document_count: int = 0  # also the ones that couldn't be read
     created_at: datetime
 
 
