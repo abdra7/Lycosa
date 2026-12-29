@@ -44,7 +44,10 @@ async def complete(body: TaskCreate, prompt: str) -> dict:
         if profile.auth == "api_key":
             credential = provider_key(body.provider)
             if not credential:
-                return {"error": "Configure the provider credential in Admin > Providers"}
+                return {
+                    "error": "Configure the provider credential in Settings > Admin > "
+                    "Legacy provider keys"
+                }
         kwargs = {
             "model": body.model,
             "custom_llm_provider": profile.sdk_provider,

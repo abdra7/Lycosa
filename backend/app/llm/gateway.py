@@ -58,6 +58,19 @@ _SHAPE_ERRORS = (KeyError, IndexError, TypeError, AttributeError, ValueError)
 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
 
 
+@dataclass(frozen=True)
+class Trying:
+    """The request on its way, in plain values: a Stop rolls the database back, and
+    what belongs to it can't be read any more."""
+
+    provider: str
+    account_id: uuid.UUID | None
+    model: str
+    index: int
+    stream: bool
+    started: float
+
+
 @dataclass
 class CallContext:
     actor: Actor
@@ -66,6 +79,17 @@ class CallContext:
     workflow_run_id: uuid.UUID | None = None
     requires_privacy: bool = False
     request_id: str = field(default_factory=lambda: request_id_var.get() or uuid.uuid4().hex[:16])
+    trying: Trying | None = None
+
+    def tries(self, target: Target, index: int, started: float, *, stream: bool) -> None:
+        self.trying = Trying(
+            provider=target.account.provider,
+            account_id=target.account.id,
+            model=target.model,
+            index=index,
+            stream=stream,
+            started=started,
+        )
 
 
 @dataclass
@@ -248,6 +272,7 @@ async def _record(
     stream: bool,
     result_usage: Usage | None,
 ) -> tuple[float | None, str | None, int]:
+    ctx.trying = None
     latency_ms = int((time.monotonic() - started) * 1000)
     cost, source = await usage.record(
         db,
@@ -269,6 +294,33 @@ async def _record(
         usage=result_usage,
     )
     return cost, source, latency_ms
+
+
+async def record_stopped(db: AsyncSession, ctx: CallContext) -> None:
+    """The request that a Stop ended. The provider may have worked on it, but it
+    never said how many tokens that were, so they stay unknown (ADR-079)."""
+    if (tried := ctx.trying) is None:
+        return
+    ctx.trying = None
+    await usage.record(
+        db,
+        request_id=ctx.request_id,
+        user_id=ctx.actor.user_id,
+        api_key_id=ctx.actor.api_key_id,
+        account_id=tried.account_id,
+        provider=tried.provider,
+        model=tried.model,
+        purpose=ctx.purpose,
+        task_id=ctx.task_id,
+        workflow_run_id=ctx.workflow_run_id,
+        status="stopped",
+        error_code=None,
+        attempts=1,
+        fallback_index=tried.index,
+        stream=tried.stream,
+        latency_ms=int((time.monotonic() - tried.started) * 1000),
+        usage=None,
+    )
 
 
 class _Heard:
@@ -315,6 +367,7 @@ async def generate(
             conn = await _connect(db, target, ctx.requires_privacy)
             conn = replace(conn, timeout=max(conn.timeout, deadline))
             credential = conn.credential
+            ctx.tries(target, index, started, stream=False)
             if isinstance(target.account, NodeModel):
                 call = functools.partial(
                     local_model.generate, adapter, conn, call_request, target.account
@@ -426,6 +479,7 @@ async def stream(
             last_error = exc
             continue
         secret = conn.credential
+        ctx.tries(target, index, started, stream=True)
         while True:
             attempts += 1
             emitted = False

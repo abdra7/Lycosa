@@ -1,5 +1,6 @@
 import type { ReactElement } from "react";
-import { render } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 import { Root } from "../App";
@@ -19,6 +20,16 @@ export function renderApp(fake: FakeTransport) {
   setTransport(fake);
   const client = newClient();
   return { ...render(<Root client={client} />), client };
+}
+
+const IN_SETTINGS = ["Usage", "Appearance", "About", "Providers", "Admin", "This computer"];
+
+/** Open a page through the menu, as a user does. */
+export async function openPage(page: string) {
+  const user = userEvent.setup();
+  if (!IN_SETTINGS.includes(page)) return user.click(await screen.findByRole("button", { name: page }));
+  await user.click(await screen.findByRole("button", { name: "Settings" }));
+  await user.click(within(screen.getByRole("menu", { name: "Settings" })).getByRole("menuitem", { name: page }));
 }
 
 /** Render one signed-in screen that no section opens. */

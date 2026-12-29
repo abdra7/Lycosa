@@ -8,7 +8,7 @@ that need a program to show anything, and for doing something on a page.
 
 ## Turn it on
 
-*This computer → Local node → Browser*. With an agent you start yourself: install it with
+*Settings → This computer → Local node → Browser*. With an agent you start yourself: install it with
 `pip install "lycosa-agent[browser]"` (from this folder: `pip install -e "agent[browser]"`) and set
 
 | Setting | What it does |

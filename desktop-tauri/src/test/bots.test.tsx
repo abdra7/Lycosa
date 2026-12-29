@@ -7,7 +7,7 @@ import { DEFAULT_CLI_SETTINGS, type CliSession } from "../api/cli";
 import { ICONS } from "../components/solarIcons";
 import { TEMPLATES } from "../features/bots/templates";
 import { apiError, signedIn, STANDALONE_OFF, type FakeTransport } from "./fakeTransport";
-import { renderApp } from "./render";
+import { openPage, renderApp } from "./render";
 
 const NOW = "2026-12-25T06:00:00Z";
 const chat = (changes: Partial<CliSession> = {}): CliSession => ({ id: "c1", workspace_id: "b1", name: "First chat", archived: false, node_id: null, settings: DEFAULT_CLI_SETTINGS, tasks: [], agent: null, tokens: null, created_at: NOW, ...changes });
@@ -328,7 +328,7 @@ describe("web search", () => {
     const user = await openBots(withBots(bot()).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", tools("read_file")));
     await user.click(within(await card("Research Bot")).getByRole("button", { name: "Use Template: Research Bot" }));
     const dialog = await screen.findByRole("dialog", { name: "New Bot" });
-    expect(await within(dialog).findByText(/Until you turn it on/)).toHaveTextContent("This computer → Local node → Web search");
+    expect(await within(dialog).findByText(/Until you turn it on/)).toHaveTextContent("Settings → This computer → Local node → Web search");
     await user.click(within(dialog).getByRole("button", { name: "Turn on web search" }));
     expect(await screen.findByRole("heading", { name: "This computer" })).toBeInTheDocument();
   });
@@ -349,7 +349,7 @@ describe("web search", () => {
     fake.on("standalone_set_web_search", (args: { web?: { engines: string; searxngUrl: string | null } | null }) => fake.emit("lycosa://standalone", { ...running, webSearch: args.web }));
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "This computer" }));
+    await openPage("This computer");
     const box = await screen.findByRole("checkbox", { name: /search the web from this computer/ });
     expect(box).not.toBeChecked();
     expect(screen.queryByLabelText("Search engine")).toBeNull();
@@ -380,7 +380,7 @@ describe("the browser of a computer (ADR-075)", () => {
     fake.on("standalone_set_browser", (args: { browser?: { sites: string; visible: boolean } | null }) => fake.emit("lycosa://standalone", { ...running, browser: args.browser }));
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "This computer" }));
+    await openPage("This computer");
     const box = await screen.findByRole("checkbox", { name: /use a browser on this computer/ });
     expect(box).not.toBeChecked();
     expect(screen.queryByLabelText(/Websites to open/)).toBeNull();

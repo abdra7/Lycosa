@@ -1,0 +1,193 @@
+# Public prices of the providers, for the Usage page (ADR-079).
+#
+# US dollars for one million tokens, for a normal request (no batch, no faster
+# lane, no region of its own), as the provider's own page said on `checked`. What
+# is worked out with them is never a bill: a plan or a free key costs less, and it
+# is kept apart from a cost that the provider reported (`llm_usage.list_cost`).
+#
+# Rules for changing this file:
+# - Only from the provider's own page, named under `source`. Never from memory, and
+#   never from somebody else's list. Two different prices on its pages: leave it out.
+# - A model that is missing here has an unknown cost. That is right, a guess is not.
+# - Look at every page again before each release, and write down the new date.
+#
+#   cached       input that the provider read from its cache (missing: like input)
+#   cache_write  input that was written into the cache (missing: like input)
+#   above        {tokens: prices} when the whole input is longer than that
+#   later        {date: prices} from that day on, 00:00 UTC
+#   peak         {times: 2, hours: [[1, 4]], days: [1, 5]}: UTC hours, Monday is 1
+#
+# A model's name is the one its API takes. A date at its end (-20260805) doesn't matter.
+checked: 2026-12-29
+
+# these answer with the models of another entry, inside a plan
+same_as:
+  claude_subscription: anthropic
+  chatgpt: openai
+  zai_coding: zai
+
+providers:
+  anthropic:
+    source: https://platform.claude.com/docs/en/about-claude/pricing
+    models:
+      claude-fable-5-2: {input: 8, cached: 0.20, cache_write: 10, output: 40}
+      claude-fable-5-1: {input: 10, cached: 0.25, cache_write: 12.50, output: 50}
+      claude-fable-5: {input: 10, cached: 1, cache_write: 12.50, output: 50}
+      claude-opus-5-6: {input: 4, cached: 0.20, cache_write: 5, output: 20}
+      claude-opus-5-5: {input: 4, cached: 0.20, cache_write: 5, output: 20}
+      claude-opus-5: {input: 5, cached: 0.50, cache_write: 6.25, output: 25}
+      claude-opus-4-8: {input: 5, cached: 0.50, cache_write: 6.25, output: 25}
+      claude-opus-4-7: {input: 5, cached: 0.50, cache_write: 6.25, output: 25}
+      claude-opus-4-6: {input: 5, cached: 0.50, cache_write: 6.25, output: 25}
+      claude-opus-4-5: {input: 5, cached: 0.50, cache_write: 6.25, output: 25}
+      claude-sonnet-5-6: {input: 2, cached: 0.10, cache_write: 2.50, output: 10}
+      claude-sonnet-5-5: {input: 2, cached: 0.10, cache_write: 2.50, output: 10}
+      claude-sonnet-5: {input: 2, cached: 0.20, cache_write: 2.50, output: 10}
+      claude-sonnet-4-6: {input: 3, cached: 0.30, cache_write: 3.75, output: 15}
+      claude-sonnet-4-5: {input: 3, cached: 0.30, cache_write: 3.75, output: 15}
+      claude-haiku-5-5:
+        input: 0.10
+        cached: 0.01
+        cache_write: 0.125
+        output: 0.50
+        above:
+          100000: {input: 0.50, cached: 0.05, cache_write: 0.625, output: 2.50}
+      claude-haiku-4-5: {input: 1, cached: 0.10, cache_write: 1.25, output: 5}
+
+  openai:
+    source: https://developers.openai.com/api/docs/pricing
+    models:
+      gpt-6.3-astra:
+        input: 8
+        cached: 0.40
+        output: 40
+        above:
+          272000: {input: 16, cached: 0.80, output: 60}
+      gpt-6.2-sol:
+        input: 2
+        cached: 0.10
+        output: 10
+        above:
+          272000: {input: 4, cached: 0.20, output: 15}
+      gpt-6.1-terra:
+        input: 1
+        cached: 0.05
+        output: 5
+        above:
+          272000: {input: 2, cached: 0.10, output: 7.50}
+      gpt-6-luna:
+        input: 0.10
+        cached: 0.01
+        output: 0.50
+        above:
+          272000: {input: 0.20, cached: 0.02, output: 0.75}
+
+  gemini:
+    # the output counts the thinking too
+    source: https://ai.google.dev/gemini-api/docs/pricing
+    models:
+      # 3.6 and 3.7: https://cloud.google.com/model-garden/pricing
+      gemini-3.8-flash: &gemini_flash
+        input: 0.75
+        cached: 0.075
+        output: 3.75
+        later:
+          2027-01-01: {input: 1.50, cached: 0.15, output: 7.50}
+      gemini-3.7-flash: *gemini_flash
+      gemini-3.6-flash: *gemini_flash
+      gemini-3.5-flash: {input: 1.50, cached: 0.15, output: 9}
+      gemini-3.5-flash-lite: {input: 0.30, cached: 0.03, output: 2.50}
+      gemini-3.1-pro-preview:
+        input: 2
+        cached: 0.20
+        output: 12
+        above:
+          200000: {input: 4, cached: 0.40, output: 18}
+      gemini-3.1-flash-lite: {input: 0.25, cached: 0.025, output: 1.50}
+      gemini-3-flash-preview: {input: 0.50, cached: 0.05, output: 3}
+      gemini-2.5-pro:
+        input: 1.25
+        cached: 0.125
+        output: 10
+        above:
+          200000: {input: 2.50, cached: 0.25, output: 15}
+      gemini-2.5-flash: {input: 0.30, cached: 0.03, output: 2.50}
+      gemini-2.5-flash-lite: {input: 0.10, cached: 0.01, output: 0.40}
+
+  deepseek:
+    # On a public holiday in China the peak hours are cheap too. That isn't known here.
+    source: https://api-docs.deepseek.com/quick_start/pricing
+    models:
+      deepseek-flash: &deepseek_flash
+        input: 0.15
+        cached: 0.003
+        output: 0.60
+        peak: {times: 2, hours: [[1, 4], [6, 10]], days: [1, 5]}
+      deepseek-v4-flash: *deepseek_flash
+      deepseek-v4-pro:
+        input: 0.66
+        cached: 0.022
+        output: 1.98
+        peak: {times: 2, hours: [[1, 4], [6, 10]], days: [1, 5]}
+
+  xai:
+    source: https://docs.x.ai/developers/pricing
+    models:
+      grok-4.7:
+        input: 2
+        cached: 0.50
+        output: 6
+        above:
+          199999: {input: 4, cached: 1, output: 12}
+      grok-4.6:
+        input: 2
+        cached: 0.50
+        output: 6
+        above:
+          199999: {input: 4, cached: 1, output: 12}
+      grok-4.3:
+        input: 1.25
+        cached: 0.20
+        output: 2.50
+        above:
+          199999: {input: 2.50, cached: 0.40, output: 5}
+
+  mistral:
+    source: https://docs.mistral.ai/inference/pricing
+    models:
+      mistral-large-4: &mistral_large {input: 0.70, cached: 0.07, output: 2.10}
+      mistral-large-4-0: *mistral_large
+
+  moonshot:
+    source: https://platform.kimi.ai/docs/pricing/chat
+    models:
+      kimi-k3.1-pro: {input: 2, cached: 0.20, output: 10}
+      kimi-k3: {input: 3, cached: 0.30, output: 15}
+      kimi-k3.2-flash: {input: 0.30, cached: 0.006, output: 1.20}
+
+  minimax:
+    source: https://platform.minimax.io/docs/guides/pricing-paygo
+    models:
+      MiniMax-M3.1-Flash: {input: 0.15, cached: 0.015, output: 0.60}
+      MiniMax-M3:
+        input: 0.30
+        cached: 0.06
+        output: 1.20
+        above:
+          512000: {input: 0.60, cached: 0.12, output: 2.40}
+
+  zai:
+    source: https://docs.z.ai/guides/overview/pricing
+    models:
+      glm-5.4: {input: 1.40, cached: 0.26, output: 4.40}
+      glm-5.3: {input: 1.40, cached: 0.26, output: 4.40}
+      glm-5.3-flash: {input: 0.15, cached: 0.03, output: 0.50}
+      glm-5.3-flashx: {input: 0.37, cached: 0.075, output: 1.25}
+      glm-5.2: {input: 1.40, cached: 0.26, output: 4.40}
+      glm-5.1: {input: 1.40, cached: 0.26, output: 4.40}
+      glm-5: {input: 1, cached: 0.20, output: 3.20}
+      glm-4.7: {input: 0.60, cached: 0.11, output: 2.20}
+      glm-4.7-flashx: {input: 0.07, cached: 0.01, output: 0.40}
+      glm-4.6: {input: 0.60, cached: 0.11, output: 2.20}
+      glm-4.5: {input: 0.60, cached: 0.11, output: 2.20}
+      glm-4.5-air: {input: 0.20, cached: 0.03, output: 1.10}

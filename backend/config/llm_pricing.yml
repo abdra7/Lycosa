@@ -1,8 +1,9 @@
-# LLM pricing used for usage cost estimates (ADR-031).
+# Your own prices, for the cost of your usage (ADR-031).
 #
-# Lycosa ships NO prices: provider prices change and differ per account, so an
-# invented number would be worse than none. Leave a model out and its usage is
-# recorded with estimated_cost = null. Providers that report the actual cost of
+# Lycosa puts none in here: what you pay differs per account, so an invented
+# number would be worse than none. The public prices of the providers are in
+# llm_prices.yml, and the Usage page keeps them apart (ADR-079). Leave a model
+# out and its usage is recorded with estimated_cost = null. Providers that report the actual cost of
 # a call (OpenRouter) are recorded with that figure instead (cost_source:
 # provider), whatever this file says.
 #

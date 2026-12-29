@@ -145,7 +145,7 @@ SEARCH_ENGINE = re.compile(r'[^\n]*\nResults for "[^\n]*" from ([^"\n]{1,40})\.(
 WEB_OFF = (
     "Web search is off on this computer now. When the user asks you to search the web, "
     "don't run a command. Answer in text that web search is off, and that the user can turn "
-    "it on in Lycosa under: This computer → Local node → Web search."
+    "it on in Lycosa under: Settings → This computer → Local node → Web search."
 )
 WEB_NOT_IN_PLAN = (
     "Web search doesn't work in the mode Plan. When the user asks you to search the web, "
@@ -184,17 +184,37 @@ _running_commands: dict[uuid.UUID, tuple[AgentTarget, str]] = {}  # node, call i
 STOP_WAIT_SECONDS = 30.0
 
 
-async def _think(db: AsyncSession, session_id: uuid.UUID, call: Any) -> Any:
-    """Await a model call that Stop may cancel. It can take minutes, so nothing
-    stays open in the database meanwhile: a locked row of this session held up the
-    lease, and with it the approvals and turns of other agents (F-02)."""
+async def _think(
+    db: AsyncSession,
+    session_id: uuid.UUID,
+    ctx: gateway.CallContext,
+    request: LLMRequest,
+    target: Target,
+) -> gateway.GatewayResult:
+    """Ask the model; Stop may cancel it. It can take minutes, so nothing stays
+    open in the database meanwhile: a locked row of this session held up the lease,
+    and with it the approvals and turns of other agents (F-02).
+
+    What it used is saved at once, also when it failed or was stopped: the turn
+    rolls back then, and the usage was lost with it (F-53)."""
     await db.commit()
-    task = asyncio.ensure_future(call)
+    task = asyncio.ensure_future(gateway.generate(db, ctx, request, [target]))
     _model_calls[session_id] = task
     try:
-        return await task
+        result = await task
+    except LLMError:
+        await db.commit()
+        raise
+    except asyncio.CancelledError:
+        if session_id in _stopping:
+            await db.rollback()
+            await gateway.record_stopped(db, ctx)
+            await db.commit()
+        raise
     finally:
         _model_calls.pop(session_id, None)
+    await db.commit()
+    return result
 
 
 class RuntimeError_(Exception):  # noqa: N801 — avoid shadowing the builtin
@@ -285,9 +305,9 @@ async def node_tools(db: AsyncSession, node_id: uuid.UUID | None) -> dict[str, A
     if response.status_code == 404:
         raise RuntimeError_(
             409,
-            f"No folder is allowed on {node.name} yet. In the Lycosa app: This computer → Agent "
-            "workspace folders. For an agent you started yourself: `lycosa-agent run --workspace "
-            "FOLDER`.",
+            f"No folder is allowed on {node.name} yet. In the Lycosa app: Settings → "
+            "This computer → Local node → Agent workspace folders. For an agent you started "
+            "yourself: `lycosa-agent run --workspace FOLDER`.",
         )
     if not response.is_success:
         raise RuntimeError_(502, f"{node.name}'s agent refused the tool list")
@@ -823,7 +843,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
                 reasoning_effort=session.state.get("effort"),
             )
             try:
-                result = await _think(db, session.id, gateway.generate(db, ctx, request, [target]))
+                result = await _think(db, session.id, ctx, request, target)
             except UnsupportedCapabilityError:
                 if not specs:
                     raise
@@ -1098,7 +1118,7 @@ async def _prompt_json_step(
             reasoning_effort=session.state.get("effort"),
         )
         try:
-            result = await _think(db, session.id, gateway.generate(db, ctx, request, [target]))
+            result = await _think(db, session.id, ctx, request, target)
         except (UnsupportedCapabilityError, InvalidRequestError):
             if not bound:
                 raise

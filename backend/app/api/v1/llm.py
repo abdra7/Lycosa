@@ -11,7 +11,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import StreamingResponse
-from pydantic import ValidationError
+from pydantic import BeforeValidator, ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,6 +40,7 @@ from app.llm.adapters.claude_subscription import ClaudeSubscriptionAdapter
 from app.llm.errors import LLMError
 from app.llm.spec import BILLING_LABELS, FREE_MAY_TRAIN_LABEL, AuthMethod
 from app.llm.types import LLMRequest, Message
+from app.llm.usage_summary import summarize
 from app.models.llm import LLMProviderAccount, LLMRoutingPolicy, LLMUsage
 from app.models.node import Node
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
@@ -68,6 +69,7 @@ from app.schemas.llm import (
     RoutingPolicyIn,
     RoutingPolicyOut,
     UsageOut,
+    UsageSummary,
     account_out,
 )
 
@@ -688,6 +690,27 @@ async def test_prompt(body: PromptCheckRequest, principal: OperatorDep, db: DbDe
     finally:
         await db.commit()
     return _chat_response(result)
+
+
+@router.get("/usage/summary", response_model=UsageSummary)
+async def usage_summary(
+    principal: OperatorDep,
+    db: DbDep,
+    days: Annotated[Literal[7, 30, 90], BeforeValidator(int)] = 30,
+    time_zone: Annotated[str, Query(max_length=64, pattern=r"^[A-Za-z0-9_+\-/]+$")] = "UTC",
+    all_users: bool = False,
+) -> UsageSummary:
+    """Your LLM usage of the last 7, 30 or 90 days, added up for each day, model and
+    provider (administrators: everyone's, with all_users)."""
+    actor = _actor(principal)
+    return await summarize(
+        db,
+        days=days,
+        time_zone=time_zone,
+        user_id=actor.user_id,
+        api_key_id=actor.api_key_id,
+        all_users=all_users and actor.is_admin,
+    )
 
 
 @router.get("/usage", response_model=list[UsageOut])

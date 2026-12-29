@@ -48,7 +48,7 @@ test checks its palette against `src/styles/app.css`. See Microsoft's
 - **Network:**
   - Every service listens on 127.0.0.1, on free ports that are reused from
     one launch to the next.
-  - **Network-controller mode** (*This computer → Network*) makes only the API
+  - **Network-controller mode** (*Settings → This computer → Network*) makes only the API
     listen on every interface, on a fixed port (8000 by default), so agents
     and other desktop apps can connect. PostgreSQL and Qdrant stay on
     loopback.
@@ -94,7 +94,7 @@ in the app config folder, and their tokens are in the OS keychain.
 
 **Backup and recovery:**
 
-- *This computer → Back up now* writes a `pg_dump` of the database into
+- *Settings → This computer → Back up now* writes a `pg_dump` of the database into
   `backups/`; the newest five are kept.
 - One is taken automatically whenever a new app version is about to migrate
   the database.
@@ -124,19 +124,22 @@ UI code is under `src/`, Rust code under `src-tauri/src/`.
 | Node graph (star topology, drag, pan, zoom, full screen) | `NodesGraph.tsx`, `graphSim.ts` | |
 | Node detail: usage, GPU, hardware, role, model recommendations with official download links + Rescan models, delete | `NodeDetail.tsx` | |
 | Agent: sessions where a model works in an allowed folder (Chat / Plan / Agent / Autonomous), live timeline, approvals, Stop, Undo (ADR-047) | `features/agent/AgentScreen.tsx` | |
-| This computer → Agent workspace folders: OS folder picker; the local node may work only inside them (ADR-046) | `LocalControllerScreen.tsx` | |
+| Settings → This computer → Local node → Agent workspace folders: OS folder picker; the local node may work only inside them (ADR-046) | `LocalControllerScreen.tsx` | |
 | Add node (mint key, per-OS commands, localhost → LAN IP) | `AddNodeDialog.tsx`, `netinfo.rs` | Hints when the local controller is not in network mode |
 | LAN discovery (mDNS) incl. Windows virtual-adapter handling | `discovery.rs` (`mdns-sd`, per-interface) | |
 | CLI: persistent workspaces, concurrent sessions, node selection, transcripts, archive/restore | `TasksScreen.tsx` | Session settings retain provider, LLM routes, accounts, models and knowledge retrieval; previous tasks remain in task history. |
 | Phantom (HTTPS/loopback only, no history, 60 s clear) | `PhantomDialog.tsx` (+ Rust transport check) | |
 | Chat (SSE streaming, stop, target picker) | `features/chat`, `controller/http.rs` | No icon for now: `SECTIONS` in `Shell.tsx` |
 | Workflows: create (templates), view, run, approve/reject, delete | `WorkflowsScreen.tsx`, `RunView.tsx` | |
-| Knowledge: collections, upload, retrieval playground | `KnowledgeScreen.tsx` (file picker in Rust) | |
+| Knowledge: collections with a search, their documents and state, upload, retrieval playground | `features/knowledge/KnowledgeScreen.tsx`, `styles/knowledge.css` (file picker in Rust) | |
 | Providers: accounts, capabilities, test, models, routing & fallback, prompt test | `features/llm` | |
 | OpenRouter PKCE sign-in (loopback receiver) | `oauth.rs`, `ConnectAccountDialog.tsx` | |
 | Claude subscription connect (ADR-032) | `ClaudeSubscriptionDialog.tsx` | |
 | Admin: API keys + revoke, audit log, legacy provider keys | `features/admin` | |
-| Light/dark theme without a flash | `theme-boot.ts`, `state/theme.tsx` | Stored in local storage (it is not a secret) |
+| Settings: a panel at the bottom of the left menu with Usage, Appearance, About, Providers, Admin and This computer (ADR-079) | `features/settings/SettingsMenu.tsx`, `styles/settings.css` | The rows are `OWN` and `SYSTEM` there; a page stays a section of `state/nav.tsx` |
+| Usage: tokens and costs for 7, 30 or 90 days, by provider, model and day (ADR-079) | `features/usage` | The controller adds up, the page only shows. Logos in `public/provider-logos`, named like the provider's id |
+| About: version, license, links (fixed addresses in `links.rs`) | `features/settings/AboutScreen.tsx` | |
+| Light/dark theme without a flash, also under Settings → Appearance | `theme-boot.ts`, `state/theme.tsx` | Stored in local storage (it is not a secret) |
 | Run the controller on this computer | `supervisor/`, `features/local` | See *Standalone mode in detail* above |
 | Acceptance tests against the real bundled services | `src-tauri/tests/standalone.rs`, `--smoke-test` | The UI is covered by fake-IPC flow tests; a live UI harness is on the backlog |
 

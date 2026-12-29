@@ -92,6 +92,14 @@ pub fn is_provider_page(url: &str) -> bool {
     allowed(url, PROVIDER_PAGES)
 }
 
+/// Lycosa's own pages, opened from Settings, About (ADR-079).
+const LYCOSA: &[(&str, &[&str])] = &[("github.com", &["/abdra7/Lycosa/"])];
+
+/// True only for a page of Lycosa's own repository.
+pub fn is_lycosa_page(url: &str) -> bool {
+    allowed(url, LYCOSA)
+}
+
 fn allowed(url: &str, list: &[(&str, &[&str])]) -> bool {
     let Ok(u) = url::Url::parse(url) else {
         return false;
@@ -153,6 +161,26 @@ mod tests {
             "not a url",
         ] {
             assert!(!is_official_download(url), "{url}");
+        }
+    }
+
+    #[test]
+    fn only_lycosas_own_pages_open_from_about() {
+        for url in [
+            "https://github.com/abdra7/Lycosa/",
+            "https://github.com/abdra7/Lycosa/blob/main/CHANGELOG.md",
+        ] {
+            assert!(is_lycosa_page(url), "{url}");
+            assert!(!is_provider_page(url) && !is_official_download(url));
+        }
+        for url in [
+            "http://github.com/abdra7/Lycosa/",
+            "https://github.com/abdra7/Lycosa-other/",
+            "https://github.com/abdra7/Lycosa/../../someone/malware",
+            "https://github.com/someone/Lycosa/",
+            "https://github.com.evil.example/abdra7/Lycosa/",
+        ] {
+            assert!(!is_lycosa_page(url), "{url}");
         }
     }
 

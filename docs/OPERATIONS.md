@@ -6,7 +6,7 @@ Everything the controller knows is in one place:
 
 | Setup | Place |
 |---|---|
-| Desktop app | the data folder, shown under *This computer → Data* |
+| Desktop app | the data folder, shown under *Settings → This computer → Data* |
 | Docker | the volumes `postgres_data`, `qdrant_data` and `api_data` |
 
 The database alone is not enough. The key that decrypts your provider keys, and
@@ -16,7 +16,7 @@ keys are lost** and you have to enter them again.
 ## Back up
 
 - **Desktop, complete:** close Lycosa, copy the whole data folder, start it again.
-- **Desktop, quick:** *This computer → Back up now* writes the database only into
+- **Desktop, quick:** *Settings → This computer → Back up now* writes the database only into
   `backups/` and keeps the newest five. The app does this by itself before a new
   version changes the database. A test build with the same version number does not:
   press the button first.

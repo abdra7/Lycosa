@@ -8,6 +8,7 @@ where its limits are.
   computers, ports
 - [Choose an execution path](#choose-an-execution-path)
 - [Universal LLM layer](#universal-llm-layer): providers, plans, keys, routing
+- [Usage and costs](#usage-and-costs)
 - [Agent in CLI sessions](#agent-in-cli-sessions)
 - [Hardware and best models](#hardware-and-best-models)
 - [Claude subscription](#claude-subscription)
@@ -119,7 +120,7 @@ PostgreSQL 16, Qdrant and Python runtime. Your data lives in the app data
 folder (`%LOCALAPPDATA%\com.lycosa.desktop`,
 `~/Library/Application Support/com.lycosa.desktop` or
 `~/.local/share/com.lycosa.desktop`) and survives updates and uninstalls;
-**This computer** in the app shows the services, logs, backups and the
+**Settings → This computer** in the app shows the services, logs, backups and the
 network-controller switch. See [desktop-tauri/README.md](../desktop-tauri/README.md).
 
 The installers are not code-signed: on Windows choose *More info → Run anyway*;
@@ -237,7 +238,7 @@ opt out.
 
 The Windows installers (`install.ps1`, `install-agent.ps1`) open the ports
 below automatically, and the desktop app opens its own with one button under
-**This computer → Network**. If you installed another way, or devices still don't
+**Settings → This computer → Network**. If you installed another way, or devices still don't
 appear, check firewalls on both ends:
 
 | Port | Protocol | Machine | Used for |
@@ -262,7 +263,7 @@ controller can actually reach.
 
 ## Universal LLM layer
 
-Open **Providers** in the desktop app and connect an account: an API key for a
+Open **Settings → Providers** in the desktop app and connect an account: an API key for a
 cloud provider, an official sign-in (OpenRouter, ChatGPT plan), a plan's own
 key (OpenCode Go, MiniMax M Plan, Z.ai GLM Coding Plan, Alibaba Cloud Coding
 and Token Plans, Command Code), or the address of a local runtime (Ollama,
@@ -307,11 +308,44 @@ REST API is under `/api/v1/llm`.
   addresses are always refused.
 - **Privacy:** `requires_privacy` and the `private`/`offline` routes only ever
   use local runtimes. Lycosa returns tool calls to the caller and never runs
-  tools itself. Cost is shown only when the provider reports it or you add
-  prices to `backend/config/llm_pricing.yml`; Lycosa ships no prices.
+  tools itself. See [Usage and costs](#usage-and-costs) for what is counted.
 
 `python backend/scripts/smoke_llm.py --execute --email <admin>` checks a running
 controller's accounts with real calls.
+
+## Usage and costs
+
+**Settings → Usage** shows what your models used in the last 7, 30 or 90 days: the tokens
+first, then what they cost. Each day is a day in your own time zone. The controller adds the
+numbers up; the page only shows them.
+
+**What is counted:** every request of agents, bots, workflows and plain answers, with your
+plans, your API keys and the models on your computers. That includes a request that failed or
+that you stopped. Private (Phantom) agents are not counted, because Lycosa keeps nothing about
+them.
+
+**Tokens** are what the model's program reported. A program that reports none (some local
+ones) gets Lycosa's own count of the text, and the page says *estimated* next to it. Cached
+input and reasoning are shown apart, since the update to 0.10.1: they were not kept before.
+
+**Costs** come from different places, and the page says which:
+
+| On the page | Where the number is from |
+|---|---|
+| **billed** | The provider reported it with the answer (OpenRouter) |
+| **your price** | Your own price for the model in `backend/config/llm_pricing.yml` |
+| **public price** | The tokens at the provider's public API price. A free key or a discount costs you less |
+| **in your plan** | The same for a plan (Claude, ChatGPT, Z.ai Coding Plan): what the tokens would cost with a normal API key. You pay the plan, not this |
+| **no bill** | A model on your own computer |
+| **unknown** | Lycosa knows no price for it. It is never shown as $0.00, and never guessed |
+
+The public prices are in `backend/config/llm_prices.yml`, each with the page it is from and
+the day it was looked up. They are US dollars without tax, for normal requests. Prices change:
+the bill of your provider is always the right one. Requests from before 0.10.1 have no public
+price, because what was read from a cache wasn't kept. The big number says how much of your
+tokens it stands for.
+
+These prices are only for this page. They never stop an agent and never choose a model.
 
 ## Agent in CLI sessions
 
@@ -320,7 +354,7 @@ The agent lives in your **CLI** sessions; there is no separate screen.
 1. Allow a folder on the computer that runs Lycosa. Agents use files and commands
    only there; on other computers they use the models, until the connection between
    two computers is encrypted (ADR-067):
-   - in the desktop app: **This computer → Local node → Agent workspace
+   - in the desktop app: **Settings → This computer → Local node → Agent workspace
      folders → Add folder**, and tick **Let the agent run terminal commands
      in these folders** if you want commands too;
    - for a controller without the desktop app: on an agent of the same computer,
@@ -388,9 +422,9 @@ Claude Code:
 
 1. On that machine, install Claude Code and sign in with `claude auth login`
    (Anthropic's own sign-in; Lycosa is not involved).
-2. In the desktop app, open **Providers → Claude subscription → Connect**.
+2. In the desktop app, open **Settings → Providers → Claude subscription → Connect**.
    On the computer that runs Lycosa, press **Use this computer**. It is off
-   until you do, and **This computer → Local node** turns it off again.
+   until you do, and **Settings → This computer → Local node** turns it off again.
    On another computer, start its agent with
    `LYCOSA_CLAUDE_SUBSCRIPTION=true` and
    `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER=<your Lycosa email>` instead.
@@ -424,7 +458,7 @@ See [Phantom setup and privacy boundaries](PHANTOM_AGENTS.md).
 ## Provider Adapters
 
 Install `pip install -e ".[providers]"` from `backend/`, define exact model
-allowlists in `PROVIDER_PROFILES`, then configure API keys in **Admin → Providers**
+allowlists in `PROVIDER_PROFILES`, then configure API keys in **Settings → Admin → Legacy provider keys**
 or supported Bedrock/Vertex AI workload identity. Docker builds can opt in with
 `LYCOSA_EXTRAS=providers`. The authenticated provider catalogue supplies the
 desktop's available aliases; a displayed name does not establish live access.
@@ -451,6 +485,14 @@ and the [Agent capability/MCP guide](../agent/CAPABILITIES.md).
   a local Docker engine and preinstalled model, following its deployment guide.
 
 ## Roadmap
+
+**Settings menu and Usage page** (v0.10.1):
+
+- ✅ *Settings* at the bottom of the left menu, with Usage, Appearance, About, Providers,
+  Admin and This computer.
+- ✅ A new Knowledge page: a card for each collection, with its documents and state.
+- ✅ A page with the tokens and costs of all your models. See
+  [Usage and costs](#usage-and-costs).
 
 **Sprint 22 — better tools for agents** (v0.10.0):
 

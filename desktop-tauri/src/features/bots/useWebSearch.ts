@@ -28,5 +28,5 @@ export function useWebSearch(computer: string | null) {
 }
 export type WebSearchState = ReturnType<typeof useWebSearch>;
 
-export const BROWSER_WHERE = "This computer → Local node → Browser";
-export const WHERE = "This computer → Local node → Web search";
+export const BROWSER_WHERE = "Settings → This computer → Local node → Browser";
+export const WHERE = "Settings → This computer → Local node → Web search";

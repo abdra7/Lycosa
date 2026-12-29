@@ -64,9 +64,30 @@ async def test_stream_yields_normalized_events(record) -> None:
         "type": "usage",
         "input_tokens": 712,
         "cached_tokens": 10,  # of these; they cost the plan a tenth
+        "cache_write_tokens": 700,
+        "list_cost_usd": 0.0123,  # with an API key; on a plan nobody pays it
         "output_tokens": 4,
     }
     assert events[-1] == {"type": "finish", "reason": "stop", "model": "claude-test-5"}
+
+
+def result(**more) -> list[dict]:
+    event = {"type": "result", "subtype": "success", "result": "x", "usage": {}, **more}
+    return ClaudeCodeRuntime._result_events(event, True, "claude-test-5")
+
+
+def test_the_model_that_wrote_the_answer_is_named() -> None:
+    """A small model can help beside it, and can stand first in the list."""
+    used = {"claude-small-1": {"outputTokens": 3}, "claude-big-2": {"outputTokens": 900}}
+    assert result(modelUsage=used)[-1]["model"] == "claude-big-2"
+    assert result(modelUsage={"claude-only-3": None})[-1]["model"] == "claude-only-3"
+    assert result(modelUsage={})[-1]["model"] == "claude-test-5"
+
+
+@pytest.mark.parametrize("said", [None, "0.5", True, -1, float("nan"), float("inf")])
+def test_a_cost_that_is_no_number_is_left_out(said) -> None:
+    assert result(total_cost_usd=said)[0]["list_cost_usd"] is None
+    assert result(total_cost_usd=0)[0]["list_cost_usd"] == 0
 
 
 async def test_call_runs_locked_down_in_an_empty_directory(record, monkeypatch) -> None:

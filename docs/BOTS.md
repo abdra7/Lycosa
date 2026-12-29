@@ -52,7 +52,7 @@ usage as before.
 
 ## Web search
 
-Off until you turn it on: *This computer → Local node → Web search*. With an agent you
+Off until you turn it on: *Settings → This computer → Local node → Web search*. With an agent you
 start yourself: `LYCOSA_WEB_SEARCH=exa,parallel`. It counts for every agent and bot on
 this computer in the modes Agent and Autonomous, with an allowed folder.
 

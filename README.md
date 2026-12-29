@@ -39,7 +39,7 @@
 </div>
 
 > [!NOTE]
-> **Lycosa is under active development.** A browser for agents, reading Word and PDF files, and questions with a task list are new in v0.10.0. Ideas, bug reports and pull requests are welcome.
+> **Lycosa is under active development.** A **Usage page** with the tokens and costs of all your models, and one **Settings** menu are new in v0.10.1. Ideas, bug reports and pull requests are welcome.
 
 ---
 
@@ -278,7 +278,7 @@ Put your documents into a collection, and use it in a session, a bot or a task.
 
 - **Run Lycosa on this computer**: the app brings its own PostgreSQL, Qdrant and Python, starts them, watches them and stops them when it closes
 - **Or connect to a server**: the same app works with a controller in Docker, with several saved connections
-- **Your data survives** updates and uninstalls; backups, logs and services are on *This computer*
+- **Your data survives** updates and uninstalls; backups, logs and services are under *Settings → This computer*
 
 </details>
 
@@ -290,7 +290,8 @@ Put your documents into a collection, and use it in a session, a bot or a task.
 - **Hardware check** for NVIDIA, AMD, Intel and Apple, with a memory estimate for about 30 current models: fits on the graphics card, partly, only on the processor, or not at all
 - **Routing and fallback**: a default model for each purpose, and the next one when it fails
 - **Private and offline routes** use only local models
-- **Usage**: tokens for each call, estimated and marked where a program gives none; a limit for each agent turn
+- **Usage**: what each model used, for 7, 30 or 90 days, with its cost and where that number comes from. An unknown cost stays unknown, and a count that Lycosa had to estimate says so
+- **A limit** of tokens for each agent turn
 
 </details>
 

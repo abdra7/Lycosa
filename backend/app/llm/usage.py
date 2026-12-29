@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.metrics import LLM_LATENCY, LLM_REQUESTS, LLM_TOKENS
+from app.llm import prices
 from app.llm.types import Usage
 from app.models.llm import LLMUsage
 
@@ -85,6 +86,7 @@ async def record(
     cost, source, currency = (
         estimate_cost(provider, model, usage) if status == "succeeded" else (None, None, None)
     )
+    list_cost = prices.cost(provider, model, usage) if status == "succeeded" else None
     db.add(
         LLMUsage(
             request_id=request_id,
@@ -105,10 +107,14 @@ async def record(
             completion_tokens=usage.completion_tokens,
             total_tokens=usage.total_tokens,
             tokens_estimated=usage.estimated,
+            cached_tokens=usage.cached_tokens,
+            reasoning_tokens=usage.reasoning_tokens,
+            answered_model=usage.answered_model[:200] if usage.answered_model else None,
             latency_ms=latency_ms,
             estimated_cost=cost,
             cost_source=source,
             currency=currency,
+            list_cost=list_cost,
         )
     )
     await db.flush()

@@ -117,10 +117,10 @@ export function CredentialAction({ problem }: { problem: CredentialProblem }) {
   const account = (accounts.data ?? []).find((a) => a.id === problem.accountId);
   if (!account) return null;
   if (problem.fix === "sign_in_again") {
-    return <p className="small">Sign in to {account.provider_name} again under Providers: disconnect “{account.label}”, then connect it again.</p>;
+    return <p className="small">Sign in to {account.provider_name} again under Settings → Providers: disconnect “{account.label}”, then connect it again.</p>;
   }
   if (!account.manageable) {
-    return <p className="small">“{account.label}” is shared: ask an admin to update its key under Providers.</p>;
+    return <p className="small">“{account.label}” is shared: ask an admin to update its key under Settings → Providers.</p>;
   }
   const provider = (providers.data ?? []).find((p) => p.id === account.provider);
   return (

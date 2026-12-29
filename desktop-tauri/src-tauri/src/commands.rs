@@ -538,6 +538,15 @@ pub fn open_provider_page(app: AppHandle, url: String) -> AppResult<bool> {
     Ok(app.opener().open_url(url, None::<&str>).is_ok())
 }
 
+/// Open a page of Lycosa itself: its code, guide, changes and license.
+#[tauri::command]
+pub fn open_lycosa_page(app: AppHandle, url: String) -> AppResult<bool> {
+    if !links::is_lycosa_page(&url) {
+        return Err(AppError::invalid("only Lycosa's own pages can be opened"));
+    }
+    Ok(app.opener().open_url(url, None::<&str>).is_ok())
+}
+
 #[tauri::command]
 pub fn standalone_status(state: State<'_, AppState>) -> Status {
     state.supervisor.status()

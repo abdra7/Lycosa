@@ -19,8 +19,12 @@ import { ProvidersScreen } from "../llm/ProvidersScreen";
 import { LocalControllerScreen } from "../local/LocalControllerScreen";
 import { NodeDetail } from "../nodes/NodeDetail";
 import { NodesScreen } from "../nodes/NodesScreen";
+import { AboutScreen } from "../settings/AboutScreen";
+import { AppearanceScreen } from "../settings/AppearanceScreen";
+import { SettingsMenu } from "../settings/SettingsMenu";
 import { AddControllerDialog } from "../setup/ConnectionForm";
 import { TasksScreen } from "../tasks/TasksScreen";
+import { UsageScreen } from "../usage/UsageScreen";
 import { RunView } from "../workflows/RunView";
 import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
 
@@ -32,8 +36,6 @@ const SECTIONS: { id: Section; label: string; icon: string }[] = [
   { id: "bots", label: "Bot", icon: "bot" },
   { id: "workflows", label: "Workflows", icon: "workflows" },
   { id: "knowledge", label: "Knowledge", icon: "knowledge" },
-  { id: "providers", label: "Providers", icon: "providers" },
-  { id: "admin", label: "Admin", icon: "admin" },
 ];
 
 /** Authenticated shell: nav rail, profile switcher, identity and sign-out,
@@ -56,18 +58,14 @@ export function Shell() {
     if (event.type === "alert.created") toast.show(eventSummary(event), "error");
   });
 
-  const sections = info?.standaloneAvailable
-    ? [...SECTIONS, { id: "local" as Section, label: "This computer", icon: "computer" }]
-    : SECTIONS;
-
   return (
     <div className="shell">
       <Header />
       <nav className="nav" aria-label="Sections">
-        {sections.map((s) => (
+        {SECTIONS.map((s) => (
           <button
             key={s.id}
-            className={`nav-item${s.id === "admin" ? " nav-item-bottom" : ""}`}
+            className="nav-item"
             aria-current={nav.section === s.id ? "page" : undefined}
             onClick={() => nav.go(s.id)}
           >
@@ -77,6 +75,7 @@ export function Shell() {
             {s.label}
           </button>
         ))}
+        <SettingsMenu />
       </nav>
       <main className="main">
         <Content />
@@ -117,6 +116,12 @@ function Content() {
       return <AdminScreen />;
     case "local":
       return <LocalControllerScreen />;
+    case "usage":
+      return <UsageScreen />;
+    case "appearance":
+      return <AppearanceScreen />;
+    case "about":
+      return <AboutScreen />;
   }
 }
 
