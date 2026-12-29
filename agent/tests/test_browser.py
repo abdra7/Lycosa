@@ -407,6 +407,19 @@ def test_no_way_leads_home(net, browsers):
     assert "GET shop.test-web.org/" in net.web_seen
 
 
+def one_port_for_both():
+    """Windows can keep a port back for UDP that is free for TCP, in blocks of a hundred
+    and more: then binding it is refused, and another port has to do."""
+    for _ in range(500):
+        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        udp.bind(("127.0.0.1", 0))
+        try:
+            return socket.create_server(("127.0.0.1", udp.getsockname()[1])), udp
+        except OSError:
+            udp.close()
+    raise AssertionError("no port is free for TCP and UDP")
+
+
 @real
 @pytest.mark.parametrize("script", ["", browser.NO_DIRECT_WAYS])
 def test_the_ways_without_a_proxy_are_closed(net, browsers, monkeypatch, script):
@@ -414,10 +427,8 @@ def test_the_ways_without_a_proxy_are_closed(net, browsers, monkeypatch, script)
     to be enough, also without the script that takes both away."""
     monkeypatch.setattr(browser, "NO_DIRECT_WAYS", script)
     came = []
-    tcp = socket.create_server(("127.0.0.1", 0))
+    tcp, udp = one_port_for_both()
     port = tcp.getsockname()[1]
-    udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    udp.bind(("127.0.0.1", port))
 
     def listen(wait):
         try:
