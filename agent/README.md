@@ -218,7 +218,7 @@ one under **Nodes > Add node**.
 | UDP 5353 | Both | mDNS, only to find each other under **Scan** |
 
 - **Windows:** the installer opens 8010 and 5353 here after the administrator prompt.
-  On the app's computer, **This computer > Network > Allow in Windows Firewall** opens
+  On the app's computer, **Settings > This computer > Network > Allow in Windows Firewall** opens
   its port.
 - **macOS:** the firewall is off by default. When it is on, allow incoming connections
   for Python when macOS asks.
@@ -298,7 +298,7 @@ removed so the plan is used. A call that asks for an effort of `high` or more
 has up to 580 seconds. The model list comes from Claude Code itself, without
 sending it a prompt. The agent refuses requests for any other
 Lycosa user. For the node that the desktop app runs itself, use the app's
-switch instead: **This computer → Local node → Claude plan**.
+switch instead: **Settings → This computer → Local node → Claude plan**.
 
 ## Run as a service (systemd)
 

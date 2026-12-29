@@ -3,10 +3,10 @@
 // 5 s), a workflow run every 3 s until it finishes. Every key is dropped
 // when the active profile changes (SessionProvider clears the cache).
 
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
 import { api } from "./client";
-import { runFinished, type UseCase } from "./types";
+import { runFinished, type UsageDays, type UseCase } from "./types";
 
 export const NODE_POLL_MS = 10_000;
 export const NODE_DETAIL_POLL_MS = 5_000;
@@ -35,6 +35,9 @@ export const useRecommendationsV2 = (id: string, useCase: UseCase | null, contex
     queryKey: ["nodes", id, "recommendations", useCase ?? "all", context],
     queryFn: () => api.getRecommendationsV2(id, { useCase, context }),
   });
+
+/** Another period shows the last numbers until its own are there. */
+export const useUsage = (days: UsageDays) => useQuery({ queryKey: ["usage", days], queryFn: () => api.getUsage(days), placeholderData: keepPreviousData });
 
 export const useTasks = () => useQuery({ queryKey: ["tasks"], queryFn: api.listTasks, refetchInterval: NODE_POLL_MS });
 

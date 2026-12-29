@@ -59,7 +59,7 @@ export function NewBotDialog({ template, bots, onClose, onCreated }: { template:
           error={tooLong(instructions, MAX_INSTRUCTIONS)} />
         <div className="bots-row">
           <Icon name="memory" size={18} />
-          <div className="grow"><p className="small muted">Model</p>{loading ? <Spinner small /> : model ? <p className="bots-value">{modelText(model, nodes.data)}</p> : <><p>No model yet</p><p className="small muted">Choose one, or connect a provider under Providers first.</p></>}</div>
+          <div className="grow"><p className="small muted">Model</p>{loading ? <Spinner small /> : model ? <p className="bots-value">{modelText(model, nodes.data)}</p> : <><p>No model yet</p><p className="small muted">Choose one, or connect a provider under Settings → Providers first.</p></>}</div>
           <Button variant="outlined" disabled={loading} aria-label={model ? "Change the model" : "Choose a model"} onClick={() => setChoosing(true)}>{model ? "Change" : "Choose"}</Button>
         </div>
         {template?.needs.includes("collection") && <Collection value={settings?.knowledge_collection ?? ""} onChange={(v) => setCollection(v)} />}

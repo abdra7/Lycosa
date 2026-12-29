@@ -118,7 +118,7 @@ function TurnOnNetwork({ port, restarting, problem }: { port: number; restarting
         Other computers can't reach this Lycosa yet, because Network is off. Turn it on, and Lycosa listens on port {port}{" "}
         of this computer. Every request still needs a sign-in or a key. Only do this on a network you trust.
       </p>
-      <p className="small muted">Lycosa restarts for a few seconds. You can turn it off again under This computer → Network.</p>
+      <p className="small muted">Lycosa restarts for a few seconds. You can turn it off again under Settings → This computer → Network.</p>
       {error && <p className="error-text">{error}</p>}
       <div>
         <Button icon="link" onClick={() => void turnOn()}>

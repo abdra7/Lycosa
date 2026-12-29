@@ -117,4 +117,4 @@ This table is made from the app's own list (`backend/config/llm_providers.yml`).
 - **Private:** a model in Ollama, LM Studio or another local program. *Nodes → the
   computer → Best models for this computer* shows what fits it, with the official link.
 - **In every workflow, two models are better than one:** set a second model in
-  *Providers → Routing & fallback*. It is used when the first one can't answer.
+  *Settings → Providers → Routing & fallback*. It is used when the first one can't answer.

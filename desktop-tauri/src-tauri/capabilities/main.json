@@ -31,6 +31,7 @@
     "allow-open-sign-in-page",
     "allow-open-official-link",
     "allow-open-provider-page",
+    "allow-open-lycosa-page",
     "allow-standalone-set-workspace-folders",
     "allow-standalone-set-agent-commands",
     "allow-standalone-set-claude-owner",

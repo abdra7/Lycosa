@@ -15,7 +15,7 @@ function Notice({ node, onOpen }: { node: NodeInfo; onOpen?: () => void }) {
   const advice = best
     ? `Best for its hardware: ${best.name}.`
     : recs.data
-      ? "No model in Lycosa's list fits its hardware. Use another computer, or connect a cloud account under Providers."
+      ? "No model in Lycosa's list fits its hardware. Use another computer, or connect a cloud account under Settings → Providers."
       : "";
   return (
     <Banner kind="warning">

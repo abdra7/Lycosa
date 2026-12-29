@@ -136,7 +136,7 @@ export function ClaudeSubscriptionDialog({ provider, onClose }: { provider: LlmP
             <h3>Use this computer</h3>
             <p>
               Lycosa runs the Claude Code that is installed here, signed in by you, for {me} only.
-              {local?.localNode ? "" : " This also turns on the Lycosa node on this computer."} You can turn it off again under This computer.
+              {local?.localNode ? "" : " This also turns on the Lycosa node on this computer."} You can turn it off again under Settings → This computer.
             </p>
             <div>
               <Button icon="computer" busy={turningOn} onClick={() => void turnOnHere()}>

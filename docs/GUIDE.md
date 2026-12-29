@@ -119,7 +119,7 @@ PostgreSQL 16, Qdrant and Python runtime. Your data lives in the app data
 folder (`%LOCALAPPDATA%\com.lycosa.desktop`,
 `~/Library/Application Support/com.lycosa.desktop` or
 `~/.local/share/com.lycosa.desktop`) and survives updates and uninstalls;
-**This computer** in the app shows the services, logs, backups and the
+**Settings → This computer** in the app shows the services, logs, backups and the
 network-controller switch. See [desktop-tauri/README.md](../desktop-tauri/README.md).
 
 The installers are not code-signed: on Windows choose *More info → Run anyway*;
@@ -237,7 +237,7 @@ opt out.
 
 The Windows installers (`install.ps1`, `install-agent.ps1`) open the ports
 below automatically, and the desktop app opens its own with one button under
-**This computer → Network**. If you installed another way, or devices still don't
+**Settings → This computer → Network**. If you installed another way, or devices still don't
 appear, check firewalls on both ends:
 
 | Port | Protocol | Machine | Used for |
@@ -262,7 +262,7 @@ controller can actually reach.
 
 ## Universal LLM layer
 
-Open **Providers** in the desktop app and connect an account: an API key for a
+Open **Settings → Providers** in the desktop app and connect an account: an API key for a
 cloud provider, an official sign-in (OpenRouter, ChatGPT plan), a plan's own
 key (OpenCode Go, MiniMax M Plan, Z.ai GLM Coding Plan, Alibaba Cloud Coding
 and Token Plans, Command Code), or the address of a local runtime (Ollama,
@@ -320,7 +320,7 @@ The agent lives in your **CLI** sessions; there is no separate screen.
 1. Allow a folder on the computer that runs Lycosa. Agents use files and commands
    only there; on other computers they use the models, until the connection between
    two computers is encrypted (ADR-067):
-   - in the desktop app: **This computer → Local node → Agent workspace
+   - in the desktop app: **Settings → This computer → Local node → Agent workspace
      folders → Add folder**, and tick **Let the agent run terminal commands
      in these folders** if you want commands too;
    - for a controller without the desktop app: on an agent of the same computer,
@@ -388,9 +388,9 @@ Claude Code:
 
 1. On that machine, install Claude Code and sign in with `claude auth login`
    (Anthropic's own sign-in; Lycosa is not involved).
-2. In the desktop app, open **Providers → Claude subscription → Connect**.
+2. In the desktop app, open **Settings → Providers → Claude subscription → Connect**.
    On the computer that runs Lycosa, press **Use this computer**. It is off
-   until you do, and **This computer → Local node** turns it off again.
+   until you do, and **Settings → This computer → Local node** turns it off again.
    On another computer, start its agent with
    `LYCOSA_CLAUDE_SUBSCRIPTION=true` and
    `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER=<your Lycosa email>` instead.
@@ -424,7 +424,7 @@ See [Phantom setup and privacy boundaries](PHANTOM_AGENTS.md).
 ## Provider Adapters
 
 Install `pip install -e ".[providers]"` from `backend/`, define exact model
-allowlists in `PROVIDER_PROFILES`, then configure API keys in **Admin → Providers**
+allowlists in `PROVIDER_PROFILES`, then configure API keys in **Settings → Admin → Legacy provider keys**
 or supported Bedrock/Vertex AI workload identity. Docker builds can opt in with
 `LYCOSA_EXTRAS=providers`. The authenticated provider catalogue supplies the
 desktop's available aliases; a displayed name does not establish live access.

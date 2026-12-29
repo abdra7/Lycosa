@@ -181,7 +181,7 @@ function Body({
       {!online && <p className="small muted">This computer is offline. Bring its agent online to rescan.</p>}
       {nothingFits ? (
         <p className="small">
-          No model in Lycosa's list fits this computer. Use another computer for the models, or connect a cloud account under Providers.
+          No model in Lycosa's list fits this computer. Use another computer for the models, or connect a cloud account under Settings → Providers.
         </p>
       ) : (
         picks.length === 0 && <p className="small">No model in the catalog fits this computer.</p>

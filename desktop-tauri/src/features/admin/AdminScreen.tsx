@@ -259,7 +259,7 @@ function LegacyKeysDialog({ onClose }: { onClose: () => void }) {
         </p>
         <p className="small muted">
           These are API keys, not subscriptions: Claude Pro / ChatGPT Plus sign-in does not work here. To use a Claude Pro
-          or Max plan, connect it under Providers → Claude subscription.
+          or Max plan, connect it under Settings → Providers → Claude subscription.
         </p>
         {busy && <LinearProgress />}
         {message && <p>{message}</p>}

@@ -278,7 +278,7 @@ Put your documents into a collection, and use it in a session, a bot or a task.
 
 - **Run Lycosa on this computer**: the app brings its own PostgreSQL, Qdrant and Python, starts them, watches them and stops them when it closes
 - **Or connect to a server**: the same app works with a controller in Docker, with several saved connections
-- **Your data survives** updates and uninstalls; backups, logs and services are on *This computer*
+- **Your data survives** updates and uninstalls; backups, logs and services are under *Settings → This computer*
 
 </details>
 

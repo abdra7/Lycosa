@@ -19,3 +19,17 @@ export async function openOfficialLink(url: string): Promise<boolean> {
 export async function openProviderPage(url: string): Promise<boolean> {
   return transport().invoke<boolean>("open_provider_page", { url });
 }
+
+/** Lycosa's own pages, for Settings → About. */
+export const LYCOSA_PAGES = {
+  home: "https://github.com/abdra7/Lycosa/",
+  guide: "https://github.com/abdra7/Lycosa/blob/main/docs/GUIDE.md",
+  changes: "https://github.com/abdra7/Lycosa/blob/main/CHANGELOG.md",
+  license: "https://github.com/abdra7/Lycosa/blob/main/LICENSE",
+  notices: "https://github.com/abdra7/Lycosa/blob/main/THIRD_PARTY_NOTICES.md",
+} as const;
+
+/** Open one of them in the user's browser. The Rust side refuses all others. */
+export async function openLycosaPage(url: string): Promise<boolean> {
+  return transport().invoke<boolean>("open_lycosa_page", { url });
+}

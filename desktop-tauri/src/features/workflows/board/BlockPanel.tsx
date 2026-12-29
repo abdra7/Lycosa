@@ -121,7 +121,7 @@ function Address({ agent, agents, refresh }: { agent: WorkflowAgent; agents: Wor
         <Button variant="text" icon="refresh" onClick={() => void renew()}>New address</Button>
       </div>
       <p className="small muted">Another app starts the workflow with a POST request to it. Whoever has the address can do that, so keep it like a password.</p>
-      <p className="small muted">{onlyHere ? "Only apps on this computer can reach it. For other devices, turn on This computer → Network." : "Every device that can reach the controller can call it."}</p>
+      <p className="small muted">{onlyHere ? "Only apps on this computer can reach it. For other devices, turn on Settings → This computer → Network." : "Every device that can reach the controller can call it."}</p>
       {alone.length > 0 && <Banner kind="warning">{alone.map((a) => a.name).join(", ")} {alone.length === 1 ? "works" : "work"} in the mode Autonomous and changes files without asking, also because of what another app sends. The mode Agent asks first.</Banner>}
       {element}
     </section>

@@ -684,3 +684,59 @@ export interface RecommendationsV2 {
   notes: string[];
   catalog_checked: string;
 }
+
+// --- the Usage page (ADR-079) ---
+
+export type UsageDays = 7 | 30 | 90;
+
+/** Where a cost comes from: the provider's bill, the user's own price, the public
+ * price (also inside a plan), the user's own computer, or nowhere. */
+export type CostKind = "reported" | "own" | "list" | "plan" | "local" | "unknown";
+
+export interface UsageSums {
+  requests: number;
+  tokens: number;
+  /** Of them, counted by Lycosa from the text (ADR-066). */
+  estimated_tokens: number;
+  /** Of them, the ones that `cost` is for. */
+  priced_tokens: number;
+  /** US dollars; null is unknown, never nothing. */
+  cost: number | null;
+  /** Where most of its cost comes from. */
+  kind: CostKind;
+}
+
+export interface UsageDay extends UsageSums {
+  day: string;
+  providers: { provider: string; tokens: number; cost: number | null }[];
+}
+
+export interface UsageSummary {
+  days: number;
+  /** "UTC" when the controller doesn't know the user's time zone. */
+  time_zone: string;
+  first_day: string;
+  last_day: string;
+  totals: UsageSums & {
+    failed: number;
+    stopped: number;
+    uncounted: number;
+    input: number;
+    output: number;
+    /** The input since `details_since`; `cached` is a part of it. */
+    input_since: number;
+    cached: number;
+    reasoning: number;
+    /** What the providers themselves reported. */
+    billed: number | null;
+    billed_by: string[];
+  };
+  providers: (UsageSums & { provider: string; name: string })[];
+  models: (UsageSums & { provider: string; name: string; model: string })[];
+  by_day: UsageDay[];
+  /** Tokens. */
+  sources: Partial<Record<CostKind, number>>;
+  other_currencies: Record<string, number>;
+  details_since: string | null;
+  prices_checked: string | null;
+}

@@ -277,7 +277,7 @@ function ClaudePlan({ status, me }: { status: StandaloneStatus; me: string | nul
       </label>
       <p className="small muted">
         The node runs the Claude Code that you installed and signed in to here, for that one Lycosa user only. Lycosa never
-        sees your Claude sign-in. Then connect it under Providers → Claude subscription.
+        sees your Claude sign-in. Then connect it under Settings → Providers → Claude subscription.
       </p>
     </div>
   );

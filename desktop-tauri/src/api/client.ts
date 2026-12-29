@@ -38,6 +38,8 @@ import type {
   RouteEntry,
   TaskInfo,
   UploadOutcome,
+  UsageDays,
+  UsageSummary,
   UseCase,
   WorkflowInfo,
   WorkflowRun,
@@ -209,6 +211,13 @@ export const api = {
     });
     return body?.models ?? [];
   },
+  getUsage: (days: UsageDays) =>
+    get<UsageSummary>("/api/v1/llm/usage/summary", {
+      query: [
+        ["days", String(days)],
+        ["time_zone", Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"],
+      ],
+    }),
   getLlmRouting: () => get<LlmRouting>("/api/v1/llm/routing"),
   setLlmRoute: (purpose: string, chain: RouteEntry[], scope = "personal") =>
     put<LlmRoute>(`/api/v1/llm/routing/${enc(purpose)}`, { scope, chain }),

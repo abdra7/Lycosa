@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "open_sign_in_page",
     "open_official_link",
     "open_provider_page",
+    "open_lycosa_page",
     "standalone_set_workspace_folders",
     "standalone_set_agent_commands",
     "standalone_set_claude_owner",

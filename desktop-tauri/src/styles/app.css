@@ -267,7 +267,10 @@ details.expander > .expander-body { padding: 12px 14px; }
 .nav-item:hover { background: var(--bg-2); }
 /* the weight stays the same: a bolder label took a second line and moved its neighbors */
 .nav-item[aria-current="page"] { color: var(--link); background: var(--primary-light); }
-.nav-item-bottom { margin-top: auto; }
+.nav-item[aria-expanded="true"] { color: var(--link); background: var(--primary-light); }
+/* always in reach: in a low window the menu scrolls behind it */
+.nav-settings { position: sticky; bottom: -14px; margin: auto -8px -14px; padding: 0 8px 14px; background: var(--bg); }
+.nav-settings > .nav-item { width: 100%; }
 .main { overflow: auto; min-width: 0; position: relative; }
 .page { padding: 16px 20px; }
 .page-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
@@ -276,6 +279,7 @@ details.expander > .expander-body { padding: 12px 14px; }
 @media (max-width: 720px) {
   .shell { grid-template-columns: 84px minmax(0, 1fr); }
   .nav { padding: 12px 4px; }
+  .nav-settings { bottom: -12px; margin: auto -4px -12px; padding: 0 4px 12px; }
   .shell-header { padding: 0 8px; gap: 4px; }
   .shell-header .chip { max-width: 200px !important; font-size: 12px; }
 }

@@ -1223,8 +1223,8 @@ class ToolRunner:
         if self.browsers is None:
             return {
                 "available": False,
-                "reason": "The browser is off on this computer (This computer → Local node → "
-                "Browser)",
+                "reason": "The browser is off on this computer (Settings → This computer → "
+                "Local node → Browser)",
             }
         return self.browsers.info()
 
@@ -1232,7 +1232,8 @@ class ToolRunner:
         if self.commands is None:
             return {
                 "available": False,
-                "reason": "Terminal commands are off on this computer (This computer → Agent)",
+                "reason": "Terminal commands are off on this computer (Settings → This computer "
+                "→ Local node)",
             }
         return self.commands.info()
 

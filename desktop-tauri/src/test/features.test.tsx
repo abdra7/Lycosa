@@ -6,7 +6,7 @@ import { displayPath } from "../api/format";
 import { OPERATOR, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
 import { HARDWARE, recommendations } from "./hwFixtures";
 import { ChatScreen } from "../features/chat/ChatScreen";
-import { renderApp, renderScreen } from "./render";
+import { openPage, renderApp, renderScreen } from "./render";
 
 const NODE = {
   id: "n1",
@@ -26,9 +26,7 @@ const NODE = {
   agent_url: "http://10.0.0.7:8010",
 };
 
-const go = async (section: string) => {
-  await userEvent.setup().click(await screen.findByRole("button", { name: section }));
-};
+const go = openPage;
 
 describe("nodes", () => {
   it("lists nodes and opens a node's details", async () => {

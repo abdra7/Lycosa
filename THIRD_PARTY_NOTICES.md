@@ -10,7 +10,7 @@ Lycosa itself is under the [MIT License](LICENSE). These parts come from others.
 - License: [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
 - Changes: the fixed color became the color of the text around the icon. The shapes are unchanged.
 
-The app shows this credit under **This computer → Data**.
+The app shows this credit under **Settings → This computer → Data**.
 
 ## Reading scanned PDF files on Windows
 

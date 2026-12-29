@@ -62,7 +62,7 @@ export function ChatScreen() {
       </div>
       <p className="small muted">
         {!account
-          ? "Answers come from your default route (set it under Providers → Routing & fallback)."
+          ? "Answers come from your default route (set it under Settings → Providers → Routing & fallback)."
           : accountIsNodeRun(account)
             ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan; usage counts toward its limits.`
             : `${account.provider_name} · ${account.label}`}

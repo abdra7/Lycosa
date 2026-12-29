@@ -39,7 +39,7 @@ async def complete(body: TaskCreate, prompt: str) -> dict:
     try:
         credential = provider_key("openrouter")
         if not credential:
-            return {"error": "Add an OpenRouter API key in Admin > Providers"}
+            return {"error": "Add an OpenRouter API key in Settings > Admin > Legacy provider keys"}
         async with httpx.AsyncClient(
             timeout=get_settings().task_dispatch_timeout_seconds, follow_redirects=False
         ) as client:
