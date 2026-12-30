@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from lycosa_agent.browser import CUT, VIEW, BrowserError, _size_of
+from lycosa_agent.browser import CUT, VIEW, BrowserError, Session, _size_of
 from lycosa_agent.workspace.tools import BROWSER_TOOLS, ToolInputError, validate
 from tests.test_browser import browsers as _browsers
 from tests.test_browser import net as _net
@@ -75,6 +75,7 @@ def test_fifty_elements_are_hit_at_every_scale_of_windows(net, browsers, monkeyp
         return launch(self, **options)
 
     monkeypatch.setattr(BrowserType, "launch", scaled)
+    monkeypatch.setattr(Session, "_settle", lambda self: None)  # nothing loads after a click
     places = [(30 + 125 * (n % 10), 60 + 130 * (n // 10)) for n in range(50)]
     body = "".join(
         f"<button style='{style(x, y, 20 + n, 12 + n // 2)}' "
@@ -385,6 +386,26 @@ def test_a_click_that_leads_to_another_website_brings_no_picture_of_it(net, brow
     )
     answer = point(browsers, picture, 205, 205)
     assert isinstance(answer, str) and "another website, evil.test-web.org" in answer
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://127.0.0.1:{home}/x",
+        "http://192.168.1.1/",
+        "file:///etc/passwd",
+        "chrome://settings",
+        f"http://{SHOP}/leads-home",
+    ],
+)
+def test_a_place_is_no_way_to_a_forbidden_address(net, browsers, address):
+    net.pages[f"{SHOP}/leads-home"] = ("http://192.168.1.1/",)
+    link = f"<a href='{address.format(home=net.home_port)}' style='{style(200, 200)}'>Go</a>"
+    picture = show(net, browsers, link)
+    point(browsers, picture, 205, 205)
+    assert net.home_seen == []
+    now = script(browsers, "location.href")
+    assert not now.startswith(("file:", "chrome:", "http://127.", "http://192."))
 
 
 # --- up and down ----------------------------------------------------------------------------

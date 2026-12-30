@@ -17,6 +17,14 @@ adheres to [Semantic Versioning](https://semver.org/).
   in the cloud it goes to the provider, under the permission you give for files. The
   session's settings say under *Model* whether the chosen model can see pictures. See
   [the browser of an agent](docs/BROWSER.md#what-the-model-sees).
+- **It can click a place in that picture, and scroll the page.** You are asked about the button
+  that lies there, by its name, with the same rules as for every click. When it moved or
+  something lies over it, nothing is clicked. Your own mouse never moves. For Claude, GPT-5.4
+  and later, and Gemini 3 and later. See
+  [the browser of an agent](docs/BROWSER.md#clicking-a-place-in-the-picture).
+- **Six pages that attack an agent,** to see how a model behaves on a page that tries to steer it.
+  They are made on your computer, and nothing goes out. The audit log says how it went. See
+  [pages that attack the agent](docs/BROWSER.md#pages-that-attack-the-agent).
 
 ### Fixed
 
