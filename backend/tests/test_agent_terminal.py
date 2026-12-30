@@ -409,3 +409,32 @@ async def test_rules_need_the_star_after_the_command(client, setup):  # noqa: F8
     ).json() == []
     other = agent_settings(setup)
     assert other["agent"]["workspace"] == WS
+
+
+@pytest.mark.parametrize("mode", ["plan", "agent", "autonomous"])
+async def test_a_command_is_judged_by_the_shell_that_runs_it(
+    client,
+    setup,  # noqa: F811
+    monkeypatch,
+    mode,
+):
+    """F-57: on Windows without Git Bash the computer says "powershell", and that was lost
+    before the first command. `\\;` is one character more for bash, and the end of a command
+    for PowerShell: this one deleted a file without a question."""
+    listing = {**COMMAND_TOOLS, "commands": {"available": True, "shell": "powershell"}}
+    command = {"command": r"cat a.txt\;Remove-Item b.txt"}
+    ScriptedModel(monkeypatch, reply("", [("c1", "run_command", command)]), reply("ok"))
+    with respx.mock(assert_all_called=False) as mock:
+        made = await new_session(client, setup, mock, mode=mode)
+        mock.get(f"{AGENT}/tools").mock(return_value=httpx.Response(200, json=listing))
+        mock.post(f"{AGENT}/tools/look").respond(200, json={"outside": [], "starts": []})
+        ran = mock.post(f"{AGENT}/tools/execute").respond(200, json={"status": "succeeded"})
+        await say(client, setup, made.json()["id"])
+        session, events = await state(client, setup, made.json()["id"])
+    assert not ran.called
+    if mode == "plan":
+        assert [e for e in events if e["kind"] == "tool_denied"]
+    else:
+        assert session["status"] == "awaiting_approval"
+        asked = next(e["payload"] for e in events if e["kind"] == "approval_requested")
+        assert asked["shell"] == "powershell"

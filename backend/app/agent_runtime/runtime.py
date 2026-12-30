@@ -861,6 +861,9 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
     ctx = gateway.CallContext(actor=actor, purpose="agent")
     budget = step_budget(target.account)
     iterations = int(session.state.get("iterations", 0))
+    # `refresh` drops what isn't saved yet: without this the shell was lost, and a command
+    # for PowerShell was judged by the rules of bash (F-57)
+    await db.commit()
     while True:
         await db.refresh(session)
         if session.status == "stopped" or session.id in _stopping:
