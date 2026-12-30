@@ -223,3 +223,18 @@ async def test_the_claude_plan_gets_parts_only_with_a_picture():
     text, picture = body["messages"][-1]["content"]
     assert text["type"] == "text" and TEXT in text["text"]
     assert picture == {"type": "image", "media_type": "image/png", "data": DATA}
+
+
+@pytest.mark.parametrize(
+    ("name", "sees"),
+    [
+        ("gemini-3.1-flash-lite-preview", True),
+        ("gemini-2.5-flash", True),
+        ("gemini-2.5-flash-preview-tts", None),  # only makes speech
+        ("gemma-3-27b-it", None),  # the page speaks of Gemini
+    ],
+)
+def test_gemini_models_see_as_their_documentation_says(name, sees):
+    """Google's model list doesn't say it, but its page on pictures does: all Gemini versions."""
+    item = {"name": f"models/{name}", "supportedGenerationMethods": ["generateContent"]}
+    assert catalog.get("gemini").model_info(item).capabilities.vision is sees

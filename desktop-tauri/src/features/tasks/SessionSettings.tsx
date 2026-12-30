@@ -11,6 +11,7 @@ import { Button, Dialog, SelectField, Spinner, TextField } from "../../component
 import { CredentialAction } from "../llm/UpdateKey";
 import { anyNodeModelOptions, nodeModelOptions, optionOf } from "../nodes/modelOptions";
 import { AGENT_MODES } from "./AgentTimeline";
+import { SeesPictures } from "./SeesPictures";
 import { PROVIDER_LABELS } from "./providerLabels";
 
 const LOCAL_ROUTES = ["private", "offline"];
@@ -97,6 +98,11 @@ export function SessionSettings({ session, bot = false, onClose, onSave }: {
   const levels = chosenModel?.effort_levels ?? [];
   const wanted = settings.reasoning_effort ?? null;
   const effort = !account || (chosenModel && wanted && !levels.includes(wanted)) ? null : wanted;
+  // whether the agent's model sees web pages; a route can pick another model each time
+  const ownVision = nodeModels.data?.runtimes.filter((r) => !settings.model_runtime || r.name === settings.model_runtime).flatMap((r) => r.models).find((m) => m.name === savedModel)?.vision ?? null;
+  const accountVision = chosenModel ? chosenModel.capabilities?.["vision"] ?? null : planRun ? true : null;
+  const sees = account ? accountVision : ownVision;
+  const saysSees = toolMode && (account ? !accountModels.isPending && !!model : ownModel && !!nodeId && !!savedModel && !!nodeModels.data);
   const chooseLocal = (value: string) => {
     const chosen = installed ? installed.find((m) => m.value === value) : undefined;
     setSettings((previous) => ({ ...previous, model: chosen?.model ?? (value || null), model_runtime: chosen?.runtime ?? null }));
@@ -147,6 +153,7 @@ export function SessionSettings({ session, bot = false, onClose, onSave }: {
       {account ? <p className="small muted">{accountIsNodeRun(account) ? `Runs Claude Code on ${account.node_name ?? "your node"} with your own Claude plan.${pickModel ? "" : " Model: sonnet, opus, haiku, or blank for the plan default."}` : pickModel ? "Runs on this account only. Pick the model to use." : "Runs on this account only. Enter the model to use."}</p> : route !== "node" ? <p className="small muted">The route picks the account and model configured under Settings → Providers.</p> : settings.provider !== "ollama" ? <p className="small muted">This external provider receives your prompt and retrieved context. Configure its key in Settings → Admin → Legacy provider keys.{settings.provider === "openrouter" ? " Enter any OpenRouter model id (for example anthropic/claude-sonnet-5), or leave Model blank to let OpenRouter Auto choose. Usage is billed to your OpenRouter account." : ""}</p> : ownModel ? <WhereItRuns model={nodeId && nameOf(nodeId)} tools={agentNode && nameOf(agentNode)} /> : <p className="small muted">Your selected node runs the model. Auto-select lets Lycosa choose an available node.</p>}
       <div className="cli-settings-row"><SelectField label="Type" value={settings.type ?? "auto"} onChange={(value) => update("type", value === "auto" ? null : value)} options={["auto", "coding", "retrieval", "tool", "vision", "general"].map((value) => ({ value, label: value }))} />{!account && onNode && settings.provider === "ollama" && localOptions ? <SelectField label="Model" value={savedOption ? savedOption.value : settings.model ?? ""} onChange={chooseLocal} disabled={save.isPending} options={localOptions} /> : !account && onNode && (nodeModels.isLoading || nodes.isPending) ? <Spinner small /> : !account ? <TextField label="Model (optional)" value={settings.model ?? ""} onChange={(value) => update("model", value)} /> : accountModels.isPending ? <Spinner small /> : pickModel ? <SelectField label="Model" value={model ?? ""} onChange={(value) => update("model", value || null)} disabled={save.isPending} options={modelOptions} /> : <TextField label="Model" value={settings.model ?? ""} onChange={(value) => update("model", value)} />}</div>
       {levels.length > 0 && <SelectField label="Effort" value={effort ?? ""} onChange={(value) => update("reasoning_effort", (value || null) as Effort | null)} disabled={save.isPending} options={[{ value: "", label: "Default" }, ...levels.map((level) => ({ value: level, label: EFFORT_LABELS[level] }))]} help="How much the model thinks before it answers. More is slower, and uses more of your plan or credit." />}
+      {saysSees && <SeesPictures sees={sees} />}
       {account && accountModels.isError && <div className="row small" role="status"><span className="error-text grow">Could not list this account's models: {friendly(accountModels.error)}</span>{modelsProblem && <CredentialAction problem={modelsProblem} />}</div>}
       <SelectField label="Knowledge" value={settings.knowledge_collection ?? ""} onChange={(value) => update("knowledge_collection", value || null)} disabled={save.isPending} options={knowledgeOptions} />
       <TextField label="Knowledge query (optional)" value={settings.knowledge_query ?? ""} onChange={(value) => update("knowledge_query", value)} help={settings.knowledge_collection ? "Leave blank to search the collection for each prompt." : "Searches every collection for this text on each prompt. Leave blank to use no knowledge."} />

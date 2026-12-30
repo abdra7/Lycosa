@@ -62,8 +62,10 @@ and never your screen.
   and sends only that one. The chat keeps a line: "Picture of github.com, 1280 × 720, 03:12".
 - What stands in a picture is material, as the text of the page is. It is never an
   instruction, and never a permission.
-- A model that can't see pictures reads the text. If its provider refuses a picture, the chat
-  says so in one sentence, and the agent goes on.
+- A model that can't see pictures reads the text. The session's settings say under *Model*
+  whether the chosen one can, as its provider or its computer tells it. If nobody tells it,
+  the agent tries it: when the provider refuses a picture, the chat says so in one sentence,
+  and the agent goes on.
 
 ## Limits that always hold
 

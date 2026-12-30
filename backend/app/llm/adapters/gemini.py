@@ -33,6 +33,10 @@ from app.llm.types import (
 
 _MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 MAX_MODEL_PAGES = 5
+# The model list doesn't say who takes pictures. "All Gemini model versions" do, says
+# ai.google.dev/gemini-api/docs/image-understanding (checked 2026-12-30); one that only
+# makes speech is left unknown, and so is every other family
+_SEES = re.compile(r"gemini-(?!.*tts)")
 # Gemini 3 and later refuse a tool call of the running turn without its signature.
 # Google's word for one that comes from another model (F-39)
 NOT_OURS = "skip_thought_signature_validator"
@@ -311,6 +315,7 @@ class GeminiAdapter(LLMAdapter):
                 chat="generateContent" in methods if methods is not None else None,
                 embeddings="embedContent" in methods if methods is not None else None,
                 reasoning=as_bool(item.get("thinking")),
+                vision=True if _SEES.match(item["name"].removeprefix("models/")) else None,
             ),
         )
 

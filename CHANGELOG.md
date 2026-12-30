@@ -14,7 +14,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 - **An agent can look at a page in its browser,** not only read its text: at a map, a chart, or
   a button without a name. The model gets a picture of what the page's window shows. Lycosa
   keeps no picture: the newest one stays in memory until the agent has finished. With a model
-  in the cloud it goes to the provider, under the permission you give for files. See
+  in the cloud it goes to the provider, under the permission you give for files. The
+  session's settings say under *Model* whether the chosen model can see pictures. See
   [the browser of an agent](docs/BROWSER.md#what-the-model-sees).
 
 ### Fixed
