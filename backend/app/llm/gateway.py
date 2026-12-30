@@ -130,7 +130,7 @@ async def _connect(db: AsyncSession, target: Target, private_only: bool) -> Conn
     return connection
 
 
-def _known(target: Target) -> ModelInfo | None:
+def known_model(target: Target) -> ModelInfo | None:
     """What is known about the target's model."""
     if isinstance(target.account, NodeModel):
         return target.account.model
@@ -363,7 +363,7 @@ async def generate(
         attempts = 0
         credential: str | None = None
         try:
-            adapter.check_request(call_request, _known(target))
+            adapter.check_request(call_request, known_model(target))
             conn = await _connect(db, target, ctx.requires_privacy)
             conn = replace(conn, timeout=max(conn.timeout, deadline))
             credential = conn.credential
@@ -458,7 +458,7 @@ async def stream(
         started = time.monotonic()
         attempts = 0
         try:
-            adapter.check_request(call_request, _known(target))
+            adapter.check_request(call_request, known_model(target))
             conn = await _connect(db, target, ctx.requires_privacy)
             conn = replace(conn, timeout=max(conn.timeout, deadline))
         except LLMError as exc:

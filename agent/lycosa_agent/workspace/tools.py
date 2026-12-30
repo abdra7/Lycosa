@@ -30,7 +30,7 @@ from itertools import chain, islice
 from pathlib import Path
 from typing import Any
 
-from lycosa_agent.browser import BrowserError, Browsers, Saved
+from lycosa_agent.browser import BrowserError, Browsers, Picture, Saved
 from lycosa_agent.workspace import text as texts
 from lycosa_agent.workspace.fs import (
     FsError,
@@ -79,6 +79,10 @@ EXTERNAL = "external"
 # An action in the agent's browser (ADR-075). Whether it asks depends on the page,
 # so the controller looks first (/tools/look-browser) and signs what it was told.
 BROWSER = "browser"
+# A picture of the open page for the model (ADR-080). It only looks, like reading, and is a
+# kind of its own for the same reason as a document: a controller from before it would
+# give the model an answer without the picture.
+LOOK = "look"
 # A document's bytes, which the controller makes into text with the reader of its knowledge
 # base (ADR-077). A kind of its own: a controller from before it doesn't offer the tool,
 # or a model would get the bytes.
@@ -327,6 +331,15 @@ BROWSER_TOOLS: dict[str, ToolDef] = {
             "The open page as it is now. A long page has parts.",
             _obj({"part": {"type": "integer", "minimum": 1}}, []),
             READ,
+        ),
+        ToolDef(
+            "browser_look",
+            "See the open page: a picture of what its window shows now, not of the whole page. "
+            "For maps, charts, drawings and buttons without a name. For text, browser_read is "
+            "better.",
+            _obj({}, []),
+            LOOK,
+            timeout_s=40,
         ),
         ToolDef(
             "browser_wait",
@@ -712,9 +725,14 @@ class ToolResult:
     affected_paths: list[dict[str, Any]] = field(default_factory=list)
     checkpoint_id: str | None = None
     truncated: bool = False
+    # a picture for the model stands apart from the text, which is cut to a length and kept
+    picture: dict[str, Any] | None = field(default=None, repr=False)
 
     def public(self) -> dict[str, Any]:
-        return self.__dict__.copy()
+        said = self.__dict__.copy()
+        if self.picture is None:
+            del said["picture"]
+        return said
 
 
 def _bounded(text: str) -> tuple[str, bool]:
@@ -1447,6 +1465,8 @@ class ToolRunner:
                 {"path": path, "after_sha256": sha256_bytes(value.data), "change": "created"}
             ]
             value = f"{value.text} Saved as {path} ({len(value.data)} bytes)."
+        elif isinstance(value, Picture):
+            result.picture, value = value.public(), value.text
         text, result.truncated = _bounded(value)
         result.status, result.result = "succeeded", {"content": text}
 

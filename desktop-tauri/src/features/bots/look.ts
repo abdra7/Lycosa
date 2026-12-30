@@ -59,6 +59,6 @@ export function mayDo(settings: CliSettings, web = false, browser = false): stri
         : [`It changes files in ${folder} without asking. Before it deletes or overwrites something, it asks.`, asks, "You can undo its changes to files, but not what a command did."]),
     ...search,
     ...(browser && settings.agent.browser !== false ? [mode === "plan" ? "It can open and read the websites on this computer's list." : "It can use a browser. It opens the websites on this computer's list, and asks you before every other website, click, text and download."] : []),
-    ...(cloud_consent ? ["Its model may run in the cloud: what it reads can be sent to the provider."] : []),
+    ...(cloud_consent ? [`Its model may run in the cloud: what it reads${browser && settings.agent.browser !== false ? ", and pictures of the websites it opens," : ""} can be sent to the provider.`] : []),
   ];
 }

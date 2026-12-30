@@ -217,6 +217,7 @@ export function AgentEventRow({ event: e, decided, waiting, answers, undone, dis
     case "assistant":
       return <Answer className="cli-output" text={String(p["text"])} />;
     case "tool_mode":
+    case "blind": // the model takes no pictures (ADR-080)
       return <p className="cli-agent-note small muted"><Icon name="info" size={12} /> {String(p["message"])}</p>;
     case "tool_repair":
       return <p className="cli-agent-note small muted">The model's tool call was not valid ({String(p["reason"])}); asked it to fix it. Nothing ran.</p>;
@@ -231,7 +232,7 @@ export function AgentEventRow({ event: e, decided, waiting, answers, undone, dis
       const paths = (p["affected_paths"] as { path: string; change: string }[] | undefined) ?? [];
       const ok = p["status"] === "succeeded";
       return <p className="cli-agent-result small" style={{ color: ok ? "var(--success-text)" : "var(--error-text)" }}>
-        <Icon name={ok ? "check" : "warning"} size={12} /> {toolName(p["tool"])}: {!ok ? String(p["error"] ?? p["status"]) : p["engine"] ? `results from ${String(p["engine"])}` : "done"}
+        <Icon name={ok ? "check" : "warning"} size={12} /> {toolName(p["tool"])}: {!ok ? String(p["error"] ?? p["status"]) : p["engine"] ? `results from ${String(p["engine"])}` : p["picture"] ? String(p["picture"]) : "done"}
         {paths.length > 0 && <span className="muted"> · {paths.map((x) => `${x.change} ${x.path}`).join(", ")}</span>}
         {ok && typeof p["checkpoint_id"] === "string" && onUndo && !undone && <Button variant="text" onClick={() => onUndo(String(p["checkpoint_id"]))}>Undo</Button>}
       </p>;

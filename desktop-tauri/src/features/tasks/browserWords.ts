@@ -1,7 +1,7 @@
 /** The browser of an agent (ADR-075) in words: its tools, its rules, its steps. */
 
 export const BROWSER_TOOLS: Record<string, string> = {
-  browser_open: "open website", browser_read: "read website", browser_wait: "wait for website", browser_fill: "fill in",
+  browser_open: "open website", browser_read: "read website", browser_look: "look at website", browser_wait: "wait for website", browser_fill: "fill in",
   browser_click: "click", browser_download: "download", browser_picture: "picture of website",
 };
 const RULES: Record<string, string> = {
@@ -33,6 +33,7 @@ export function browserStep(tool: unknown, args: Record<string, unknown>): strin
   switch (tool) {
     case "browser_open": return String(args["url"] ?? "");
     case "browser_read": return args["part"] ? `part ${String(args["part"])}` : "";
+    case "browser_look": return "";
     case "browser_wait": return `“${String(args["text"] ?? "")}”`;
     case "browser_fill": return fieldsOf(args).map((f) => f.name).join(", ").slice(0, 200) + at;
     case "browser_picture": return at.trim();

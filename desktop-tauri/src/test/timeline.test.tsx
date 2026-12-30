@@ -110,4 +110,21 @@ describe("the timeline", () => {
     expect(log).toHaveTextContent("won't ask again for clicks on github.com");
     expect(log).not.toHaveTextContent(/browser_|e5/);
   });
+
+  it("says that the model saw the page, with the website, the size and the time", async () => {
+    const log = await steps(
+      { kind: "tool_call", payload: { tool: "browser_look", arguments: {}, risk: "look" } },
+      { kind: "tool_result", payload: { tool: "browser_look", status: "succeeded", affected_paths: [], picture: "Picture of github.com, 1280 × 720, 03:12" } },
+    );
+    expect(log).toHaveTextContent("look at website: Picture of github.com, 1280 × 720, 03:12");
+    expect(log).not.toHaveTextContent(/browser_|[{}]/);
+  });
+
+  it("says in one sentence that a model can't see", async () => {
+    const log = await steps(
+      { kind: "tool_call", payload: { tool: "browser_look", arguments: {}, risk: "look" } },
+      { kind: "blind", payload: { message: "This model can't see pictures: its provider refused one." } },
+    );
+    expect(log).toHaveTextContent("This model can't see pictures: its provider refused one.");
+  });
 });

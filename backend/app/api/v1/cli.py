@@ -297,7 +297,7 @@ async def _validate_agent(
         raise HTTPException(
             422,
             "This model runs in the cloud: confirm that workspace files you let the agent "
-            "read may be sent to the provider (cloud_consent)",
+            "read, and pictures of web pages, may be sent to the provider (cloud_consent)",
         )
     try:
         listing = await agent_runtime.node_tools(db, agent.node_id)
@@ -336,7 +336,13 @@ async def _sync_agent(
     state = dict(agent.state or {})
     if state.get("inference") != inference:
         # another model: learn its tool mode afresh
-        for key in ("tool_strategy", "announced_strategy", "protocol_failures", "bound_answers"):
+        for key in (
+            "tool_strategy",
+            "announced_strategy",
+            "protocol_failures",
+            "bound_answers",
+            "blind",
+        ):
             state.pop(key, None)
     state.update(
         inference=inference,
