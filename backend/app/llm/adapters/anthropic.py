@@ -40,6 +40,11 @@ _STOP = {
 }
 
 
+def _image(part: ImagePart) -> dict[str, Any]:
+    source = {"type": "base64", "media_type": part.media_type, "data": part.data}
+    return {"type": "image", "source": source}
+
+
 def _supported(caps: dict[str, Any], key: str) -> bool | None:
     entry = caps.get(key)
     return as_bool(entry.get("supported")) if isinstance(entry, dict) else None
@@ -70,13 +75,17 @@ class AnthropicAdapter(LLMAdapter):
             if message.role == Role.SYSTEM:
                 continue  # sent as the top-level `system` field
             if message.role == Role.TOOL:
+                answer: str | list[dict[str, Any]] = message.text()
+                if pictures := message.images():  # a tool's answer may hold them (ADR-080)
+                    answer = [{"type": "text", "text": message.text()}] if answer else []
+                    answer += [_image(p) for p in pictures]
                 push(
                     "user",
                     [
                         {
                             "type": "tool_result",
                             "tool_use_id": message.tool_call_id,
-                            "content": message.text(),
+                            "content": answer,
                         }
                     ],
                 )
@@ -88,16 +97,7 @@ class AnthropicAdapter(LLMAdapter):
                     if part:
                         blocks.append({"type": "text", "text": part})
                 elif isinstance(part, ImagePart):
-                    blocks.append(
-                        {
-                            "type": "image",
-                            "source": {
-                                "type": "base64",
-                                "media_type": part.media_type,
-                                "data": part.data,
-                            },
-                        }
-                    )
+                    blocks.append(_image(part))
                 elif part.text:  # the API rejects empty text blocks
                     blocks.append({"type": "text", "text": part.text})
             for call in message.tool_calls:

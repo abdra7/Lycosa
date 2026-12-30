@@ -101,7 +101,7 @@
       "parallel_tools": false,
       "structured_output": false,
       "json_mode": false,
-      "vision": false,
+      "vision": true,
       "reasoning": null,
       "embeddings": false
     },

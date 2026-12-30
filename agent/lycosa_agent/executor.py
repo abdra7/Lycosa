@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field
 from lycosa_agent.browser import BrowserError
 from lycosa_agent.knowledge import GroundedRequest, GroundedResponse, answer, capabilities
 from lycosa_agent.runtimes.base import LocalRuntimeAdapter
-from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest
+from lycosa_agent.runtimes.chat import ChatMessage, RuntimeRequest, SeeingMessage
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.local import LocalModels
 from lycosa_agent.runtimes.ollama import token_usage
@@ -70,7 +70,7 @@ class ClaudeCompleteRequest(BaseModel):
     model: str = Field(default="default", pattern=r"^[a-z0-9][a-z0-9.\-]{0,63}$")
     # how much it thinks; None leaves it to Claude Code
     effort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
-    messages: list[ChatMessage] = Field(min_length=1, max_length=200)
+    messages: list[SeeingMessage] = Field(min_length=1, max_length=200)
 
 
 def owner_matches(configured: str, presented: str | None) -> bool:

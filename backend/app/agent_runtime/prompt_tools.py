@@ -20,7 +20,16 @@ import uuid
 from dataclasses import dataclass
 from typing import Any
 
-from app.llm.types import MAX_TEXT_CHARS, Message, ResponseFormat, Role, ToolCall, ToolSpec
+from app.llm.types import (
+    MAX_TEXT_CHARS,
+    ContentPart,
+    Message,
+    ResponseFormat,
+    Role,
+    TextPart,
+    ToolCall,
+    ToolSpec,
+)
 
 MAX_REPAIRS = 2
 MAX_SCHEMA_CHARS = 4_000
@@ -361,7 +370,8 @@ def call_json(call: ToolCall) -> str:
 def render(messages: list[Message]) -> list[Message]:
     """Turn the canonical transcript (assistant tool_calls + tool messages) into
     plain user/assistant text, since these models (and the Claude plan
-    adapter) take no tool roles. Consecutive same-role messages are merged."""
+    adapter) take no tool roles. Consecutive same-role messages are merged. A
+    picture stays where it was, right behind the text of its tool (ADR-080)."""
     out: list[Message] = []
     for message in messages:
         if message.role == Role.ASSISTANT:
@@ -379,8 +389,25 @@ def render(messages: list[Message]) -> list[Message]:
         if not text:
             continue
         text = text[:MAX_TEXT_CHARS]
-        if out and out[-1].role == role and len(out[-1].text()) + len(text) + 2 <= MAX_TEXT_CHARS:
-            out[-1] = Message(role=role, content=f"{out[-1].text()}\n\n{text}")
+        last = out[-1] if out and out[-1].role == role else None
+        if last is not None and len(last.text()) + len(text) + 2 <= MAX_TEXT_CHARS:
+            before, text = _parts(last), f"\n\n{text}"
+            if len(before) == 1:
+                before, text = [], f"{last.text()}{text}"
         else:
-            out.append(Message(role=role, content=text))
+            last, before = None, []
+        pictures = message.images()
+        content: str | list[ContentPart] = text
+        if before or pictures:
+            content = [*before, TextPart(text=text), *pictures]
+        if last is None:
+            out.append(Message(role=role, content=content))
+        else:
+            out[-1] = Message(role=role, content=content)
     return out
+
+
+def _parts(message: Message) -> list[ContentPart]:
+    if isinstance(message.content, str):
+        return [TextPart(text=message.content)]
+    return list(message.content)

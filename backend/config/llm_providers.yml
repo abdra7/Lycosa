@@ -106,7 +106,7 @@ providers:
     parallel_tools: false
     structured_output: false
     json_mode: false
-    vision: false
+    vision: true
     embeddings: false
   docs_url: https://code.claude.com/docs/en/legal-and-compliance
   notes:

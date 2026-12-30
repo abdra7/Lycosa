@@ -74,7 +74,13 @@ class GeminiAdapter(LLMAdapter):
                 response: dict[str, Any] = {"name": name, "response": {"result": message.text()}}
                 if message.tool_call_id and not message.tool_call_id.startswith("call_"):
                     response["id"] = message.tool_call_id
-                push("user", [{"functionResponse": response}])
+                pictures = [
+                    {"inlineData": {"mimeType": p.media_type, "data": p.data}}
+                    for p in message.images()
+                ]
+                if pictures and signs:  # Gemini 3 takes them inside the answer (ADR-080)
+                    response["parts"], pictures = pictures, []
+                push("user", [{"functionResponse": response}, *pictures])
                 continue
             parts: list[dict[str, Any]] = []
             if isinstance(message.content, str):

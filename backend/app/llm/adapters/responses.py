@@ -129,7 +129,9 @@ class OpenAIResponsesAdapter(LLMAdapter):
                     {
                         "type": "function_call_output",
                         "call_id": message.tool_call_id,
-                        "output": message.text(),
+                        "output": self._user_content(message)
+                        if message.images()  # the answer itself may hold a picture (ADR-080)
+                        else message.text(),
                     }
                 )
         return items
