@@ -1,0 +1,3 @@
+# `tauri dev` starts the app again when a file here changes. The staged runtime
+# (scripts/stage_runtime.py) is not source code of the app.
+resources/
