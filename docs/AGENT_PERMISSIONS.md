@@ -53,7 +53,7 @@ You choose a mode for each session or workflow agent.
 | Read-only commands (`ls`, `cat`, `git log` …) | – | runs | runs | runs |
 | Other commands | – | – | **asks** | **asks** |
 | MCP tools, web search, reading a web page | – | – | **asks** | **asks** |
-| Browser: open and read a website on your list | – | runs | runs | runs |
+| Browser: open, read and look at a website on your list | – | runs | runs | runs |
 | Browser: another website, fill in, click, download | – | – | **asks** | **asks** |
 
 - You can change the mode in the middle of a chat. The model gets what you and it said
@@ -101,9 +101,10 @@ You choose a mode for each session or workflow agent.
 - **One turn:** 24 model calls (12 on a Claude plan) and 1,000,000 tokens. Change the
   second with `AGENT_TURN_TOKEN_BUDGET` on the controller; `AGENT_TURN_COST_BUDGET`
   adds a limit on the estimated cost. The next prompt starts at zero.
-- **Cloud models** get text from the folder only after you allow it for that session. That
-  counts for what an agent answered, too: a chat that goes on in the mode *Chat* with a cloud
-  model leaves the agent's part out until you allow it, and the model is told so.
+- **Cloud models** get text from the folder, and pictures of the web pages an agent opens,
+  only after you allow it for that session. That counts for what an agent answered, too: a
+  chat that goes on in the mode *Chat* with a cloud model leaves the agent's part out until
+  you allow it, and the model is told so.
 
 ## What is *not* protected
 

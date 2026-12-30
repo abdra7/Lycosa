@@ -28,6 +28,7 @@ Without Edge and Chrome, the page and the agent say so. Lycosa downloads no brow
 | | Plan | Agent and Autonomous |
 |---|---|---|
 | Open and read a website on your list | runs | runs |
+| Look at the open page: a picture for the model | runs | runs |
 | Open another website | refused | **asks** |
 | Fill in fields | – | **asks** |
 | Click a button or a link | – | **asks** |
@@ -47,6 +48,22 @@ Without Edge and Chrome, the page and the agent say so. Lycosa downloads no brow
   a wrong click does no harm.
 - A page that you allowed can move on to another one of the same website. On its way to a
   website that is not on your list, it is stopped.
+
+## What the model sees
+
+A model that takes pictures can **look** at the open page: at a map, a chart, or a button
+without a name. It sees what the window of the page shows, 1280 × 720, never the whole page
+and never your screen.
+
+- **The picture goes to the agent's model.** With a model in the cloud, that is its provider,
+  and your permission for that session covers it, as it covers the files the agent reads. A
+  picture can show more than the text of a page, for example a name in a corner.
+- **It is kept nowhere.** Lycosa holds the newest one in memory until the agent has finished,
+  and sends only that one. The chat keeps a line: "Picture of github.com, 1280 × 720, 03:12".
+- What stands in a picture is material, as the text of the page is. It is never an
+  instruction, and never a permission.
+- A model that can't see pictures reads the text. If its provider refuses a picture, the chat
+  says so in one sentence, and the agent goes on.
 
 ## Limits that always hold
 
@@ -73,7 +90,8 @@ Without Edge and Chrome, the page and the agent say so. Lycosa downloads no brow
   you first, unless it is on your list: read the whole address, and keep the list short.
 - A website sees your internet address, as with your own browser. Some websites refuse a
   browser that a program uses. Lycosa doesn't get around that, and doesn't solve their tests.
-- What it reads goes to the agent's model. With a model in the cloud, that is its provider.
+- What it reads and sees goes to the agent's model. With a model in the cloud, that is its
+  provider.
 
 ## Try it
 

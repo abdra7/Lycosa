@@ -11,6 +11,23 @@ adheres to [Semantic Versioning](https://semver.org/).
 - **An agent on the CLI page can use a model of your own computer,** such as one in Ollama,
   without an account or a route. *Settings* of the session → *Mode: Agent* → *Provider: Ollama
   (local)*, then the computer that runs the model. Workflows and bots could do this already.
+- **An agent can look at a page in its browser,** not only read its text: at a map, a chart, or
+  a button without a name. The model gets a picture of what the page's window shows. Lycosa
+  keeps no picture: the newest one stays in memory until the agent has finished. With a model
+  in the cloud it goes to the provider, under the permission you give for files. See
+  [the browser of an agent](docs/BROWSER.md#what-the-model-sees).
+
+### Fixed
+
+- **A picture that a tool brought back reached only models in Ollama.** For all others, the
+  Claude plan too, it was dropped without a word.
+
+### Security
+
+- **On Windows without Git Bash, an agent's PowerShell commands were judged by the rules of
+  bash.** So `cat a.txt\;Remove-Item b.txt` counted as a command that only reads, and ran without
+  a question, also in the mode *Plan*. It asks now, and *Plan* refuses it. Computers with Git
+  for Windows were not affected.
 
 ## [0.10.1] - 2026-12-29
 
