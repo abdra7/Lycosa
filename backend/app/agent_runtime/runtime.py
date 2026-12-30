@@ -31,7 +31,15 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
-from app.agent_runtime import commands, context, documents, looks, own_tools, prompt_tools
+from app.agent_runtime import (
+    commands,
+    context,
+    documents,
+    looks,
+    own_tools,
+    pointing,
+    prompt_tools,
+)
 from app.core.config import get_settings
 from app.db.base import storable
 from app.db.session import get_runtime_sessionmaker
@@ -85,13 +93,20 @@ BROWSER = "browser"
 DOCUMENT = "document"
 # a picture of the page in the agent's browser, for the model (ADR-080). It only looks
 LOOK = "look"
+# a click at a place of that picture (ADR-082): asked and signed like BROWSER, and its
+# answer brings the next picture
+POINT = "point"
+EVERYTHING = {
+    *(READ, DOCUMENT, LOOK, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL),
+    *(BROWSER, POINT),
+}
 # which risks a mode exposes, and which of those need the user's approval
 ALLOWED = {
     "chat": set(),
     # read-only commands only (commands.decide), and websites on the owner's list
     "plan": {READ, DOCUMENT, LOOK, COMMAND, BROWSER},
-    "agent": {READ, DOCUMENT, LOOK, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
-    "autonomous": {READ, DOCUMENT, LOOK, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL, BROWSER},
+    "agent": EVERYTHING,
+    "autonomous": EVERYTHING,
 }
 NEEDS_APPROVAL = {
     "chat": set(),
@@ -455,7 +470,7 @@ def _sent(session: AgentSession, tools: list[ToolSpec]) -> tuple[list[Message], 
     blind = bool(session.state.get("blind"))
     messages = looks.attach(session.id, _with_plan(session, _messages(session)), blind=blind)
     if blind:
-        tools = [t for t in tools if t.name != looks.TOOL]
+        tools = [t for t in tools if t.name not in looks.TOOLS]
     if not tools:
         return messages, tools
     before = list(session.state.get("short") or [])
@@ -830,7 +845,13 @@ def _offered(
     """The computer's tools that this agent gets, in its mode."""
     tools = [t for t in listed if t.get("risk") in ALLOWED[session.mode]]
     if sees is False:
-        tools = [t for t in tools if t.get("risk") != LOOK]
+        tools = [t for t in tools if t.get("risk") not in (LOOK, POINT)]
+    way = session.state.get("points")
+    tools = [
+        pointing.as_told(t, way) if t["id"] == pointing.TOOL else t
+        for t in tools
+        if way or t.get("risk") != POINT
+    ]
     if not session.state.get("browser"):
         return [t for t in tools if not str(t["id"]).startswith("browser_")]
     if session.mode == "plan":  # it may look, on the websites of the owner's list
@@ -844,6 +865,9 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
     no_web: str | None = None
     if ALLOWED[session.mode]:
         listing = await node_tools(db, session.node_id)
+        way = pointing.way_of(target.account.provider, target.model)
+        if way != session.state.get("points"):
+            _set_state(session, points=way)
         tools = _offered(session, listing["tools"], _sees(session, target))
         _set_state(session, shell=(listing.get("commands") or {}).get("shell") or "bash")
         no_web = _no_web(session, listing["tools"])
@@ -1060,8 +1084,31 @@ async def _looked_up(
 
 
 def _browser_rule(tool: str, seen: dict[str, Any]) -> str:
-    """ "Yes, and don't ask again" counts for one kind of action on one website."""
-    return f"{tool}@{seen.get('site') or ''}"
+    """ "Yes, and don't ask again" counts for one kind of action on one website. A click at a
+    place is a click: it follows the same rules, and is no way around them."""
+    kind = "browser_click" if tool == pointing.TOOL else tool
+    return f"{kind}@{seen.get('site') or ''}"
+
+
+async def _look_before(
+    db: AsyncSession, session: AgentSession, call: ToolCall, tool: dict[str, Any]
+) -> tuple[ToolCall, dict[str, Any]]:
+    """The call as it will be signed, and what it would touch or why it can't run."""
+    wrong = prompt_tools.schema_error(tool.get("parameters"), call.arguments, "arguments")
+    if not wrong and call.name == pointing.TOOL:
+        placed = pointing.place(session.id, call.arguments, session.state["points"])
+        if isinstance(placed, str):
+            wrong = placed
+        else:
+            call = call.model_copy(update={"arguments": placed})
+    await db.commit()  # no lock while the computer looks (F-02)
+    if wrong:
+        return call, {"refuse": wrong}
+    seen = await _seen_in_browser(db, session, call)
+    if not seen["refuse"] and seen["cut"]:
+        seen["refuse"] = pointing.NO_NAME
+    added = {"site": seen["site"], "what": seen["what"]} if not seen["refuse"] else {}
+    return call.model_copy(update={"arguments": storable({**call.arguments, **added})}), seen
 
 
 async def _seen_in_browser(
@@ -1085,6 +1132,7 @@ async def _seen_in_browser(
                 "remember": found["remember"] is True,
                 "plan": found["plan"] is True,
                 "refuse": found["refuse"],
+                "cut": found.get("cut"),
             }
         detail = found.get("detail")
         why = detail.get("message") if isinstance(detail, dict) else detail
@@ -1285,7 +1333,7 @@ async def _process(
                 return False
             continue
         tool = by_id.get(call.name)
-        if call.name == looks.TOOL and session.state.get("blind"):
+        if call.name in looks.TOOLS and session.state.get("blind"):
             tool = None
         if tool is None:
             await _tool_message(
@@ -1348,10 +1396,9 @@ async def _process(
                 "cwd": session.state.get("cwd") or ".",
                 "shell": session.state.get("shell") or "bash",
             }
-        elif risk == BROWSER and approval is None:
-            wrong = prompt_tools.schema_error(tool.get("parameters"), call.arguments, "arguments")
-            await db.commit()  # no lock while the computer looks (F-02)
-            seen = {"refuse": wrong} if wrong else await _seen_in_browser(db, session, call)
+        elif risk in (BROWSER, POINT) and approval is None:
+            # what the user sees and what is signed: the website and the words of the button
+            call, seen = await _look_before(db, session, call, tool)
             if session.id in _stopping or await _stopped(db, session):
                 await db.commit()
                 return False
@@ -1370,14 +1417,6 @@ async def _process(
                 )
                 await emit(db, session, "tool_denied", call_id=call.id, tool=call.name, reason=why)
                 continue
-            # what the user sees and what is signed: the website and the words of the button
-            call = call.model_copy(
-                update={
-                    "arguments": storable(
-                        {**call.arguments, "site": seen["site"], "what": seen["what"]}
-                    )
-                }
-            )
             calls = [*calls[:index], call.model_dump(mode="json"), *calls[index + 1 :]]
             rule = _browser_rule(call.name, seen) if seen.get("remember") else None
             needs_approval = bool(seen.get("ask", True)) and not (rule and "allow" in denied)
@@ -1395,7 +1434,7 @@ async def _process(
                 continue
             needs_approval = "allow" not in rules
             extra = {"suggestions": [call.name]}
-        if needs_approval and approval is None and risk not in (EXTERNAL, BROWSER):
+        if needs_approval and approval is None and risk not in (EXTERNAL, BROWSER, POINT):
             # no question about something that can't run: the model corrects it first
             wrong = prompt_tools.schema_error(tool.get("parameters"), call.arguments, "arguments")
             if wrong:
@@ -1593,10 +1632,11 @@ async def _execute(
     await _announce_call(db, session, call, risk)
     if risk == EXTERNAL:
         answer_seconds = EXTERNAL_ANSWER_SECONDS
-    if risk in (BROWSER, LOOK):
+    if risk in (BROWSER, LOOK, POINT):
         answer_seconds = BROWSER_ANSWER_SECONDS
         _set_state(session, browser_used=True)
-    if risk in (DESTRUCTIVE, COMMAND, EXTERNAL, BROWSER):
+        looks.acted(session.id)
+    if risk in (DESTRUCTIVE, COMMAND, EXTERNAL, BROWSER, POINT):
         # the agent runs destructive actions, commands and MCP tools only with this
         # signature, bound to the exact arguments (cwd included) and workspace
         node = await _node_target(db, session.node_id)
@@ -1614,16 +1654,16 @@ async def _execute(
         }
     await db.commit()  # no lock while the computer works (F-02)
     waits = call.name == "run_command" and not arguments.get("run_in_background")
-    if waits or risk in (EXTERNAL, BROWSER, LOOK):
-        running = _browser_id(session) if risk in (BROWSER, LOOK) else body["call_id"]
+    if waits or risk in (EXTERNAL, BROWSER, LOOK, POINT):
+        running = _browser_id(session) if risk != EXTERNAL and not waits else body["call_id"]
         _running_commands[session.id] = (await _node_target(db, session.node_id), running)
     try:
         result = await _node_post(db, session.node_id, "/tools/execute", body, answer_seconds)
         if risk == DOCUMENT:
             await db.commit()  # nothing stays open while the file is read
             result = await _read_out(session, call, result)
-        if risk == LOOK:
-            result = looks.take(session.id, call.id, result)
+        if risk in (LOOK, POINT):
+            result = looks.take(session.id, call.id, result, call.name)
     except RuntimeError_ as exc:
         result = _unreachable(exc)
     finally:
@@ -1692,7 +1732,11 @@ async def _record_result(
         checkpoint_id=result.get("checkpoint_id"),
         **({"command": command_view} if command_view else {}),
         **({"engine": found[1]} if (found := _search_engine(call, value)) else {}),
-        **({"picture": result["picture"]} if risk == LOOK and result.get("picture") else {}),
+        **(
+            {"picture": result["picture"]}
+            if risk in (LOOK, POINT) and result.get("picture")
+            else {}
+        ),
     )
     detail: dict[str, Any] = {
         "tool": call.name,
@@ -1826,7 +1870,7 @@ async def decide(
         saved = await save_rules(db, session, "allow", decision.suggestions)
     elif approve and remember and approval.risk == EXTERNAL:
         saved = await save_rules(db, session, "allow", [approval.tool])
-    elif approve and remember and approval.risk == BROWSER:
+    elif approve and remember and approval.risk in (BROWSER, POINT):
         asked = session.state.get("browser_rule") or {}
         if asked.get("call") == approval.call_id and asked.get("rule"):
             saved = await save_rules(db, session, "allow", [asked["rule"]])

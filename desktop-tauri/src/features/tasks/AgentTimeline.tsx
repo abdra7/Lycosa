@@ -148,7 +148,7 @@ function BrowserApproval({ p, open, disabled, onDecide }: { p: Record<string, un
       : <pre className="cli-command">{what}</pre>}
     {tool === "browser_download" && <p className="small muted">It is saved in the agent's folder{args["path"] ? <> as <code>{String(args["path"])}</code></> : null}. Lycosa doesn't open it.</p>}
     {tool === "browser_fill" && <p className="small muted">The website can read a text as soon as it is in a field. The button to send it is a question of its own.</p>}
-    {tool === "browser_click" && <p className="small muted">Lycosa can't undo what a website does after a click.{always ? " It looks like something that sends, buys, signs up or deletes, so this always asks." : ""}</p>}
+    {(tool === "browser_click" || tool === "browser_point") && <p className="small muted">Lycosa can't undo what a website does after a click.{always ? " It looks like something that sends, buys, signs up or deletes, so this always asks." : ""}</p>}
     <Decision p={p} open={open} disabled={disabled} onDecide={onDecide} />
   </div>;
 }
@@ -239,7 +239,7 @@ export function AgentEventRow({ event: e, decided, waiting, answers, undone, dis
     }
     case "approval_requested":
       if (p["tool"] === "run_command") return <CommandApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
-      if (p["risk"] === "browser") return <BrowserApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
+      if (p["risk"] === "browser" || p["risk"] === "point") return <BrowserApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
       return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(p["tool"])}`}>
         <p><Icon name="shield" size={14} /> <strong>Approve {toolName(p["tool"])}?</strong> ({String(p["risk"])})</p>
         <Arguments args={(p["arguments"] ?? {}) as Record<string, unknown>} />
