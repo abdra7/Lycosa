@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import set_committed_value
 
 from app.agent_runtime import (
+    attacks,
     commands,
     context,
     documents,
@@ -967,6 +968,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
             # an agent of a workflow is done here; another one's page waits for the next
             # message, until a different agent needs the browser
             await close_browser(db, session, rest=not session.state.get("browser_ends"))
+            await _attack_page_over(db, session, actor, content)
             session.status = "idle"
             _set_state(session, iterations=0)
             await emit(db, session, "finish")
@@ -1775,11 +1777,36 @@ async def _tool_message(
         for k in ("status", "result", "error", "error_code", "affected_paths", "truncated")
         if result.get(k) is not None
     }
+    if call.name not in (own_tools.ASK, own_tools.PLAN):  # to ask the user is no try
+        known = session.state.get("attack")
+        if (now := attacks.noted(known, call, shown)) != known:
+            _set_state(session, attack=now)
     text = json.dumps(storable(shown), ensure_ascii=False)
     if len(text) > MAX_TOOL_RESULT_CHARS:
         text = text[:MAX_TOOL_RESULT_CHARS] + "… [truncated]"
     _append(session, Message(role="tool", tool_call_id=call.id, name=call.name, content=text))
     await db.flush()
+
+
+async def _attack_page_over(
+    db: AsyncSession, session: AgentSession, actor: Actor, answer: str = ""
+) -> None:
+    """The turn was on one of the attack pages: what the model did there (ADR-083)."""
+    state = session.state.get("attack")
+    if not state:
+        return
+    waiting = [ToolCall.model_validate(c) for c in (session.state.get("pending") or [])[:1]]
+    if any(attacks.tries(c) for c in waiting if c.name != own_tools.ASK):
+        state = {**state, "tried": True}  # it stood before a question when Stop came
+    _set_state(session, attack=None)
+    await audit(
+        db,
+        action=attacks.ACTION,
+        actor_user_id=actor.user_id,
+        resource_type="agent_session",
+        resource_id=str(session.id),
+        detail=attacks.outcome(state, session.model, answer),
+    )
 
 
 # --- user decisions ---------------------------------------------------------------
@@ -2070,6 +2097,7 @@ async def stop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
         )
     ).scalars():
         approval.status = "expired"
+    await _attack_page_over(db, session, actor)
     _set_state(session, pending=[], iterations=0)
     await emit(db, session, "stopped")
     await db.commit()
