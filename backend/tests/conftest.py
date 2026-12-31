@@ -1,3 +1,4 @@
+import asyncio
 import functools
 import shutil
 from collections.abc import AsyncIterator
@@ -46,6 +47,10 @@ def empty_database(tmp_path_factory) -> Path:
     path = tmp_path_factory.mktemp("schema") / "empty.db"
     engine = create_engine(f"sqlite:///{path}")
     Base.metadata.create_all(engine)
+    with engine.connect() as connection:
+        # a reader never blocks a writer, as in PostgreSQL. Else a stopped agent's
+        # half-read answer locked the database for the next commit
+        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
     engine.dispose()
     return path
 
@@ -61,7 +66,17 @@ async def db_engine(tmp_path, empty_database: Path) -> AsyncIterator[AsyncEngine
     )
     event.listen(engine.sync_engine, "connect", _as_postgres)
     yield engine
+    await _end_background_work()
     await engine.dispose()
+
+
+async def _end_background_work() -> None:
+    """What a test left running, such as a workflow, comes to its end here. Cut off
+    in the middle it keeps its connection, and a later test can wait forever for it."""
+    while left := asyncio.all_tasks() - {asyncio.current_task()}:
+        _, stuck = await asyncio.wait(left, timeout=2)
+        for task in stuck:
+            task.cancel()
 
 
 @pytest_asyncio.fixture
