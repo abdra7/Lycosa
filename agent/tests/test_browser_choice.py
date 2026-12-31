@@ -189,8 +189,9 @@ def test_a_name_is_looked_up_once_and_one_that_leads_home_never_stays(monkeypatc
 def test_in_edge_the_mouse_leaves_a_picture_after_the_click(net, browsers, monkeypatch, edge):
     dot = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
     picture = show(net, browsers, f"<img src='{dot}' style='{style(200, 100)}' onclick='say(1)'>")
-    if edge:
-        monkeypatch.setattr(browsers, "path", lambda: r"C:\\Microsoft\\Edge\\msedge.exe")
+    # Said for both: on Windows the browser of these tests is the real Edge
+    name = r"C:\Microsoft\Edge\msedge.exe" if edge else r"C:\Google\Chrome\chrome.exe"
+    monkeypatch.setattr(browsers, "path", lambda: name)
     point(browsers, picture, 210, 110)
     assert script(browsers, "said.textContent") == "1"
     assert script(browsers, "!!document.querySelector('img:hover')") is not edge

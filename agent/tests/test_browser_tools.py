@@ -257,6 +257,15 @@ def test_a_look_without_a_page_says_so(ask):
     assert seen.status == "failed" and "No page is open" in seen.error and seen.picture is None
 
 
+def is_picture(file):
+    try:
+        return file.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    except FileNotFoundError:  # the browser works on, and cleans up its own files
+        return False
+    except PermissionError:  # on Windows a running browser locks some of them, "lockfile" first
+        return file.suffix.lower() == ".png"
+
+
 @real
 def test_25_looks_stay_out_of_memory_and_off_the_disk(ask, runner):
     ask("browser_open", url=HOME)
@@ -272,4 +281,4 @@ def test_25_looks_stay_out_of_memory_and_off_the_disk(ask, runner):
     grown = (me.memory_info().rss - before) / 1024 / 1024
     assert grown < 50, f"{grown:.0f} MB more"
     kept = [f for folder in session._folders for f in folder.rglob("*") if f.is_file()]
-    assert not [f for f in kept if f.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"]
+    assert kept and not [f for f in kept if is_picture(f)]
