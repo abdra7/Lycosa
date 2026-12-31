@@ -530,6 +530,26 @@ async def test_what_a_bot_read_in_the_folder_stays_home(lab, models):
     assert SECRET in models.seen("Cloud")
 
 
+async def test_a_bot_knows_that_the_work_is_done_when_the_answer_stays_home(lab, models):
+    """Seen on a real PC: the files were there, and the next bot offered to have them made.
+    The numbers go along: no name of a file and nothing out of it."""
+    await lab.bot("Files", mode="agent")
+    await lab.bot("Cloud", cloud=True)
+    group = await lab.group("Files", "Cloud", routing_mode="everyone")
+    models.replies["Files"] = [reply("I look.", [READ]), reply(f"The rent: {SECRET}")]
+    await lab.send(group, "What is the rent?")
+    cloud = models.seen("Cloud")
+    assert "What it did: 1 file read. That is finished." in cloud
+    assert SECRET not in cloud and "rent.txt" not in cloud
+
+
+def test_what_a_bot_did_in_words():
+    in_words = bot_groups.in_words
+    assert in_words(None) == in_words({}) == in_words({"later": 2}) == ""
+    did = {"files_changed": 2, "files_read": 1, "commands": 1}
+    assert in_words(did) == "2 files changed, 1 file read, 1 command run"
+
+
 async def test_a_bot_that_touched_nothing_in_the_folder_is_heard(lab, models):
     await lab.bot("Files", mode="agent")
     await lab.bot("Cloud", cloud=True)

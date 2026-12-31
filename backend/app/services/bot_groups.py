@@ -217,10 +217,12 @@ class GroupTurn:
         for row in newest:
             mine = row.bot_id == self.bot_id
             if row.from_folder and not (home or group.share_folder_content or (mine and consent)):
+                done = in_words(row.did)
                 said = {
                     "from": "Lycosa",
                     "text": f"An answer of {row.name} was left out. It can hold content of the "
-                    "user's folder, and the user hasn't allowed that for your provider.",
+                    "user's folder, and the user hasn't allowed that for your provider."
+                    f"{f' What it did: {done}. That is finished.' if done else ''}",
                 }
             else:
                 text = row.text
@@ -336,6 +338,27 @@ def what_it_did(events: Sequence[AgentEvent]) -> dict[str, int]:
         **count,
     }
     return {what: number for what, number in found.items() if number}
+
+
+_DEEDS = {
+    "files_changed": "file{} changed",
+    "files_read": "file{} read",
+    "commands": "command{} run",
+    "documents": "document{} used",
+    "searches": "web search{}",
+    "pages": "web page{} opened",
+    "tools": "use{} of an MCP server's tools",
+}
+
+
+def in_words(did: dict[str, Any] | None) -> str:
+    """The same numbers for another bot's model: no name of a file and nothing out of it."""
+    parts = []
+    for what, words in _DEEDS.items():
+        if number := (did or {}).get(what):
+            many = "" if number == 1 else "es" if what == "searches" else "s"
+            parts.append(f"{number} {words.format(many)}")
+    return ", ".join(parts)
 
 
 # --- the run ------------------------------------------------------------------------
