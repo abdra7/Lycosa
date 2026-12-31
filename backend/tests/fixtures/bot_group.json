@@ -1,0 +1,148 @@
+{
+  "group": {
+    "id": "00000000-0000-0000-0000-000000000005",
+    "name": "Weekly",
+    "routing_mode": "fitting",
+    "max_hops": 3,
+    "may_ask_each_other": false,
+    "share_folder_content": false,
+    "members": [
+      {
+        "bot_id": "00000000-0000-0000-0000-000000000001",
+        "name": "Research Bot",
+        "description": "",
+        "icon": "search",
+        "color": "#2ba8a0",
+        "words": [],
+        "sums_up": false,
+        "state": "waiting"
+      },
+      {
+        "bot_id": "00000000-0000-0000-0000-000000000002",
+        "name": "Document Q&A",
+        "description": "",
+        "icon": "file",
+        "color": "#5b8def",
+        "words": [],
+        "sums_up": false,
+        "state": "next"
+      },
+      {
+        "bot_id": "00000000-0000-0000-0000-000000000003",
+        "name": "General Chat Bot",
+        "description": "",
+        "icon": "chat",
+        "color": null,
+        "words": [],
+        "sums_up": true,
+        "state": "running"
+      }
+    ],
+    "run": {
+      "id": "00000000-0000-0000-0000-000000000006",
+      "message_id": 3,
+      "status": "waiting",
+      "hops": 1,
+      "max_hops": 3,
+      "turns": [
+        {
+          "bot_id": "00000000-0000-0000-0000-000000000001",
+          "name": "Research Bot",
+          "why": "order",
+          "status": "running",
+          "error": null,
+          "started_at": null,
+          "finished_at": null
+        },
+        {
+          "bot_id": "00000000-0000-0000-0000-000000000002",
+          "name": "Document Q&A",
+          "why": "order",
+          "status": "waiting",
+          "error": null,
+          "started_at": null,
+          "finished_at": null
+        },
+        {
+          "bot_id": "00000000-0000-0000-0000-000000000003",
+          "name": "General Chat Bot",
+          "why": "sums_up",
+          "status": "waiting",
+          "error": null,
+          "started_at": null,
+          "finished_at": null
+        }
+      ],
+      "error": null,
+      "started_at": "2026-12-31T06:12:00Z",
+      "finished_at": null
+    },
+    "created_at": "2026-12-31T06:12:00Z",
+    "updated_at": "2026-12-31T06:12:00Z"
+  },
+  "messages": [
+    {
+      "message_id": 1,
+      "kind": "user",
+      "bot_id": null,
+      "name": null,
+      "icon": null,
+      "color": null,
+      "text": "Read our notes",
+      "did": null,
+      "steps": null,
+      "created_at": "2026-12-31T06:12:00Z"
+    },
+    {
+      "message_id": 2,
+      "kind": "bot",
+      "bot_id": "00000000-0000-0000-0000-000000000001",
+      "name": "Research Bot",
+      "icon": "search",
+      "color": "#2ba8a0",
+      "text": "I read the notes.",
+      "did": {
+        "files_read": 3
+      },
+      "steps": {
+        "session_id": "00000000-0000-0000-0000-000000000007",
+        "after": 0,
+        "until": 10
+      },
+      "created_at": "2026-12-31T06:12:00Z"
+    },
+    {
+      "message_id": 3,
+      "kind": "user",
+      "bot_id": null,
+      "name": null,
+      "icon": null,
+      "color": null,
+      "text": "Write a report",
+      "did": null,
+      "steps": null,
+      "created_at": "2026-12-31T06:12:00Z"
+    }
+  ],
+  "older": false,
+  "question": {
+    "bot_id": "00000000-0000-0000-0000-000000000001",
+    "session_id": "00000000-0000-0000-0000-000000000007",
+    "folder": "C:\\lab\\Notes",
+    "event": {
+      "seq": 14,
+      "kind": "approval_requested",
+      "payload": {
+        "approval_id": "00000000-0000-0000-0000-000000000008",
+        "call_id": "w1",
+        "tool": "create_file",
+        "arguments": {
+          "path": "report.md",
+          "content": "# Report"
+        },
+        "risk": "write"
+      },
+      "created_at": "2026-12-31T06:12:00Z"
+    }
+  }
+}

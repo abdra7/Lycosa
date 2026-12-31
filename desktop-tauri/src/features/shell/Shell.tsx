@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { isApiError } from "../../api/errors";
-import { eventSummary, principalName } from "../../api/types";
+import { eventSummary, principalName, type LycosaEvent } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { IconButton, StatusDot, useConfirm, useOutsideClick } from "../../components/ui";
 import { useLiveEvents } from "../../state/events";
@@ -13,6 +13,7 @@ import { useTheme } from "../../state/theme";
 import { useToast } from "../../state/toast";
 import { AdminScreen } from "../admin/AdminScreen";
 import { BotsScreen } from "../bots/BotsScreen";
+import { groupChanged } from "../bots/groups/useGroup";
 import { ChatScreen } from "../chat/ChatScreen";
 import { KnowledgeScreen } from "../knowledge/KnowledgeScreen";
 import { ProvidersScreen } from "../llm/ProvidersScreen";
@@ -47,7 +48,11 @@ export function Shell() {
   const { info } = useStandalone();
   useSessionExpiry();
 
-  const { connected, last } = useLiveEvents((event) => {
+  const [last, setLast] = useState<LycosaEvent | null>(null);
+  const { connected } = useLiveEvents((event) => {
+    // it says nothing to a person: only that an open group has news
+    if (event.type === "bot_group.changed") return groupChanged(queries, event.data["group_id"]);
+    setLast(event);
     // push beats polling: refresh the node list right away. A heartbeat brings new
     // readings and nothing else, so what follows from the hardware and the models
     // is not asked for again: that comes with `node.registered`.

@@ -142,6 +142,7 @@ class GroupQuestion(BaseModel):
 
     bot_id: uuid.UUID
     session_id: uuid.UUID
+    folder: str  # where it works
     event: dict[str, Any]
 
 

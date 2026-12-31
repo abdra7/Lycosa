@@ -175,12 +175,12 @@ describe("a new bot", () => {
     const user = await openBots(withBots(bot()));
     for (const name of ["Templates", "Explore Templates", "View all templates"]) {
       await user.click(screen.getByRole("button", { name }));
-      const list = await screen.findByRole("dialog", { name: "Templates" });
+      const list = await screen.findByRole("tabpanel", { name: "Templates" }); // a tab since the groups (ADR-087)
       for (const t of TEMPLATES) expect(within(list).getByText(t.examples[0]!)).toBeInTheDocument();
-      await user.click(within(list).getByRole("button", { name: "Close" }));
+      await user.click(screen.getByRole("tab", { name: "My Bots" }));
     }
     await user.click(screen.getByRole("button", { name: "Templates" }));
-    await user.click(within(await screen.findByRole("dialog", { name: "Templates" })).getByRole("button", { name: "Use Template: Task Automator" }));
+    await user.click(within(await screen.findByRole("tabpanel", { name: "Templates" })).getByRole("button", { name: "Use Template: Task Automator" }));
     expect(await screen.findByRole("dialog", { name: "New Bot" })).toHaveTextContent("Schedule");
   });
 });

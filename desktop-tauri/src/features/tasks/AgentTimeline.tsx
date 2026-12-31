@@ -116,7 +116,7 @@ function CommandApproval({ p, open, disabled, onDecide }: { p: Record<string, un
 }
 
 /** Yes, yes for the next times too when that is allowed, or no with a reason. */
-function Decision({ p, open, disabled, unseen, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; /** what the question is about isn't on the page */ unseen?: boolean; onDecide: Decide }) {
+export function Decision({ p, open, disabled, unseen, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; /** what the question is about isn't on the page */ unseen?: boolean; onDecide: Decide }) {
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState("");
   const suggestions = (p["suggestions"] as string[] | undefined) ?? [];
@@ -140,7 +140,8 @@ function BrowserApproval({ p, session, open, disabled, onDecide }: { p: Record<s
   const args = (p["arguments"] ?? {}) as Record<string, unknown>;
   const site = <strong>{String(args["site"] ?? p["site"] ?? "")}</strong>;
   const what = inWords(String(args["what"] ?? ""));
-  const always = !((p["suggestions"] as string[] | undefined) ?? []).length;
+  // in a group of bots nothing is offered to remember: there it asks each time anyway
+  const always = Array.isArray(p["suggestions"]) && !p["suggestions"].length;
   const tool = String(p["tool"]);
   if (p["place"]) return <PlaceApproval p={p} site={site} session={session} open={open} disabled={disabled} onDecide={onDecide} />;
   return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(tool)}`}>
@@ -176,7 +177,7 @@ export function editsOf(args: Record<string, unknown>): Record<string, unknown>[
 
 /** A tool call's arguments as a person reads them: short values inline,
  * long text (file content, replacements) as text with real line breaks. */
-function Arguments({ args }: { args: Record<string, unknown> }) {
+export function Arguments({ args }: { args: Record<string, unknown> }) {
   const edits = editsOf(args);
   if (edits) return <>{edits.map((edit, i) => <div key={i}><p className="small muted">edit {i + 1} of {edits.length}</p><Arguments args={edit} /></div>)}</>;
   return <dl className="cli-args small">

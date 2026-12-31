@@ -179,6 +179,7 @@ async def _question(db: AsyncSession, run: GroupRunOut | None, group_id: uuid.UU
     return GroupQuestion(
         bot_id=turn.bot_id,
         session_id=agent.id,
+        folder=agent.workspace,
         event={
             "seq": event.seq,
             "kind": event.kind,

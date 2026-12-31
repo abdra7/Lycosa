@@ -1,14 +1,14 @@
 import { Icon } from "../../components/icons";
-import { Button, Dialog } from "../../components/ui";
+import { Button } from "../../components/ui";
 import { colorStyle } from "../workflows/board/color";
 import { TEMPLATES, type BotTemplate, type Need } from "./templates";
 
 const NEEDS: Record<Need, string> = { model: "a model", collection: "a collection in Knowledge", folder: "a folder on this computer", web: "web search" };
 
 /** Every template, with what it needs and what one could ask. */
-export function TemplatesDialog({ onClose, onUse }: { onClose: () => void; onUse: (template: BotTemplate) => void }) {
+export function TemplatesTab({ onUse }: { onUse: (template: BotTemplate) => void }) {
   return (
-    <Dialog title="Templates" width={760} onClose={onClose} actions={<Button variant="text" onClick={onClose}>Close</Button>}>
+    <section className="bots-all-templates" aria-label="Templates">
       <p className="muted">A template fills in a new bot. You can change everything before you create it.</p>
       <ul className="bots-templates">
         {TEMPLATES.map((t) => (
@@ -25,6 +25,6 @@ export function TemplatesDialog({ onClose, onUse }: { onClose: () => void; onUse
           </li>
         ))}
       </ul>
-    </Dialog>
+    </section>
   );
 }

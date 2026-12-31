@@ -7,6 +7,7 @@ import json
 import re
 import uuid
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import httpx
 import pytest
@@ -27,6 +28,7 @@ from app.models import (
     Task,
 )
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentSession
+from app.schemas.bot_groups import GroupPage
 from app.services import bot_groups
 from tests.conftest import ADMIN_EMAIL, OPERATOR_EMAIL, bearer, login, make_node
 from tests.llm_helpers import make_account
@@ -1008,3 +1010,9 @@ async def test_agents_are_told_that_they_are_in_a_group(lab, models, db_session)
     assert runtime.GROUP_NOTE in system and runtime.MODE_NOTES["agent"] in system
     assert runtime.MODE_NOTES["autonomous"] not in system
     assert await db_session.scalar(select(AgentSession.mode)) == "agent"
+
+
+def test_the_app_and_the_controller_read_the_same_example():
+    """fixtures/bot_group.json; the app's test reads it too (botGroups.test.tsx)."""
+    example = json.loads((Path(__file__).parent / "fixtures" / "bot_group.json").read_text("utf-8"))
+    assert GroupPage.model_validate(example).model_dump(mode="json") == example
