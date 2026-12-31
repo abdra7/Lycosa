@@ -9,10 +9,18 @@ on:
 permissions:
   contents: read
 
+# The checks run with the versions that the installer ships (its constraints
+# file), on the installer's Python and on the oldest one that Lycosa allows.
+
 jobs:
-  backend:
-    name: Backend lint + test
+  backend_versions:
+    name: Backend lint + test (Python ${{ matrix.python }})
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12"]
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: backend
@@ -21,11 +29,14 @@ jobs:
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
           cache: pip
+          cache-dependency-path: |
+            backend/pyproject.toml
+            desktop-tauri/runtime/constraints.txt
 
       - name: Install dependencies
-        run: pip install -e ".[dev,providers]"
+        run: pip install -e ".[dev,providers]" -c ../desktop-tauri/runtime/constraints.txt
 
       - name: Lint (ruff)
         run: |
@@ -38,13 +49,32 @@ jobs:
       - name: Test (pytest)
         run: pytest
 
+  # Keep the required branch-protection checks stable as the matrices evolve.
+  backend:
+    name: Backend lint + test
+    needs: backend_versions
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both Python versions to pass
+        env:
+          MATRIX_RESULT: ${{ needs.backend_versions.result }}
+        run: |
+          echo "Backend checks: $MATRIX_RESULT"
+          test "$MATRIX_RESULT" = "success"
+
   agent_platforms:
-    name: Agent lint + test (${{ matrix.os }})
+    name: Agent lint + test (${{ matrix.os }}, Python ${{ matrix.python }})
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12"]
+        include:
+          - os: ubuntu-latest
+            python: "3.11"
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
     defaults:
       run:
         working-directory: agent
@@ -53,11 +83,14 @@ jobs:
 
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.python }}
           cache: pip
+          cache-dependency-path: |
+            agent/pyproject.toml
+            desktop-tauri/runtime/constraints.txt
 
       - name: Install dependencies
-        run: pip install -e ".[dev,browser]"
+        run: pip install -e ".[dev,browser,mcp]" -c ../desktop-tauri/runtime/constraints.txt
 
       - name: Lint (ruff)
         run: |
@@ -67,7 +100,6 @@ jobs:
       - name: Test (pytest)
         run: pytest
 
-  # Keep the required branch-protection check stable as the matrix evolves.
   agent:
     name: Agent lint + test
     needs: agent_platforms
@@ -80,6 +112,37 @@ jobs:
         run: |
           echo "Agent platform checks: $MATRIX_RESULT"
           test "$MATRIX_RESULT" = "success"
+
+  # The newest version of everything: shows what will break one day. It may
+  # fail, and isn't a required check.
+  newest:
+    name: Newest versions, may fail (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: backend
+            extras: dev,providers
+          - part: agent
+            extras: dev,browser,mcp
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install -e ".[${{ matrix.extras }}]"
+
+      - name: Test (pytest)
+        run: pytest
 
   desktop:
     name: Desktop lint + test

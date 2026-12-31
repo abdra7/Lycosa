@@ -177,7 +177,7 @@ async def upload_document(
     data = await file.read()
     if len(data) > MAX_UPLOAD_BYTES:
         raise HTTPException(
-            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             detail=f"Document exceeds {MAX_UPLOAD_BYTES // (1024 * 1024)} MB limit",
         )
     await db.commit()  # the ingestion has its own connection to the database (F-24)

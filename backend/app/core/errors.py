@@ -20,7 +20,7 @@ _STATUS_CODES = {
     status.HTTP_403_FORBIDDEN: "forbidden",
     status.HTTP_404_NOT_FOUND: "not_found",
     status.HTTP_409_CONFLICT: "conflict",
-    status.HTTP_422_UNPROCESSABLE_ENTITY: "validation_error",
+    status.HTTP_422_UNPROCESSABLE_CONTENT: "validation_error",
     status.HTTP_429_TOO_MANY_REQUESTS: "rate_limited",
     status.HTTP_500_INTERNAL_SERVER_ERROR: "internal_error",
 }
@@ -86,7 +86,7 @@ def register_error_handlers(app: FastAPI) -> None:
             for err in exc.errors()
         ]
         return error_response(
-            status.HTTP_422_UNPROCESSABLE_ENTITY, "Request validation failed", details
+            status.HTTP_422_UNPROCESSABLE_CONTENT, "Request validation failed", details
         )
 
     @app.exception_handler(DatabaseUnavailableError)
