@@ -231,6 +231,8 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(await screen.findByDisplayValue(LAB)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("runs in the cloud");
+    // his yes covers pictures too, so the words beside it say so (Sprint 23)
+    expect(screen.getByRole("checkbox", { name: /runs in the cloud/ })).toHaveAccessibleName(/pictures of web pages it opens, may be sent to the provider/);
     expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")).toHaveLength(0);
     await user.click(screen.getByRole("checkbox"));
     await user.click(screen.getByRole("button", { name: "Save settings" }));

@@ -238,6 +238,7 @@ pub fn with_browser(cmd: &mut tokio::process::Command, browser: Option<&Browser>
     if let Some(browser) = browser {
         cmd.env("LYCOSA_BROWSER", "true");
         cmd.env("LYCOSA_BROWSER_SITES", &browser.sites);
+        cmd.env("LYCOSA_BROWSER_APP", &browser.app);
         cmd.env(
             "LYCOSA_BROWSER_VISIBLE",
             if browser.visible { "true" } else { "false" },
@@ -342,11 +343,13 @@ mod tests {
         let on = given(Some(Browser {
             sites: "github.com".into(),
             visible: false,
+            app: "brave".into(),
         }));
         for (key, value) in [
             ("LYCOSA_BROWSER", "true"),
             ("LYCOSA_BROWSER_SITES", "github.com"),
             ("LYCOSA_BROWSER_VISIBLE", "false"),
+            ("LYCOSA_BROWSER_APP", "brave"),
         ] {
             assert!(on.contains(&(key.to_string(), value.to_string())), "{key}");
         }

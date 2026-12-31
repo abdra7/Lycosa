@@ -544,7 +544,7 @@ export interface AgentNodeWorkspaces {
   tools: { id: string; risk: string }[];
   commands: { available?: boolean; reason?: string };
   /** Null or missing: an agent from before the browser (ADR-075). */
-  browser?: { available: boolean; reason?: string; browser?: string; visible?: boolean; sites?: string[] } | null;
+  browser?: { available: boolean; reason?: string; browser?: string; browsers?: { id: string; name: string }[]; visible?: boolean; sites?: string[] } | null;
 }
 
 // --- Smart hardware detection and best-fit models (Sprint 17 Phases B + C) ---

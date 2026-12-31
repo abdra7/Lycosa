@@ -691,6 +691,84 @@ pub async fn pick_folder(window: WebviewWindow) -> AppResult<Option<String>> {
         .map(|p| p.to_string_lossy().into_owned()))
 }
 
+/// Save a picture of the chat (ADR-084) where the user chooses. The webview gives only a
+/// PNG and its line; the OS dialog gives the path. False when the user closed the dialog.
+#[tauri::command]
+pub async fn save_picture(window: WebviewWindow, line: String, base64: String) -> AppResult<bool> {
+    let data = picture_data(&base64)?;
+    let name = picture_name(&line);
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_file_name(name)
+            .add_filter("Picture", &["png"])
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?;
+    let Some(path) = picked.and_then(|p| p.into_path().ok()) else {
+        return Ok(false);
+    };
+    tokio::fs::write(&path, data)
+        .await
+        .map_err(|e| AppError::invalid(e.to_string()))?;
+    Ok(true)
+}
+
+const MAX_PICTURE_BYTES: usize = 8 * 1024 * 1024;
+
+fn picture_data(base64: &str) -> AppResult<Vec<u8>> {
+    use base64::Engine;
+    if base64.len() > MAX_PICTURE_BYTES * 4 / 3 + 4 {
+        return Err(AppError::invalid("this picture is too large"));
+    }
+    let data = base64::engine::general_purpose::STANDARD
+        .decode(base64)
+        .map_err(|_| AppError::invalid("this isn't a picture"))?;
+    if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Err(AppError::invalid("this isn't a picture"));
+    }
+    Ok(data)
+}
+
+/// "Picture of github.com, 1280 × 720, 03:12" becomes a name that every system takes.
+fn picture_name(line: &str) -> String {
+    let site = line
+        .strip_prefix("Picture of ")
+        .and_then(|rest| rest.split(',').next())
+        .unwrap_or("page");
+    let site: String = site
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
+        .take(80)
+        .collect();
+    let now = chrono::Local::now().format("%Y-%m-%d %H.%M.%S");
+    format!("{} {now}.png", if site.is_empty() { "page" } else { &site })
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_png_is_saved_and_its_name_holds_no_path() {
+        assert!(picture_data("iVBORw0KGgo=").is_ok());
+        for wrong in ["", "TVqQAAMAAAA=", "not base64!"] {
+            assert!(picture_data(wrong).is_err(), "{wrong}");
+        }
+        assert!(
+            picture_name("Picture of github.com, 1280 × 720, 03:12").starts_with("github.com 20")
+        );
+        let odd = picture_name("Picture of ..\\..\\a/b:c.exe, 1");
+        assert!(
+            !odd.contains(['\\', '/', ':']) && odd.ends_with(".png"),
+            "{odd}"
+        );
+    }
+}
+
 #[tauri::command]
 pub async fn standalone_set_network(
     state: State<'_, AppState>,

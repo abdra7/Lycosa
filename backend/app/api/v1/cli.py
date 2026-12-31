@@ -24,8 +24,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_runtime import gallery, worktrees
 from app.agent_runtime import runtime as agent_runtime
-from app.agent_runtime import worktrees
 from app.api.deps import DbDep, Principal, require_roles
 from app.api.v1.tasks import _log_orphaned_dispatch
 from app.core.config import get_settings
@@ -297,7 +297,7 @@ async def _validate_agent(
         raise HTTPException(
             422,
             "This model runs in the cloud: confirm that workspace files you let the agent "
-            "read may be sent to the provider (cloud_consent)",
+            "read, and pictures of web pages, may be sent to the provider (cloud_consent)",
         )
     try:
         listing = await agent_runtime.node_tools(db, agent.node_id)
@@ -336,7 +336,13 @@ async def _sync_agent(
     state = dict(agent.state or {})
     if state.get("inference") != inference:
         # another model: learn its tool mode afresh
-        for key in ("tool_strategy", "announced_strategy", "protocol_failures", "bound_answers"):
+        for key in (
+            "tool_strategy",
+            "announced_strategy",
+            "protocol_failures",
+            "bound_answers",
+            "blind",
+        ):
             state.pop(key, None)
     state.update(
         inference=inference,
@@ -397,6 +403,7 @@ async def _delete_agent(db: AsyncSession, session_id: uuid.UUID) -> None:
         except agent_runtime.RuntimeError_ as exc:  # its computer is off: the copy stays there
             logger.warning("the copy of agent %s was not removed: %s", session_id, exc)
     await agent_runtime.close_browser(db, agent)
+    gallery.forget(agent.id)
     # explicit, so SQLite without enforced foreign keys leaves no orphans
     await db.execute(delete(AgentEvent).where(AgentEvent.session_id == agent.id))
     await db.execute(delete(AgentApproval).where(AgentApproval.session_id == agent.id))

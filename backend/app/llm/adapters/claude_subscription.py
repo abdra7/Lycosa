@@ -166,14 +166,18 @@ class ClaudeSubscriptionAdapter(LLMAdapter):
         return {**conn.headers, AGENT_TOKEN_HEADER: conn.credential or ""}
 
     @staticmethod
-    def convert_messages(request: LLMRequest) -> list[dict[str, str]]:
-        messages = []
+    def convert_messages(request: LLMRequest) -> list[dict[str, Any]]:
+        messages: list[dict[str, Any]] = []
         system = request.system_text()
         if system:
             messages.append({"role": "system", "content": system})
         for message in request.messages:
             if message.role in (Role.USER, Role.ASSISTANT):
-                messages.append({"role": message.role.value, "content": message.text()})
+                # an agent from before ADR-080 refuses parts, so no picture is lost silently
+                content: Any = message.text()
+                if message.images() and not isinstance(message.content, str):
+                    content = [part.model_dump() for part in message.content]
+                messages.append({"role": message.role.value, "content": content})
         return messages
 
     async def generate(self, conn: Connection, request: LLMRequest) -> LLMResponse:

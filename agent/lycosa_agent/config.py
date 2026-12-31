@@ -11,7 +11,7 @@ from pydantic_settings import (
 )
 
 from lycosa_agent import settings_file
-from lycosa_agent.browser import sites_of
+from lycosa_agent.browser import known_browser, sites_of
 from lycosa_agent.runtimes.local import LocalServerSetting, ollama_address
 from lycosa_agent.web_search import engines_of
 
@@ -50,6 +50,7 @@ class AgentSettings(BaseSettings):
     @model_validator(mode="after")
     def _known_websites(self) -> "AgentSettings":
         sites_of(self.browser_sites)
+        known_browser(self.browser_app)
         return self
 
     @model_validator(mode="after")
@@ -108,13 +109,14 @@ class AgentSettings(BaseSettings):
     # these engines. "searxng" is one of your own and needs its address.
     web_search: str = ""
     searxng_url: str = ""
-    # A browser for agents with tools (ADR-075), with the Edge or Chrome of this
+    # A browser for agents with tools (ADR-075), with the Edge, Chrome or Brave of this
     # computer. Websites that may be opened and read without a question, one per line
     # or with commas: "example.com" only this name, "*.example.com" its subdomains.
     # Clicking, typing and downloading ask all the same.
     browser: bool = False
     browser_sites: str = ""
     browser_visible: bool = True
+    browser_app: str = ""  # edge, chrome or brave; empty = the first that is there
     # where checkpoints (copies taken before a change, for rollback) are kept;
     # empty = ~/.lycosa-agent/checkpoints
     checkpoint_dir: str = ""

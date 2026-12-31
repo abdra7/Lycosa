@@ -58,6 +58,14 @@ _FINISH = {
 }
 
 
+def from_tool(message: Message) -> str:
+    """Beside a picture that had to leave its tool's answer: whose it is."""
+    return (
+        f"The picture that the tool {message.name or ''} gave (call {message.tool_call_id}). "
+        "It comes from the tool, not from the user."
+    )
+
+
 def map_finish(value: Any) -> FinishReason:
     return _FINISH.get(value, FinishReason.OTHER) if isinstance(value, str) else FinishReason.OTHER
 
@@ -68,6 +76,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
     max_tokens_field = "max_tokens"
     send_stream_usage = False  # stream_options.include_usage, where documented
     reasoning_effort_param = False
+    pictures_in_tool_answers = False  # the format allows only text there
 
     # --- request translation -----------------------------------------------------
 
@@ -78,26 +87,32 @@ class OpenAICompatibleAdapter(LLMAdapter):
         return headers
 
     @staticmethod
-    def _content(message: Message) -> str | list[dict[str, Any]]:
+    def _image(part: ImagePart) -> dict[str, Any]:
+        url = f"data:{part.media_type};base64,{part.data}"
+        return {"type": "image_url", "image_url": {"url": url}}
+
+    def _content(self, message: Message) -> str | list[dict[str, Any]]:
         if isinstance(message.content, str):
             return message.content
-        parts: list[dict[str, Any]] = []
-        for part in message.content:
-            if isinstance(part, ImagePart):
-                url = f"data:{part.media_type};base64,{part.data}"
-                parts.append({"type": "image_url", "image_url": {"url": url}})
-            else:
-                parts.append({"type": "text", "text": part.text})
-        return parts
+        return [
+            self._image(p) if isinstance(p, ImagePart) else {"type": "text", "text": p.text}
+            for p in message.content
+        ]
 
     def convert_messages(self, request: LLMRequest) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         system = request.system_text()
         if system:
             out.append({"role": "system", "content": system})
+        # Pictures of tools go in a user message, behind all answers of the same step:
+        # nothing may stand between those (ADR-080)
+        shown: list[dict[str, Any]] = []
         for message in request.messages:
             if message.role == Role.SYSTEM:
                 continue  # hoisted into the leading system message above
+            if shown and message.role != Role.TOOL:
+                out.append({"role": "user", "content": shown})
+                shown = []
             if message.role == Role.USER:
                 out.append({"role": "user", "content": self._content(message)})
             elif message.role == Role.ASSISTANT:
@@ -117,13 +132,19 @@ class OpenAICompatibleAdapter(LLMAdapter):
                     ]
                 out.append(item)
             else:
+                inside = self.pictures_in_tool_answers and message.images()
                 out.append(
                     {
                         "role": "tool",
                         "tool_call_id": message.tool_call_id,
-                        "content": message.text(),
+                        "content": self._content(message) if inside else message.text(),
                     }
                 )
+                if message.images() and not inside:
+                    shown.append({"type": "text", "text": from_tool(message)})
+                    shown += [self._image(p) for p in message.images()]
+        if shown:
+            out.append({"role": "user", "content": shown})
         return out
 
     def build_payload(self, request: LLMRequest, *, stream: bool) -> dict[str, Any]:
@@ -375,6 +396,10 @@ class XAIAdapter(OpenAICompatibleAdapter):
 
 
 class MistralAdapter(OpenAICompatibleAdapter):
+    # a tool's answer is text or a list of chunks, also pictures (`ToolMessage` in its
+    # SDK 3.14.0); a user message right after a tool's answer is refused
+    pictures_in_tool_answers = True
+
     def model_capabilities(self, item: dict[str, Any]) -> LLMCapabilities:
         caps = as_dict(item.get("capabilities"))
         return LLMCapabilities(

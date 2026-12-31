@@ -11,7 +11,7 @@ from lycosa_agent.config import AgentSettings
 from lycosa_agent.executor import AGENT_TOKEN_HEADER, OWNER_HEADER, create_app
 from lycosa_agent.main import _claude_runtime, _with_capabilities
 from lycosa_agent.netcheck import Problem
-from lycosa_agent.runtimes.chat import ChatMessage
+from lycosa_agent.runtimes.chat import ChatMessage, SeeingMessage
 from lycosa_agent.runtimes.claude_code import (
     ClaudeCodeRuntime,
     ClaudeRuntimeError,
@@ -438,3 +438,74 @@ def test_enabling_requires_an_owner() -> None:
     )
     assert isinstance(_claude_runtime(settings), ClaudeCodeRuntime)
     assert _with_capabilities({}, settings)["extra"]["agent_capabilities"]["claude_subscription"]
+
+
+# --- pictures (ADR-080) -----------------------------------------------------------------
+
+LOOK = json.loads((Path(__file__).parent / "fixtures" / "look.json").read_text("utf-8"))
+PNG = LOOK["picture"]["base64"]
+PICTURE = {"type": "image", "media_type": "image/png", "data": PNG}
+IMAGE_BLOCK = {
+    "type": "image",
+    "source": {"type": "base64", "media_type": "image/png", "data": PNG},
+}
+
+
+def seen_talk() -> list[SeeingMessage]:
+    said = {"type": "text", "text": "Result of browser_look (call a):\nPicture of github.com"}
+    return [
+        SeeingMessage(role="user", content="What does the page show?"),
+        SeeingMessage(role="assistant", content='{"tool": "browser_look", "arguments": {}}'),
+        SeeingMessage(role="user", content=[said, PICTURE]),
+    ]
+
+
+async def test_claude_code_gets_the_picture_byte_for_byte(record) -> None:
+    events = await collect(runtime(), seen_talk())
+    assert events[-1]["type"] == "finish"
+    blocks = blocks_of(json.loads(record.read_text(encoding="utf-8"))["stdin"])
+    assert [b["type"] for b in blocks] == ["text", "text", "text", "text", "image", "text"]
+    assert blocks[-2] == IMAGE_BLOCK
+    assert blocks[-3]["text"].startswith("\n<user>\nResult of browser_look")
+    # the mark for the cache stays on the last block, and only there
+    assert blocks[-1] == {
+        "type": "text",
+        "text": "\n</user>",
+        "cache_control": {"type": "ephemeral"},
+    }
+    assert not any("cache_control" in b for b in blocks[:-1])
+
+
+async def test_one_question_with_a_picture_is_no_transcript(record) -> None:
+    asked = [{"type": "text", "text": "Which number?"}, PICTURE]
+    await collect(runtime(), [SeeingMessage(role="user", content=asked)])
+    blocks = blocks_of(json.loads(record.read_text(encoding="utf-8"))["stdin"])
+    assert blocks == [{"type": "text", "text": "Which number?"}, IMAGE_BLOCK]
+
+
+def test_a_chat_without_a_picture_is_sent_as_before() -> None:
+    talk = [
+        SeeingMessage(role="user", content="one"),
+        SeeingMessage(role="assistant", content="two"),
+        SeeingMessage(role="user", content="three"),
+    ]
+    _, blocks = render_prompt(talk)
+    assert [b["text"] for b in blocks[1:]] == [
+        "\n<user>\none\n</user>",
+        "\n<assistant>\ntwo\n</assistant>",
+        "\n<user>\nthree\n</user>",
+    ]
+
+
+async def test_the_picture_comes_through_the_agents_door(record) -> None:
+    app = create_app(FakeAdapter(), token=TOKEN, claude=runtime(), claude_owner=OWNER)
+    body = {"model": "default", "messages": [m.model_dump() for m in seen_talk()]}
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://agent") as http:
+        headers = {AGENT_TOKEN_HEADER: TOKEN, OWNER_HEADER: OWNER}
+        answer = await http.post("/claude/complete", headers=headers, json=body)
+        assert answer.status_code == 200, answer.text
+        body["messages"][-1]["content"][1]["data"] = "not a picture!"
+        refused = await http.post("/claude/complete", headers=headers, json=body)
+        assert refused.status_code == 422
+    stdin = json.loads(record.read_text(encoding="utf-8"))["stdin"]
+    assert IMAGE_BLOCK in blocks_of(stdin)

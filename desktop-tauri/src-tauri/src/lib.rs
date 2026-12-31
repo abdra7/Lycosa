@@ -158,6 +158,7 @@ pub fn run() {
             commands::standalone_set_web_search,
             commands::standalone_set_browser,
             commands::pick_folder,
+            commands::save_picture,
             commands::standalone_status,
             commands::standalone_enable,
             commands::standalone_disable,

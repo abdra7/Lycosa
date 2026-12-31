@@ -1,15 +1,24 @@
 """The browser as tools of an agent: the switch, the signature and the files."""
 
+import base64
+import gc
+import hashlib
+import json
+import re
+import struct
 import time
+from pathlib import Path
 
+import psutil
 import pytest
 
-from lycosa_agent.browser import BrowserError, Browsers
+from lycosa_agent.browser import MATERIAL, BrowserError, Browsers, Picture
 from lycosa_agent.config import AgentSettings
 from lycosa_agent.main import _tool_runner
 from lycosa_agent.workspace.tools import (
     BROWSER,
     BROWSER_TOOLS,
+    LOOK,
     TOOLS,
     ToolInputError,
     ToolRunner,
@@ -101,7 +110,7 @@ def test_the_settings_turn_it_on(root, tmp_path, monkeypatch):
 
 
 def test_without_a_browser_the_tools_are_not_offered(runner, monkeypatch):
-    monkeypatch.setattr("lycosa_agent.browser.find_browser", lambda: None)
+    monkeypatch.setattr("lycosa_agent.browser.find_browser", lambda *_: None)
     assert not [t for t in runner.tool_defs() if t["id"].startswith("browser")]
     assert runner.browser_info()["available"] is False
 
@@ -189,3 +198,87 @@ def test_a_file_with_a_bad_name_from_a_website(net, ask, root):  # noqa: F811
     result = ask("browser_download", ref=ref(text, "Get it"))
     assert result.status == "succeeded", result.error
     assert [p.parent for p in root.rglob("*")] == [root]
+
+
+# --- a picture for the model (ADR-080) -------------------------------------------------
+
+EXAMPLE = json.loads((Path(__file__).parent / "fixtures" / "look.json").read_text("utf-8"))
+
+
+def png_size(data: bytes) -> tuple[int, int]:
+    return struct.unpack(">II", data[16:24])
+
+
+def test_the_answer_with_a_picture_is_the_example_that_the_controller_reads(
+    runner, root, monkeypatch
+):
+    data = base64.b64decode(EXAMPLE["picture"]["base64"])
+    given = Picture(data, EXAMPLE["picture"]["line"], EXAMPLE["result"]["content"])
+    monkeypatch.setattr(runner.browsers, "act", lambda *_: given)
+    call = {"tool": "browser_look", "arguments": {}, "workspace": str(root.resolve())}
+    answer = runner.run(call_id="c1.aaaaaaaaaaaa", **call).public()
+    assert {**answer, "duration_ms": 0} == EXAMPLE
+    # the bytes stand only in one place, never in the text that is cut and kept
+    assert EXAMPLE["picture"]["base64"] not in json.dumps({**answer, "picture": None})
+
+
+def test_an_answer_without_a_picture_is_what_it_was(runner, root):
+    (root / "a.txt").write_text("a")
+    call = {"tool": "read_file", "arguments": {"path": "a.txt"}, "workspace": str(root.resolve())}
+    assert "picture" not in runner.run(call_id="c1.aaaaaaaaaaaa", **call).public()
+
+
+def test_a_controller_from_before_does_not_know_this_kind_of_tool():
+    look = BROWSER_TOOLS["browser_look"]
+    assert look.risk == LOOK == "look"
+    assert LOOK not in {"read", "write", "destructive", "command", "control", "external"}
+    assert LOOK not in {"browser", "document"}
+    assert len(look.description) <= 250
+
+
+@real
+def test_a_look_shows_the_visible_part_and_asks_nothing(ask, runner, root):
+    assert ask("browser_open", url=HOME).status == "succeeded"
+    before = sorted(root.rglob("*"))
+    seen = ask("browser_look")  # no signature: `ask` signs only what the controller asks about
+    assert seen.status == "succeeded", seen.error
+    data = base64.b64decode(seen.picture["base64"])
+    assert png_size(data) == (1280, 720) == (seen.picture["width"], seen.picture["height"])
+    assert hashlib.sha256(data).hexdigest() == seen.picture["sha256"]
+    first, line = seen.result["content"].split("\n")
+    assert first == MATERIAL and line == seen.picture["line"]
+    assert re.fullmatch(r"Picture of test\.lycosa\.invalid, 1280 × 720, \d\d:\d\d", line)
+    assert sorted(root.rglob("*")) == before and seen.affected_paths == []
+
+
+@real
+def test_a_look_without_a_page_says_so(ask):
+    seen = ask("browser_look")
+    assert seen.status == "failed" and "No page is open" in seen.error and seen.picture is None
+
+
+def is_picture(file):
+    try:
+        return file.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    except FileNotFoundError:  # the browser works on, and cleans up its own files
+        return False
+    except PermissionError:  # on Windows a running browser locks some of them, "lockfile" first
+        return file.suffix.lower() == ".png"
+
+
+@real
+def test_25_looks_stay_out_of_memory_and_off_the_disk(ask, runner):
+    ask("browser_open", url=HOME)
+    session = runner.browsers._sessions["aaaaaaaaaaaa"]
+    me = psutil.Process()
+    for _ in range(3):  # what Playwright and Python need once
+        ask("browser_look")
+    gc.collect()
+    before = me.memory_info().rss
+    for _ in range(25):
+        assert ask("browser_look").status == "succeeded"
+    gc.collect()
+    grown = (me.memory_info().rss - before) / 1024 / 1024
+    assert grown < 50, f"{grown:.0f} MB more"
+    kept = [f for folder in session._folders for f in folder.rglob("*") if f.is_file()]
+    assert kept and not [f for f in kept if is_picture(f)]

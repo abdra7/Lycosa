@@ -33,7 +33,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
-from lycosa_agent.runtimes.chat import ChatMessage
+from lycosa_agent.runtimes.chat import ChatMessage, ImagePart
 
 logger = logging.getLogger("lycosa.agent.claude")
 
@@ -116,6 +116,27 @@ def classify_failure(text: str, status: Any = None) -> str:
     return "failed"
 
 
+def _blocks(message: ChatMessage, before: str = "", after: str = "") -> list[dict[str, Any]]:
+    """A message as Claude Code takes it. A picture is a block between those of the text,
+    with exactly the bytes that came (ADR-080)."""
+    if isinstance(message.content, str):
+        return [{"type": "text", "text": f"{before}{message.content}{after}"}]
+    blocks: list[dict[str, Any]] = []
+    text = before
+    for part in message.content:
+        if isinstance(part, ImagePart):
+            if text:
+                blocks.append({"type": "text", "text": text})
+            source = {"type": "base64", "media_type": part.media_type, "data": part.data}
+            blocks.append({"type": "image", "source": source})
+            text = ""
+        else:
+            text += part.text
+    if text + after:
+        blocks.append({"type": "text", "text": text + after})
+    return blocks
+
+
 def render_prompt(messages: list[ChatMessage]) -> tuple[str, list[dict[str, Any]]]:
     """(system prompt, the blocks of the one prompt). Claude Code takes one prompt
     per run, so a multi-turn conversation is passed as a transcript.
@@ -129,10 +150,11 @@ def render_prompt(messages: list[ChatMessage]) -> tuple[str, list[dict[str, Any]
     system = f"{given or DEFAULT_SYSTEM_PROMPT}\n\n{SCOPE_NOTE}"
     turns = [m for m in messages if m.role != "system"]
     if len(turns) == 1 and turns[0].role == "user":
-        return system, [{"type": "text", "text": turns[0].content}]
-    texts = ["Below is the conversation so far. Reply to the last user message as the assistant."]
-    texts += [f"\n<{m.role}>\n{m.content}\n</{m.role}>" for m in turns]
-    blocks: list[dict[str, Any]] = [{"type": "text", "text": text} for text in texts]
+        return system, _blocks(turns[0])
+    intro = "Below is the conversation so far. Reply to the last user message as the assistant."
+    blocks: list[dict[str, Any]] = [{"type": "text", "text": intro}]
+    for m in turns:
+        blocks += _blocks(m, f"\n<{m.role}>\n", f"\n</{m.role}>")
     blocks[-1]["cache_control"] = {"type": "ephemeral"}
     return system, blocks
 
