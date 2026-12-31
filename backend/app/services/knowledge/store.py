@@ -18,6 +18,7 @@ from qdrant_client.models import (
 )
 
 from app.core.config import get_settings
+from app.core.proxy import http_options
 
 _client: AsyncQdrantClient | None = None
 
@@ -43,7 +44,9 @@ def get_qdrant() -> AsyncQdrantClient:
     if _client is None:
         settings = get_settings()
         _client = AsyncQdrantClient(
-            url=settings.qdrant_url, api_key=settings.qdrant_api_key or None
+            url=settings.qdrant_url,
+            api_key=settings.qdrant_api_key or None,
+            **http_options(settings.qdrant_url),
         )
     return _client
 

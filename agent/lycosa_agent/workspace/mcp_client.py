@@ -38,6 +38,7 @@ from typing import Any
 import httpx
 
 from lycosa_agent import __version__
+from lycosa_agent.netcheck import http_options
 from lycosa_agent.workspace.shell import _kill_tree, clean_environment
 
 logger = logging.getLogger("lycosa.agent.mcp")
@@ -328,15 +329,12 @@ class HttpLink(_Link):
         super().__init__()
         self._url = url
         self._session: str | None = None
-        host = httpx.URL(url).host
-        # a system proxy must not see calls to this computer
-        local = host in ("localhost", "127.0.0.1", "::1")
-        self._client = httpx.Client(
-            headers=headers,
-            follow_redirects=False,
-            trust_env=not local and not direct,
-            transport=httpx.HTTPTransport(local_address="0.0.0.0") if direct else None,
+        options = (
+            {"trust_env": False, "transport": httpx.HTTPTransport(local_address="0.0.0.0")}
+            if direct
+            else http_options(url)
         )
+        self._client = httpx.Client(headers=headers, follow_redirects=False, **options)
         self.schemas: dict[str, Any] = {}  # by tool name, for the headers some want
 
     def request(

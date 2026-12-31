@@ -11,6 +11,7 @@ import re
 import httpx
 
 from app.core.config import get_settings
+from app.core.proxy import http_options
 from app.schemas.task import TaskCreate
 from app.services.provider_secrets import SecretStoreUnavailable, provider_key
 
@@ -41,7 +42,9 @@ async def complete(body: TaskCreate, prompt: str) -> dict:
         if not credential:
             return {"error": "Add an OpenRouter API key in Settings > Admin > Legacy provider keys"}
         async with httpx.AsyncClient(
-            timeout=get_settings().task_dispatch_timeout_seconds, follow_redirects=False
+            timeout=get_settings().task_dispatch_timeout_seconds,
+            follow_redirects=False,
+            **http_options(ENDPOINT),
         ) as client:
             response = await client.post(
                 ENDPOINT,
@@ -96,7 +99,15 @@ async def complete(body: TaskCreate, prompt: str) -> dict:
             "error": "Provider vault unavailable; configure the OS vault "
             "or explicitly use a single-worker session key"
         }
-    except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError, AttributeError):
+    except (
+        httpx.HTTPError,
+        httpx.InvalidURL,
+        ValueError,
+        KeyError,
+        IndexError,
+        TypeError,
+        AttributeError,
+    ):
         return {
             "error": "OpenRouter request failed; no provider response or credential was retained"
         }

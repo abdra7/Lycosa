@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from lycosa_agent.netcheck import direct_mounts
+from lycosa_agent.netcheck import http_options
 from lycosa_agent.runtimes.chat import RuntimeRequest, RuntimeResponse
 
 
@@ -36,9 +36,8 @@ class OllamaAdapter:
     def __init__(self, base_url: str = "http://localhost:11434", timeout: float = 300) -> None:
         base_url = base_url.rstrip("/")
         self.url = base_url
-        # never through the system proxy when Ollama runs on this computer
         self.client = httpx.AsyncClient(
-            base_url=base_url, timeout=timeout, mounts=direct_mounts(base_url)
+            base_url=base_url, timeout=timeout, **http_options(base_url)
         )
 
     async def list_models(self) -> list[str]:

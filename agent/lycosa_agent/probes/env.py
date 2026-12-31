@@ -19,7 +19,7 @@ from typing import Any
 import httpx
 import psutil
 
-from lycosa_agent.netcheck import direct_mounts
+from lycosa_agent.netcheck import http_options
 
 _COMMAND_TIMEOUT = 10
 
@@ -149,7 +149,7 @@ class HostEnv:
     def http_json(self, url: str, timeout: float = 3) -> Any:
         """GET a JSON document from a local runtime; None when unreachable."""
         try:
-            with httpx.Client(timeout=timeout, mounts=direct_mounts(url)) as client:
+            with httpx.Client(timeout=timeout, **http_options(url)) as client:
                 response = client.get(url)
             response.raise_for_status()
             return response.json()

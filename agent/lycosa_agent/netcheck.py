@@ -154,16 +154,41 @@ def is_loopback(host: str) -> bool:
 # --- proxies ----------------------------------------------------------------------
 
 
-def direct_mounts(url: str) -> dict[str, None]:
-    """httpx mounts that keep `url` away from the system proxy.
+def _proxy_url(url: str) -> str | None:
+    """The proxy that this computer uses for `url`, with its credentials."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    names = (host, f"[{host}]") if ":" in host else (host,)  # NO_PROXY may have either
+    if is_loopback(host) or any(urllib.request.proxy_bypass(name) for name in names):
+        return None
+    proxies = urllib.request.getproxies()
+    proxy = proxies.get(parts.scheme) or proxies.get("all")
+    if not proxy:
+        return None
+    return proxy if "://" in proxy else f"http://{proxy}"
 
-    httpx reads the proxy of Windows and macOS, but not the exceptions set next
-    to it, and would even send this computer's own addresses to it.
+
+def http_options(url: str) -> dict[str, Any]:
+    """The network settings of an httpx client that talks only to `url`.
+
+    httpx doesn't look for a proxy itself: it reads the proxy of Windows and
+    macOS, but not the exceptions set next to it, would send this computer's own
+    addresses there, and gives up on a NO_PROXY with `[::1]` for every address.
+    SSL_CERT_FILE counts as before.
     """
-    host = urlsplit(url).hostname or ""
-    if not host or not (is_loopback(host) or urllib.request.proxy_bypass(host)):
-        return {}
-    return {f"all://[{host}]" if ":" in host else f"all://{host}": None}
+    proxy = _proxy_url(url)
+    try:
+        return {
+            "proxy": httpx.Proxy(proxy) if proxy else None,
+            "trust_env": False,
+            "verify": httpx.create_ssl_context(),
+        }
+    except (httpx.InvalidURL, ValueError):  # the text would hold the proxy's password
+        raise Problem(
+            "proxy",
+            "The address of this computer's proxy isn't valid.",
+            "Check this computer's proxy settings, or HTTP_PROXY and HTTPS_PROXY.",
+        ) from None
 
 
 def fresh_connections() -> httpx.Limits:
@@ -179,14 +204,11 @@ def fresh_connections() -> httpx.Limits:
 
 def proxy_for(url: str) -> str | None:
     """`host:port` of the proxy used for `url`, without its credentials."""
-    if direct_mounts(url):
-        return None
-    proxies = urllib.request.getproxies()
-    proxy = proxies.get(urlsplit(url).scheme) or proxies.get("all")
+    proxy = _proxy_url(url)
     if not proxy:
         return None
     try:
-        parts = urlsplit(proxy if "://" in proxy else f"http://{proxy}")
+        parts = urlsplit(proxy)
         return f"{parts.hostname}:{parts.port}" if parts.port else parts.hostname
     except ValueError:
         return "an address that isn't valid"

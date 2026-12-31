@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from lycosa_agent.netcheck import direct_mounts, fresh_connections
+from lycosa_agent.netcheck import fresh_connections, http_options
 from lycosa_agent.runtimes.chat import RuntimeRequest, RuntimeResponse
 from lycosa_agent.runtimes.ollama import token_usage
 
@@ -192,7 +192,7 @@ class OpenAICompatibleAdapter:
         self.key = key
         self.remote = remote  # nothing it runs counts as local
         self.client = httpx.AsyncClient(
-            timeout=timeout, mounts=direct_mounts(self.url), limits=fresh_connections()
+            timeout=timeout, limits=fresh_connections(), **http_options(self.url)
         )
 
     async def _get(self, url: str) -> Any:

@@ -6,6 +6,15 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A list of addresses without a proxy (`NO_PROXY`) with `[::1]` in it stopped Lycosa** from
+  reaching a computer, a model program or *Knowledge*. It is read now with and without the brackets.
+- **Behind a proxy of Windows or macOS, *Knowledge* on this computer was looked for at the proxy.**
+  Lycosa's own parts are always asked directly.
+- When the proxy's address can't be read, `lycosa-agent` says so instead of ending with a long
+  error text.
+
 ## [0.10.5] - 2026-12-31
 
 **Several bots in one chat.** Your bots read the same messages and answer one after the other, and
