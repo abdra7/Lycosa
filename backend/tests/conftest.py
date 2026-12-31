@@ -239,3 +239,11 @@ def bearer(token: str) -> dict[str, str]:
 
 
 __all__ = ["ROLE_ADMIN", "ROLE_NODE", "ROLE_OPERATOR", "bearer", "login"]
+
+
+@pytest.fixture(autouse=True)
+def pictures_folder(tmp_path, monkeypatch):
+    """The pictures of the agents' web pages (ADR-086) never go into the real data folder."""
+    from app.agent_runtime import gallery
+
+    monkeypatch.setattr(gallery, "root", lambda: tmp_path / "pictures")

@@ -131,7 +131,7 @@ async def session_events(
 async def session_pictures(
     session_id: uuid.UUID, principal: OperatorDep, db: DbDep
 ) -> dict[str, list[str]]:
-    """Which pictures of this agent's web pages are still in memory (ADR-084)."""
+    """Which pictures of this agent's web pages are kept (ADR-086)."""
     await _owned(db, session_id, _actor(principal))
     return {"pictures": gallery.names(session_id)}
 

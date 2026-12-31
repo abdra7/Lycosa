@@ -1,8 +1,8 @@
 """The pictures that an agent's model sees (ADR-080).
 
-`browser_look` brings a picture of the page back. It is held here, in this process's
-memory (and in gallery.py for the user), and nowhere else: not in the session's state,
-the timeline, a log or on a disk.
+`browser_look` brings a picture of the page back. For the model it is held here, in this
+process's memory; gallery.py keeps it for the user. It is not in the session's state, the
+timeline or a log.
 What is kept is a line, "Picture of github.com, 1280 × 720, 03:12".
 
 Only the newest picture goes along with a step (ADR-076: what a model gets again). An

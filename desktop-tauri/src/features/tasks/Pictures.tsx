@@ -9,8 +9,8 @@ import { Button, IconButton } from "../../components/ui";
 import { savePicture } from "../../ipc/pictures";
 import { useToast } from "../../state/toast";
 
-// What the agent's model saw of a web page, in the chat (ADR-084). The controller keeps
-// the newest pictures of a session in its memory; of an older one only its line is left.
+// What the agent's model saw of a web page, in the chat (ADR-084). The controller keeps it
+// with the chat (ADR-086); of one that made room for newer ones only the line is left.
 
 export interface Mouse { x: number; y: number }
 interface Shown { id: string; line: string; mouse?: Mouse }

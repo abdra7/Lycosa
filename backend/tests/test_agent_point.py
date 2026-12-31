@@ -2,6 +2,7 @@
 pointer, which picture a place means, what is refused before anybody is asked, and that the
 rules are those of a click on a button."""
 
+import base64
 import copy
 import hashlib
 import json
@@ -372,7 +373,7 @@ async def test_a_yes_never_becomes_a_rule_there(points):
 async def test_no_yes_to_a_picture_that_is_gone(points, client, setup):  # noqa: F811
     points.seen = PLACE
     _, _, asked = await points.run(look(), point(), reply("done"))
-    gallery.forget(uuid.UUID(points.sid))  # as after a restart
+    gallery.forget(uuid.UUID(points.sid))
     path = f"/api/v1/agent/sessions/{points.sid}/approvals/{asked[0]['approval_id']}"
     no = await client.post(path, headers=setup.headers, json={"decision": "approve"})
     assert no.status_code == 409 and "is gone" in no.text
@@ -418,15 +419,64 @@ async def test_nobody_else_gets_them_not_even_an_administrator(points, client, s
     assert (await picture(client, setup, uuid.uuid4(), name)).status_code == 404
 
 
-def test_only_the_newest_pictures_are_kept(monkeypatch):
+def b64(text):
+    return base64.b64encode(text.encode()).decode()
+
+
+def test_a_picture_stays_with_its_chat_and_goes_with_it():
+    """Also after a restart: nothing of it is in this process."""
     one, two = uuid.uuid4(), uuid.uuid4()
-    names = [gallery.keep(one, f"p{n}") for n in range(gallery.PER_SESSION + 5)]
-    assert gallery.names(one) == names[5:] and gallery.get(one, names[0]) is None
-    monkeypatch.setattr(gallery, "MAX_CHARS", 100)
-    big = gallery.keep(two, "x" * 99)  # all sessions together have a limit too
-    assert gallery.get(two, big) and len(gallery.names(one)) == 0
-    gallery.forget(two)
-    assert gallery.names(two) == []
+    name, other = gallery.keep(one, b64("one")), gallery.keep(two, b64("two"))
+    assert not gallery._unsaved and gallery.get(one, name) == b64("one")
+    assert gallery.get(two, name) is None  # not from another chat
+    assert [f.name for f in (gallery.root() / str(one)).iterdir()] == [f"{name}.png"]
+    gallery.forget(one)
+    assert gallery.get(one, name) is None and not (gallery.root() / str(one)).exists()
+    assert gallery.get(two, other) == b64("two")
+
+
+@pytest.mark.parametrize("name", ["../x", "..", "", "a" * 47, "a" * 49, "A" * 48, "a" * 46 + "/a"])
+def test_a_name_is_never_a_path(name):
+    one = uuid.uuid4()
+    gallery.keep(one, b64("one"))
+    assert gallery.get(one, name) is None
+
+
+def test_the_oldest_make_room(monkeypatch):
+    one, two = uuid.uuid4(), uuid.uuid4()
+    monkeypatch.setattr(gallery, "PER_SESSION", 3)
+    kept = [gallery.keep(one, b64(f"p{n}")) for n in range(5)]
+    assert gallery.names(one) == kept[2:]
+    monkeypatch.setattr(gallery, "MAX_BYTES", 100)  # all chats together have a limit too
+    big = gallery.keep(two, b64("x" * 99))
+    assert gallery.names(one) == [] and gallery.get(two, big)
+
+
+def test_a_full_disk_stops_no_agent(monkeypatch):
+    def full(*_):
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr("pathlib.Path.write_bytes", full)
+    one = uuid.uuid4()
+    name = gallery.keep(one, b64("one"))
+    assert gallery.get(one, name) == b64("one") and gallery.names(one) == [name]
+    gallery.forget(one)
+    assert gallery.names(one) == []
+
+
+async def test_a_deleted_session_takes_its_pictures_along(points, client, setup):  # noqa: F811
+    await points.run(look(), reply("done"))
+    folder = gallery.root() / points.sid
+    assert len(list(folder.iterdir())) == 1
+    spaces = (await client.get("/api/v1/cli/workspaces", headers=setup.headers)).json()
+    for space in spaces:
+        path = f"/api/v1/cli/workspaces/{space['id']}/sessions"
+        for session in (await client.get(path, headers=setup.headers)).json():
+            gone = await client.delete(
+                f"/api/v1/cli/sessions/{session['id']}", headers=setup.headers
+            )
+            assert gone.status_code == 204
+    assert not folder.exists()
 
 
 # --- to read is not to look -----------------------------------------------------------------

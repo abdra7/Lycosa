@@ -28,7 +28,7 @@ NOT_SEEN = (
     "a place in what you get then"
 )
 GONE = (
-    "The picture of this place is gone, because Lycosa was restarted meanwhile. Answer No: "
+    "The picture of this place is gone, so nobody can see what the click would hit. Answer No: "
     "the agent can look again"
 )
 

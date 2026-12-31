@@ -68,9 +68,11 @@ and never your screen.
   picture can show more than the text of a page, for example a name in a corner.
 - **You see it in the chat,** under its line. A click makes it big; there you can go to the one
   before and after it, copy it, and save it where you choose.
-- **It is never saved by itself.** The model gets only the newest one. For you, Lycosa keeps the
-  last 20 of a session in memory, and only you can open them. When Lycosa closes, or an older
-  one makes room, its line stays: "Picture of github.com, 1280 × 720, 03:12".
+- **It stays with its chat,** also after you close Lycosa, and is deleted together with the chat.
+  The pictures are files in Lycosa's data folder on the computer that runs it, not encrypted;
+  in Lycosa only you can open those of your chats. The last 300 of a chat are kept, and 2 GB of
+  all chats together. Of an older one the line stays: "Picture of github.com, 1280 × 720, 03:12".
+  The backups of Lycosa's database don't have them. The model gets only the newest one.
 - To read a page is not to look at it. Of a picture on a page the text has only the description
   that the website wrote. If you want the agent to see a picture, ask it to look: then there
   is a picture in the chat, too. No picture in the chat means that it didn't look.

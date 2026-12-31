@@ -18,9 +18,10 @@ pictures and its mouse. Windows users without Git for Windows should update: see
   (local)*, then the computer that runs the model. Workflows and bots could do this already.
 - **An agent can look at a page in its browser,** not only read its text: at a map, a chart, or
   a button without a name. The model gets a picture of what the page's window shows, and
-  you see it in the chat: big with a click, to copy or to save. Lycosa saves none by itself; the
-  last 20 of a session stay in memory until it closes. With a model in the cloud it goes to the
-  provider, under the permission you give for files. The session's settings say under *Model* whether the chosen model can see pictures. See
+  you see it in the chat: big with a click, to copy or to save. It stays with its chat, on your
+  computer, until you delete the chat. With a model in the cloud it goes to the provider, under
+  the permission you give for files. The session's settings say under *Model* whether the chosen
+  model can see pictures. See
   [the browser of an agent](docs/BROWSER.md#what-the-model-sees).
 - **It can click a place in that picture, and scroll the page.** You are asked about the button
   that lies there, by its name, with the same rules as for every click. When it moved or
