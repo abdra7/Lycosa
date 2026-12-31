@@ -6,6 +6,35 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.5] - 2026-12-31
+
+**Several bots in one chat.** Your bots read the same messages and answer one after the other, and
+nothing happens on your computer without your yes. The update adds four tables; all your data
+stays. An older Lycosa can't open the data after it.
+
+### Added
+
+- **Group chats** on the *Bot* page. `@` asks one bot; without it the bots that fit answer, then the
+  one that sums up, at most 3 answers to one message. In a group every action asks, every time,
+  also of a bot in *Autonomous*. Answers about your folder don't go to the providers of the other
+  bots unless you allow it in the group. See
+  [several bots in one chat](docs/BOTS.md#several-bots-in-one-chat).
+- **A bot in a group can plan a workflow,** with a schedule. You see all of it on a card, change the
+  times, and nothing is created before your yes.
+- **Bots that ask each other:** a switch in each group, off at first.
+
+### Changed
+
+- **The bot templates are a tab** on the *Bot* page, no longer a window.
+
+### Security
+
+- **A bot's or session's answer could pose as you.** An answer with lines such as `User: …`, for
+  example out of a document, stood in the next prompt like your own message. It is quoted now.
+- **In Workflows, an agent's answer could give orders to the next agent.** With `</answers>` in it, the
+  rest was no longer marked as material. A question before a change was still asked; an agent in
+  *Autonomous* changes files without one. Now no text can leave its place.
+
 ## [0.10.2] - 2026-12-31
 
 **Agents that see.** An agent looks at a web page, clicks a place in it, and you see the same
@@ -1262,7 +1291,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.10.2...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.10.5...HEAD
+[0.10.5]: https://github.com/abdra7/Lycosa/compare/v0.10.2...v0.10.5
 [0.10.2]: https://github.com/abdra7/Lycosa/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/abdra7/Lycosa/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/abdra7/Lycosa/compare/v0.9.1...v0.10.0

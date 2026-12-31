@@ -43,6 +43,9 @@ More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMIS
 - **Bots** — assistants you make once, from nothing or from a template, and talk to
   in many chats. Each has its own instructions, model and permissions, and starts
   without any tool. See [Bots](BOTS.md).
+- **Group chats** — several of your bots in one chat, one after the other, with `@` for one of
+  them. Every action asks you, and a bot can plan a workflow that starts only after your yes.
+  See [several bots in one chat](BOTS.md#several-bots-in-one-chat).
 - **Web search, off by default** — bots and agents can search the web and read public
   pages, and ask you before each one. No key needed.
 - **A browser, off by default** — agents read the websites on your list in your own Edge
@@ -490,6 +493,13 @@ and the [Agent capability/MCP guide](../agent/CAPABILITIES.md).
   a local Docker engine and preinstalled model, following its deployment guide.
 
 ## Roadmap
+
+**Sprint 24 — several bots in one chat** (v0.10.5):
+
+- ✅ A group chat of your bots: name one with `@`, or let the ones that fit answer. Every action asks.
+- ✅ A bot plans a workflow with a schedule, and it is created only after your yes.
+- ✅ Bots that ask each other, off until you turn it on. See
+  [Bots](BOTS.md#several-bots-in-one-chat).
 
 **Settings menu and Usage page** (v0.10.1):
 

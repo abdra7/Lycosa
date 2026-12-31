@@ -39,7 +39,7 @@
 </div>
 
 > [!NOTE]
-> **Lycosa is under active development.** New in v0.10.2: agents can **see a web page** and click in it, and you watch what they see. Ideas, bug reports and pull requests are welcome.
+> **Lycosa is under active development.** New in v0.10.5: **several bots in one chat**, where every action asks you first, and a bot can plan a workflow for your yes. Ideas, bug reports and pull requests are welcome.
 
 ---
 
@@ -209,6 +209,7 @@ A bot is an assistant that you make once and talk to in as many chats as you lik
 - 🎯 **Its own job**: a name, instructions, a model, an icon and a color.
 - 🔒 **No tools at the start**: a new bot can only talk. A folder, tools and documents are your choice.
 - ⏯️ **Start, stop, copy, delete**: *Overview* says in plain words what a bot may do now.
+- 💬 **Group chats**: several bots answer in one chat, one after the other. `@` asks one of them, every action asks you, and a bot can plan a workflow that starts only after your yes.
 - 👤 **Personal**: a bot belongs to the account that made it.
 
 See [bots and web search](docs/BOTS.md).
