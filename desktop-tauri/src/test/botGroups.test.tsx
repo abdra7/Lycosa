@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import example from "../../../backend/tests/fixtures/bot_group.json";
 import type { Bot } from "../api/bots";
-import type { Group, GroupMessage, GroupPage } from "../api/botGroups";
+import type { Group, GroupMessage, GroupPage, GroupPlan } from "../api/botGroups";
 import { DEFAULT_CLI_SETTINGS } from "../api/cli";
 import { directionOf, pieces, suggested, typing, withName } from "../features/bots/groups/mentions";
 import { contrast, readable } from "../features/bots/groups/nameColor";
@@ -20,7 +20,7 @@ const FOLDER = { agent: { mode: "agent" as const, node_id: "n1", workspace: "C:\
 const BOTS = [bot(R, "Research Bot", FOLDER), bot(D, "Document Q&A", { llm_account_id: "a1", model: "gemini" }), bot(G, "General Chat Bot"), bot("b4", "Helper")];
 const ACCOUNT = { id: "a1", provider: "gemini", provider_name: "Google Gemini", label: "Work", is_local: false, usable: true };
 const IDLE: GroupPage = { ...EXAMPLE, question: null, group: { ...EXAMPLE.group, run: { ...EXAMPLE.group.run!, status: "succeeded" }, members: EXAMPLE.group.members.map((m) => ({ ...m, state: "running" })) } };
-const line = (id: number, changes: Partial<GroupMessage> = {}): GroupMessage => ({ message_id: id, kind: "user", bot_id: null, name: null, icon: null, color: null, text: `line ${id}`, did: null, steps: null, created_at: "2026-12-31T06:00:00Z", ...changes });
+const line = (id: number, changes: Partial<GroupMessage> = {}): GroupMessage => ({ message_id: id, kind: "user", bot_id: null, name: null, icon: null, color: null, text: `line ${id}`, did: null, steps: null, plan: null, created_at: "2026-12-31T06:00:00Z", ...changes });
 
 /** A controller with one group (or none), which keeps what the page changes. */
 function withGroup(page: GroupPage | null, bots = BOTS): FakeTransport & { page: GroupPage | null } {
@@ -228,6 +228,90 @@ describe("a new group", () => {
     await user.click(await screen.findByRole("button", { name: "Add Helper" }));
     const { participants } = fake.apiCall("PATCH", url)[0]!.body as { participants: { bot_id: string }[] };
     expect(participants.map((p) => p.bot_id)).toEqual([R, D, "b4", G]);
+  });
+});
+
+describe("a plan", () => {
+  const plan = EXAMPLE.messages[1]!.plan!;
+  const plans = `${url}/actions/${plan.id}`;
+  /** A controller that answers with what became of the plan, and never sends its message again. */
+  const deciding = () => {
+    const fake = withGroup({ ...IDLE });
+    const become = (change: Partial<GroupPlan>) => (fake.page = { ...fake.page!, messages: [], plans: { 2: { ...plan, ...change } } });
+    return fake
+      .route("POST /api/v1/bots/groups/:id/actions/:plan/approve", (call: { body?: unknown }) => become({ state: "approved", workflow_id: "w1", schedule: (call.body as { schedule: GroupPlan["schedule"] }).schedule }))
+      .route("POST /api/v1/bots/groups/:id/actions/:plan/discard", () => become({ state: "discarded" }));
+  };
+  const card = () => screen.findByRole("group", { name: "Plan: Weekly summary" });
+
+  it("shows all of it before the yes, and asks who may get the files", async () => {
+    const fake = deciding();
+    const user = await open(fake);
+    const shown = within(await card());
+    expect(shown.getByText("Waiting for your yes")).toBeInTheDocument();
+    expect(shown.getByText("Every Monday at 09:00 · 2 steps · may read the folder Notes")).toBeInTheDocument();
+    await user.click(shown.getByRole("button", { name: "View Automation Plan" }));
+    const all = await screen.findByRole("dialog", { name: "Weekly summary" });
+    for (const text of ["Write the summary of this week.", "Read the notes of this week.", "Sum them up in ten lines.", "May read the folder. It changes nothing.", "Only writes: no files, no tools."]) expect(within(all).getByText(text)).toBeInTheDocument();
+    await user.click(within(all).getByRole("button", { name: "Close" }));
+    expect(shown.getByRole("button", { name: "Run Workflow" })).toBeDisabled();
+    await user.click(shown.getByRole("checkbox", { name: "What its steps read in the folder may go to Google Gemini" }));
+    await user.click(shown.getByRole("button", { name: "Run Workflow" }));
+    expect(await shown.findByText("Created and started")).toBeInTheDocument();
+    expect(fake.apiCall("POST", `${plans}/approve`).map((c) => c.body)).toEqual([{ schedule: plan.schedule, cloud_consent: true }]);
+    expect(shown.queryByRole("button", { name: "Run Workflow" })).toBeNull();
+    await user.click(shown.getByRole("button", { name: "Open in Workflows" }));
+    expect(await screen.findByRole("heading", { name: "Workflows" })).toBeInTheDocument();
+    expect(Object.entries(localStorage).find(([key]) => key.startsWith("lycosa-workflow:"))?.[1]).toBe("w1");
+  });
+
+  it("shows a changed schedule before it counts, and sends the one it shows", async () => {
+    const fake = deciding();
+    const user = await open(fake);
+    const shown = within(await card());
+    await user.click(shown.getByRole("button", { name: "Edit Schedule" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Edit Schedule" }));
+    await user.click(dialog.getByRole("button", { name: "Monday" }));
+    expect(dialog.getByText("Choose at least one day.")).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Use these times" })).toBeDisabled();
+    await user.click(dialog.getByRole("button", { name: "Friday" }));
+    await user.click(dialog.getByRole("button", { name: "Use these times" }));
+    expect(shown.getByText(/^Every Friday at 09:00/)).toBeInTheDocument();
+    expect(fake.apiCall("POST", `${plans}/approve`)).toHaveLength(0);
+    await user.click(shown.getByRole("checkbox"));
+    await user.click(shown.getByRole("button", { name: "Run Workflow" }));
+    await shown.findByText("Created and started");
+    expect(fake.apiCall("POST", `${plans}/approve`)[0]!.body).toMatchObject({ schedule: { every_minutes: null, at: "09:00", days: [4] } });
+    expect(shown.getByText(/^Every Friday at 09:00/)).toBeInTheDocument();
+  });
+
+  it("can start only by hand, and can be discarded", async () => {
+    const user = await open(deciding());
+    const shown = within(await card());
+    await user.click(shown.getByRole("button", { name: "Edit Schedule" }));
+    await user.click(await screen.findByRole("checkbox", { name: "It starts by itself" }));
+    await user.click(screen.getByRole("button", { name: "Use these times" }));
+    expect(shown.getByText(/^Only when you start it/)).toBeInTheDocument();
+    await user.click(shown.getByRole("button", { name: "Discard" }));
+    expect(await shown.findByText("Discarded")).toBeInTheDocument();
+    expect(shown.getAllByRole("button").map((b) => b.textContent)).toEqual(["View Automation Plan"]);
+    expect(shown.getByText(/^Every Monday at 09:00/)).toBeInTheDocument(); // as the bot proposed it
+  });
+});
+
+describe("bots that ask each other", () => {
+  it("is a switch in the settings, off at first, and not in the window for a new group", async () => {
+    const fake = withGroup(IDLE);
+    const user = await open(fake);
+    await user.click(await screen.findByRole("button", { name: "Group Settings" }));
+    const box = await screen.findByRole("checkbox", { name: /Bots may ask each other/ });
+    expect(box).not.toBeChecked();
+    await user.click(box);
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", url)[0]!.body).toMatchObject({ may_ask_each_other: true }));
+    await user.click(await screen.findByRole("button", { name: "New Group Chat" }));
+    await screen.findByRole("dialog", { name: "New Group Chat" });
+    expect(screen.queryByRole("checkbox", { name: /Bots may ask each other/ })).toBeNull();
   });
 });
 

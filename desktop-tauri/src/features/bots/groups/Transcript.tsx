@@ -14,6 +14,7 @@ import { colorStyle } from "../../workflows/board/color";
 import { botIcon } from "../look";
 import { pieces } from "./mentions";
 import { nameStyle } from "./nameColor";
+import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
 import { didLine, shortTime } from "./words";
 
@@ -55,7 +56,7 @@ export function Transcript({ page, works, acting, act, onOlder }: { page: GroupP
       <div className="group-lines" ref={inside}>
       {older && <Button variant="text" className="group-older" busy={loading} onClick={() => void before()}>Show earlier messages</Button>}
       {!messages.length && <p className="group-hello muted">All bots here read what you write. Name one with @ to ask only that one.</p>}
-      {messages.map((m) => <Line key={m.message_id} message={m} people={people} works={works} act={act} acting={acting} />)}
+      {messages.map((m) => <Line key={m.message_id} group={group.id} message={m} people={people} works={works} act={act} acting={acting} />)}
       {asker && (
         <Row bot={asker} at={question.event.created_at}>
           <QuestionCard key={question.event.seq} question={question} name={asker.name} disabled={acting} act={act} />
@@ -80,7 +81,7 @@ function Row({ bot, at, children }: { bot: Pick<GroupMessage, "name" | "icon" | 
   );
 }
 
-function Line({ message: m, people, works, acting, act }: { message: GroupMessage; people: Person[]; works: boolean; acting: boolean; act: Act }) {
+function Line({ group, message: m, people, works, acting, act }: { group: string; message: GroupMessage; people: Person[]; works: boolean; acting: boolean; act: Act }) {
   const [open, setOpen] = useState(false);
   if (m.kind === "note") return <p className="group-note small muted"><Icon name={m.bot_id ? "warning" : "info"} size={14} /><span className="own-direction">{m.text}</span></p>;
   if (m.kind === "user") {
@@ -98,6 +99,7 @@ function Line({ message: m, people, works, acting, act }: { message: GroupMessag
   return (
     <Row bot={m} at={m.created_at}>
       <Answer className="group-text" text={m.text} people={people} />
+      {m.plan && <PlanCard group={group} plan={m.plan} disabled={acting} act={act} />}
       {(did || (m.steps && m.did)) && <p className="group-did small muted">{did && <><Icon name={did.icon} size={16} /> {did.text}</>}{m.steps && <button type="button" className="group-show" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide what it did" : "Show what it did"}</button>}</p>}
       {open && m.steps && <Steps steps={m.steps} name={m.name ?? ""} works={works} acting={acting} act={act} />}
     </Row>

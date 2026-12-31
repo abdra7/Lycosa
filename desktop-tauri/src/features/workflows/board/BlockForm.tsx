@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { BlockConfig, HttpBlock, IfBlock, IfTest, ScheduleBlock, WebhookBlock } from "../../../api/agentWorkflows";
+import type { BlockConfig, HttpBlock, IfBlock, IfTest, Rhythm, ScheduleBlock, WebhookBlock } from "../../../api/agentWorkflows";
 import { Button, IconButton, SelectField, TextField } from "../../../components/ui";
 import { DAYS, inUnits, needsValue, TESTS } from "./blocks";
 
@@ -55,17 +55,30 @@ function HttpForm({ value, onChange }: Change<HttpBlock>) {
 const MINUTES = { minutes: 1, hours: 60, days: 1440 };
 
 function ScheduleForm({ value, onChange }: Change<ScheduleBlock>) {
-  const [every, setEvery] = useState(() => { const { count, unit } = inUnits(value.every_minutes ?? 60); return { count: String(count), unit }; });
-  const again = (next: typeof every) => { setEvery(next); onChange({ ...value, at: null, every_minutes: Math.round(Number(next.count) * MINUTES[next.unit]) || 0 }); };
-  const byClock = value.every_minutes === null;
   return (
     <div className="stack-12">
       <TextField label="What should they do?" value={value.text} onChange={(text) => onChange({ ...value, text })} multiline rows={3} placeholder="e.g. Write a short report about today's orders." />
-      <SelectField label="When" value={byClock ? "at" : "every"} onChange={(kind) => (kind === "at" ? onChange({ ...value, every_minutes: null, at: "09:00" }) : again(every))} options={[{ value: "at", label: "At a time of day" }, { value: "every", label: "Again and again" }]} />
+      <RhythmFields value={value} onChange={(when) => onChange({ ...value, ...when })} />
+      <label className="checkbox"><input type="checkbox" checked={value.enabled} onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />Switched on</label>
+      <p className="small muted">{MUST_RUN}</p>
+    </div>
+  );
+}
+
+export const MUST_RUN = "Lycosa must be running at that time. If the workflow is still at work then, this time is skipped.";
+
+/** When it starts by itself: also for the plan that a bot proposes in a group. */
+export function RhythmFields({ value, onChange }: { value: Rhythm; onChange: (change: Partial<Rhythm>) => void }) {
+  const [every, setEvery] = useState(() => { const { count, unit } = inUnits(value.every_minutes ?? 60); return { count: String(count), unit }; });
+  const again = (next: typeof every) => { setEvery(next); onChange({ at: null, every_minutes: Math.round(Number(next.count) * MINUTES[next.unit]) || 0 }); };
+  const byClock = value.every_minutes === null;
+  return (
+    <div className="stack-12">
+      <SelectField label="When" value={byClock ? "at" : "every"} onChange={(kind) => (kind === "at" ? onChange({ every_minutes: null, at: "09:00" }) : again(every))} options={[{ value: "at", label: "At a time of day" }, { value: "every", label: "Again and again" }]} />
       {byClock ? <>
-        <TextField label="Time" type="time" value={value.at ?? ""} onChange={(at) => onChange({ ...value, at: at.slice(0, 5) || null })} help="The clock of the computer that runs Lycosa's controller." />
+        <TextField label="Time" type="time" value={value.at ?? ""} onChange={(at) => onChange({ at: at.slice(0, 5) || null })} help="The clock of the computer that runs Lycosa's controller." />
         <div className="wf-days" role="group" aria-label="Days">
-          {DAYS.map((d) => <button key={d.value} type="button" aria-pressed={value.days.includes(d.value)} aria-label={d.name} onClick={() => onChange({ ...value, days: value.days.includes(d.value) ? value.days.filter((x) => x !== d.value) : [...value.days, d.value].sort() })}>{d.short}</button>)}
+          {DAYS.map((d) => <button key={d.value} type="button" aria-pressed={value.days.includes(d.value)} aria-label={d.name} onClick={() => onChange({ days: value.days.includes(d.value) ? value.days.filter((x) => x !== d.value) : [...value.days, d.value].sort() })}>{d.short}</button>)}
         </div>
       </> : (
         <div className="wf-every">
@@ -73,8 +86,6 @@ function ScheduleForm({ value, onChange }: Change<ScheduleBlock>) {
           <SelectField label="Unit" value={every.unit} onChange={(unit) => again({ ...every, unit })} options={[{ value: "minutes", label: "Minutes" }, { value: "hours", label: "Hours" }, { value: "days", label: "Days" }]} />
         </div>
       )}
-      <label className="checkbox"><input type="checkbox" checked={value.enabled} onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />Switched on</label>
-      <p className="small muted">Lycosa must be running at that time. If the workflow is still at work then, this time is skipped.</p>
     </div>
   );
 }

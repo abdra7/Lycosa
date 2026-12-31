@@ -1,9 +1,10 @@
 // What a group says about its bots: their states, and what they really did.
 
-import type { Did, GroupMessage, GroupPage, MemberState } from "../../../api/botGroups";
-import type { AgentState } from "../../../api/agentWorkflows";
-import { localTime } from "../../../api/format";
+import type { Did, GroupMessage, GroupPage, GroupPlan, MemberState } from "../../../api/botGroups";
+import type { AgentState, Rhythm } from "../../../api/agentWorkflows";
+import { displayPath, localTime } from "../../../api/format";
 import { toolName } from "../../tasks/AgentTimeline";
+import { DAYS, rhythmText } from "../../workflows/board/blocks";
 
 export const STATES: Record<MemberState, AgentState> = {
   running: { key: "done", label: "Running" },
@@ -45,13 +46,23 @@ export interface Deed { key: string; bot: Pick<GroupMessage, "name" | "icon" | "
 /** The Activity Feed, the newest first: only what happened, from the messages and the open
  * question. */
 export function feedOf({ messages, question, group }: GroupPage, most = 12): Deed[] {
-  const feed: Deed[] = messages.filter((m) => m.bot_id).map((m) => ({ key: String(m.message_id), bot: m, text: m.kind === "note" ? "didn't answer" : deeds(m.did)[0]?.text.replace(" from Knowledge", "") ?? "answered", at: m.created_at }));
+  const feed: Deed[] = messages.filter((m) => m.bot_id).map((m) => ({ key: String(m.message_id), bot: m, text: m.kind === "note" ? "didn't answer" : m.plan ? "planned a workflow" : deeds(m.did)[0]?.text.replace(" from Knowledge", "") ?? "answered", at: m.created_at }));
   const asker = question && group.members.find((m) => m.bot_id === question.bot_id);
   if (asker) {
     const tool = String(question.event.payload["tool"]);
     feed.push({ key: "question", bot: asker, text: question.event.kind === "question" ? "asks you a question" : ASKS[tool] ?? `asks for: ${toolName(tool)}`, at: question.event.created_at });
   }
   return feed.reverse().slice(0, most);
+}
+
+export const lastPart = (path: string) => displayPath(path).split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** A plan in one line: when it starts, how many steps, and what they may do in the folder. */
+export function planLine(plan: GroupPlan, schedule: Rhythm | null): string {
+  const day = schedule?.at && schedule.days.length === 1 ? DAYS.find((d) => d.value === schedule.days[0]) : undefined;
+  const when = !schedule ? "Only when you start it" : day ? `Every ${day.name} at ${schedule.at}` : rhythmText(schedule);
+  const may = plan.steps.some((x) => x.folder === "change") ? "may change files in the folder" : "may read the folder";
+  return [when, `${plan.steps.length} step${s(plan.steps.length)}`, ...(plan.folder ? [`${may} ${lastPart(plan.folder)}`] : [])].join(" · ");
 }
 
 /** "09:12", with the day when it wasn't today. */

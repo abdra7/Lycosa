@@ -24,10 +24,12 @@ export function groupChanged(queries: QueryClient, groupId: unknown) {
  * messages would leave a gap: then only the new one counts. */
 export function joined(known: GroupPage | undefined, next: GroupPage): GroupPage {
   if (!known) return next;
-  const last = known.messages[known.messages.length - 1]?.message_id ?? 0;
+  // the one thing that changes in a message which is there already
+  const before = known.messages.map((m) => { const plan = m.plan && next.plans[m.message_id]; return plan && JSON.stringify(plan) !== JSON.stringify(m.plan) ? { ...m, plan } : m; });
+  const last = before[before.length - 1]?.message_id ?? 0;
   const news = next.messages.filter((m) => m.message_id > last);
   if (news[0] && news[0].message_id !== last + 1) return next;
-  return { ...next, messages: [...known.messages, ...news], older: known.messages.length ? known.older : next.older };
+  return { ...next, messages: [...before, ...news], older: known.messages.length ? known.older : next.older };
 }
 
 /** All groups, for the list behind the name. It changes when the user changes it. */

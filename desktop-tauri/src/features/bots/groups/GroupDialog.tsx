@@ -4,7 +4,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Bot } from "../../../api/bots";
 import { asParticipants, groupApi, type Group, type GroupFields, type Participant, type RoutingMode } from "../../../api/botGroups";
 import { friendly } from "../../../api/errors";
-import { displayPath } from "../../../api/format";
 import { useLlmAccounts } from "../../../api/queries";
 import type { LlmAccount } from "../../../api/types";
 import { Icon } from "../../../components/icons";
@@ -13,6 +12,7 @@ import { PROVIDER_LABELS } from "../../tasks/providerLabels";
 import { colorStyle } from "../../workflows/board/color";
 import { botAbout, botIcon } from "../look";
 import { GROUPS, useGroup } from "./useGroup";
+import { lastPart } from "./words";
 
 const MIN = 2;
 const MAX = 8;
@@ -47,6 +47,7 @@ function GroupForm({ group, bots, onClose, onDone }: { group: Group | null; bots
   const [mode, setMode] = useState<RoutingMode>(group?.routing_mode ?? "fitting");
   const [hops, setHops] = useState(String(group?.max_hops ?? 3));
   const [share, setShare] = useState(group?.share_folder_content ?? false);
+  const [askEach, setAskEach] = useState(group?.may_ask_each_other ?? false);
   const chosen = seats.filter((s) => s.in);
   const usual = chosen.length > MIN ? chosen[chosen.length - 1]!.bot.id : null;
   const sums = summer === undefined ? usual : chosen.some((s) => s.bot.id === summer) ? summer : null;
@@ -57,7 +58,7 @@ function GroupForm({ group, bots, onClose, onDone }: { group: Group | null; bots
   const save = useMutation({
     mutationFn: () => {
       const participants: Participant[] = chosen.map((s) => ({ bot_id: s.bot.id, words: wordsOf(s.words), sums_up: s.bot.id === sums }));
-      const fields: Partial<GroupFields> & Pick<GroupFields, "name"> = { name: name.trim(), routing_mode: mode, max_hops: Number(hops), share_folder_content: share };
+      const fields: Partial<GroupFields> & Pick<GroupFields, "name"> = { name: name.trim(), routing_mode: mode, max_hops: Number(hops), share_folder_content: share, ...(group && { may_ask_each_other: askEach }) };
       if (!group) return groupApi.create({ ...fields, participants });
       // while the bots work the seats can't change; what stayed as it was isn't sent
       const same = JSON.stringify(participants) === JSON.stringify(asParticipants(group));
@@ -100,6 +101,12 @@ function GroupForm({ group, bots, onClose, onDone }: { group: Group | null; bots
         </div>
         {mode === "everyone" && chosen.length > Number(hops) && <p className="small muted">{chosen.length} bots answer in turn, but only {hops} {hops === "1" ? "answer" : "answers"} to one message: the others stay silent.</p>}
         {locals.size > 1 && <p className="small muted">These bots use {locals.size} different models on your computer. It loads one after the other, so their answers take longer.</p>}
+        {group && (
+          <label className="group-share">
+            <input type="checkbox" checked={askEach} onChange={(e) => setAskEach(e.target.checked)} />
+            <span><strong>Bots may ask each other</strong><span className="muted">A bot that begins a line with @ and a name gives that bot the next turn. These turns count as answers too, so it always ends.</span></span>
+          </label>
+        )}
         {folder && (
           <label className="group-share">
             <input type="checkbox" checked={share} onChange={(e) => setShare(e.target.checked)} />
@@ -192,7 +199,6 @@ function localModel(bot: Bot, accounts: LlmAccount[] | undefined): string | null
 }
 
 const list = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
-const lastPart = (path: string) => displayPath(path).split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /** Whose folder, and who would get to know of it. Null: nobody would. */
 function folderText(bots: Bot[], accounts: LlmAccount[] | undefined): string | null {

@@ -67,6 +67,18 @@
 .group-log .cli-approval textarea { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
 .group-log .wf-working { min-height: 32px; }
 
+/* a workflow that a bot proposes */
+.group-plan { max-width: 640px; margin-top: 8px; padding: 12px 14px; display: grid; gap: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2); }
+.group-plan.waiting { border-color: color-mix(in srgb, var(--warning-text) 65%, var(--border)); }
+.group-plan-head { display: flex; align-items: flex-start; gap: 12px; }
+.group-plan-head > svg { flex: none; margin-top: 1px; }
+.group-plan-head .grow { min-width: 0; }
+.group-plan-head .grow > * { display: block; text-align: left; }
+.group-plan-head .muted { margin-top: 2px; font-size: 13px; }
+.group-plan .wf-state { padding: 3px 10px; border: 1px solid var(--state); background: transparent; }
+.group-plan-all h3 { margin-bottom: 4px; font-size: 13px; color: var(--text-2); font-weight: 600; }
+.group-plan-all ol { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
+
 /* the box */
 .group-box { position: relative; flex: none; margin: 0 16px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2); }
 .group-box:focus-within { border-color: var(--link); }

@@ -18,7 +18,9 @@ export interface IfBlock { type: "if"; field: string; test: IfTest; value: strin
 export interface HttpHeader { name: string; value?: string | null }
 export interface HttpBlock { type: "http"; method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE"; url: string; headers: HttpHeader[]; body: string }
 /** Either every so many minutes, or at a time of the days (0 is Monday). */
-export interface ScheduleBlock { type: "schedule"; text: string; every_minutes: number | null; at: string | null; days: number[]; enabled: boolean }
+/** When something starts by itself: every so many minutes, or at a time on these days. */
+export interface Rhythm { every_minutes: number | null; at: string | null; days: number[] }
+export interface ScheduleBlock extends Rhythm { type: "schedule"; text: string; enabled: boolean }
 export interface WebhookBlock { type: "webhook"; text: string; enabled: boolean }
 export type BlockConfig = IfBlock | HttpBlock | ScheduleBlock | WebhookBlock;
 export type BlockType = BlockConfig["type"];
