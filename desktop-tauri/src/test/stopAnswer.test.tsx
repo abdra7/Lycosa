@@ -47,6 +47,7 @@ describe("Stop for a plain answer", () => {
     const fake = signedIn()
       .route("GET /api/v1/bots", () => [bot()])
       .route("GET /api/v1/bots/:id", () => ({ bot: bot(), chats: [{ id: "s1", name: "Counter", used_at: NOW, working: true, waiting: false }], chat: now }))
+      .route("GET /api/v1/bots/groups", [])
       .route(`POST ${STOP}`, () => { now = session({ workspace_id: "b1", tasks: [stopped] }); return now; });
     renderApp(fake);
     const user = userEvent.setup();

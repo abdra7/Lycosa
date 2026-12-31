@@ -112,7 +112,7 @@ export const TEMPLATES: BotTemplate[] = [
 - Never overwrite or delete an original, unless the user asked for exactly that. Put results next to it under a new name.
 - Skip a file that doesn't fit, and go on with the others.
 - End with what you did: how many files were done, which ones you skipped and why.
-- You can't start by yourself at a fixed time. If the user wants that, point to the Schedule block on the Workflows page.`,
+- You can't start by yourself at a fixed time. If the user wants that, propose a workflow when you have the tool for it. Otherwise point to a group chat, where you have it, or to the Schedule block on the Workflows page.`,
     examples: ["Rename all photos in this folder to their date.", "Collect the totals of all invoices in one table.", "Turn every text file here into a Markdown file."],
   },
 ];

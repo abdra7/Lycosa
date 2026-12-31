@@ -12,6 +12,7 @@ import { Icon } from "../../../components/icons";
 import { Button, IconButton, Spinner, useConfirm, useOutsideClick } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
 import { SessionSettings } from "../../tasks/SessionSettings";
+import { openedKey, remember, remembered } from "../opened";
 import { AgentCard, BlockCard } from "./AgentCard";
 import { AgentPanel, type PanelTab } from "./AgentPanel";
 import { BlockPanel } from "./BlockPanel";
@@ -22,11 +23,6 @@ import { FlowStrip } from "./FlowStrip";
 import { CARD_W, following, layout, sideOf } from "./layout";
 import { SOFTWARE_TEAM } from "./template";
 import { keys, useBoard } from "./useBoard";
-
-const remember = (key: string, value: string | null) => {
-  try { if (value === null) localStorage.removeItem(key); else localStorage.setItem(key, value); } catch { /* only a convenience */ }
-};
-const remembered = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 
 /** What the schedule or webhook at the start asks for: a run by hand begins with it. */
 const triggerText = (cards: (WorkflowAgent | undefined)[]) => cards.flatMap((c) => (c?.block && "text" in c.block.config ? [c.block.config.text] : []))[0] ?? "";
@@ -46,7 +42,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   const flows = useQuery({ queryKey: keys.list(scope), queryFn: agentWorkflowApi.list });
   const nodes = useNodes();
   const routing = useLlmRouting();
-  const [flowId, setFlowId] = useState(() => remembered(`lycosa-workflow:${scope}`));
+  const [flowId, setFlowId] = useState(() => remembered(openedKey(scope)));
   const flow = flows.data?.find((f) => f.id === flowId) ?? flows.data?.[0];
   const [selectedId, setSelectedId] = useState<string | null>(null);
   // the panel follows an agent with tools every second
@@ -86,7 +82,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   /** The computer whose own model an agent with tools uses, when it isn't an account's. */
   const modelOn = (a: WorkflowAgent) => usesTools(a) && a.node_id && !a.settings.route && !a.settings.llm_account_id ? nodes.data?.find((n) => n.id === a.node_id)?.name ?? "Unavailable computer" : null;
 
-  const choose = (id: string) => { setFlowId(id); remember(`lycosa-workflow:${scope}`, id); setSelectedId(null); setFolded(new Set()); setMenu(null); setMenuFor(null); };
+  const choose = (id: string) => { setFlowId(id); remember(openedKey(scope), id); setSelectedId(null); setFolded(new Set()); setMenu(null); setMenuFor(null); };
   const select = (id: string | null, to: PanelTab = "chat") => { setSelectedId(id); setTab(to); setMenuFor(null); };
   const open = (next: Modal) => { setModal(next); setMenu(null); setMenuFor(null); };
   const attempt = async (fn: () => Promise<unknown>) => {

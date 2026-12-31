@@ -5,6 +5,7 @@ from app.api.v1 import (
     agent,
     agent_workflows,
     auth,
+    bot_groups,
     bots,
     cli,
     knowledge,
@@ -30,6 +31,7 @@ api_v1_router.include_router(tasks.router)
 api_v1_router.include_router(cli.router)
 api_v1_router.include_router(agent_workflows.router)
 api_v1_router.include_router(triggers.router)
+api_v1_router.include_router(bot_groups.router)  # before /bots/{bot_id}, which would take it
 api_v1_router.include_router(bots.router)
 api_v1_router.include_router(knowledge.router)
 api_v1_router.include_router(workflows.router)

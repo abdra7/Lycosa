@@ -29,9 +29,10 @@ from app.api.v1.cli import (
     _tasks,
     _validate_agent,
     _validate_target,
+    in_a_group,
 )
 from app.llm.accounts import Actor
-from app.models import AgentSession, Bot, CliSession, CliWorkspace, Task
+from app.models import AgentSession, Bot, BotGroupMember, CliSession, CliWorkspace, Task
 from app.schemas.bots import BotChat, BotCreate, BotOut, BotPage, BotPatch
 from app.schemas.cli import CliSettings, SessionOut
 from app.services.audit import audit
@@ -83,7 +84,7 @@ async def _last_chats(
     db: AsyncSession, bot_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, tuple[int, SessionOut]]:
     """{bot: (how many chats it has, the one used last)}, in three queries
-    however many bots there are."""
+    however many bots there are. Its chats in groups are on the groups' page."""
     newest = (
         select(
             CliSession.id,
@@ -95,7 +96,7 @@ async def _last_chats(
             )
             .label("place"),
         )
-        .where(CliSession.workspace_id.in_(bot_ids))
+        .where(CliSession.workspace_id.in_(bot_ids), ~in_a_group())
         .subquery()
     )
     rows = (
@@ -228,7 +229,7 @@ async def get_bot(
     sessions = list(
         await db.scalars(
             select(CliSession)
-            .where(CliSession.workspace_id == bot_id)
+            .where(CliSession.workspace_id == bot_id, ~in_a_group())
             .order_by(CliSession.updated_at.desc(), CliSession.id)
         )
     )
@@ -356,7 +357,8 @@ async def duplicate_bot(bot_id: uuid.UUID, db: DbDep, principal: OperatorDep) ->
 
 @router.delete("/{bot_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_bot(bot_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> None:
-    """The bot and all its chats. None of them may be working."""
+    """The bot and all its chats, those in groups too. None of them may be working. What it
+    said in a group stays there."""
     # the chats before the bot, in the order in which a prompt locks them
     await db.execute(
         update(CliSession)
@@ -377,6 +379,7 @@ async def delete_bot(bot_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> No
     for session_id in ids:
         await _delete_agent(db, session_id)
     await _forget_tasks(db, ids)
+    await db.execute(delete(BotGroupMember).where(BotGroupMember.bot_id == bot_id))
     await db.execute(delete(CliSession).where(CliSession.workspace_id == bot_id))
     await db.delete(bot)
     await db.flush()  # before its workspace, which the row points to

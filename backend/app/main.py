@@ -21,6 +21,7 @@ from app.db.session import get_runtime_sessionmaker, get_sessionmaker
 from app.llm.provider_catalog import load_catalog as load_provider_catalog
 from app.llm.vault import get_cipher
 from app.services.agent_workflow import heartbeat_live_agent_runs, reap_stale_agent_runs
+from app.services.bot_groups import heartbeat_live_group_runs, reap_stale_group_runs
 from app.services.knowledge.ingestion import (
     heartbeat_live_ingestions,
     reap_stale_ingestions,
@@ -88,6 +89,7 @@ async def _lease_tick() -> None:
         await heartbeat_live_tasks(db)
         await agent_runtime.heartbeat_live_sessions(db)
         await heartbeat_live_agent_runs(db)
+        await heartbeat_live_group_runs(db)
     if not await get_leader_gate().try_lead("lease-reaper", ttl_seconds=max(15, interval * 3)):
         return
     async with get_runtime_sessionmaker()() as db:
@@ -106,9 +108,26 @@ async def _lease_tick() -> None:
         reaped = await reap_stale_agent_runs(db)
         if reaped:
             logger.warning("marked %d orphaned agent workflow run(s) failed", reaped)
+    async with get_runtime_sessionmaker()() as db:
+        reaped = await reap_stale_group_runs(db)
+        if reaped:
+            logger.warning("marked %d orphaned group run(s) failed", reaped)
+
+
+async def _end_group_runs_from_before() -> None:
+    """The only worker has just started: what a group did before is over. At once, not when
+    its lease lapses, or a yes to a question from before would still start something."""
+    if get_settings().workers > 1:
+        return
+    try:
+        async with get_runtime_sessionmaker()() as db:
+            await reap_stale_group_runs(db, all_of_them=True)
+    except Exception:
+        logger.exception("ending the groups' runs from before failed; the lease does it")
 
 
 async def _lease_loop() -> None:
+    await _end_group_runs_from_before()
     while True:
         await asyncio.sleep(get_settings().workflow_heartbeat_interval_seconds)
         try:

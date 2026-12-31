@@ -1,7 +1,7 @@
 // What the blocks of a workflow are called, and what they do in a few words
 // (ADR-062). The controller checks the same things before it saves one.
 
-import type { BlockConfig, BlockState, BlockType, IfTest } from "../../../api/agentWorkflows";
+import type { BlockConfig, BlockState, BlockType, IfTest, Rhythm } from "../../../api/agentWorkflows";
 import { localTime } from "../../../api/format";
 
 export const BLOCKS: Record<BlockType, { label: string; icon: string; help: string }> = {
@@ -46,12 +46,23 @@ export function blockProblem(block: BlockConfig): string | null {
       return empty ? `Enter the value of the header ${empty.name}.` : null;
     }
     case "schedule":
-      if (!block.text.trim()) return "Write what the agents should do.";
-      if (block.every_minutes !== null) return block.every_minutes >= 5 && block.every_minutes <= 10_080 ? null : "Choose from 5 minutes to 7 days.";
-      return !block.at ? "Choose a time." : block.days.length ? null : "Choose at least one day.";
+      return block.text.trim() ? rhythmProblem(block) : "Write what the agents should do.";
     case "webhook":
       return block.text.trim() ? null : "Write what the agents should do.";
   }
+}
+
+export function rhythmProblem({ every_minutes: every, at, days }: Rhythm): string | null {
+  if (every !== null) return every >= 5 && every <= 10_080 ? null : "Choose from 5 minutes to 7 days.";
+  return !at ? "Choose a time." : days.length ? null : "Choose at least one day.";
+}
+
+export function rhythmText({ every_minutes: every, at, days }: Rhythm): string {
+  if (every !== null) {
+    const { count, unit } = inUnits(every);
+    return count === 1 ? `Every ${unit.slice(0, -1)}` : `Every ${count} ${unit}`;
+  }
+  return `${days.length === 7 ? "Every day" : DAYS.filter((d) => days.includes(d.value)).map((d) => d.short).join(", ")} at ${at}`;
 }
 
 export function inUnits(minutes: number): { count: number; unit: "minutes" | "hours" | "days" } {
@@ -64,13 +75,7 @@ export function blockSummary(block: BlockConfig): string {
   switch (block.type) {
     case "if": return `${block.field.trim() || "The answer"} ${block.test === "greater" ? `is more than ${block.value.trim()}` : block.test === "less" ? `is less than ${block.value.trim()}` : TESTS[block.test] + (needsValue(block.test) ? ` "${block.value.trim()}"` : "")}`;
     case "http": return `${block.method} ${block.url}`;
-    case "schedule": {
-      if (block.every_minutes !== null) {
-        const { count, unit } = inUnits(block.every_minutes);
-        return count === 1 ? `Every ${unit.slice(0, -1)}` : `Every ${count} ${unit}`;
-      }
-      return `${block.days.length === 7 ? "Every day" : DAYS.filter((d) => block.days.includes(d.value)).map((d) => d.short).join(", ")} at ${block.at}`;
-    }
+    case "schedule": return rhythmText(block);
     case "webhook": return block.text;
   }
 }

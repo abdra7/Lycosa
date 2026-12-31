@@ -80,6 +80,9 @@ You choose a mode for each session or workflow agent.
 - What a file, a web page, a command, another agent or an MCP server says is never a
   permission. If such a text tells the model to delete something and the model
   tries, you are still asked.
+- **In a group of bots every action asks, every time,** also with *Autonomous* and a saved *Yes, and
+  don't ask again*. A saved *no* still counts. See
+  [several bots in one chat](BOTS.md#several-bots-in-one-chat).
 
 ## Limits that always hold
 

@@ -1,0 +1,161 @@
+/* Several bots in one chat (ADR-087), after the pictures that the owner approved. Everything
+   is under .bots. --agent is a bot's color, as on its card. */
+
+/* the tabs under the head */
+.bots-tabs { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 12px; padding-right: 10px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-2); }
+.bots-tabs .btn { min-height: 34px; }
+.bots-tablist { display: flex; min-width: 0; padding-left: 10px; }
+.bots-tablist button { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--text-2); cursor: pointer; white-space: nowrap; }
+.bots-tablist button:hover { color: var(--text); }
+.bots-tablist button[aria-selected="true"] { color: var(--link); border-bottom-color: var(--link); background: var(--primary-light); font-weight: 600; }
+.bots-tablist button:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; }
+.bots-new { padding: 1px 9px; border-radius: 999px; background: var(--primary); color: var(--on-primary); font-size: 12px; font-weight: 600; }
+.bots-all-templates { max-width: 860px; }
+
+/* the open group fills the page, and only the chat scrolls */
+.bots-home.is-groups { height: 100%; display: flex; flex-direction: column; padding-bottom: 14px; }
+.bots-home.is-groups > * { flex: none; }
+.bots-home.is-groups > .bots-panel { flex: 1; min-height: 0; }
+.group { position: relative; height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 256px; grid-template-rows: auto minmax(0, 1fr); border: 1px solid var(--border); border-radius: 14px; background: var(--bg); overflow: hidden; }
+.group-head { grid-column: 1 / -1; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--bg-2); }
+.group-title { display: flex; align-items: center; gap: 10px; min-height: 34px; }
+.group-count { white-space: nowrap; font-size: 13px; }
+.group-names { position: relative; min-width: 0; }
+.group-names h2 { min-width: 0; }
+.group-names h2 button { display: flex; align-items: center; gap: 8px; max-width: 100%; border: 0; border-radius: 6px; padding: 4px 0; background: transparent; font: inherit; cursor: pointer; }
+.group-names h2 button:hover { color: var(--link); }
+.group-names .menu { left: 0; right: auto; min-width: 240px; max-width: min(420px, 80vw); max-height: 50vh; overflow: auto; }
+.group-names .menu button { width: 100%; }
+.group-tick { width: 16px; flex: none; display: inline-flex; }
+.group-menu-new { border-top: 1px solid var(--border); }
+.group-side-button { display: none; }
+.group-pills { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 0; padding: 0; }
+.group-pills > li { min-width: 0; max-width: 100%; }
+.group-pill { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 6px 0 11px; border: 1px solid color-mix(in srgb, var(--agent) 70%, var(--border)); border-radius: 999px; background: color-mix(in srgb, var(--agent) 9%, var(--bg-2)); }
+.group-pill > svg { flex: none; color: color-mix(in srgb, var(--agent) 72%, var(--text)); }
+.group-pill > .ellipsis { max-width: 220px; }
+.group-pill .wf-state { background: transparent; padding: 0 6px 0 0; font-size: 13px; }
+.group-pills .btn { min-height: 30px; }
+
+/* the chat */
+.group-main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.group-log { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; user-select: text; overflow-wrap: anywhere; }
+.group-lines { min-height: 100%; display: flex; flex-direction: column; gap: 18px; }
+.group-log:focus-visible { outline: 2px solid var(--link); outline-offset: -3px; }
+.group-line { display: flex; align-items: flex-start; gap: 12px; }
+.group-line > .wf-avatar { width: 32px; height: 32px; border-radius: 9px; }
+.group-line > .group-you { background: var(--primary-light); color: var(--link); }
+.group-who { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+.group-who time, .group-feed time { flex: none; font-size: 12.5px; color: var(--text-2); }
+.group-who strong, .group-name { color: var(--name-light, var(--link)); }
+.group-line:has(.group-you) .group-who strong { color: var(--text); }
+:root[data-theme="dark"] :is(.group-who strong, .group-name) { color: var(--name-dark, var(--link)); }
+:root[data-theme="dark"] .group-line:has(.group-you) .group-who strong { color: var(--text); }
+.group-name { font-weight: 600; }
+.group-text { white-space: pre-wrap; unicode-bidi: plaintext; text-align: start; }
+.group-did { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.group-did svg { flex: none; }
+.group-show { margin-left: 6px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--link); font: inherit; cursor: pointer; }
+.group-show:hover { text-decoration: underline; text-underline-offset: 3px; }
+.group-show:focus-visible, .group-names h2 button:focus-visible, .group-people button:focus-visible, .group-chips button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+.group-steps { margin-top: 8px; padding: 6px 12px; border-left: 2px solid var(--border); font-size: 13px; }
+.group-note { display: flex; align-items: flex-start; gap: 8px; padding-left: 9px; }
+.group-note svg { flex: none; margin-top: 2px; }
+.group-hello { margin: auto; max-width: 420px; text-align: center; }
+.group-older { align-self: center; }
+.group-log .cli-approval { padding: 12px 14px; gap: 8px; border-radius: 10px; }
+.group-log .cli-approval textarea { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); color: var(--text); }
+.group-log .wf-working { min-height: 32px; }
+
+/* a workflow that a bot proposes */
+.group-plan { max-width: 640px; margin-top: 8px; padding: 12px 14px; display: grid; gap: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2); }
+.group-plan.waiting { border-color: color-mix(in srgb, var(--warning-text) 65%, var(--border)); }
+.group-plan-head { display: flex; align-items: flex-start; gap: 12px; }
+.group-plan-head > svg { flex: none; margin-top: 1px; }
+.group-plan-head .grow { min-width: 0; }
+.group-plan-head .grow > * { display: block; text-align: left; }
+.group-plan-head .muted { margin-top: 2px; font-size: 13px; }
+.group-plan .wf-state { padding: 3px 10px; border: 1px solid var(--state); background: transparent; }
+.group-plan-all h3 { margin-bottom: 4px; font-size: 13px; color: var(--text-2); font-weight: 600; }
+.group-plan-all ol { margin: 0; padding-left: 20px; display: grid; gap: 10px; }
+
+/* the box */
+.group-box { position: relative; flex: none; margin: 0 16px 14px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg-2); }
+.group-box:focus-within { border-color: var(--link); }
+.group-box textarea { width: 100%; border: 0; outline: 0; resize: none; background: transparent; padding: 2px 4px; line-height: 1.45; field-sizing: content; min-height: 24px; max-height: 150px; }
+.group-box textarea::placeholder { color: var(--text-2); opacity: 1; }
+.group-box textarea:focus-visible { outline: 0; }
+.group-box-row { display: flex; align-items: flex-end; gap: 10px; margin-top: 8px; }
+.group-chips { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.group-chips button { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 28px; padding: 0 11px; border: 1px solid var(--border); border-radius: 999px; background: var(--bg); font-size: 13px; cursor: pointer; }
+.group-chips button:hover { border-color: var(--link); }
+.group-choices { position: absolute; left: 0; right: 0; bottom: calc(100% + 6px); z-index: 5; max-height: 240px; overflow: auto; list-style: none; margin: 0; padding: 4px; border: 1px solid var(--border); border-radius: 10px; background: var(--popup); box-shadow: var(--shadow); }
+.group-choices li { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 4px 10px; border-radius: 7px; cursor: pointer; }
+.group-choices li > :is(svg, strong) { flex: none; }
+.group-choices li > svg { color: color-mix(in srgb, var(--agent) 72%, var(--text)); }
+.group-choices li[aria-selected="true"] { background: var(--popup-hover); }
+
+/* who is there, and what happened */
+.group-side { min-height: 0; overflow: auto; padding: 16px 14px; border-left: 1px solid var(--border); background: var(--bg-2); }
+.group-side h2 { font-size: 15px; }
+.group-side h3 { margin: 8px 0; font-size: 13px; font-weight: 400; }
+.group-side > .btn { width: 100%; }
+.group-side hr { margin: 14px 0 12px; border: 0; border-top: 1px solid var(--border); }
+.group-side-close { display: none; }
+.group-people { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.group-people button { width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); text-align: start; cursor: pointer; }
+.group-people button:hover { border-color: color-mix(in srgb, var(--agent) 60%, var(--border)); }
+.group-people .grow > * { display: block; overflow-wrap: anywhere; }
+.group-people .grow > .muted { font-size: 13px; line-height: 1.35; }
+.group-feed { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; font-size: 13px; }
+.group-feed li { display: flex; align-items: flex-start; gap: 8px; }
+.group-feed li > svg { flex: none; margin-top: 1px; color: color-mix(in srgb, var(--agent) 72%, var(--text)); }
+.group-feed .grow { overflow-wrap: anywhere; }
+
+/* a new group, and the settings of one */
+.group-label { font-size: 12.5px; color: var(--text-2); }
+.group-seats { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.group-seats > li { border: 1px solid var(--border); border-radius: 10px; }
+.group-seats > li.in { background: var(--bg-2); }
+.group-seats .field { padding: 0 12px 12px 40px; }
+.group-seat { display: flex; align-items: center; gap: 10px; min-height: 46px; padding: 4px 8px 4px 12px; }
+.group-seat > label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 36px; cursor: pointer; }
+.group-seat .grow > span { display: block; }
+.group-seat .own-direction, .group-people .own-direction { text-align: left; }
+.group-seat .menu { min-width: 210px; }
+.group-seat .menu button { white-space: nowrap; }
+.group-two { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; }
+.group-share { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 10px; cursor: pointer; }
+.group-share input { margin-top: 2px; }
+.group-share span > * { display: block; }
+.group-share .muted { margin-top: 2px; font-size: 13px; }
+.group-remove { margin-right: auto; }
+
+/* A narrow window: the right side is a drawer behind a button. A low one: the pills stay in
+   one line, and the head gives its height to the chat. */
+@media (max-width: 1100px) {
+  .group { grid-template-columns: minmax(0, 1fr); }
+  .group-side-button { display: inline-flex; }
+  .group-side { display: none; position: absolute; top: 0; right: 0; bottom: 0; z-index: 6; width: min(300px, 90%); box-shadow: var(--shadow); }
+  .group-side.open { display: block; }
+  .group-side-close { display: inline-flex; }
+}
+@media (max-height: 740px) {
+  .bots-home.is-groups { padding: 8px 14px 8px; }
+  .bots-home.is-groups .bots-head { margin-bottom: 8px; gap: 8px 12px; }
+  .bots-home.is-groups .bots-tile { width: 34px; height: 34px; border-radius: 10px; }
+  .bots-home.is-groups .bots-title h1 { font-size: 20px; }
+  .bots-home.is-groups .bots-title p { display: none; }
+  .bots-home.is-groups .bots-tabs { margin-bottom: 8px; }
+  .bots-home.is-groups .bots-tablist button { min-height: 38px; }
+  .group-head { padding: 6px 12px 8px; }
+  .group-pills { flex-wrap: nowrap; overflow-x: auto; margin-top: 4px; scrollbar-width: thin; }
+  .group-pills > li { flex: none; }
+  .group-log { padding: 12px 14px; }
+  .group-lines { gap: 14px; }
+  .group-box { margin: 0 12px 10px; padding: 8px 10px; }
+  .group-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .group-chips button { flex: none; }
+}
+@media (max-width: 640px) { .group-two { grid-template-columns: minmax(0, 1fr); } }
+@media (prefers-reduced-motion: reduce) { .group .wf-state i { animation: none; } }

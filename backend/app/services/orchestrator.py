@@ -303,10 +303,12 @@ async def submit_task(
     cli_session_id: uuid.UUID | None = None,
     execution_prompt: str | None = None,
     implicit_knowledge: bool = True,
+    documents: set[str] | None = None,
 ) -> Task:
     """`implicit_knowledge=False` (CLI sessions): knowledge is used only when
     the caller named a collection or query, never because the prompt happens
-    to read like a search."""
+    to read like a search. `documents` gets the files that the model was given
+    excerpts of."""
     task_type = classify(body.prompt, body.type)
     task = Task(
         type=task_type,
@@ -362,6 +364,7 @@ async def submit_task(
                 created_by_api_key_id,
                 execution_prompt=execution_prompt,
                 implicit_knowledge=implicit_knowledge,
+                documents=documents,
             )
         except asyncio.CancelledError:
             if task_id not in _stopping:
@@ -437,6 +440,7 @@ async def _execute(
     *,
     execution_prompt: str | None = None,
     implicit_knowledge: bool = True,
+    documents: set[str] | None = None,
 ) -> Task:
     if body.provider != "ollama" and body.requires_privacy:
         return await _finish(
@@ -484,6 +488,8 @@ async def _execute(
             retrieval_failed = True
             logger.exception("knowledge retrieval failed; dispatching without context")
 
+        if knowledge is not None and documents is not None:
+            documents.update(f"{c.collection}/{c.source}" for c in knowledge.chunks)
         if not retrieval_failed:
             if task.cli_session_id is not None:
                 if knowledge and knowledge.chunks:

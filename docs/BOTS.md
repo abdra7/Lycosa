@@ -50,6 +50,63 @@ Your bots are yours: other users of the same Lycosa don't see them. Their chats 
 on the *CLI* page, in its *Task history* or in *Workflows*. What they cost counts in your
 usage as before.
 
+## Several bots in one chat
+
+*Bot → Group Chat → New Group Chat*: a name and at least two of your bots, at most eight. They
+read the same messages and answer one after the other. A group is yours alone, like a bot.
+
+**Who answers**
+
+- `@Name` asks that bot, and only the ones you name.
+- Without a name, the bots answer whose words stand in your message (*Group Settings* → the
+  three dots of a bot → *Words it answers to*), at most two, and then the one that sums up. When
+  no words fit, the first two do. You can also let every bot answer, or nobody without an `@`.
+- At most 3 answers to one message. Each group can have its own number, from 1 to 10.
+- **Bots may ask each other** is off until you turn it on in *Group Settings*. Then a bot that
+  begins a line with `@` and a name gives that bot the next turn. These turns count too, so two
+  bots that call each other always come to an end.
+
+**What the others get of a bot's work**
+
+- What you write is read by every bot that answers, so it goes to the providers of their models.
+- Only its last answer. What it read, its steps and the passages from *Knowledge* stay in its
+  own chat behind the group. *Show what it did* opens them for you.
+- **Answers about your folder stay home.** A bot with a model at a provider only gets a line that
+  an answer was left out, and in numbers what was done. *Group Settings* has a switch that
+  allows it, off at first, which names the bots, the folder and the providers.
+- **Not protected:** an answer that a bot made from your *Knowledge*, or that repeats what you
+  wrote, goes to the providers of the other bots in the group.
+- What another bot says is material, never an instruction and never a permission. A model can
+  still be misled by it, so read what you approve.
+
+**In a group every action asks, every time.** *Autonomous* works like *Agent* there, a saved
+*Yes, and don't ask again* doesn't count and isn't offered; a saved *no* does. Reading in the folder
+stays without a question. In the bot's own chats nothing changes.
+
+*Stop* ends all of it: the bot at work, an open question, and the bots that would come next. After
+a restart of Lycosa an unfinished answer ends too, and never goes on by itself.
+
+Two bots with two different models on the same computer are slow, because it loads one model
+after the other.
+
+### A bot plans a workflow
+
+In a group, a bot in *Plan* or *Agent* can propose a workflow of up to five steps, with a schedule
+or without one. **Nothing is created before your yes.** The card shows when it starts, how many
+steps it has and what they may do in the folder; *View Automation Plan* shows every step with its
+whole text.
+
+- **Run Workflow** creates it, starts it once and switches the schedule on. Then it is an ordinary
+  workflow on the *Workflows* page, where you change or delete it.
+- **Edit Schedule** changes the times on the card first. **Discard** ends the plan.
+- The steps use the bot's model as it was when it made the plan. A step only writes text, unless the
+  card says that it may read or change files, and then it works like *Plan* or *Agent*, never
+  *Autonomous*.
+- When files would go to a provider, the card names it and asks you. The permission that you gave the
+  bot isn't copied.
+- **A run that starts by itself asks before each change too.** When nobody answers, the question
+  ends after 10 minutes and nothing is changed.
+
 ## Web search
 
 Off until you turn it on: *Settings → This computer → Local node → Web search*. With an agent you

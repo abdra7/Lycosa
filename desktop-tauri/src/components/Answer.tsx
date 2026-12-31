@@ -1,9 +1,10 @@
-import { memo, type ComponentProps } from "react";
+import { memo, useMemo, type ComponentProps, type CSSProperties } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import rehypeKatex from "rehype-katex";
 import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
+import { pieces } from "../features/bots/groups/mentions";
 import { forReading } from "./answerText";
 import { CodeBlock } from "./ui";
 
@@ -20,6 +21,25 @@ function withoutBlankText() {
     for (const child of node.children) if (child.type === "element" && child.tagName !== "pre") clean(child);
   };
   return (tree: { children: Node["children"] }) => clean(tree);
+}
+
+/** A bot of the group that an answer can name with an @ (ADR-087). */
+export interface Person { bot_id: string; name: string; style: CSSProperties }
+
+/** Names after an @ as elements of their own, not inside code. A `bdi` doesn't turn the
+ * line around: an Arabic one stays Arabic behind an English name. */
+function withNames(people: readonly Person[]) {
+  const split = (node: { children: Node["children"] }) => {
+    node.children = node.children.flatMap((child): Node["children"] => {
+      if (child.type === "element") {
+        if (child.tagName !== "code" && child.tagName !== "pre") split(child);
+        return [child];
+      }
+      if (child.type !== "text" || !child.value.includes("@")) return [child];
+      return pieces(child.value, people).map((p) => (p.bot === null ? { type: "text", value: p.text } : { type: "element", tagName: "bdi", properties: { dataBot: p.bot }, children: [{ type: "text", value: p.text }] }));
+    });
+  };
+  return () => (tree: { children: Node["children"] }) => split(tree);
 }
 
 const textOf = (node: Node | Node["children"][number]): string =>
@@ -63,13 +83,14 @@ const sameAddress = (shown: string, href: string) => bare(shown) === bare(href);
 /** A model's answer as a person reads it: bold text, headings, lists, tables
  * and formulas without the marks (`**`, `##`, `\[`) that models write them with.
  * HTML in an answer is shown as text and never runs. */
-export const Answer = memo(function Answer({ text, streaming, className }: { text: string; streaming?: boolean; className?: string }) {
+export const Answer = memo(function Answer({ text, streaming, className, people }: { text: string; streaming?: boolean; className?: string; /** Bots whose names are shown in their color. */ people?: readonly Person[] }) {
+  const named = useMemo(() => people && { plugin: withNames(people), components: { ...COMPONENTS, bdi: ({ children, ...rest }: ComponentProps<"bdi">) => <bdi className="group-name" style={people.find((p) => p.bot_id === (rest as Record<string, unknown>)["data-bot"])?.style}>{children}</bdi> } }, [people]);
   return (
     <div className={`answer${className ? ` ${className}` : ""}`}>
       <ReactMarkdown
         remarkPlugins={[[remarkGfm, { singleTilde: false }], [remarkMath, { singleDollarTextMath: false }]]}
-        rehypePlugins={[[rehypeKatex, { output: "mathml", strict: "ignore" }], withoutBlankText]}
-        components={COMPONENTS}
+        rehypePlugins={[[rehypeKatex, { output: "mathml", strict: "ignore" }], withoutBlankText, ...(named ? [named.plugin] : [])]}
+        components={named ? named.components : COMPONENTS}
       >
         {forReading(text, streaming)}
       </ReactMarkdown>

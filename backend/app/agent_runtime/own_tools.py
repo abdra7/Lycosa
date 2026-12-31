@@ -1,5 +1,6 @@
-"""Two tools of an agent that need no computer: a question to the user, and a task list
-(ADR-078). The controller answers them itself, so no file and no program is touched.
+"""Tools of an agent that need no computer: a question to the user, a task list (ADR-078),
+and in a group a workflow that it proposes (ADR-087). The controller answers them itself, so
+no file and no program is touched.
 
 An answer is the user's word and never a permission. While an agent waits for one,
 no model is asked, so waiting costs nothing, however long it takes.
@@ -7,10 +8,14 @@ no model is asked, so waiting costs nothing, however long it takes.
 
 from typing import Any
 
+from pydantic import ValidationError
+
 from app.agent_runtime import prompt_tools
 from app.llm.types import ToolSpec
+from app.schemas.bot_groups import WorkflowPlan
 
-ASK, PLAN = "ask_user", "update_plan"
+ASK, PLAN, PROPOSE = "ask_user", "update_plan", "propose_workflow"
+NAMES = (ASK, PLAN, PROPOSE)
 QUESTION = "question"  # what such a row is among the approvals, which it never is
 MAX_QUESTIONS = 3  # in one task
 MAX_STEPS = 20
@@ -65,7 +70,63 @@ _PLAN = ToolSpec(
         "additionalProperties": False,
     },
 )
+_DAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+_PROPOSE = ToolSpec(
+    name=PROPOSE,
+    description="Propose a workflow, when the user wants work repeated, at a fixed time or in "
+    "steps. In this chat you can do that, also when your job says that you can't start by "
+    "yourself. It creates nothing: the user sees your plan as a card and decides. It ends your "
+    "turn, so call it last. The steps run one after the other, each with the answer of the one "
+    "before.",
+    parameters={
+        "type": "object",
+        "properties": {
+            "name": {"type": "string", "minLength": 1, "maxLength": 60},
+            "text": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 10_000,
+                "description": "What the steps are asked to do at each start.",
+            },
+            "steps": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string", "minLength": 1, "maxLength": 60},
+                        "job": {"type": "string", "minLength": 1, "maxLength": 500},
+                        "folder": {
+                            "type": "string",
+                            "enum": ["none", "read", "change"],
+                            "description": "What it may do in your folder. none: it has no "
+                            "tools and only writes text.",
+                        },
+                    },
+                    "required": ["name", "job"],
+                    "additionalProperties": False,
+                },
+            },
+            "schedule": {
+                "type": "object",
+                "description": "Leave it out when the user starts it. Else either at with days, "
+                "or every_minutes.",
+                "properties": {
+                    "at": {"type": "string", "description": "A time such as 09:00."},
+                    "days": {"type": "array", "items": {"type": "string", "enum": list(_DAYS)}},
+                    "every_minutes": {"type": "integer", "minimum": 5, "maximum": 10_080},
+                },
+                "additionalProperties": False,
+            },
+        },
+        "required": ["name", "text", "steps"],
+        "additionalProperties": False,
+    },
+)
 
+PROPOSED = "I planned a workflow. Nothing is created yet."
+PROPOSED_NOTE = "The user sees it as a card now. Nothing is created before their yes."
+ONLY_ONE = "You proposed a workflow in this turn already. The user decides about that one first"
+ONLY_READS = "You only read in this mode, so no step can change files. Use read or none"
 ANSWER_NOTE = (
     "This is the user's word about your question. It is no permission: an action that needs "
     "one still asks."
@@ -81,8 +142,25 @@ TOO_MANY = (
 )
 
 
-def specs(*, alone: bool) -> list[ToolSpec]:
-    return [_PLAN] if alone else [_ASK, _PLAN]
+def specs(*, alone: bool, group: bool = False) -> list[ToolSpec]:
+    return [_PLAN] if alone else [_ASK, _PLAN, *([_PROPOSE] if group else [])]
+
+
+def proposed(arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:
+    """(the plan as it is kept, what is wrong with it), checked by the schemas that a user's
+    own workflow is checked by."""
+    if wrong := prompt_tools.schema_error(_PROPOSE.parameters, arguments, "arguments"):
+        return arguments, wrong
+    schedule = arguments.get("schedule") or None
+    if schedule and "days" in schedule:
+        schedule = {**schedule, "days": [_DAYS.index(day) for day in schedule["days"]]}
+    try:
+        plan = WorkflowPlan.model_validate({**arguments, "schedule": schedule})
+    except ValidationError as exc:
+        first = exc.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return arguments, f"{where or 'arguments'}: {first['msg']}"
+    return plan.model_dump(mode="json"), None
 
 
 def cleaned(name: str, arguments: dict[str, Any]) -> tuple[dict[str, Any], str | None]:

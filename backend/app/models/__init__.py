@@ -4,6 +4,7 @@
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.audit import AuditLog
 from app.models.bot import Bot
+from app.models.bot_group import BotGroup, BotGroupMember, BotGroupMessage, BotGroupRun
 from app.models.cli import AgentWorkflowRun, CliSession, CliWorkspace, WorkflowBlock
 from app.models.knowledge import (
     Document,
@@ -37,6 +38,10 @@ __all__ = [
     "AuditLog",
     "AgentWorkflowRun",
     "Bot",
+    "BotGroup",
+    "BotGroupMember",
+    "BotGroupMessage",
+    "BotGroupRun",
     "CliSession",
     "CliWorkspace",
     "Document",
