@@ -24,8 +24,8 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.agent_runtime import gallery, worktrees
 from app.agent_runtime import runtime as agent_runtime
-from app.agent_runtime import worktrees
 from app.api.deps import DbDep, Principal, require_roles
 from app.api.v1.tasks import _log_orphaned_dispatch
 from app.core.config import get_settings
@@ -403,6 +403,7 @@ async def _delete_agent(db: AsyncSession, session_id: uuid.UUID) -> None:
         except agent_runtime.RuntimeError_ as exc:  # its computer is off: the copy stays there
             logger.warning("the copy of agent %s was not removed: %s", session_id, exc)
     await agent_runtime.close_browser(db, agent)
+    gallery.forget(agent.id)
     # explicit, so SQLite without enforced foreign keys leaves no orphans
     await db.execute(delete(AgentEvent).where(AgentEvent.session_id == agent.id))
     await db.execute(delete(AgentApproval).where(AgentApproval.session_id == agent.id))

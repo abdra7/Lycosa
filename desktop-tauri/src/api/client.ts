@@ -233,6 +233,9 @@ export const api = {
   // --- the agent inside CLI sessions (ADR-047, Sprint 17 §13): created and
   // prompted through cliApi; its timeline, approvals, stop and undo are here
   agentNodeWorkspaces: (nodeId: string) => get<AgentNodeWorkspaces>(`/api/v1/agent/nodes/${enc(nodeId)}/workspaces`),
+  /** The pictures of web pages that the controller still has for this agent, and one of them. */
+  agentPictures: (id: string) => get<{ pictures: string[] }>(`/api/v1/agent/sessions/${enc(id)}/pictures`),
+  agentPicture: (id: string, picture: string) => get<{ media_type: string; base64: string }>(`/api/v1/agent/sessions/${enc(id)}/pictures/${enc(picture)}`),
   /** An agent's timeline: what is `known`, and what came since. The controller gives
    * 500 entries at a time, so a long one was never shown to its end (F-47). */
   agentEvents: async (id: string, known: AgentEvent[] = []) => {

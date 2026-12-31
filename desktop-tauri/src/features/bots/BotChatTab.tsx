@@ -46,7 +46,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const talk = [
     ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn key={`t:${t.id}`} bot={bot} task={t} /> })),
     ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), key: `e:${e.seq}`, node: e.kind === "user" ? <You key={`e:${e.seq}`} text={String(e.payload["text"])} at={e.created_at} /> : e.kind === "assistant" ? <Said key={`e:${e.seq}`} bot={bot}><Answer className="wf-text" text={String(e.payload["text"])} /></Said> : (
-      <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
+      <AgentEventRow key={`e:${e.seq}`} event={e} session={agentId!} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
         onDecide={(approval, decision, extra) => void act(() => api.decideAgentApproval(agentId!, approval, decision, extra))}
         onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
         onUndo={agentIsBusy(session) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />

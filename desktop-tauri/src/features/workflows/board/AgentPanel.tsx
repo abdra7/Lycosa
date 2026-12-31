@@ -115,7 +115,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   const talk = [
     ...agent.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn key={`t:${t.id}`} agent={agent} task={t} /> })),
     ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), key: `e:${e.seq}`, node: (
-      <AgentEventRow key={`e:${e.seq}`} event={e} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
+      <AgentEventRow key={`e:${e.seq}`} event={e} session={agentId!} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
         onDecide={(approval, decision, extra) => void act(() => api.decideAgentApproval(agentId!, approval, decision, extra))}
         onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
         onUndo={agentIsBusy(agent) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />

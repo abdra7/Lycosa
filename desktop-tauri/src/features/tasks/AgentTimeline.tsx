@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
@@ -10,6 +10,7 @@ import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
 import { Question } from "./AgentAsks";
+import { PagePicture, PlacePicture, type Place } from "./Pictures";
 import { BROWSER_TOOLS, browserStep, fieldsOf, inWords, ruleName } from "./browserWords";
 
 export const AGENT_MODES = [
@@ -115,14 +116,14 @@ function CommandApproval({ p, open, disabled, onDecide }: { p: Record<string, un
 }
 
 /** Yes, yes for the next times too when that is allowed, or no with a reason. */
-function Decision({ p, open, disabled, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; onDecide: Decide }) {
+function Decision({ p, open, disabled, unseen, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; /** what the question is about isn't on the page */ unseen?: boolean; onDecide: Decide }) {
   const [noting, setNoting] = useState(false);
   const [note, setNote] = useState("");
   const suggestions = (p["suggestions"] as string[] | undefined) ?? [];
   const id = String(p["approval_id"]);
   return <>
     {open && !noting && <div className="row wrap">
-      <Button disabled={disabled} onClick={() => onDecide(id, "approve")}>Yes</Button>
+      <Button disabled={disabled || unseen} onClick={() => onDecide(id, "approve")}>Yes</Button>
       {suggestions.length > 0 && <Button variant="outlined" disabled={disabled} onClick={() => onDecide(id, "approve", { remember: true })}>Yes, and don't ask again for {suggestions.map(ruleName).join(", ")}</Button>}
       <Button variant="outlined" disabled={disabled} onClick={() => setNoting(true)}>No…</Button>
     </div>}
@@ -135,12 +136,13 @@ function Decision({ p, open, disabled, onDecide }: { p: Record<string, unknown>;
 
 /** What the agent wants to do in its browser: the website, the button or the
  * fields in the page's own words, and every text it wants to write (ADR-075). */
-function BrowserApproval({ p, open, disabled, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; onDecide: Decide }) {
+function BrowserApproval({ p, session, open, disabled, onDecide }: { p: Record<string, unknown>; session?: string; open: boolean; disabled: boolean; onDecide: Decide }) {
   const args = (p["arguments"] ?? {}) as Record<string, unknown>;
   const site = <strong>{String(args["site"] ?? p["site"] ?? "")}</strong>;
   const what = inWords(String(args["what"] ?? ""));
   const always = !((p["suggestions"] as string[] | undefined) ?? []).length;
   const tool = String(p["tool"]);
+  if (p["place"]) return <PlaceApproval p={p} site={site} session={session} open={open} disabled={disabled} onDecide={onDecide} />;
   return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(tool)}`}>
     <p><Icon name="shield" size={14} /> <span>{tool === "browser_open" ? <>Open {site}?</> : tool === "browser_fill" ? <>Fill in these fields on {site}?</> : tool === "browser_download" ? <>Download a file from {site}?</> : <>Click this on {site}?</>}</span></p>
     {tool === "browser_open" ? <pre className="cli-command">{String(args["url"] ?? "")}</pre>
@@ -150,6 +152,19 @@ function BrowserApproval({ p, open, disabled, onDecide }: { p: Record<string, un
     {tool === "browser_fill" && <p className="small muted">The website can read a text as soon as it is in a field. The button to send it is a question of its own.</p>}
     {(tool === "browser_click" || tool === "browser_point") && <p className="small muted">Lycosa can't undo what a website does after a click.{always ? " It looks like something that sends, buys, signs up or deletes, so this always asks." : ""}</p>}
     <Decision p={p} open={open} disabled={disabled} onDecide={onDecide} />
+  </div>;
+}
+
+/** A click at a place that has no name, such as a point on a map: the user sees it (ADR-082). */
+function PlaceApproval({ p, site, session, open, disabled, onDecide }: { p: Record<string, unknown>; site: ReactNode; session?: string; open: boolean; disabled: boolean; onDecide: Decide }) {
+  const [unseen, setUnseen] = useState(true);
+  const reason = String(((p["arguments"] ?? {}) as Record<string, unknown>)["reason"] ?? "");
+  return <div className="cli-approval" role="group" aria-label="Approve click">
+    <p><Icon name="shield" size={14} /> <span>Click at this place on {site}?</span></p>
+    {session && <PlacePicture session={session} place={p["place"] as Place} onGone={setUnseen} />}
+    {reason && <p className="small">The agent says: “{reason}”</p>}
+    <p className="small muted">This place has no name, so this is what the page shows there. The ring marks the click. Lycosa can't undo what a website does after a click, so this always asks.</p>
+    <Decision p={p} open={open} disabled={disabled} unseen={unseen} onDecide={onDecide} />
   </div>;
 }
 
@@ -197,8 +212,10 @@ function callText(args: unknown): string {
   return given.length === 1 ? short(given[0]![1]) : given.map(([key, value]) => `${key}: ${short(value)}`).join(" · ");
 }
 
-export function AgentEventRow({ event: e, decided, waiting, answers, undone, disabled, onDecide, onAnswer, onUndo }: {
+export function AgentEventRow({ event: e, session, decided, waiting, answers, undone, disabled, onDecide, onAnswer, onUndo }: {
   event: AgentEvent;
+  /** The agent session, for its pictures. */
+  session?: string;
   decided: boolean;
   /** The agent is waiting for its user right now. */
   waiting: boolean;
@@ -231,15 +248,16 @@ export function AgentEventRow({ event: e, decided, waiting, answers, undone, dis
       if (p["command"] || ["run_command", "read_command_output", "stop_command"].includes(String(p["tool"]))) return <CommandResult p={p} />;
       const paths = (p["affected_paths"] as { path: string; change: string }[] | undefined) ?? [];
       const ok = p["status"] === "succeeded";
-      return <p className="cli-agent-result small" style={{ color: ok ? "var(--success-text)" : "var(--error-text)" }}>
+      const line = <p className="cli-agent-result small" style={{ color: ok ? "var(--success-text)" : "var(--error-text)" }}>
         <Icon name={ok ? "check" : "warning"} size={12} /> {toolName(p["tool"])}: {!ok ? String(p["error"] ?? p["status"]) : p["engine"] ? `results from ${String(p["engine"])}` : p["picture"] ? String(p["picture"]) : "done"}
         {paths.length > 0 && <span className="muted"> · {paths.map((x) => `${x.change} ${x.path}`).join(", ")}</span>}
         {ok && typeof p["checkpoint_id"] === "string" && onUndo && !undone && <Button variant="text" onClick={() => onUndo(String(p["checkpoint_id"]))}>Undo</Button>}
       </p>;
+      return session && p["picture_id"] ? <>{line}<PagePicture session={session} id={String(p["picture_id"])} line={String(p["picture"])} /></> : line;
     }
     case "approval_requested":
       if (p["tool"] === "run_command") return <CommandApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
-      if (p["risk"] === "browser" || p["risk"] === "point") return <BrowserApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
+      if (p["risk"] === "browser" || p["risk"] === "point") return <BrowserApproval p={p} session={session} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
       return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(p["tool"])}`}>
         <p><Icon name="shield" size={14} /> <strong>Approve {toolName(p["tool"])}?</strong> ({String(p["risk"])})</p>
         <Arguments args={(p["arguments"] ?? {}) as Record<string, unknown>} />

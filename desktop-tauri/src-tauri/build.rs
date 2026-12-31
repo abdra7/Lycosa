@@ -35,6 +35,7 @@ const COMMANDS: &[&str] = &[
     "standalone_set_web_search",
     "standalone_set_browser",
     "pick_folder",
+    "save_picture",
     "standalone_status",
     "standalone_enable",
     "standalone_disable",

@@ -36,6 +36,7 @@ from app.agent_runtime import (
     commands,
     context,
     documents,
+    gallery,
     looks,
     own_tools,
     pointing,
@@ -1107,9 +1108,16 @@ async def _look_before(
     if wrong:
         return call, {"refuse": wrong}
     seen = await _seen_in_browser(db, session, call)
-    if not seen["refuse"] and seen["cut"]:
-        seen["refuse"] = pointing.NO_NAME
-    added = {"site": seen["site"], "what": seen["what"]} if not seen["refuse"] else {}
+    if seen["refuse"]:
+        return call, seen
+    added = {"site": seen["site"], "what": seen["what"]}
+    if seen["cut"]:  # a place without a name: the user sees it, and says yes to this picture
+        shown = pointing.place_shown(seen["cut"])
+        if shown is None:
+            return call, {**seen, "refuse": "the picture of this place didn't arrive whole"}
+        cut, seen["mark"] = shown
+        seen |= {"cut": cut, "ask": True, "remember": False}
+        added["cut"] = cut.sha256
     return call.model_copy(update={"arguments": storable({**call.arguments, **added})}), seen
 
 
@@ -1425,6 +1433,10 @@ async def _process(
             extra = {"site": seen["site"], "suggestions": [rule] if rule else []}
             if needs_approval:
                 _set_state(session, browser_rule={"call": call.id, "rule": rule})
+                if seen.get("mark"):
+                    name = gallery.keep(session.id, seen["cut"].image.data)
+                    extra["place"] = {"picture_id": name, **seen["mark"]}
+                    _set_state(session, place=name)
         elif risk == EXTERNAL:
             rules = await _tool_rules(db, session, call.name)
             if "deny" in rules:
@@ -1722,6 +1734,11 @@ async def _record_result(
         command_view["output"] = str(value.get("output") or "")[-MAX_COMMAND_OUTPUT_CHARS:]
         if call.name == "run_command":
             command_view["command"] = arguments.get("command")
+    pictured: dict[str, Any] = {}
+    if risk in (LOOK, POINT) and result.get("picture"):
+        pictured["picture"] = result["picture"]
+        if (look := looks.newest(session.id)) is not None and look.call_id == call.id:
+            pictured["picture_id"] = gallery.keep(session.id, look.image.data)
     await emit(
         db,
         session,
@@ -1734,11 +1751,7 @@ async def _record_result(
         checkpoint_id=result.get("checkpoint_id"),
         **({"command": command_view} if command_view else {}),
         **({"engine": found[1]} if (found := _search_engine(call, value)) else {}),
-        **(
-            {"picture": result["picture"]}
-            if risk in (LOOK, POINT) and result.get("picture")
-            else {}
-        ),
+        **pictured,
     )
     detail: dict[str, Any] = {
         "tool": call.name,
@@ -1884,6 +1897,9 @@ async def decide(
         if approval.expires_at.tzinfo
         else approval.expires_at.replace(tzinfo=UTC)
     )
+    if approve and approval.risk == POINT and approval.arguments.get("cut"):
+        if gallery.get(session.id, str(session.state.get("place"))) is None:
+            raise RuntimeError_(409, pointing.GONE)  # nobody can have seen it now
     if approve and expires < datetime.now(UTC):
         approval.status = "expired"
         approve = False

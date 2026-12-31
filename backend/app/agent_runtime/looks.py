@@ -1,7 +1,8 @@
 """The pictures that an agent's model sees (ADR-080).
 
 `browser_look` brings a picture of the page back. It is held here, in this process's
-memory, and nowhere else: not in the session's state, the timeline, a log or on a disk.
+memory (and in gallery.py for the user), and nowhere else: not in the session's state,
+the timeline, a log or on a disk.
 What is kept is a line, "Picture of github.com, 1280 × 720, 03:12".
 
 Only the newest picture goes along with a step (ADR-076: what a model gets again). An
@@ -79,7 +80,7 @@ def take(
     rest = {k: v for k, v in answer.items() if k != "picture"}
     if answer.get("status") != "succeeded" or (given is None and tool != TOOL):
         return rest  # a click can lead to a page that nobody may see
-    look, line = _checked(call_id, given)
+    look, line = checked(call_id, given)
     if look is None:
         if tool == TOOL:
             return {**rest, "status": "failed", "result": None, "error": _NOT_WHOLE}
@@ -93,7 +94,8 @@ def take(
     return {**rest, "picture": line}
 
 
-def _checked(call_id: str, given: Any) -> tuple[Look | None, str]:
+def checked(call_id: str, given: Any) -> tuple[Look | None, str]:
+    """A picture from the agent, and its line; None when it isn't what it says."""
     if not isinstance(given, dict):
         return None, ""
     try:

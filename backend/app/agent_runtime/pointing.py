@@ -27,10 +27,9 @@ NOT_SEEN = (
     "you have no picture of the page as it is now. Look with browser_look first, and point at "
     "a place in what you get then"
 )
-
-NO_NAME = (
-    "what lies at this place has no name, and Lycosa can't ask the user about it yet. Look for "
-    "another way with browser_read"
+GONE = (
+    "The picture of this place is gone, because Lycosa was restarted meanwhile. Answer No: "
+    "the agent can look again"
 )
 
 
@@ -68,3 +67,17 @@ def place(session_id: Any, arguments: dict[str, Any], way: str) -> dict[str, Any
     if not (0 <= x < look.width and 0 <= y < look.height):
         return f"this place is outside the picture, which is {look.width} × {look.height}"
     return {**arguments, "x": x, "y": y, "picture": look.sha256}
+
+
+def place_shown(given: Any) -> tuple[looks.Look, dict[str, int]] | None:
+    """The part of the page around a place without a name, and where in it the click goes;
+    None when it isn't whole. The user says yes to this picture, so nothing is guessed."""
+    cut, _ = looks.checked("", given)
+    if cut is None:
+        return None
+    x, y = given.get("x"), given.get("y")
+    if type(x) is not int or type(y) is not int:
+        return None
+    if not (0 <= x < cut.width and 0 <= y < cut.height):
+        return None
+    return cut, {"x": x, "y": y, "width": cut.width, "height": cut.height}

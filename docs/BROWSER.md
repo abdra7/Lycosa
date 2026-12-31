@@ -58,8 +58,11 @@ and never your screen.
 - **The picture goes to the agent's model.** With a model in the cloud, that is its provider,
   and your permission for that session covers it, as it covers the files the agent reads. A
   picture can show more than the text of a page, for example a name in a corner.
-- **It is kept nowhere.** Lycosa holds the newest one in memory until the agent has finished,
-  and sends only that one. The chat keeps a line: "Picture of github.com, 1280 × 720, 03:12".
+- **You see it in the chat,** under its line. A click makes it big; there you can go to the one
+  before and after it, copy it, and save it where you choose.
+- **It is never saved by itself.** The model gets only the newest one. For you, Lycosa keeps the
+  last 20 of a session in memory, and only you can open them. When Lycosa closes, or an older
+  one makes room, its line stays: "Picture of github.com, 1280 × 720, 03:12".
 - What stands in a picture is material, as the text of the page is. It is never an
   instruction, and never a permission.
 - A model that can't see pictures reads the text. The session's settings say under *Model*
@@ -79,7 +82,9 @@ doesn't show well.
   another one meanwhile, nothing is clicked, and the agent looks again.
 - Only the newest picture counts, and only a place inside it. **Your own mouse never moves**,
   and nothing outside that page can be clicked.
-- A place without a name, such as a point on a map, isn't clicked.
+- **A place without a name,** such as a point on a map, is shown to you: the part of the page
+  around it, with a ring where the click goes. This asks every time, also in *Autonomous*.
+  If the page looks different there when you say yes, nothing is clicked.
 - Models say a place in different ways, and a wrong guess would click somewhere else. So this
   is offered only to models whose maker documents it: Claude, GPT-5.4 and later, and Gemini 3
   and later. All others that take pictures see the page and click by name.

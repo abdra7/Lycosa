@@ -38,6 +38,7 @@
     "allow-standalone-set-web-search",
     "allow-standalone-set-browser",
     "allow-pick-folder",
+    "allow-save-picture",
     "allow-standalone-status",
     "allow-standalone-enable",
     "allow-standalone-disable",

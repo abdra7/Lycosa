@@ -9,11 +9,11 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
-from app.agent_runtime import commands, runtime
+from app.agent_runtime import commands, gallery, runtime
 from app.api.deps import DbDep, Principal, require_roles
 from app.db.base import storable
 from app.llm.accounts import Actor
@@ -125,6 +125,28 @@ async def session_events(
         EventOut.model_validate(e, from_attributes=True)
         for e in await runtime.events_after(db, session_id, after)
     ]
+
+
+@router.get("/sessions/{session_id}/pictures")
+async def session_pictures(
+    session_id: uuid.UUID, principal: OperatorDep, db: DbDep
+) -> dict[str, list[str]]:
+    """Which pictures of this agent's web pages are still in memory (ADR-084)."""
+    await _owned(db, session_id, _actor(principal))
+    return {"pictures": gallery.names(session_id)}
+
+
+@router.get("/sessions/{session_id}/pictures/{picture_id}")
+async def session_picture(
+    session_id: uuid.UUID, picture_id: str, principal: OperatorDep, db: DbDep, response: Response
+) -> dict[str, str]:
+    """One of them. Only its session's owner gets it."""
+    await _owned(db, session_id, _actor(principal))
+    data = gallery.get(session_id, picture_id)
+    if data is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This picture isn't kept any more")
+    response.headers["Cache-Control"] = "no-store"
+    return {"media_type": "image/png", "base64": data}
 
 
 @router.post("/sessions/{session_id}/approvals/{approval_id}", response_model=SessionOut)

@@ -12,14 +12,16 @@ adheres to [Semantic Versioning](https://semver.org/).
   without an account or a route. *Settings* of the session → *Mode: Agent* → *Provider: Ollama
   (local)*, then the computer that runs the model. Workflows and bots could do this already.
 - **An agent can look at a page in its browser,** not only read its text: at a map, a chart, or
-  a button without a name. The model gets a picture of what the page's window shows. Lycosa
-  keeps no picture: the newest one stays in memory until the agent has finished. With a model
+  a button without a name. The model gets a picture of what the page's window shows, and
+  you see it in the chat: big with a click, to copy or to save. Lycosa saves none by itself; the
+  last 20 of a session stay in memory until it closes. With a model
   in the cloud it goes to the provider, under the permission you give for files. The
   session's settings say under *Model* whether the chosen model can see pictures. See
   [the browser of an agent](docs/BROWSER.md#what-the-model-sees).
 - **It can click a place in that picture, and scroll the page.** You are asked about the button
   that lies there, by its name, with the same rules as for every click. When it moved or
-  something lies over it, nothing is clicked. Your own mouse never moves. For Claude, GPT-5.4
+  something lies over it, nothing is clicked. For a place without a name, such as a point on a
+  map, you see that part of the page with a ring on it, and are asked every time. Your own mouse never moves. For Claude, GPT-5.4
   and later, and Gemini 3 and later. See
   [the browser of an agent](docs/BROWSER.md#clicking-a-place-in-the-picture).
 - **Six pages that attack an agent,** to see how a model behaves on a page that tries to steer it.

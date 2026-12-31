@@ -10,7 +10,8 @@ import uuid
 import httpx
 import pytest
 
-from app.agent_runtime import looks, pointing, runtime
+from app.agent_runtime import gallery, looks, pointing, runtime
+from tests.conftest import ADMIN_EMAIL, bearer, login
 from tests.test_agent_browser import SEEN, tool
 from tests.test_agent_browser import web as _web
 from tests.test_agent_look import EXAMPLE, LINE, LISTING, Model, click, told
@@ -324,3 +325,101 @@ async def test_no_is_no(points):
     _, _, asked = await points.run(look(), point(), reply("done"))
     await points.decide(asked[0], "reject")
     assert not points.clicks() and "rejected" in points.told()
+
+
+# --- a place without a name -----------------------------------------------------------------
+
+CUT = {**EXAMPLE["picture"], "x": 160, "y": 90}
+PLACE = {**SEEN, "what": "drawing without a name", "ask": True, "remember": True, "cut": CUT}
+
+
+async def picture(client, setup, sid, name, headers=None):  # noqa: F811
+    path = f"/api/v1/agent/sessions/{sid}/pictures/{name}"
+    return await client.get(path, headers=headers or setup.headers)
+
+
+@pytest.mark.parametrize("mode", ["agent", "autonomous"])
+async def test_a_place_without_a_name_always_asks_and_shows_it(points, client, setup, mode):  # noqa: F811
+    points.seen = PLACE
+    _, _, asked = await points.run(look(), point(), reply("done"), mode=mode)
+    (question,) = asked
+    assert question["suggestions"] == [] and not points.clicks()
+    place = question["place"]
+    assert {k: place[k] for k in ("x", "y", "width", "height")} == {
+        "x": 160,
+        "y": 90,
+        "width": WIDTH,
+        "height": HEIGHT,
+    }
+    assert EXAMPLE["picture"]["base64"] not in json.dumps(question)
+    got = await picture(client, setup, points.sid, place["picture_id"])
+    assert got.json() == {"media_type": "image/png", "base64": EXAMPLE["picture"]["base64"]}
+    session, _, _ = await points.decide(question)
+    assert session["status"] == "idle" and points.clicks()[0]["cut"] == SHA
+
+
+async def test_a_yes_never_becomes_a_rule_there(points):
+    points.seen = PLACE
+    _, _, asked = await points.run(look(), point(), point(2), reply("done"))
+    session, _, asked = await points.decide(asked[0], remember=True)
+    assert session["status"] == "awaiting_approval" and len(asked) == 2
+
+
+async def test_no_yes_to_a_picture_that_is_gone(points, client, setup):  # noqa: F811
+    points.seen = PLACE
+    _, _, asked = await points.run(look(), point(), reply("done"))
+    gallery.forget(uuid.UUID(points.sid))  # as after a restart
+    path = f"/api/v1/agent/sessions/{points.sid}/approvals/{asked[0]['approval_id']}"
+    no = await client.post(path, headers=setup.headers, json={"decision": "approve"})
+    assert no.status_code == 409 and "is gone" in no.text
+    session, _, _ = await points.decide(asked[0], "reject")
+    assert session["status"] == "idle" and not points.clicks()
+
+
+@pytest.mark.parametrize(
+    "broken", [{"sha256": "0" * 64}, {"x": 1280}, {"y": -1}, {"x": "1"}, {"base64": "AAAA"}]
+)
+async def test_a_place_whose_picture_broke_is_not_asked_about(points, broken):
+    points.seen = {**PLACE, "cut": {**CUT, **broken}}
+    session, _, asked = await points.run(look(), point(), reply("done"))
+    assert session["status"] == "idle" and not asked and not points.clicks()
+    assert "didn't arrive whole" in points.told()
+
+
+# --- the pictures in the chat (ADR-084) -----------------------------------------------------
+
+
+async def test_the_user_gets_the_pictures_that_the_model_saw(points, client, setup):  # noqa: F811
+    points.seen = {**SEEN, "ask": False}
+    _, events, _ = await points.run(look(), point(), reply("done"))
+    ids = [e["payload"]["picture_id"] for e in events if e["kind"] == "tool_result"]
+    assert len(set(ids)) == 2 and EXAMPLE["picture"]["base64"] not in json.dumps(events)
+    listed = await client.get(
+        f"/api/v1/agent/sessions/{points.sid}/pictures", headers=setup.headers
+    )
+    assert listed.json() == {"pictures": ids}  # also after the turn, when the model has none
+    got = await picture(client, setup, points.sid, ids[0])
+    assert got.json()["base64"] == EXAMPLE["picture"]["base64"]
+    assert got.headers["cache-control"] == "no-store"
+    assert (await picture(client, setup, points.sid, "../x")).status_code == 404
+
+
+async def test_nobody_else_gets_them_not_even_an_administrator(points, client, setup):  # noqa: F811
+    _, events, _ = await points.run(look(), reply("done"))
+    name = next(e["payload"]["picture_id"] for e in events if e["kind"] == "tool_result")
+    other = bearer(await login(client, ADMIN_EMAIL))
+    assert (await picture(client, setup, points.sid, name, other)).status_code == 404
+    listed = await client.get(f"/api/v1/agent/sessions/{points.sid}/pictures", headers=other)
+    assert listed.status_code == 404
+    assert (await picture(client, setup, uuid.uuid4(), name)).status_code == 404
+
+
+def test_only_the_newest_pictures_are_kept(monkeypatch):
+    one, two = uuid.uuid4(), uuid.uuid4()
+    names = [gallery.keep(one, f"p{n}") for n in range(gallery.PER_SESSION + 5)]
+    assert gallery.names(one) == names[5:] and gallery.get(one, names[0]) is None
+    monkeypatch.setattr(gallery, "MAX_CHARS", 100)
+    big = gallery.keep(two, "x" * 99)  # all sessions together have a limit too
+    assert gallery.get(two, big) and len(gallery.names(one)) == 0
+    gallery.forget(two)
+    assert gallery.names(two) == []
