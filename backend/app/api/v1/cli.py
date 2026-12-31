@@ -884,7 +884,7 @@ def _with_role(
     elif bot:
         parts.append(f"You are {bot}.")
     if answers:
-        parts.append(f"<answers>\n{answers}\n</answers>")
+        parts.append(chat_history.marked("answers", answers))
     return "\n\n".join([*parts, prompt])
 
 

@@ -73,7 +73,7 @@ from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent
 from app.models.node import NodeStatus
 from app.services import node_link
 from app.services.audit import audit
-from app.services.chat_history import Turn, aware, newest
+from app.services.chat_history import Turn, aware, marked, newest
 from app.services.node_link import AgentTarget, NodeLinkError
 from app.services.same_computer import tools_refusal
 
@@ -569,11 +569,11 @@ async def start_turn(
     content = text
     if chunks:
         excerpts = f"{KNOWLEDGE_PREAMBLE}\n\n{knowledge.context_text}"
-        content = f"{text}\n\n<knowledge>\n{excerpts}\n</knowledge>"
+        content = f"{text}\n\n{marked('knowledge', excerpts)}"
     if answers:
         seen = hashlib.sha256(answers.encode()).hexdigest()
         if session.state.get("answers_seen") != seen:
-            content = f"{content}\n\n<answers>\n{answers}\n</answers>"
+            content = f"{content}\n\n{marked('answers', answers)}"
             _set_state(session, answers_seen=seen)
     if session.status == "stopped":  # else it takes the task up again (F-43)
         note = f"{STOPPED_NOTE}\n\n{note}" if note else STOPPED_NOTE
