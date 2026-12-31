@@ -37,7 +37,7 @@ export interface StandaloneStatus {
   /** Web search on this computer (ADR-071); null is off. */
   webSearch?: { engines: string; searxngUrl: string | null } | null;
   /** A browser for agents on this computer (ADR-075); null is off. */
-  browser?: { sites: string; visible: boolean } | null;
+  browser?: { sites: string; visible: boolean; app?: string } | null;
   dataDir: string;
   runtime: { target: string; python: string; postgres: string; qdrant: string; backend: string } | null;
   adminEmail: string;

@@ -40,6 +40,9 @@ pub struct Browser {
     pub sites: String,
     #[serde(default = "shown")]
     pub visible: bool,
+    /// "edge", "chrome" or "brave"; empty is the first of them that is installed.
+    #[serde(default)]
+    pub app: String,
 }
 
 fn shown() -> bool {
@@ -259,7 +262,8 @@ mod tests {
             on.browser,
             Some(Browser {
                 sites: "github.com".into(),
-                visible: true
+                visible: true,
+                app: String::new()
             })
         );
     }

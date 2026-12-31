@@ -12,10 +12,11 @@ import { useToast } from "../../state/toast";
 // What the agent's model saw of a web page, in the chat (ADR-084). The controller keeps
 // the newest pictures of a session in its memory; of an older one only its line is left.
 
-interface Shown { id: string; line: string }
+export interface Mouse { x: number; y: number }
+interface Shown { id: string; line: string; mouse?: Mouse }
 
 const picturesOf = (events: AgentEvent[] | undefined): Shown[] =>
-  (events ?? []).filter((e) => e.kind === "tool_result" && e.payload["picture_id"]).map((e) => ({ id: String(e.payload["picture_id"]), line: String(e.payload["picture"]) }));
+  (events ?? []).filter((e) => e.kind === "tool_result" && e.payload["picture_id"]).map((e) => ({ id: String(e.payload["picture_id"]), line: String(e.payload["picture"]), mouse: e.payload["mouse"] as Mouse | undefined }));
 
 /** Which of them the controller still has: one question for a whole chat, asked again
  * when a new picture came. */
@@ -40,8 +41,16 @@ function useSeen(place: RefObject<HTMLElement | null>) {
   return seen;
 }
 
+/** Where the agent clicked, with its name, as in the window of its browser. */
+function AgentMouse({ at, name }: { at: Mouse; name: string }) {
+  return <span className="agent-mouse" aria-hidden="true" style={{ left: `${(100 * at.x) / 1280}%`, top: `${(100 * at.y) / 720}%` }}>
+    <svg width="22" height="24" viewBox="0 0 22 24"><path d="M1 1 L1 18 L6 13.5 L9.5 21 L13 19.5 L9.5 12.5 L16 12 Z" fill="#111" stroke="#fff" strokeWidth="1.5" strokeLinejoin="round" /></svg>
+    <span>{name}</span>
+  </span>;
+}
+
 /** The picture under its line. A click makes it big. */
-export function PagePicture({ session, id, line }: { session: string; id: string; line: string }) {
+export function PagePicture({ session, id, line, mouse, name }: { session: string; id: string; line: string; mouse?: Mouse; name: string }) {
   const events = useQueryClient().getQueryData<AgentEvent[]>(["agent", "events", session]);
   const all = useMemo(() => picturesOf(events), [events]);
   const kept = useKept(session, all[all.length - 1]?.id ?? id);
@@ -52,13 +61,13 @@ export function PagePicture({ session, id, line }: { session: string; id: string
   const [open, setOpen] = useState(false);
   if (gone || (kept.isFetched && !here)) return null;
   return <div ref={place} className="page-picture">
-    {src ? <button type="button" aria-label={`Open ${line}`} onClick={() => setOpen(true)}><img src={src} alt={line} /></button> : <span className="page-picture-wait" />}
-    {open && <PictureView session={session} first={id} pictures={all.filter((p) => kept.data?.pictures.includes(p.id))} onClose={() => setOpen(false)} />}
+    {src ? <button type="button" aria-label={`Open ${line}`} onClick={() => setOpen(true)}><img src={src} alt={line} />{mouse && <AgentMouse at={mouse} name={name} />}</button> : <span className="page-picture-wait" />}
+    {open && <PictureView session={session} name={name} first={id} pictures={all.filter((p) => kept.data?.pictures.includes(p.id))} onClose={() => setOpen(false)} />}
   </div>;
 }
 
 /** The big picture, with the ones before and after it. */
-function PictureView({ session, first, pictures, onClose }: { session: string; first: string; pictures: Shown[]; onClose: () => void }) {
+function PictureView({ session, name, first, pictures, onClose }: { session: string; name: string; first: string; pictures: Shown[]; onClose: () => void }) {
   const toast = useToast();
   const [at, setAt] = useState(() => Math.max(0, pictures.findIndex((p) => p.id === first)));
   const [real, setReal] = useState(false);
@@ -100,7 +109,7 @@ function PictureView({ session, first, pictures, onClose }: { session: string; f
       <IconButton icon="close" label="Close" onClick={onClose} autoFocus />
     </div>
     <div className={`picture-view-page ${real ? "real" : ""}`}>
-      {src && <button type="button" aria-label={real ? "Fit to the window" : "Show in real size"} aria-pressed={real} onClick={() => setReal(!real)}><img src={src} alt={shown.line} /></button>}
+      {src && <button type="button" aria-label={real ? "Fit to the window" : "Show in real size"} aria-pressed={real} onClick={() => setReal(!real)}><img src={src} alt={shown.line} />{shown.mouse && <AgentMouse at={shown.mouse} name={name} />}</button>}
     </div>
     {pictures.length > 1 && <div className="picture-view-steps">
       <Button variant="outlined" disabled={at <= 0} onClick={() => setAt(at - 1)}>Previous</Button>

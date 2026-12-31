@@ -40,6 +40,7 @@ IDLE_SECONDS = 15 * 60.0  # a question to the user may take this long
 PART_CHARS = 12_000  # a tool's answer may have 20,000 characters
 AFTER_CHARS = 6_000  # of the page after a click
 OPEN_SECONDS = 30.0
+QUIET_MS = 1200
 ACT_SECONDS = 10.0
 CALL_SECONDS = 80.0  # the controller waits 90
 CLOSE_SECONDS = 3.0  # nothing in it is worth more; on Windows it can hang for ever
@@ -63,8 +64,8 @@ SIGN_IN = (
     "that this website needs a sign-in, which an agent can't do."
 )
 MISSING = (
-    "This computer has no Microsoft Edge and no Google Chrome. Install one of them to let "
-    "agents use a browser."
+    "This computer has no Microsoft Edge, no Google Chrome and no Brave. Install one of them to "
+    "let agents use a browser."
 )
 NOT_INSTALLED = "This Lycosa agent was installed without the part for the browser (playwright)."
 
@@ -165,28 +166,53 @@ def checked_address(address: str) -> str:
 # --- the browser of this computer -----------------------------------------------------
 
 
-def find_browser() -> str | None:
-    """Edge or Chrome, where they are installed. Nothing is started."""
-    if sys.platform == "win32":
-        roots = [os.environ.get(n) for n in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")]
-        for tail in (
-            r"Microsoft\Edge\Application\msedge.exe",
-            r"Google\Chrome\Application\chrome.exe",
-        ):
-            for root in roots:
-                if root and (path := Path(root) / tail).is_file():
-                    return str(path)
-        return None
-    if sys.platform == "darwin":
-        for name in ("Google Chrome", "Microsoft Edge"):
-            for root in (Path("/Applications"), Path.home() / "Applications"):
-                if (path := root / f"{name}.app/Contents/MacOS/{name}").is_file():
-                    return str(path)
-        return None
-    for name in ("google-chrome", "google-chrome-stable", "microsoft-edge", "chromium"):
-        if found := shutil.which(name):
-            return found
-    return None
+# Those that Lycosa can lead: they are made of Chromium. Firefox and Safari take other
+# orders, and DuckDuckGo's app has no way in. (id, name, folder on Windows, app on macOS,
+# commands on Linux); the first that is there is used when the owner chose none.
+BROWSERS = (
+    ("edge", "Microsoft Edge", r"Microsoft\Edge\Application\msedge.exe", "Microsoft Edge",
+     ("microsoft-edge", "microsoft-edge-stable")),
+    ("chrome", "Google Chrome", r"Google\Chrome\Application\chrome.exe", "Google Chrome",
+     ("google-chrome", "google-chrome-stable", "chromium")),
+    ("brave", "Brave", r"BraveSoftware\Brave-Browser\Application\brave.exe", "Brave Browser",
+     ("brave-browser", "brave")),
+)  # fmt: skip
+_NAMES = {one[0]: one[1] for one in BROWSERS}
+
+
+def installed_browsers() -> dict[str, str]:
+    """The browsers that are here, with their programs. Nothing is started."""
+    found = {}
+    # Edge first only on Windows, where it always is
+    known = BROWSERS if sys.platform == "win32" else (BROWSERS[1], BROWSERS[0], *BROWSERS[2:])
+    for key, _, windows, mac, linux in known:
+        if sys.platform == "win32":
+            roots = [
+                os.environ.get(n) for n in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA")
+            ]
+            places = [Path(root) / windows for root in roots if root]
+        elif sys.platform == "darwin":
+            homes = (Path("/Applications"), Path.home() / "Applications")
+            places = [home / f"{mac}.app/Contents/MacOS/{mac}" for home in homes]
+        else:
+            places = [Path(path) for name in linux if (path := shutil.which(name))]
+        if path := next((p for p in places if p.is_file()), None):
+            found[key] = str(path)
+    return found
+
+
+def find_browser(chosen: str = "") -> tuple[str, str] | None:
+    """(id, program) of the one that the owner chose, else of the first that is there."""
+    found = installed_browsers()
+    # Brave only when it was chosen, or when nothing else is there
+    key = chosen or next(iter(found), "")
+    return (key, found[key]) if key in found else None
+
+
+def known_browser(name: str) -> str:
+    if name and name not in _NAMES:
+        raise ValueError(f"unknown browser: {name}. Known: {', '.join(_NAMES)}")
+    return name
 
 
 # --- what a page looks like -----------------------------------------------------------
@@ -324,6 +350,45 @@ _KINDS = {
 }  # fmt: skip
 _BORDER = """(el) => ['borderLeftWidth', 'borderTopWidth']
   .map(side => parseInt(getComputedStyle(el)[side]) || 0)"""
+# The agent's own mouse in the window that the user watches (ADR-085). It is a drawing: it
+# takes no click, and no picture for the model or the question has it.
+_MOUSE_ID = "lycosa-agent-mouse"
+_MOUSE = """([id, x, y, name, ms]) => {
+  let host = document.getElementById(id);
+  if (!host) {
+    const make = (tag, set) => {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+      for (const key in set) el.setAttribute(key, set[key]);
+      return el;
+    };
+    host = document.createElement('div');
+    host.id = id;
+    host.setAttribute('aria-hidden', 'true');
+    host.popover = 'manual';
+    Object.assign(host.style, { position: 'fixed', inset: '0 auto auto 0', margin: 0, border: 0,
+      padding: 0, width: 'auto', height: 'auto', overflow: 'visible', background: 'none',
+      pointerEvents: 'none', zIndex: 2147483647, transform: `translate(${x}px, ${y}px)` });
+    const root = host.attachShadow({ mode: 'closed' });
+    const arrow = make('svg', { width: 22, height: 24, viewBox: '0 0 22 24' });
+    arrow.style.display = 'block';
+    arrow.append(make('path', { d: 'M1 1 L1 18 L6 13.5 L9.5 21 L13 19.5 L9.5 12.5 L16 12 Z',
+      fill: '#111', stroke: '#fff', 'stroke-width': 1.5, 'stroke-linejoin': 'round' }));
+    const label = document.createElement('div');
+    Object.assign(label.style, { position: 'absolute', left: '18px', top: '20px', maxWidth: '180px',
+      padding: '3px 9px', borderRadius: '6px', background: '#3b8fe4', color: '#fff',
+      font: '600 13px/18px system-ui, sans-serif', whiteSpace: 'nowrap', overflow: 'hidden',
+      textOverflow: 'ellipsis' });
+    label.textContent = name;
+    root.append(arrow, label);
+    document.documentElement.append(host);
+    host.getBoundingClientRect();
+  }
+  try { if (host.matches(':popover-open')) host.hidePopover(); host.showPopover(); } catch {}
+  host.style.transition = ms ? `transform ${ms}ms ease-out` : 'none';
+  host.style.transform = `translate(${x}px, ${y}px)`;
+}"""
+_NO_MOUSE = f"#{_MOUSE_ID} {{ display: none !important }}"
+_MOVE_MS = 250
 _SCROLLED = "[Math.round(scrollX), Math.round(scrollY)]"
 # one view up or down, by the innermost part that can still move that way
 _SCROLL = """(el, way) => {
@@ -539,6 +604,8 @@ class Session:
         self._moves = 0  # another page, or the same one somewhere else
         self._seen: _Seen | None = None
         self._asked: _Place | None = None
+        self.name = "Lycosa"  # of the agent, beside its mouse
+        self._mouse = (VIEW[0] / 2, VIEW[1] / 2)
         self._thread = threading.Thread(target=self._run, name=f"browser-{key}", daemon=True)
         self._thread.start()
 
@@ -643,7 +710,7 @@ class Session:
             raise BrowserError(NOT_INSTALLED, "not_installed") from None
         path = self._owner.path()
         if path is None:
-            raise BrowserError(MISSING, "no_browser")
+            raise BrowserError(self._owner.missing(), "no_browser")
         with _starting:
             before = _drivers()
             self._playwright = sync_playwright().start()
@@ -840,7 +907,30 @@ class Session:
         with contextlib.suppress(Exception):
             self._page.wait_for_timeout(300)
             self._page.wait_for_load_state("domcontentloaded", timeout=OPEN_SECONDS * 1000)
-            self._page.wait_for_load_state("networkidle", timeout=3000)
+            # many pages are never quiet, and each step waited 3 seconds for them
+            self._page.wait_for_load_state("networkidle", timeout=QUIET_MS)
+        self._show_mouse()
+
+    def _show_mouse(self, x: float | None = None, y: float | None = None) -> None:
+        """Only for the user who watches the window. A page where it can't stand is no fault."""
+        if not self._owner.visible or self._page is None:
+            return
+        moves = x is not None and y is not None
+        if x is not None and y is not None:
+            self._mouse = (x, y)
+        with contextlib.suppress(Exception):
+            ms = _MOVE_MS if moves else 0
+            self._page.evaluate(_MOUSE, [_MOUSE_ID, *self._mouse, self.name, ms])
+            if moves:
+                self._page.wait_for_timeout(ms)
+
+    def _mouse_to(self, place: Any) -> None:
+        if not self._owner.visible:
+            return
+        with contextlib.suppress(Exception):
+            place.scroll_into_view_if_needed(timeout=2000)
+            if box := place.bounding_box(timeout=2000):
+                self._show_mouse(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
     # --- before the question
 
@@ -887,7 +977,9 @@ class Session:
                 return look, _Place(at, hit, ref)
         kind = _KINDS.get(hit.evaluate(_KIND), "place")
         part = _cut_around(x, y)
-        cut = Picture(self._page.screenshot(type="png", clip=part), f"Part of {site}", "")
+        cut = Picture(
+            self._page.screenshot(type="png", clip=part, style=_NO_MOUSE), f"Part of {site}", ""
+        )
         return Look(
             site=self._site_of(hit, site),
             what=f"{kind} without a name",
@@ -1020,6 +1112,7 @@ class Session:
         return self._text(most=AFTER_CHARS)
 
     def click(self, ref: str, site: str, what: Any) -> str:
+        self._mouse_to(self._page.locator(f"aria-ref={ref}"))
         self._same(self.look_click(ref), site, what)
         self._seen = None
         self._page.locator(f"aria-ref={ref}").click()
@@ -1035,6 +1128,7 @@ class Session:
         for one, words in zip(fields, what, strict=True):
             place = self._page.locator(f"aria-ref={one['ref']}")
             about = place.evaluate(_ABOUT)
+            self._mouse_to(place)
             try:
                 if about["tag"] == "select":
                     place.select_option(label=one["text"], timeout=3000)
@@ -1089,7 +1183,7 @@ class Session:
 
     def picture(self) -> Saved:
         site = self._here()
-        data = self._page.screenshot(type="png")
+        data = self._page.screenshot(type="png", style=_NO_MOUSE)
         name = re.sub(r"[^a-z0-9.-]", "-", site)
         return Saved(f"browser-{name}.png", data, f"A picture of the page on {site}.")
 
@@ -1097,6 +1191,7 @@ class Session:
         """A click at a place, only while everything there is what the user saw: the element
         itself, and for one without a name also the picture around it."""
         asked, self._asked = self._asked, None
+        self._show_mouse(x, y)
         look, place = self._look_at(x, y, picture)
         self._same(look, site, what)
         if asked is None or asked.at != place.at or not self._one_and_the_same(asked, place):
@@ -1156,7 +1251,7 @@ class Session:
         site = self._here()
         if (moved := self._moved()) is not None:
             self._said.append(moved)
-        data = self._page.screenshot(type="png")
+        data = self._page.screenshot(type="png", style=_NO_MOUSE)
         if len(data) > MAX_PICTURE_BYTES:
             raise BrowserError("The picture of this page is too large to send.", "too_large")
         width, height = _size_of(data)
@@ -1169,16 +1264,30 @@ class Session:
 class Browsers:
     """The browsers of all agents on this computer."""
 
-    def __init__(self, allowed: str = "", *, visible: bool = True, path: str | None = None) -> None:
+    def __init__(
+        self, allowed: str = "", *, visible: bool = True, path: str | None = None, app: str = ""
+    ) -> None:
         self.allowed = sites_of(allowed)
         self.visible = visible
+        self.app = known_browser(app)
         self._path = path
         self._sessions: dict[str, Session] = {}
         self._lock = threading.Condition()
         self._proxy: Proxy | None = None
 
     def path(self) -> str | None:
-        return self._path or find_browser()
+        if self._path:
+            return self._path
+        found = find_browser(self.app)
+        return found[1] if found else None
+
+    def missing(self) -> str:
+        if not self.app or not installed_browsers():
+            return MISSING
+        return (
+            f"{_NAMES[self.app]} isn't on this computer any more. Choose another browser in "
+            "Settings → This computer → Local node → Browser."
+        )
 
     def info(self) -> dict[str, Any]:
         """For the page with the switch: whether it can work here."""
@@ -1186,11 +1295,17 @@ class Browsers:
             import playwright  # noqa: F401
         except ImportError:
             return {"available": False, "reason": NOT_INSTALLED}
-        path = self.path()
-        if path is None:
-            return {"available": False, "reason": MISSING}
-        name = "Microsoft Edge" if "edge" in path.lower() else "Google Chrome"
-        return {"available": True, "browser": name, "visible": self.visible, "sites": self.allowed}
+        here = [{"id": key, "name": _NAMES[key]} for key in installed_browsers()]
+        found = find_browser(self.app)
+        if found is None and self._path is None:
+            return {"available": False, "reason": self.missing(), "browsers": here}
+        return {
+            "available": True,
+            "browser": _NAMES[found[0]] if found else "Google Chrome",
+            "browsers": here,
+            "visible": self.visible,
+            "sites": self.allowed,
+        }
 
     def proxy(self) -> Proxy:
         with self._lock:
@@ -1257,7 +1372,9 @@ class Browsers:
         seen.remember = seen.remember and tool == "browser_click"
         return seen
 
-    def act(self, key: str, tool: str, arguments: dict[str, Any]) -> str | Saved | Picture:
+    def act(
+        self, key: str, tool: str, arguments: dict[str, Any], name: str = ""
+    ) -> str | Saved | Picture:
         """An action that the controller signed, with the website and the words that
         the user saw. Both are compared with the page as it is now."""
         site, what = str(arguments.get("site") or ""), arguments.get("what")
@@ -1269,6 +1386,7 @@ class Browsers:
             if not self._alive(session):
                 session.kill()
                 session = self._session(key, new=True)
+            session.name = _one_line(name, 40) or session.name
             return session.do(lambda: session.open(address, site))
         session = self._session(key)
         if tool == "browser_read":

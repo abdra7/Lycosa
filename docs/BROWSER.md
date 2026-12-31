@@ -1,7 +1,7 @@
 # The browser of an agent
 
 An agent or a bot can open a website, read it, fill in a form and click a button, in the
-Microsoft Edge or Google Chrome that is on your computer. It is off until you turn it on.
+Microsoft Edge, Google Chrome or Brave that is on your computer. It is off until you turn it on.
 
 [Web search](BOTS.md#web-search) finds pages and reads simple ones. The browser is for pages
 that need a program to show anything, and for doing something on a page.
@@ -16,12 +16,20 @@ that need a program to show anything, and for doing something on a page.
 | `LYCOSA_BROWSER=true` | turns it on |
 | `LYCOSA_BROWSER_SITES=github.com,*.example.com` | the websites on your list |
 | `LYCOSA_BROWSER_VISIBLE=false` | hides its window |
+| `LYCOSA_BROWSER_APP=brave` | which browser: `edge`, `chrome` or `brave`; without it the first that is there |
 
 It counts for the bots and CLI sessions of this computer that have a folder. In a bot's
 *Settings* you can take it from that bot. **An agent of a workflow has it only when you turn
 it on** in the agent's *Settings*, because a workflow can start by itself.
 
-Without Edge and Chrome, the page and the agent say so. Lycosa downloads no browser.
+**Browser that agents use** lists the ones that are installed. Firefox, Safari and the DuckDuckGo
+app aren't among them: Lycosa can't lead them. When the one you chose is gone, the page says so,
+and no other is taken instead. Without any of them, the page and the agent say so. Lycosa
+downloads no browser.
+
+In its window you see **the agent's mouse with its name**: it goes to each button and field
+before it uses them. Your own mouse stays yours. In the chat, the picture after a click at a
+place has it too.
 
 ## What asks
 

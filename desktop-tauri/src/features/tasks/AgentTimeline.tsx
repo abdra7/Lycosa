@@ -10,7 +10,7 @@ import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
 import { Question } from "./AgentAsks";
-import { PagePicture, PlacePicture, type Place } from "./Pictures";
+import { PagePicture, PlacePicture, type Mouse, type Place } from "./Pictures";
 import { BROWSER_TOOLS, browserStep, fieldsOf, inWords, ruleName } from "./browserWords";
 
 export const AGENT_MODES = [
@@ -212,10 +212,12 @@ function callText(args: unknown): string {
   return given.length === 1 ? short(given[0]![1]) : given.map(([key, value]) => `${key}: ${short(value)}`).join(" · ");
 }
 
-export function AgentEventRow({ event: e, session, decided, waiting, answers, undone, disabled, onDecide, onAnswer, onUndo }: {
+export function AgentEventRow({ event: e, session, name = "Agent", decided, waiting, answers, undone, disabled, onDecide, onAnswer, onUndo }: {
   event: AgentEvent;
   /** The agent session, for its pictures. */
   session?: string;
+  /** The agent's name, beside its mouse. */
+  name?: string;
   decided: boolean;
   /** The agent is waiting for its user right now. */
   waiting: boolean;
@@ -253,7 +255,7 @@ export function AgentEventRow({ event: e, session, decided, waiting, answers, un
         {paths.length > 0 && <span className="muted"> · {paths.map((x) => `${x.change} ${x.path}`).join(", ")}</span>}
         {ok && typeof p["checkpoint_id"] === "string" && onUndo && !undone && <Button variant="text" onClick={() => onUndo(String(p["checkpoint_id"]))}>Undo</Button>}
       </p>;
-      return session && p["picture_id"] ? <>{line}<PagePicture session={session} id={String(p["picture_id"])} line={String(p["picture"])} /></> : line;
+      return session && p["picture_id"] ? <>{line}<PagePicture session={session} id={String(p["picture_id"])} line={String(p["picture"])} mouse={p["mouse"] as Mouse | undefined} name={name} /></> : line;
     }
     case "approval_requested":
       if (p["tool"] === "run_command") return <CommandApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;

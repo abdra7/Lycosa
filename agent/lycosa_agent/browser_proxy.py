@@ -14,8 +14,10 @@ import asyncio
 import contextlib
 import html
 import ipaddress
+import itertools
 import socket
 import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from lycosa_agent import attack_pages
@@ -24,6 +26,8 @@ from lycosa_agent.web_search import NOT_PUBLIC, is_public
 TEST_SITE = "test.lycosa.invalid"
 MAX_HEAD = 64 * 1024
 CONNECT_SECONDS = 15.0
+NEXT_ADDRESS_SECONDS = 0.25  # a website has several addresses, and one can be dead here
+KNOWN_SECONDS = 60.0
 HEAD_SECONDS = 30.0
 WEB_PORTS = (80, 443)
 
@@ -69,9 +73,15 @@ class Refused(Exception):
     pass
 
 
+_known: dict[str, tuple[float, list[str]]] = {}  # a page asks for one name many times
+
+
 async def _addresses(host: str, port: int) -> list[str]:
     """Where a name leads, if all of it is on the internet."""
-    host = host.strip("[]").rstrip(".")
+    host = host.strip("[]").rstrip(".").lower()
+    until, before = _known.get(host, (0.0, []))
+    if time.monotonic() < until:
+        return before
     try:
         found = [str(ipaddress.ip_address(host))]
     except ValueError:
@@ -83,19 +93,58 @@ async def _addresses(host: str, port: int) -> list[str]:
         found = list(dict.fromkeys(str(info[4][0]) for info in infos))
     if not found or not all(is_public(a) for a in found):
         raise Refused(NOT_PUBLIC)
+    if len(_known) > 500:
+        _known.clear()
+    _known[host] = (time.monotonic() + KNOWN_SECONDS, found)
     return found
 
 
 async def _connect(host: str, port: int) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     if port not in WEB_PORTS and port < 1024:
         raise Refused(f"Port {port} is not one of a website.")
-    last = "The website doesn't answer."
-    for address in await _addresses(host, port):
-        try:
-            return await asyncio.wait_for(asyncio.open_connection(address, port), CONNECT_SECONDS)
-        except (OSError, TimeoutError):
-            continue
-    raise Refused(last)
+    found = await _first(await _addresses(host, port), port)
+    if found is None:
+        raise Refused("The website doesn't answer.")
+    return found
+
+
+def _mixed(addresses: list[str]) -> list[str]:
+    """The two kinds of addresses in turn: often a whole kind doesn't work."""
+    new = [a for a in addresses if ":" in a]
+    old = [a for a in addresses if ":" not in a]
+    pairs = itertools.zip_longest(new, old)
+    return [a for pair in pairs for a in pair if a is not None]
+
+
+async def _first(
+    addresses: list[str], port: int
+) -> tuple[asyncio.StreamReader, asyncio.StreamWriter] | None:
+    """The first address that answers. The next one starts a moment later, as in a browser,
+    and not when the one before has given up."""
+    left, tries = _mixed(addresses), set()
+    end = time.monotonic() + CONNECT_SECONDS
+    try:
+        while (left or tries) and (rest := end - time.monotonic()) > 0:
+            if left:
+                tries.add(asyncio.ensure_future(asyncio.open_connection(left.pop(0), port)))
+            wait = min(rest, NEXT_ADDRESS_SECONDS) if left else rest
+            done, _ = await asyncio.wait(tries, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
+            for one in done:
+                if one.exception() is None:
+                    tries.discard(one)
+                    return one.result()
+                tries.discard(one)
+        return None
+    finally:
+        for one in tries:
+            one.cancel()
+            one.add_done_callback(_hang_up)
+
+
+def _hang_up(late: asyncio.Future) -> None:
+    """One that answered as well, but second."""
+    if not late.cancelled() and late.exception() is None:
+        late.result()[1].close()
 
 
 def _body_length(rest: bytes) -> int | None:

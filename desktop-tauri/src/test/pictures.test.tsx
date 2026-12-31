@@ -42,6 +42,18 @@ describe("a picture of a web page in the chat", () => {
     expect(fake.apiCall("GET", "/api/v1/agent/sessions/a1/pictures")).toHaveLength(1);
   });
 
+  it("shows the agent's mouse with its name where it clicked", async () => {
+    const clicked = saw(2);
+    const { log, user } = await chat(["p1", "p2"], saw(1), { ...clicked, payload: { ...clicked.payload, tool: "browser_point", mouse: { x: 320, y: 180 } } });
+    const picture = await within(log).findByRole("button", { name: `Open ${LINE(2)}` });
+    const mouse = picture.querySelector<HTMLElement>(".agent-mouse")!;
+    expect(mouse).toHaveTextContent("Eyes");
+    expect([mouse.style.left, mouse.style.top]).toEqual(["25%", "25%"]);
+    expect((await within(log).findByRole("button", { name: `Open ${LINE(1)}` })).querySelector(".agent-mouse")).toBeNull();
+    await user.click(picture);
+    await waitFor(() => expect(screen.getByRole("dialog").querySelector(".agent-mouse")).toHaveTextContent("Eyes"));
+  });
+
   it("opens big, with the ones before and after it, in real size, and closes", async () => {
     const { log, user } = await chat(["p1", "p2", "p3"], saw(1), saw(2), saw(3));
     await user.click(await within(log).findByRole("button", { name: `Open ${LINE(2)}` }));

@@ -1660,6 +1660,8 @@ async def _execute(
     if risk in (BROWSER, LOOK, POINT):
         answer_seconds = BROWSER_ANSWER_SECONDS
         _set_state(session, browser_used=True)
+        # beside its mouse in the browser; a computer from before doesn't read it
+        body["agent_name"] = str(session.state.get("bot") or session.title or "")[:200]
         looks.acted(session.id)
     if risk in (DESTRUCTIVE, COMMAND, EXTERNAL, BROWSER, POINT):
         # the agent runs destructive actions, commands and MCP tools only with this
@@ -1750,6 +1752,8 @@ async def _record_result(
         pictured["picture"] = result["picture"]
         if (look := looks.newest(session.id)) is not None and look.call_id == call.id:
             pictured["picture_id"] = gallery.keep(session.id, look.image.data)
+        if risk == POINT:  # the page as it was a moment after the click there
+            pictured["mouse"] = {"x": arguments["x"], "y": arguments["y"]}
     await emit(
         db,
         session,

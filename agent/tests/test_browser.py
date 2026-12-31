@@ -191,6 +191,7 @@ def net(monkeypatch):
 
     monkeypatch.setattr(browser_proxy, "_connect", connect)
     monkeypatch.setattr(socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(browser_proxy, "_known", {})
     yield net
     net.close()
 
@@ -918,10 +919,10 @@ def test_a_crash_of_the_agent_leaves_no_browser(tmp_path):
 
 
 def test_without_a_browser_it_says_so(monkeypatch):
-    monkeypatch.setattr(browser, "find_browser", lambda: None)
+    monkeypatch.setattr(browser, "find_browser", lambda *_: None)
     without = Browsers()
     if without.info().get("reason") != browser.NOT_INSTALLED:
-        assert "no Microsoft Edge and no Google Chrome" in without.info()["reason"]
+        assert "no Microsoft Edge, no Google Chrome and no Brave" in without.info()["reason"]
     try:
         with pytest.raises(BrowserError) as failed:
             without.act("a", "browser_open", {"url": "https://example.com/", "site": "example.com"})

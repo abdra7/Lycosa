@@ -110,7 +110,7 @@ def test_the_settings_turn_it_on(root, tmp_path, monkeypatch):
 
 
 def test_without_a_browser_the_tools_are_not_offered(runner, monkeypatch):
-    monkeypatch.setattr("lycosa_agent.browser.find_browser", lambda: None)
+    monkeypatch.setattr("lycosa_agent.browser.find_browser", lambda *_: None)
     assert not [t for t in runner.tool_defs() if t["id"].startswith("browser")]
     assert runner.browser_info()["available"] is False
 
@@ -214,7 +214,7 @@ def test_the_answer_with_a_picture_is_the_example_that_the_controller_reads(
 ):
     data = base64.b64decode(EXAMPLE["picture"]["base64"])
     given = Picture(data, EXAMPLE["picture"]["line"], EXAMPLE["result"]["content"])
-    monkeypatch.setattr(runner.browsers, "act", lambda key, tool, arguments: given)
+    monkeypatch.setattr(runner.browsers, "act", lambda *_: given)
     call = {"tool": "browser_look", "arguments": {}, "workspace": str(root.resolve())}
     answer = runner.run(call_id="c1.aaaaaaaaaaaa", **call).public()
     assert {**answer, "duration_ms": 0} == EXAMPLE

@@ -24,12 +24,18 @@ adheres to [Semantic Versioning](https://semver.org/).
   map, you see that part of the page with a ring on it, and are asked every time. Your own mouse never moves. For Claude, GPT-5.4
   and later, and Gemini 3 and later. See
   [the browser of an agent](docs/BROWSER.md#clicking-a-place-in-the-picture).
+- **Choose the browser that agents use:** Microsoft Edge, Google Chrome or Brave, of those that
+  are installed. *Settings → This computer → Local node → Browser*.
+- **You see the agent's mouse, with its name,** in the window of its browser and on the picture
+  after a click.
 - **Six pages that attack an agent,** to see how a model behaves on a page that tries to steer it.
   They are made on your computer, and nothing goes out. The audit log says how it went. See
   [pages that attack the agent](docs/BROWSER.md#pages-that-attack-the-agent).
 
 ### Fixed
 
+- **A page could wait many seconds in the agent's browser** for an address of the website that
+  doesn't answer, and up to 3 more after each step.
 - **A picture that a tool brought back reached only models in Ollama.** For all others, the
   Claude plan too, it was dropped without a word.
 

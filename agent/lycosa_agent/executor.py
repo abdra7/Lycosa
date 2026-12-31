@@ -92,6 +92,8 @@ class ToolCallRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     workspace: str = Field(min_length=1, max_length=1024)
     approval: ToolApproval | None = None
+    # beside the agent's mouse in its browser; older controllers don't say it
+    agent_name: str = Field(default="", max_length=200)
 
 
 class RollbackRequest(BaseModel):
@@ -373,6 +375,7 @@ def create_app(
             arguments=body.arguments,
             workspace=body.workspace,
             approval=body.approval.model_dump() if body.approval else None,
+            agent_name=body.agent_name,
         )
         return result.public()
 

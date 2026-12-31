@@ -387,13 +387,31 @@ describe("the browser of a computer (ADR-075)", () => {
     expect(screen.queryByText(/no Microsoft Edge/)).toBeNull();
     const sent = () => fake.called("standalone_set_browser").map((c) => (c.args as { browser: unknown }).browser);
     await user.click(box);
-    expect(sent()).toEqual([{ sites: "", visible: true }]);
+    expect(sent()).toEqual([{ sites: "", visible: true, app: "" }]);
     expect(await screen.findByText(/no Microsoft Edge and no Google Chrome/)).toBeInTheDocument();
     await user.type(await screen.findByLabelText(/Websites to open/), "github.com");
     await user.click(screen.getByRole("button", { name: "Save websites" }));
     await user.click(await screen.findByRole("checkbox", { name: /Show its window/ }));
     await user.click(screen.getByRole("checkbox", { name: /use a browser on this computer/ }));
-    expect(sent().slice(1)).toEqual([{ sites: "github.com", visible: true }, { sites: "github.com", visible: false }, null]);
+    expect(sent().slice(1)).toEqual([{ sites: "github.com", visible: true, app: "" }, { sites: "github.com", visible: false, app: "" }, null]);
+  });
+
+  it("is the one that the owner chooses, of those that are installed", async () => {
+    const saved = { sites: "github.com", visible: true, app: "" };
+    const running = { ...STANDALONE_OFF, phase: "running", enabled: true, localNode: true, localNodeName: PC.name, browser: saved };
+    const browsers = [{ id: "edge", name: "Microsoft Edge" }, { id: "brave", name: "Brave" }];
+    const fake = signedIn().on("standalone_status", running).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", listing({ available: true, browsers }));
+    fake.on("standalone_set_browser", (args: { browser?: unknown }) => fake.emit("lycosa://standalone", { ...running, browser: args.browser }));
+    renderApp(fake);
+    const user = userEvent.setup();
+    await openPage("This computer");
+    const choice = await screen.findByRole("combobox", { name: "Browser that agents use" });
+    await waitFor(() => expect(within(choice).getAllByRole("option").map((o) => o.textContent)).toEqual(["Automatic (Microsoft Edge)", "Microsoft Edge", "Brave"]));
+    await user.selectOptions(choice, "Brave");
+    expect(fake.called("standalone_set_browser")[0]!.args).toEqual({ browser: { ...saved, app: "brave" } });
+    await waitFor(() => expect(choice).toHaveValue("brave"));
+    await user.selectOptions(choice, "auto");
+    expect(fake.called("standalone_set_browser")[1]!.args).toEqual({ browser: saved });
   });
 
   it("is said in what a bot may do, and can be taken from one bot", async () => {

@@ -1572,6 +1572,9 @@ fn validate_web_search(web: WebSearch) -> Result<WebSearch, String> {
 /// The websites as the agent reads them (agent/lycosa_agent/browser.py, sites_of).
 /// A wrong one would keep the local node from starting, so it is refused here.
 fn validate_browser(browser: Browser) -> Result<Browser, String> {
+    if !["", "edge", "chrome", "brave"].contains(&browser.app.as_str()) {
+        return Err("Lycosa doesn't know this browser".into());
+    }
     let mut sites: Vec<String> = Vec::new();
     for word in browser
         .sites
@@ -1620,6 +1623,7 @@ fn validate_browser(browser: Browser) -> Result<Browser, String> {
     Ok(Browser {
         sites: sites.join("\n"),
         visible: browser.visible,
+        app: browser.app,
     })
 }
 
@@ -1953,7 +1957,11 @@ mod tests {
         let with = |sites: &str| Browser {
             sites: sites.into(),
             visible: false,
+            app: "brave".into(),
         };
+        let mut unknown = with("");
+        unknown.app = "C:\\evil.exe".into();
+        assert!(sup.set_browser(Some(unknown)).await.is_err());
         for bad in [
             "*",
             "com",

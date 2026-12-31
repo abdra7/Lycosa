@@ -132,7 +132,9 @@ def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None
             checkpoints,
             commands=settings.agent_commands,
             mcp=_mcp_servers(settings),
-            browsers=Browsers(settings.browser_sites, visible=settings.browser_visible)
+            browsers=Browsers(
+                settings.browser_sites, visible=settings.browser_visible, app=settings.browser_app
+            )
             if settings.browser
             else None,
         )
