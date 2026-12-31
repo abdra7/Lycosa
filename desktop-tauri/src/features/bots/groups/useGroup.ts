@@ -80,4 +80,3 @@ export function useGroup(id: string | null) {
   };
   return { page, acting, act, put, older };
 }
-export type OpenGroup = ReturnType<typeof useGroup>;
