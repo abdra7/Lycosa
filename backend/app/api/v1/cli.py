@@ -9,7 +9,8 @@ and connected to each other (ADR-058). So are its blocks, which do something
 else than ask a model (ADR-062). Runs of a workflow: agent_workflows.py.
 
 And so are the chats with a bot (ADR-070): each prompt takes the settings, name
-and instructions of the bot. The bots themselves: bots.py.
+and instructions of the bot. The bots themselves: bots.py. A bot in a group has a chat
+there too, which only the group writes to (ADR-087): bot_groups.py.
 """
 
 import asyncio
@@ -38,6 +39,7 @@ from app.llm.types import TokenTotals, Usage
 from app.models import (
     AgentWorkflowRun,
     Bot,
+    BotGroupMember,
     CliSession,
     CliWorkspace,
     LLMProviderAccount,
@@ -66,6 +68,7 @@ from app.schemas.task import TaskCreate, TaskOut
 from app.services import chat_history, node_models, workflow_blocks
 from app.services.agent_workflow import Link
 from app.services.audit import audit
+from app.services.bot_groups import GroupTurn, TurnFailed
 from app.services.knowledge.router import RetrievalResult, UnknownCollectionError, retrieve
 from app.services.orchestrator import stop_task, submit_task, unknown_collection_message
 
@@ -214,6 +217,19 @@ async def _ensure_idle(db: AsyncSession, session_id: uuid.UUID) -> None:
         raise HTTPException(409, "This session's agent is working. Wait for it or stop it.")
 
 
+def in_a_group():
+    """A session that is a bot's chat behind a group: no list shows it."""
+    return CliSession.id.in_(select(BotGroupMember.session_id))
+
+
+async def _only_its_group_writes(db: AsyncSession, session_id: uuid.UUID) -> None:
+    """A chat of a group has one door: what goes in from outside would skip its rules and
+    be missing in what everybody sees (ADR-087)."""
+    member = select(BotGroupMember.bot_id).where(BotGroupMember.session_id == session_id)
+    if await db.scalar(member) is not None:
+        raise HTTPException(409, "This chat belongs to a group of bots. Write in the group.")
+
+
 async def _follow_bot(db: AsyncSession, session: CliSession) -> None:
     """A prompt in a bot's chat runs with the bot's settings as they are now, and
     not at all while the bot is stopped (ADR-070). The bot's row stays locked
@@ -356,6 +372,11 @@ async def _sync_agent(
     in_workflow = place is not None and place.kind == "workflow"
     state["browser"] = config.browser is True if in_workflow else config.browser is not False
     state["browser_ends"] = state["in_workflow"] = in_workflow
+    member = select(BotGroupMember.bot_id).where(BotGroupMember.session_id == session.id)
+    # in a group every action asks, every time (ADR-087)
+    in_group = await db.scalar(member) is not None
+    if in_group:
+        state["group"] = True
     bot, purpose = await _role(db, session)
     for key, value in (("bot", bot), ("purpose", purpose)):
         if value:
@@ -364,7 +385,7 @@ async def _sync_agent(
             state.pop(key, None)
     agent.state = state
     agent.title = session.name[:80]
-    agent.mode = config.mode
+    agent.mode = "agent" if in_group and config.mode == "autonomous" else config.mode
     # settings can still name an account that was deleted since
     known = settings.llm_account_id and await db.get(LLMProviderAccount, settings.llm_account_id)
     agent.account_id = settings.llm_account_id if known else None
@@ -614,7 +635,7 @@ async def list_sessions(
         (
             await db.scalars(
                 select(CliSession)
-                .where(CliSession.workspace_id == workspace_id)
+                .where(CliSession.workspace_id == workspace_id, ~in_a_group())
                 .order_by(CliSession.created_at, CliSession.id)
             )
         ).all()
@@ -696,6 +717,7 @@ async def patch_session(
     if "depends_on" in fields:
         await _lock_connections(db, session_id, principal)
     session = await _locked_session(db, session_id, principal)
+    await _only_its_group_writes(db, session_id)
     if fields - _BOARD_FIELDS:
         await _ensure_idle(db, session_id)
     if body.depends_on is not None:
@@ -751,6 +773,7 @@ async def patch_session(
 async def delete_session(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> None:
     await _lock_connections(db, session_id, principal)
     session = await _locked_session(db, session_id, principal)
+    await _only_its_group_writes(db, session_id)
     await _ensure_idle(db, session_id)
     if await db.get(Bot, session.workspace_id) is not None:
         await _forget_tasks(db, [session_id])
@@ -961,8 +984,10 @@ async def dispatch_prompt(
     session_id: uuid.UUID,
     prompt: str,
     without: Collection[Link] = (),
+    group: GroupTurn | None = None,
 ) -> Task:
-    """Run one chat-mode prompt to its end, whether or not the caller stays."""
+    """Run one chat-mode prompt to its end, whether or not the caller stays. `group`: it is
+    this bot's turn in a group."""
 
     async def _run() -> Task:
         async with get_runtime_sessionmaker()() as db:
@@ -970,6 +995,8 @@ async def dispatch_prompt(
             if session.archived:
                 raise HTTPException(409, "Restore this session before sending a prompt.")
             await _not_a_block(db, session_id)
+            if group is None:
+                await _only_its_group_writes(db, session_id)
             await _ensure_idle(db, session_id)
             await _follow_bot(db, session)
             settings = CliSettings.model_validate(session.settings)
@@ -981,19 +1008,24 @@ async def dispatch_prompt(
             task_body = TaskCreate(
                 prompt=prompt.strip(), node_id=session.node_id, **settings.task_fields()
             )
+            role = await _role(db, session)
+            if group is None:
+                said = await _with_history(db, session, task_body.prompt)
+                answers = await _others_answers(db, session, without)
+            else:  # its history is the shared transcript, not this chat
+                heard = await _heard(db, group, session, settings)
+                said = f"{heard}\n\nThe user's message, which you answer now:\n\n{task_body.prompt}"
+                answers = None
+                await _begin(db, group)
             return await submit_task(
                 db,
                 task_body,
                 created_by_user_id=principal.id if principal.type == "user" else None,
                 created_by_api_key_id=principal.id if principal.type == "api_key" else None,
                 cli_session_id=session_id,
-                execution_prompt=_with_role(
-                    session,
-                    await _role(db, session),
-                    await _others_answers(db, session, without),
-                    await _with_history(db, session, task_body.prompt),
-                ),
+                execution_prompt=_with_role(session, role, answers, said),
                 implicit_knowledge=False,  # only the knowledge the settings name
+                documents=group.documents if group is not None else None,
             )
 
     # The task and its session link survive a disconnected/reloaded desktop.
@@ -1005,6 +1037,27 @@ async def dispatch_prompt(
 
     dispatch.add_done_callback(log_unexpected_failure)
     return await asyncio.shield(dispatch)
+
+
+async def _heard(
+    db: AsyncSession, group: GroupTurn, session: CliSession, settings: CliSettings
+) -> str:
+    try:
+        return await group.hear(
+            db,
+            tools=settings.agent.mode != "chat",
+            home=await _stays_home(db, session.node_id, settings),
+            consent=settings.agent.cloud_consent,
+        )
+    except TurnFailed as exc:
+        raise HTTPException(409, str(exc)) from None
+
+
+async def _begin(db: AsyncSession, group: GroupTurn) -> None:
+    try:
+        await group.begin(db)
+    except TurnFailed as exc:
+        raise HTTPException(409, str(exc)) from None
 
 
 async def _agent_knowledge(
@@ -1054,14 +1107,18 @@ async def start_agent_prompt(
     again: bool = False,
     without: Collection[Link] = (),
     alone: bool = False,
+    group: GroupTurn | None = None,
 ) -> tuple[CliSession, AgentSession]:
     """`again`: the model had too many requests; go on with that turn if it is
-    still the last one. `alone`: nobody is there to answer a question."""
+    still the last one. `alone`: nobody is there to answer a question. `group`: it is
+    this bot's turn in a group."""
     if principal.type != "user":
         raise HTTPException(403, "Agent modes need a user session")
     session = await _locked_session(db, session_id, principal)
     if session.archived:
         raise HTTPException(409, "Restore this session before sending a prompt.")
+    if group is None:
+        await _only_its_group_writes(db, session_id)
     await _follow_bot(db, session)
     settings = CliSettings.model_validate(session.settings)
     if settings.agent.mode == "chat":
@@ -1087,6 +1144,10 @@ async def start_agent_prompt(
             )
             builds_on = [s.id for s in await sources(db, session, without)]
             note = await worktrees.prepare(db, agent, branch, builds_on)
+        heard = None
+        if group is not None:
+            heard = await _heard(db, group, session, settings)
+            await _begin(db, group)
         await agent_runtime.start_turn(
             db,
             agent,
@@ -1097,6 +1158,7 @@ async def start_agent_prompt(
             note=note,
             said=said,
             alone=alone,
+            heard=heard,
         )
     except agent_runtime.RuntimeError_ as exc:
         raise HTTPException(exc.status, str(exc)) from None
