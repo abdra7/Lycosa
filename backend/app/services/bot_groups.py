@@ -48,7 +48,8 @@ STALE_ERROR = (
 )
 BROKE = "Something went wrong in Lycosa. Look at its log."
 PLAN_STATES = {
-    "waiting": "Proposed a workflow. The user hasn't decided yet, and nothing is created.",
+    "waiting": "Proposed a workflow. The user sees it as a card in this chat, and only the user "
+    "decides about it, there. Nothing is created yet.",
     "approved": "Proposed a workflow. The user said yes, and it is created.",
     "discarded": "Proposed a workflow. The user said no, and nothing was created.",
 }
@@ -258,6 +259,11 @@ class GroupTurn:
             f"bots are {_together(others) if others else 'gone'}. You answer one after the other, "
             "and now it is your turn."
         ]
+        if not self._tools:
+            parts[0] += (
+                " You have no tools here and only write, so you can't do or set up anything: "
+                "don't offer it."
+            )
         if self.why == "sums_up":
             parts[0] += (
                 " Your part: sum up in a few sentences what the others answered to the user's "

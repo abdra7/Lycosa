@@ -324,7 +324,11 @@ async def test_one_plan_in_a_turn_and_words_of_lycosa_when_the_model_has_none(pl
 async def test_the_others_hear_of_the_plan_and_what_became_of_it(planned, models, lab):  # noqa: F811
     url, plan = await planned()
     told = lines_of(models.seen("Chat"))[-1]
-    assert told["proposed_workflow"] == "Weekly summary" and "nothing is created" in str(told)
+    assert told["proposed_workflow"] == "Weekly summary" and "Nothing is created" in str(told)
+    # seen on a real PC: the next bot planned the same again and offered to set the schedule
+    assert "only the user decides" in str(told)
+    assert "you can't do or set up anything" in models.seen("Chat")
+    assert "you can't do or set up anything" not in models.seen("Automator")
     assert "Read the notes of this week" not in models.seen("Chat")
     await lab.call("POST", f"{url}/actions/{plan['id']}/approve", schedule=MONDAY)
     await lab.send(url.rsplit("/", 1)[1], "@Chat is it there?")
