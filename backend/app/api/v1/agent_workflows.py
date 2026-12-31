@@ -60,7 +60,7 @@ from app.services.workflow_blocks import BlockFailed
 router = APIRouter(prefix="/cli", tags=["cli"])
 POLL_SECONDS = 0.5
 MAX_AGENTS = 50
-_MODEL_KEYS = (
+MODEL_KEYS = (
     "provider",
     "route",
     "llm_account_id",
@@ -89,7 +89,7 @@ async def _look(session_id: uuid.UUID) -> tuple[Any, agent_workflow.Place]:
         session = await db.get(CliSession, session_id)
         if session is None:
             return None, None
-        model = [str(session.settings.get(k)) for k in _MODEL_KEYS] + [str(session.node_id)]
+        model = [str(session.settings.get(k)) for k in MODEL_KEYS] + [str(session.node_id)]
         return model, await _place(db, session)
 
 
@@ -259,7 +259,7 @@ async def use_model_for_all(
     )
     if source is None:
         raise HTTPException(404, "Agent not found")
-    model = {k: source.settings.get(k) for k in _MODEL_KEYS}
+    model = {k: source.settings.get(k) for k in MODEL_KEYS}
     changed, kept = [], []
     others = select(CliSession.id).where(
         CliSession.workspace_id == workspace_id,

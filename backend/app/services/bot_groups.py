@@ -47,14 +47,18 @@ STALE_ERROR = (
     "them will come. Send your message again."
 )
 BROKE = "Something went wrong in Lycosa. Look at its log."
+PLAN_STATES = {
+    "waiting": "Proposed a workflow. The user hasn't decided yet, and nothing is created.",
+    "approved": "Proposed a workflow. The user said yes, and it is created.",
+    "discarded": "Proposed a workflow. The user said no, and nothing was created.",
+}
 EVENT = "bot_group.changed"
 EVENT_SECONDS = 1.0
 
 # These bring nothing out of the user's folder into a bot's conversation. Every tool that
 # isn't named here counts as one that can.
 _NOT_THE_FOLDER = {
-    own_tools.ASK,
-    own_tools.PLAN,
+    *own_tools.NAMES,
     context.EARLIER,  # an earlier result once more: the call that brought it is counted
     agent_runtime.WEB_SEARCH,
     "mcp__lycosa_web__web_fetch",
@@ -75,6 +79,7 @@ class Answer:
     did: dict[str, int] = field(default_factory=dict)
     steps: dict[str, Any] | None = None
     from_folder: bool = False
+    plan: dict[str, Any] | None = None  # a workflow that the bot proposes
 
 
 # (run, bot, why it is its turn) -> its answer; raises TurnFailed
@@ -230,16 +235,20 @@ class GroupTurn:
                     text = text[:ANSWER_CHARS] + " … (shortened)"
                 who = {"from": "user"} if row.kind == "user" else {"from": "bot", "name": row.name}
                 said = {**({"from": "you"} if mine else who), "text": text}
+                if row.action is not None:
+                    said["proposed_workflow"] = row.action["name"]
                 self.heard_folder = self.heard_folder or row.from_folder
+            if row.action is not None:
+                said["about_the_plan"] = PLAN_STATES[str(row.action_state)]
             line = as_line(said)
             left -= len(said["text"])
             if left < 0:
                 break
             lines.append(line)
         names = {m.bot_id: w.name for m, w, _ in await rows_of(db, [self.group_id])}
-        return self._words(names, lines[::-1])
+        return self._words(names, lines[::-1], group.may_ask_each_other)
 
-    def _words(self, names: dict[uuid.UUID, str], lines: list[str]) -> str:
+    def _words(self, names: dict[uuid.UUID, str], lines: list[str], may_ask: bool) -> str:
         def quoted(name: str) -> str:
             return as_line({"name": name})[9:-1]
 
@@ -253,6 +262,17 @@ class GroupTurn:
             parts[0] += (
                 " Your part: sum up in a few sentences what the others answered to the user's "
                 "message."
+            )
+        elif self.why == "asked":
+            parts[0] += (
+                " Another bot gave you this turn: add what it needs from you for the user's "
+                "message."
+            )
+        if may_ask and others:
+            parts[0] += (
+                " When you can't finish without one of them, end with a line that begins with "
+                "@ and its name, and say what you need: it answers next. Otherwise write no such "
+                "line."
             )
         if lines:
             parts.append(
@@ -412,10 +432,7 @@ async def start(
         status="running",
         hops=0,
         max_hops=group.max_hops,
-        turns=[
-            {"bot_id": str(t.bot), "name": names[t.bot], "why": t.why, "status": "waiting"}
-            for t in turns
-        ],
+        turns=_waiting(turns, names),
     )
     db.add(run)
     await db.flush()
@@ -517,6 +534,7 @@ async def _answered(
             await add_message(db, group_id, "note", f"{name} didn't answer: {error}", **look)
         else:
             _put(run, place, status="succeeded", finished_at=_now())
+            await _hand_over(db, run, place, bot_id, answer.text)
             await add_message(
                 db,
                 group_id,
@@ -525,11 +543,42 @@ async def _answered(
                 did=answer.did or None,
                 steps=answer.steps,
                 from_folder=answer.from_folder,
+                action_id=uuid.uuid4() if answer.plan else None,
+                action=answer.plan,
+                action_state="waiting" if answer.plan else None,
                 **look,
             )
         await db.commit()
     changed(group_id)
     return True
+
+
+async def _hand_over(
+    db: AsyncSession, run: BotGroupRun, place: int, author: uuid.UUID, answer: str
+) -> None:
+    """In a group whose bots may ask each other, the ones that this answer names at the
+    beginning of a line come next. Their turns count like all others, so `max_hops` ends a
+    circle of bots that ask each other."""
+    group = await db.get_one(BotGroup, run.group_id)
+    if not group.may_ask_each_other:
+        return
+    members = as_members(await rows_of(db, [run.group_id]))
+    asked = group_turns.asked_by(answer, author, members)
+    waiting = [group_turns.Turn(uuid.UUID(t["bot_id"]), t["why"]) for t in run.turns[place + 1 :]]
+    names = {m.id: m.name for m in members} | {
+        uuid.UUID(t["bot_id"]): t["name"] for t in run.turns[place + 1 :]
+    }
+    following = group_turns.after_asking(waiting, asked, [m.id for m in members if m.stopped])
+    run.turns = [*run.turns[: place + 1], *_waiting(following, names)]
+
+
+def _waiting(
+    turns: Sequence[group_turns.Turn], names: dict[uuid.UUID, str]
+) -> list[dict[str, Any]]:
+    return [
+        {"bot_id": str(t.bot), "name": names[t.bot], "why": t.why, "status": "waiting"}
+        for t in turns
+    ]
 
 
 async def set_waiting(run_id: uuid.UUID, group_id: uuid.UUID, waiting: bool) -> None:

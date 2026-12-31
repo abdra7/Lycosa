@@ -78,6 +78,13 @@ class BotGroupMessage(Base):
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
+    @property
+    def plan(self) -> dict[str, Any] | None:
+        if self.action is None:
+            return None
+        now = {"state": self.action_state, "workflow_id": self.action_workflow_id}
+        return {**self.action, "id": self.action_id, **now}
+
 
 class BotGroupRun(UUIDPkMixin, Base):
     """The answers to one message of the user."""

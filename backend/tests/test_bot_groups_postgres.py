@@ -39,6 +39,16 @@ from tests.test_bot_groups import (  # noqa: F401
     test_two_fitting_bots_answer_and_the_last_one_sums_up,
     test_what_a_bot_read_in_the_folder_stays_home,
 )
+from tests.test_group_plans import (  # noqa: F401
+    MONDAY,
+    of_workflows,
+    planned,
+    test_a_second_plan_of_that_name_gets_another_one,
+    test_before_the_yes_there_is_nothing_and_after_it_one_of_each,
+    test_the_card_says_all_and_the_workflow_is_exactly_that,
+    test_the_consent_of_the_bot_is_never_copied,
+    test_two_bots_that_call_each_other_without_end,
+)
 
 
 @pytest_asyncio.fixture
@@ -117,6 +127,25 @@ async def test_a_yes_and_a_stop_at_the_same_moment(lab, models, computer):  # no
         assert len(computer.did) == ran
         assert (await lab.page(group))["group"]["run"]["status"] == "stopped"
         computer.did.clear()
+
+
+@pytest.mark.parametrize("rival", ["approve", "discard"])
+async def test_two_clicks_on_a_plan_at_the_same_moment(planned, lab, db_session, rival):  # noqa: F811
+    """One workflow with one run, or none; never two, and never one that was discarded."""
+    url, plan = await planned()
+    path = f"{url}/actions/{plan['id']}"
+    body = {"schedule": MONDAY}
+    first, second = await asyncio.gather(
+        lab.client.post(f"{path}/approve", headers=lab.headers, json=body),
+        lab.client.post(f"{path}/{rival}", headers=lab.headers, json=body),
+    )
+    state = (await lab.call("GET", url))["plans"]["2"]["state"]
+    if rival == "approve":
+        assert (first.status_code, second.status_code, state) == (200, 200, "approved")
+    else:
+        assert sorted((first.status_code, second.status_code)) == [200, 409]
+    many = 1 if state == "approved" else 0
+    assert await of_workflows(db_session) == (many, many, many)
 
 
 # --- the migration ----------------------------------------------------------------------

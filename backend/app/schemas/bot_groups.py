@@ -13,7 +13,8 @@ from pydantic import (
     model_validator,
 )
 
-from app.schemas.cli import Name
+from app.schemas.blocks import Rhythm
+from app.schemas.cli import Name, Purpose
 from app.schemas.task import NonBlankText
 from app.services.group_turns import RoutingMode, Why
 
@@ -77,6 +78,43 @@ class GroupMessageIn(BaseModel):
     text: NonBlankText = Field(max_length=10_000)
 
 
+class PlanStep(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: Name
+    job: Annotated[Purpose, Field(min_length=1)]
+    # what it may do in the bot's folder. "none": it has no tools and only writes
+    folder: Literal["none", "read", "change"] = "none"
+
+
+class WorkflowPlan(BaseModel):
+    """A workflow that a bot proposes: its steps, one after the other."""
+
+    model_config = ConfigDict(extra="forbid")
+    name: Name
+    text: NonBlankText = Field(max_length=10_000)  # what the steps are asked to do
+    steps: list[PlanStep] = Field(min_length=1, max_length=5)
+    schedule: Rhythm | None = None
+
+
+class PlanOut(WorkflowPlan):
+    model_config = ConfigDict(extra="ignore")
+    id: uuid.UUID
+    state: Literal["waiting", "approved", "discarded"]
+    model: str | None  # the bot's, as it was when it proposed the plan
+    folder: str | None  # where its steps work; None: they only write
+    # whose servers get what the steps read there; None: it stays in the user's network
+    leaves_to: str | None
+    workflow_id: uuid.UUID | None
+
+
+class PlanApproval(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # as the user's card shows it, so that nothing else can be approved
+    schedule: Rhythm | None
+    # the user's yes for `leaves_to`: the bot's own is never copied
+    cloud_consent: bool = False
+
+
 class MemberOut(BaseModel):
     bot_id: uuid.UUID
     name: str
@@ -133,6 +171,7 @@ class GroupMessageOut(BaseModel):
     # what the bot did for it, in numbers: files_read, documents, files_changed, …
     did: dict[str, int] | None
     steps: StepsOut | None
+    plan: PlanOut | None
     created_at: datetime
 
 
@@ -165,4 +204,7 @@ class GroupPage(BaseModel):
     group: GroupOut
     messages: list[GroupMessageOut]
     older: bool  # there are messages before these
+    # by the number of its message, what became of each plan: the only thing that changes in
+    # a message which a client has already
+    plans: dict[int, PlanOut]
     question: GroupQuestion | None

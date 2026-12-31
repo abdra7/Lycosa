@@ -6,6 +6,7 @@ the way of today, /agent/sessions/{id}/approvals and /questions. Groups are pers
 import asyncio
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -14,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime import runtime as agent_runtime
 from app.api.deps import DbDep, Principal
+from app.api.v1.agent_workflows import MODEL_KEYS, launch
 from app.api.v1.cli import (
     _AGENT_BUSY,
     _UNFINISHED,
@@ -21,11 +23,16 @@ from app.api.v1.cli import (
     _agent_of,
     _delete_agent,
     _forget_tasks,
+    _normalized,
     _owned_workspaces,
+    _stays_home,
+    add_session,
+    add_workspace,
     dispatch_prompt,
     start_agent_prompt,
 )
 from app.db.session import get_runtime_sessionmaker
+from app.llm import catalog
 from app.llm.accounts import Actor
 from app.models import (
     Bot,
@@ -34,10 +41,13 @@ from app.models import (
     BotGroupMessage,
     BotGroupRun,
     CliSession,
+    CliWorkspace,
+    LLMProviderAccount,
     Task,
     TaskStatus,
 )
 from app.models.agent_session import AgentEvent, AgentSession
+from app.schemas.blocks import ScheduleBlock
 from app.schemas.bot_groups import (
     GroupCreate,
     GroupMessageIn,
@@ -49,8 +59,10 @@ from app.schemas.bot_groups import (
     GroupRunOut,
     MemberOut,
     Participant,
+    PlanApproval,
+    PlanOut,
 )
-from app.schemas.cli import CliSettings
+from app.schemas.cli import CliAgentSettings, CliSettings, SessionCreate, WorkspaceCreate
 from app.services import bot_groups, group_turns
 from app.services.audit import audit
 from app.services.bot_groups import ACTIVE, Answer, GroupTurn, TurnFailed
@@ -59,6 +71,7 @@ from app.services.orchestrator import stop_task
 router = APIRouter(prefix="/bots/groups", tags=["bot groups"])
 POLL_SECONDS = 0.5
 PAGE = 100
+PLANS = 50  # the newest ones whose state a page tells
 _BUSY = "The bots are still answering. Wait for them, or press Stop."
 
 
@@ -204,10 +217,17 @@ async def _page(
             wanted = wanted.where(BotGroupMessage.message_id < before)
         order = wanted.order_by(BotGroupMessage.message_id.desc()).limit(PAGE)
         messages = list(await db.scalars(order))[::-1]
+    plans = (
+        select(BotGroupMessage)
+        .where(BotGroupMessage.group_id == group.id, BotGroupMessage.action_id.is_not(None))
+        .order_by(BotGroupMessage.message_id.desc())
+        .limit(PLANS)
+    )
     return GroupPage(
         group=out,
         messages=[GroupMessageOut.model_validate(m) for m in messages],
         older=bool(messages) and messages[0].message_id > 1 and after is None,
+        plans={m.message_id: PlanOut.model_validate(m.plan) for m in await db.scalars(plans)},
         question=await _question(db, out.run, group.id),
     )
 
@@ -260,17 +280,26 @@ async def _seat(
     await db.flush()
 
 
-async def _saved(db: AsyncSession, principal: Principal, group: BotGroup, what: str) -> GroupPage:
+async def _audit(
+    db: AsyncSession, principal: Principal, group_id: uuid.UUID, what: str, **detail: Any
+) -> None:
     await audit(
         db,
         action=f"bot_group.{what}",
         **principal.audit_actor(),
         resource_type="bot_group",
-        resource_id=str(group.id),
+        resource_id=str(group_id),
+        detail=detail or None,
     )
+
+
+async def _saved(
+    db: AsyncSession, principal: Principal, group_id: uuid.UUID, what: str
+) -> GroupPage:
+    await _audit(db, principal, group_id, what)
     await db.commit()
-    bot_groups.changed(group.id)
-    return await _page(db, await _owned(db, group.id, principal))
+    bot_groups.changed(group_id)
+    return await _page(db, await _owned(db, group_id, principal))
 
 
 @router.get("", response_model=list[GroupOut])
@@ -291,7 +320,7 @@ async def create_group(body: GroupCreate, db: DbDep, principal: OperatorDep) -> 
     db.add(group)
     await db.flush()
     await _seat(db, principal, group, body.participants)
-    return await _saved(db, principal, group, "create")
+    return await _saved(db, principal, group.id, "create")
 
 
 @router.get("/{group_id}", response_model=GroupPage)
@@ -317,7 +346,7 @@ async def change_group(
         await _seat(db, principal, group, body.participants)
     for field in body.model_fields_set - {"participants"}:
         setattr(group, field, getattr(body, field))
-    return await _saved(db, principal, group, "update")
+    return await _saved(db, principal, group.id, "update")
 
 
 @router.delete("/{group_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -331,14 +360,7 @@ async def delete_group(group_id: uuid.UUID, db: DbDep, principal: OperatorDep) -
     await db.execute(delete(BotGroupMessage).where(BotGroupMessage.group_id == group_id))
     await db.execute(delete(BotGroupRun).where(BotGroupRun.group_id == group_id))
     await db.delete(group)
-    await audit(
-        db,
-        action="bot_group.delete",
-        **principal.audit_actor(),
-        resource_type="bot_group",
-        resource_id=str(group_id),
-        detail={"name": group.name},
-    )
+    await _audit(db, principal, group_id, "delete", name=group.name)
     await db.commit()
 
 
@@ -361,13 +383,7 @@ async def send_message(
     for note in _why_silent(choice, rows, group):
         await bot_groups.add_message(db, group_id, "note", note)
     if choice.turns:
-        await audit(
-            db,
-            action="bot_group.run.start",
-            **principal.audit_actor(),
-            resource_type="bot_group",
-            resource_id=str(group_id),
-        )
+        await _audit(db, principal, group_id, "run.start")
 
         async def ask(run_id: uuid.UUID, bot_id: uuid.UUID, why: group_turns.Why) -> Answer:
             return await _ask(principal, GroupTurn(run_id, group_id, bot_id, why), text)
@@ -460,6 +476,7 @@ async def _answer_of(db: AsyncSession, agent: AgentSession, begins: int, turn: G
         )
     )
     said = [str(e.payload.get("text") or "") for e in events if e.kind == "assistant"]
+    plan = next((e.payload for e in events if e.kind == "proposal"), None)
     member = await db.get(BotGroupMember, (turn.group_id, turn.bot_id))
     knows = member is not None and member.knows_folder
     return Answer(
@@ -471,7 +488,153 @@ async def _answer_of(db: AsyncSession, agent: AgentSession, begins: int, turn: G
             "until": events[-1].seq if events else begins - 1,
         },
         from_folder=knows or await bot_groups.reached_the_folder(db, agent.id),
+        plan=await _planned(db, turn.bot_id, plan) if plan else None,
     )
+
+
+# --- a workflow that a bot proposes -----------------------------------------------------
+
+_MODES = {"none": "chat", "read": "plan", "change": "agent"}
+
+
+async def _planned(db: AsyncSession, bot_id: uuid.UUID, plan: dict[str, Any]) -> dict[str, Any]:
+    """The plan with what its steps take from the bot, as it is now: its model, and its
+    folder if a step needs one. All of it is on the card, and nothing else is created. The
+    bot's own consent for a cloud model isn't among it."""
+    bot = await db.get_one(Bot, bot_id)
+    settings = CliSettings.model_validate(bot.settings)
+    agent = settings.agent
+    leaves_to = None
+    if needs_folder := any(step["folder"] != "none" for step in plan["steps"]):
+        if not await _stays_home(db, bot.node_id, settings):
+            account = await db.get(LLMProviderAccount, settings.llm_account_id or bot_id)
+            leaves_to = catalog.spec(account.provider).display_name if account else "its provider"
+    return {
+        **plan,
+        "name": await _free_name(db, bot_id, plan["name"]),
+        "model": settings.model,
+        "folder": agent.workspace if needs_folder else None,
+        "leaves_to": leaves_to,
+        "takes": {
+            "settings": settings.model_dump(mode="json", include=set(MODEL_KEYS)),
+            "node_id": str(bot.node_id) if bot.node_id else None,
+            "folder_node_id": str(agent.node_id) if needs_folder else None,
+        },
+    }
+
+
+async def _free_name(db: AsyncSession, bot_id: uuid.UUID, name: str) -> str:
+    """Names of workflows are unique, so a second "Report" is "Report 2" on the card too."""
+    owner = await db.get_one(CliWorkspace, bot_id)
+    taken = set(
+        await db.scalars(
+            select(CliWorkspace.normalized_name).where(
+                CliWorkspace.owner_type == owner.owner_type, CliWorkspace.owner_id == owner.owner_id
+            )
+        )
+    )
+    free, count = name, 1
+    while _normalized(free, "workflow") in taken:
+        count += 1
+        free = f"{name[: 59 - len(str(count))]} {count}"
+    return free
+
+
+async def _plan(
+    db: AsyncSession, group_id: uuid.UUID, action_id: uuid.UUID, principal: Principal, state: str
+) -> BotGroupMessage | None:
+    """The plan, if it still waits; the group stays locked, so two clicks decide once. None:
+    it is in this state already."""
+    await _owned(db, group_id, principal, change=True)
+    message = await db.scalar(
+        select(BotGroupMessage)
+        .where(BotGroupMessage.group_id == group_id, BotGroupMessage.action_id == action_id)
+        .execution_options(populate_existing=True)
+    )
+    if message is None:
+        raise HTTPException(404, "Plan not found")
+    if message.action_state == state:
+        return None
+    if message.action_state != "waiting":
+        raise HTTPException(409, f"This plan was {message.action_state} already.")
+    message.action_state = state
+    return message
+
+
+async def _build(
+    db: AsyncSession, principal: Principal, action: dict[str, Any], body: PlanApproval
+) -> CliWorkspace:
+    """The workflow of a plan, in one piece: all of it, or nothing. It passes the checks that
+    a workflow made by hand passes."""
+    takes = action["takes"]
+    workflow = await add_workspace(
+        db, principal, WorkspaceCreate(name=action["name"], kind="workflow")
+    )
+    cards: list[CliSession] = []
+
+    async def add(**fields: Any) -> None:
+        body = SessionCreate(depends_on=[card.id for card in cards[-1:]], **fields)
+        card, _, _ = await add_session(db, principal, workflow, body)
+        # the database gives all of them one time, and lists go by it
+        card.created_at = now + timedelta(milliseconds=len(cards))
+        cards.append(card)
+
+    now = datetime.now(UTC)
+    if body.schedule is not None:
+        block = ScheduleBlock(type="schedule", text=action["text"], **body.schedule.model_dump())
+        await add(name="Schedule", block=block)
+    for step in action["steps"]:
+        agent = CliAgentSettings()
+        if step["folder"] != "none":
+            agent = CliAgentSettings(
+                mode=_MODES[step["folder"]],
+                node_id=takes["folder_node_id"],
+                workspace=action["folder"],
+                cloud_consent=body.cloud_consent,
+            )
+        settings = CliSettings(**takes["settings"], agent=agent)
+        await add(
+            name=step["name"], purpose=step["job"], node_id=takes["node_id"], settings=settings
+        )
+    return workflow
+
+
+@router.post("/{group_id}/actions/{action_id}/approve", response_model=GroupPage)
+async def approve_plan(
+    group_id: uuid.UUID,
+    action_id: uuid.UUID,
+    body: PlanApproval,
+    db: DbDep,
+    principal: OperatorDep,
+) -> GroupPage:
+    """Create the workflow that the card shows, switch its schedule on, and run it once."""
+    message = await _plan(db, group_id, action_id, principal, "approved")
+    if message is not None and message.action is not None:
+        action = message.action
+        workflow = await _build(db, principal, action, body)
+        schedule = body.schedule.model_dump(mode="json") if body.schedule else None
+        message.action = {**action, "schedule": schedule}
+        message.action_workflow_id = workflow.id
+        await _audit(db, principal, group_id, "plan.approve")
+        await db.commit()
+        try:
+            await launch(db, principal, workflow, action["text"], None)
+        except HTTPException as exc:
+            await db.rollback()
+            note = f"{action['name']} was created, but it didn't start: {exc.detail}"
+            await bot_groups.add_message(db, group_id, "note", note)
+            await db.commit()
+        bot_groups.changed(group_id)
+    return await _page(db, await _owned(db, group_id, principal))
+
+
+@router.post("/{group_id}/actions/{action_id}/discard", response_model=GroupPage)
+async def discard_plan(
+    group_id: uuid.UUID, action_id: uuid.UUID, db: DbDep, principal: OperatorDep
+) -> GroupPage:
+    if await _plan(db, group_id, action_id, principal, "discarded") is not None:
+        return await _saved(db, principal, group_id, "plan.discard")
+    return await _page(db, await _owned(db, group_id, principal))
 
 
 @router.post("/{group_id}/stop", response_model=GroupPage)
@@ -492,13 +655,7 @@ async def stop_group(group_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> 
             if agent is not None and agent.status in _AGENT_BUSY:
                 await agent_runtime.stop(db, agent, Actor.from_principal(principal))
         await bot_groups.let_go(run_id)
-        await audit(
-            db,
-            action="bot_group.stop",
-            **principal.audit_actor(),
-            resource_type="bot_group",
-            resource_id=str(group_id),
-        )
+        await _audit(db, principal, group_id, "stop")
         await db.commit()
         bot_groups.changed(group_id)
     return await _page(db, await _owned(db, group_id, principal))

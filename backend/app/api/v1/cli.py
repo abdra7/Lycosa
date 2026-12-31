@@ -539,6 +539,16 @@ async def list_workspaces(
 async def create_workspace(
     body: WorkspaceCreate, db: DbDep, principal: OperatorDep
 ) -> WorkspaceOut:
+    workspace = await add_workspace(db, principal, body)
+    await db.commit()
+    await db.refresh(workspace)
+    return WorkspaceOut.model_validate(workspace)
+
+
+async def add_workspace(
+    db: AsyncSession, principal: Principal, body: WorkspaceCreate
+) -> CliWorkspace:
+    """Without the commit: a workflow that a bot planned is made in one piece (ADR-087)."""
     workspace = CliWorkspace(
         name=body.name,
         normalized_name=_normalized(body.name, body.kind),
@@ -560,9 +570,7 @@ async def create_workspace(
         resource_type="cli_workspace",
         resource_id=str(workspace.id),
     )
-    await db.commit()
-    await db.refresh(workspace)
-    return WorkspaceOut.model_validate(workspace)
+    return workspace
 
 
 async def _workflow(
@@ -672,16 +680,28 @@ async def create_session(
     workspace_id: uuid.UUID, body: SessionCreate, db: DbDep, principal: OperatorDep
 ) -> SessionOut:
     workspace = await _workspace(db, workspace_id, principal)
-    if body.block is not None and (workspace.kind != "workflow" or body.settings != CliSettings()):
-        raise HTTPException(422, "A block belongs to a workflow and has no model.")
     if (bot := await db.get(Bot, workspace_id)) is not None:  # its chats have none of their own
         body.settings, body.node_id = CliSettings.model_validate(bot.settings), bot.node_id
+    session, agent, block = await add_session(db, principal, workspace, body)
+    await db.commit()
+    await db.refresh(session)
+    if agent is not None:
+        await db.refresh(agent)
+    return _session_out(session, [], agent, block)
+
+
+async def add_session(
+    db: AsyncSession, principal: Principal, workspace: CliWorkspace, body: SessionCreate
+) -> tuple[CliSession, AgentSession | None, WorkflowBlock | None]:
+    """With all checks and without the commit."""
+    if body.block is not None and (workspace.kind != "workflow" or body.settings != CliSettings()):
+        raise HTTPException(422, "A block belongs to a workflow and has no model.")
     await _validate_target(db, body.node_id, body.settings)
     await _validate_agent(db, principal, body.node_id, body.settings)
-    await _validate_connections(db, workspace_id, None, body.depends_on)
+    await _validate_connections(db, workspace.id, None, body.depends_on)
     depends_on = [str(d) for d in body.depends_on]
     session = CliSession(
-        workspace_id=workspace_id,
+        workspace_id=workspace.id,
         name=body.name,
         node_id=body.node_id,
         settings=body.settings.model_dump(mode="json"),
@@ -702,11 +722,7 @@ async def create_session(
         resource_type="cli_session",
         resource_id=str(session.id),
     )
-    await db.commit()
-    await db.refresh(session)
-    if agent is not None:
-        await db.refresh(agent)
-    return _session_out(session, [], agent, block)
+    return session, agent, block
 
 
 @router.patch("/sessions/{session_id}", response_model=SessionOut)

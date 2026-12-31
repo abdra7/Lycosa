@@ -73,26 +73,31 @@ class HttpBlock(_Block):
     body: str = Field(default="", max_length=20_000)
 
 
-class ScheduleBlock(_Block):
-    """Starts the cards after it by itself, by the clock of the controller."""
+class Rhythm(_Block):
+    """When something starts by itself, by the clock of the controller."""
 
-    type: Literal["schedule"]
-    text: NonBlankText = Field(max_length=10_000)  # what the agents are asked to do
     every_minutes: int | None = Field(default=None, ge=5, le=10_080)
     at: str | None = Field(default=None, pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     days: list[Annotated[int, Field(ge=0, le=6)]] = Field(  # 0 is Monday
         default_factory=lambda: list(range(7)), max_length=7
     )
-    enabled: bool = True
 
     @model_validator(mode="after")
-    def one_rhythm(self) -> "ScheduleBlock":
+    def one_rhythm(self) -> "Rhythm":
         if (self.every_minutes is None) == (self.at is None):
             raise ValueError("Choose either every so many minutes, or a time of day")
         self.days = sorted(set(self.days))
         if self.at is not None and not self.days:
             raise ValueError("Choose at least one day")
         return self
+
+
+class ScheduleBlock(Rhythm):
+    """Starts the cards after it by itself."""
+
+    type: Literal["schedule"]
+    text: NonBlankText = Field(max_length=10_000)  # what the agents are asked to do
+    enabled: bool = True
 
 
 class WebhookBlock(_Block):
