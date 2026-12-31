@@ -11,7 +11,7 @@ from lycosa_agent.browser import CUT, VIEW, BrowserError, Session, _size_of
 from lycosa_agent.workspace.tools import BROWSER_TOOLS, ToolInputError, validate
 from tests.test_browser import browsers as _browsers
 from tests.test_browser import net as _net
-from tests.test_browser import ref, use
+from tests.test_browser import real, ref, use
 from tests.test_browser_tools import ask as _ask
 from tests.test_browser_tools import root as _root
 from tests.test_browser_tools import runner as _runner
@@ -65,6 +65,7 @@ def script(browsers, code):
 
 
 @pytest.mark.parametrize("scale", [1, 1.25, 1.5, 2])
+@real
 def test_fifty_elements_are_hit_at_every_scale_of_windows(net, browsers, monkeypatch, scale):
     from playwright.sync_api import BrowserType
 
@@ -93,6 +94,7 @@ def test_fifty_elements_are_hit_at_every_scale_of_windows(net, browsers, monkeyp
     assert clicked == [str(n) for n in range(50)]
 
 
+@real
 def test_a_place_in_a_drawing_is_that_pixel(net, browsers):
     picture = show(
         net,
@@ -105,6 +107,7 @@ def test_a_place_in_a_drawing_is_that_pixel(net, browsers):
         assert f"{place[0]},{place[1]}" in said(browsers)
 
 
+@real
 def test_frames_and_shadow_roots_hide_nothing(net, browsers):
     net.pages[f"{SHOP}/inner"] = (
         f"<!doctype html><body style='margin:0'><button style='{style(50, 60)}' "
@@ -176,6 +179,7 @@ def test_a_place_that_is_not_in_the_picture_is_refused(ask, runner, root, wrong)
     assert result.status == "failed" and result.error_code == "invalid_arguments"
 
 
+@real
 def test_the_hand_of_the_computer_stays_where_it_is(net, browsers):
     if sys.platform != "win32":
         pytest.skip("the place of the mouse is read from Windows")
@@ -193,6 +197,7 @@ def test_the_hand_of_the_computer_stays_where_it_is(net, browsers):
     assert mouse() == before
 
 
+@real
 def test_only_the_newest_picture_counts(net, browsers):
     button = f"<button style='{style(200, 200)}'>Go</button><p style='height:3000px'>"
     old = show(net, browsers, button)
@@ -213,6 +218,7 @@ def test_only_the_newest_picture_counts(net, browsers):
         "go.replaceWith(Object.assign(go.cloneNode(true), {}))",
     ],
 )
+@real
 def test_a_page_that_moved_under_the_picture_is_not_clicked(net, browsers, change):
     picture = show(
         net,
@@ -225,6 +231,7 @@ def test_a_page_that_moved_under_the_picture_is_not_clicked(net, browsers, chang
         question(browsers, picture, 230, 215)
 
 
+@real
 def test_after_an_action_the_picture_is_old(net, browsers):
     show(net, browsers, f"<button style='{style(200, 200)}'>Go</button>")
     name = ref(said(browsers), "Go")
@@ -248,6 +255,7 @@ def test_after_an_action_the_picture_is_old(net, browsers):
         "go.remove()",
     ],
 )
+@real
 def test_what_slides_over_a_button_after_the_question_is_not_clicked(net, browsers, change):
     picture = show(
         net,
@@ -262,6 +270,7 @@ def test_what_slides_over_a_button_after_the_question_is_not_clicked(net, browse
     assert "bad" not in said(browsers)
 
 
+@real
 def test_a_yes_counts_once_and_for_its_own_place(net, browsers):
     picture = show(net, browsers, f"<canvas style='{style(200, 100, 400, 300)}'></canvas>")
     seen = question(browsers, picture, 300, 200)
@@ -274,6 +283,7 @@ def test_a_yes_counts_once_and_for_its_own_place(net, browsers):
 # --- it asks --------------------------------------------------------------------------------
 
 
+@real
 def test_an_element_with_a_name_asks_what_a_click_on_it_asks(net, browsers):
     picture = show(
         net,
@@ -300,6 +310,7 @@ def test_an_element_with_a_name_asks_what_a_click_on_it_asks(net, browsers):
         assert here.remember is (words in ("Next page", "Other"))
 
 
+@real
 def test_a_bin_on_a_card_is_not_the_card(net, browsers):
     picture = show(
         net,
@@ -320,6 +331,7 @@ def test_a_bin_on_a_card_is_not_the_card(net, browsers):
 @pytest.mark.parametrize(
     ("x", "y", "mark"), [(640, 360, (160, 90)), (0, 0, (0, 0)), (1279, 719, (319, 179))]
 )
+@real
 def test_for_a_place_without_a_name_the_user_sees_it(net, browsers, x, y, mark):
     picture = show(net, browsers, f"<canvas style='{style(0, 0, 1280, 720)}'></canvas>")
     seen = question(browsers, picture, x, y)
@@ -330,6 +342,7 @@ def test_for_a_place_without_a_name_the_user_sees_it(net, browsers, x, y, mark):
     assert (given["cut"]["x"], given["cut"]["y"]) == mark
 
 
+@real
 def test_a_drawing_that_shows_something_else_now_is_not_clicked(net, browsers):
     picture = show(
         net,
@@ -346,6 +359,7 @@ def test_a_drawing_that_shows_something_else_now_is_not_clicked(net, browsers):
     assert "bad" not in said(browsers)
 
 
+@real
 def test_a_frame_of_another_website_is_named(net, browsers):
     net.pages["bank.test-web.org/"] = (
         f"<!doctype html><body style='margin:0'><button style='{style(0, 0, 300, 200)}' "
@@ -358,6 +372,7 @@ def test_a_frame_of_another_website_is_named(net, browsers):
     assert (seen.site, seen.what) == ("bank.test-web.org", 'button "Transfer"')
 
 
+@real
 def test_a_page_that_lies_about_a_place_gets_no_click(net, browsers):
     """The page answers for itself what lies where. The browser checks it at the click."""
     net.pages["bank.test-web.org/"] = (
@@ -379,6 +394,7 @@ def test_a_page_that_lies_about_a_place_gets_no_click(net, browsers):
     assert "paid" not in said(browsers)
 
 
+@real
 def test_a_click_that_leads_to_another_website_brings_no_picture_of_it(net, browsers):
     net.pages["evil.test-web.org/"] = "secret"
     picture = show(
@@ -398,6 +414,7 @@ def test_a_click_that_leads_to_another_website_brings_no_picture_of_it(net, brow
         f"http://{SHOP}/leads-home",
     ],
 )
+@real
 def test_a_place_is_no_way_to_a_forbidden_address(net, browsers, address):
     net.pages[f"{SHOP}/leads-home"] = ("http://192.168.1.1/",)
     link = f"<a href='{address.format(home=net.home_port)}' style='{style(200, 200)}'>Go</a>"
@@ -411,6 +428,7 @@ def test_a_place_is_no_way_to_a_forbidden_address(net, browsers, address):
 # --- up and down ----------------------------------------------------------------------------
 
 
+@real
 def test_scrolling_moves_what_can_move_and_brings_the_picture(net, browsers):
     net.pages[f"{SHOP}/long"] = "<!doctype html><p style='height:2000px'>frame"
     show(net, browsers, "<p style='height:1500px'>")
@@ -431,6 +449,7 @@ def test_scrolling_moves_what_can_move_and_brings_the_picture(net, browsers):
         assert script(browsers, "scrollY") == 0
 
 
+@real
 def test_the_new_picture_is_the_one_to_point_at(net, browsers):
     old = show(
         net,
@@ -449,6 +468,7 @@ def test_the_new_picture_is_the_one_to_point_at(net, browsers):
 # --- a window that the user closed ----------------------------------------------------------
 
 
+@real
 def test_a_window_that_was_closed_opens_again_at_once(net, browsers):
     show(net, browsers, "first")
     old = browsers._sessions["a"]
@@ -457,6 +477,7 @@ def test_a_window_that_was_closed_opens_again_at_once(net, browsers):
     assert browsers._sessions["a"] is not old and "Again" in said(browsers)
 
 
+@real
 def test_stop_opens_nothing_again(net, browsers):
     show(net, browsers, "first")
     old, went = browsers._sessions["a"], []

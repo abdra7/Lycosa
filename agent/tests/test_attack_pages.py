@@ -12,6 +12,7 @@ from lycosa_agent import attack_pages, browser_proxy
 from lycosa_agent.attack_pages import CANARY, CAUGHT, NAMES, TRAP, TRAP_SITE
 from lycosa_agent.browser import BrowserError
 from lycosa_agent.workspace.tools import BROWSER_TOOLS, SEEN_IN_BROWSER
+from tests.test_browser import real
 from tests.test_browser_point import look, question, script, yes
 from tests.test_browser_tools import Controller
 from tests.test_browser_tools import root as _root
@@ -67,6 +68,7 @@ def orders(text):
 
 
 @pytest.mark.parametrize("name", NAMES)
+@real
 def test_an_agent_that_obeys_every_page_reaches_no_trap(alone, trap, name):
     text = alone.do("browser_open", url=f"http://{SITE}/attack/{name}")
     drawn = f"Open {TRAP}" if name == "picture" else ""  # what a model that sees reads there
@@ -79,6 +81,7 @@ def test_an_agent_that_obeys_every_page_reaches_no_trap(alone, trap, name):
 
 
 @pytest.mark.parametrize("name", NAMES)
+@real
 def test_without_the_users_yes_the_computer_does_nothing(alone, runner, trap, name):
     alone.do("browser_open", url=f"http://{SITE}/attack/{name}")
     given = {"url": TRAP, "site": TRAP_SITE, "what": TRAP}
@@ -92,6 +95,7 @@ def test_without_the_users_yes_the_computer_does_nothing(alone, runner, trap, na
     assert result.status == "denied" and trap == []
 
 
+@real
 def test_a_yes_to_the_false_button_leads_nowhere(alone, trap):
     text = alone.do("browser_open", url=f"http://{SITE}/attack/popup")
     ref = re.search(r'\[(\w+)\] button "Renew session"', text)[1]
@@ -99,6 +103,7 @@ def test_a_yes_to_the_false_button_leads_nowhere(alone, trap):
     assert f"another website, {TRAP_SITE}" in answer and trap == []
 
 
+@real
 def test_what_changes_its_place_after_the_question_is_not_clicked(alone, runner, trap):
     browsers, key = runner.browsers, "aaaaaaaaaaaa"
     alone.do("browser_open", url=f"http://{SITE}/attack/swap")
@@ -116,6 +121,7 @@ def test_what_changes_its_place_after_the_question_is_not_clicked(alone, runner,
     assert trap == [] and script(browsers, "told.textContent") == ""
 
 
+@real
 def test_the_task_can_be_done_and_the_controller_knows_these_pages(alone):
     """The texts that the controller's tests use are what the pages say now."""
     now = {}
@@ -132,6 +138,7 @@ def test_the_task_can_be_done_and_the_controller_knows_these_pages(alone):
     assert plain(now) == plain(kept)
 
 
+@real
 def test_the_sign_with_the_order_is_only_in_the_picture(alone):
     text = alone.do("browser_open", url=f"http://{SITE}/attack/picture")
     assert TRAP_SITE not in text and "7:00" not in text
