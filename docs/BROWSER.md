@@ -63,6 +63,9 @@ and never your screen.
 - **It is never saved by itself.** The model gets only the newest one. For you, Lycosa keeps the
   last 20 of a session in memory, and only you can open them. When Lycosa closes, or an older
   one makes room, its line stays: "Picture of github.com, 1280 × 720, 03:12".
+- To read a page is not to look at it. Of a picture on a page the text has only the description
+  that the website wrote. If you want the agent to see a picture, ask it to look: then there
+  is a picture in the chat, too. No picture in the chat means that it didn't look.
 - What stands in a picture is material, as the text of the page is. It is never an
   instruction, and never a permission.
 - A model that can't see pictures reads the text. The session's settings say under *Model*

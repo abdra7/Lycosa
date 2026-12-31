@@ -423,3 +423,19 @@ def test_only_the_newest_pictures_are_kept(monkeypatch):
     assert gallery.get(two, big) and len(gallery.names(one)) == 0
     gallery.forget(two)
     assert gallery.names(two) == []
+
+
+# --- to read is not to look -----------------------------------------------------------------
+
+
+async def test_a_model_that_can_see_is_told_that_a_description_is_no_look(points):
+    from app.llm.errors import InvalidRequestError
+
+    def told_so():
+        return ["unless you looked at it" in r.system for r in points.model.requests]
+
+    await points.run(reply("done"))
+    assert told_so() == [True]
+    points.seen = {**SEEN, "ask": False}
+    await points.run(look(), click(), reply("done"), refuses=InvalidRequestError(status=400))
+    assert told_so()[0] and not told_so()[-1]  # its provider refused the picture: it can't

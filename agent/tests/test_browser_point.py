@@ -444,3 +444,24 @@ def test_the_new_picture_is_the_one_to_point_at(net, browsers):
         question(browsers, old, 110, 810 - moved)
     new = hashlib.sha256(seen.data).hexdigest()
     assert question(browsers, new, 110, 810 - moved).what == 'button "Below"'
+
+
+# --- a window that the user closed ----------------------------------------------------------
+
+
+def test_a_window_that_was_closed_opens_again_at_once(net, browsers):
+    show(net, browsers, "first")
+    old = browsers._sessions["a"]
+    old.do(lambda: old._context.browser.close())  # as when the user closes the window
+    show(net, browsers, f"<button style='{style(200, 200)}'>Again</button>")
+    assert browsers._sessions["a"] is not old and "Again" in said(browsers)
+
+
+def test_stop_opens_nothing_again(net, browsers):
+    show(net, browsers, "first")
+    old, went = browsers._sessions["a"], []
+    old.open = lambda *_: (went.append(1), browsers.close("a"), old._page.title())
+    with pytest.raises(BrowserError) as stopped:
+        use(browsers, "browser_open", url=f"http://{SHOP}/")
+    assert stopped.value.code == "closed" and went == [1]
+    assert browsers._sessions.get("a") in (None, old)

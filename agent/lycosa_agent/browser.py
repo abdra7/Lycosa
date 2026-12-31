@@ -525,6 +525,7 @@ class Session:
         self.sites: set[str] = set()  # opened with the user's yes
         self.closed = False
         self.leaves = False
+        self.stopped = False  # by the user, with Stop or Delete
         self.rests = False  # its agent has finished; it stays for the next message
         self._jobs: queue.Queue[_Job | None] = queue.Queue()
         self._driver: psutil.Process | None = None
@@ -618,6 +619,15 @@ class Session:
         self.closed = True
         self._jobs.put(None)
         _end(self._driver)
+
+    def alive(self) -> bool:
+        """Whether the window is still there. The user may have closed it since."""
+        if self._playwright is None:
+            return True  # not started yet
+        if self._page is None:
+            return False
+        self._page.wait_for_timeout(1)  # the news of a closed window comes in here
+        return self._page is not None
 
     def join(self, seconds: float) -> None:
         self._thread.join(seconds)
@@ -1256,6 +1266,9 @@ class Browsers:
             if site_of(address) != site:
                 raise BrowserError("This address belongs to another website.", "changed")
             session = self._session(key, new=True)
+            if not self._alive(session):
+                session.kill()
+                session = self._session(key, new=True)
             return session.do(lambda: session.open(address, site))
         session = self._session(key)
         if tool == "browser_read":
@@ -1281,6 +1294,14 @@ class Browsers:
             return session.do(session.picture)
         raise BrowserError(f"unknown tool: {tool}")
 
+    def _alive(self, session: Session) -> bool:
+        try:
+            return bool(session.do(session.alive))
+        except BrowserError as exc:
+            if exc.code != "closed" or session.stopped:  # Stop opens nothing again
+                raise
+            return False
+
     def rest(self, key: str) -> bool:
         """The agent has finished. Its page stays open for the next message, and
         makes room when another agent needs a browser."""
@@ -1297,6 +1318,7 @@ class Browsers:
             session = self._sessions.get(key)
         if session is None:
             return False
+        session.stopped = True
         session.kill()
         session.join(10)
         return True

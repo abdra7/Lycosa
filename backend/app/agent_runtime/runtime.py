@@ -182,6 +182,15 @@ BROWSER_NOTE = (
     "can't sign in anywhere and never type a password: say so and stop there."
 )
 
+# found live: asked to look at a page's pictures, a model read their descriptions and told
+# them as if it had seen them
+LOOK_NOTE = (
+    "browser_read gives only text; of a picture it gives the description that the website "
+    "wrote. When the user asks what a page or a picture shows or looks like, look at it with "
+    "browser_look, and with browser_scroll at what is further down. Never say what a picture "
+    "shows unless you looked at it: say that you only read its description."
+)
+
 STOPPED_NOTE = (
     "Do now what the user's message above says, from its beginning, even when it is the same "
     "task again. Do only that: before it, the user pressed Stop, and the work of that time is "
@@ -901,6 +910,8 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
             system += f"\n{no_web}"
         if "browser_open" in by_id:
             system += f"\n{BROWSER_NOTE}"
+            if looks.TOOL in by_id and not session.state.get("blind"):
+                system += f"\n{LOOK_NOTE}"
         bot = session.state.get("bot")  # a bot's name; the title is its chat's (ADR-070)
         if purpose := session.state.get("purpose"):
             system += f"\nYou are {bot or session.title}. Your job: {purpose}"
