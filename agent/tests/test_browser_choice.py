@@ -180,3 +180,26 @@ def test_a_name_is_looked_up_once_and_one_that_leads_home_never_stays(monkeypatc
         with pytest.raises(browser_proxy.Refused):
             asyncio.run(twice("home.test-web.org"))
     assert len(asked) == 3
+
+
+# --- Edge's own button on pictures (F-58) ---------------------------------------------------
+
+
+@pytest.mark.parametrize("edge", [True, False])
+def test_in_edge_the_mouse_leaves_a_picture_after_the_click(net, browsers, monkeypatch, edge):
+    dot = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
+    picture = show(net, browsers, f"<img src='{dot}' style='{style(200, 100)}' onclick='say(1)'>")
+    if edge:
+        monkeypatch.setattr(browsers, "path", lambda: r"C:\\Microsoft\\Edge\\msedge.exe")
+    point(browsers, picture, 210, 110)
+    assert script(browsers, "said.textContent") == "1"
+    assert script(browsers, "!!document.querySelector('img:hover')") is not edge
+
+
+def test_in_edge_an_open_menu_stays_open(net, browsers, monkeypatch):
+    rule = "<style>#m p {display:none} #m:hover p {display:block}</style>"
+    menu = f"<div id=m style='{style(200, 100)}'><button>Menu</button><p>Item</p></div>"
+    picture = show(net, browsers, rule + menu)
+    monkeypatch.setattr(browsers, "path", lambda: "msedge.exe")
+    point(browsers, picture, 210, 110)
+    assert script(browsers, "getComputedStyle(document.querySelector('#m p')).display") == "block"

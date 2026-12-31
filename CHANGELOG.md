@@ -6,6 +6,11 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-31
+
+**Agents that see.** An agent looks at a web page, clicks a place in it, and you see the same
+pictures and its mouse. Windows users without Git for Windows should update: see *Security*.
+
 ### Added
 
 - **An agent on the CLI page can use a model of your own computer,** such as one in Ollama,
@@ -14,15 +19,14 @@ adheres to [Semantic Versioning](https://semver.org/).
 - **An agent can look at a page in its browser,** not only read its text: at a map, a chart, or
   a button without a name. The model gets a picture of what the page's window shows, and
   you see it in the chat: big with a click, to copy or to save. Lycosa saves none by itself; the
-  last 20 of a session stay in memory until it closes. With a model
-  in the cloud it goes to the provider, under the permission you give for files. The
-  session's settings say under *Model* whether the chosen model can see pictures. See
+  last 20 of a session stay in memory until it closes. With a model in the cloud it goes to the
+  provider, under the permission you give for files. The session's settings say under *Model* whether the chosen model can see pictures. See
   [the browser of an agent](docs/BROWSER.md#what-the-model-sees).
 - **It can click a place in that picture, and scroll the page.** You are asked about the button
   that lies there, by its name, with the same rules as for every click. When it moved or
   something lies over it, nothing is clicked. For a place without a name, such as a point on a
-  map, you see that part of the page with a ring on it, and are asked every time. Your own mouse never moves. For Claude, GPT-5.4
-  and later, and Gemini 3 and later. See
+  map, you see that part of the page with a ring on it, and are asked every time. Your own mouse
+  never moves. For Claude, GPT-5.4 and later, and Gemini 3 and later. See
   [the browser of an agent](docs/BROWSER.md#clicking-a-place-in-the-picture).
 - **Choose the browser that agents use:** Microsoft Edge, Google Chrome or Brave, of those that
   are installed. *Settings → This computer → Local node → Browser*.
@@ -34,6 +38,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Edge's own *Visual search* button** could lie on a picture that the agent had clicked. The
+  agent's mouse now leaves the picture.
 - **A page could wait many seconds in the agent's browser** for an address of the website that
   doesn't answer, and up to 3 more after each step.
 - **A picture that a tool brought back reached only models in Ollama.** For all others, the
@@ -1255,7 +1261,9 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.10.2...HEAD
+[0.10.2]: https://github.com/abdra7/Lycosa/compare/v0.10.1...v0.10.2
+[0.10.1]: https://github.com/abdra7/Lycosa/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/abdra7/Lycosa/compare/v0.9.1...v0.10.0
 [0.9.1]: https://github.com/abdra7/Lycosa/compare/v0.9.0...v0.9.1
 [0.9.0]: https://github.com/abdra7/Lycosa/compare/v0.8.0...v0.9.0

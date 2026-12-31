@@ -932,6 +932,18 @@ class Session:
             if box := place.bounding_box(timeout=2000):
                 self._show_mouse(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
 
+    def _leave_picture(self) -> None:
+        """Edge lays a button of its own on a picture under the mouse, "Visual search", which
+        can send the picture away. It has no switch for one window only (F-58)."""
+        if "edge" not in (self._owner.path() or "").lower():
+            return
+        for frame in self._page.frames:
+            with contextlib.suppress(Exception):
+                if frame.evaluate("() => !!document.querySelector('img:hover')"):
+                    self._page.mouse.move(0, VIEW[1] - 1)
+                    self._page.wait_for_timeout(300)
+                    return
+
     # --- before the question
 
     def look_click(self, ref: str) -> Look:
@@ -1117,6 +1129,7 @@ class Session:
         self._seen = None
         self._page.locator(f"aria-ref={ref}").click()
         self._settle()
+        self._leave_picture()
         if moved := self._moved():
             return f"Clicked {what}. {moved}"
         return f"Clicked {what}.\n{self._text(most=AFTER_CHARS)}"
@@ -1213,6 +1226,7 @@ class Session:
                 raise
             raise BrowserError(CHANGED_PLACE, "changed") from None
         self._settle()
+        self._leave_picture()
         return self._after(f"Clicked {what}.")
 
     def _one_and_the_same(self, asked: _Place, now: _Place) -> bool:

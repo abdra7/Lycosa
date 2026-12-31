@@ -39,7 +39,7 @@
 </div>
 
 > [!NOTE]
-> **Lycosa is under active development.** A **Usage page** with the tokens and costs of all your models, and one **Settings** menu are new in v0.10.1. Ideas, bug reports and pull requests are welcome.
+> **Lycosa is under active development.** New in v0.10.2: agents can **see a web page** and click in it, and you watch what they see. Ideas, bug reports and pull requests are welcome.
 
 ---
 
