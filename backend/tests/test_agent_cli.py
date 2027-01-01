@@ -411,6 +411,7 @@ async def test_switching_modes_keeps_one_agent_and_its_transcript(
         "status": "idle",
         "asks": None,
         "last_error": None,
+        "events": 4,
         # the scripted model gives no counts: one turn is missing from the sum
         "tokens": {
             "prompt": 0,
