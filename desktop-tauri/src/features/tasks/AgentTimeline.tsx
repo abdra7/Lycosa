@@ -26,7 +26,7 @@ export const AGENT_MODES = [
 ] as const;
 
 /** The agent's timeline for a CLI session (Sprint 17 §13). Polls while the
- * agent works or waits for you; otherwise refreshes when its status changes.
+ * agent works or waits for you; otherwise refreshes when its status changes, or there is more of it.
  * `atWork`: the agents on this page that do. They share one request a second,
  * because the controller takes 120 a minute from this computer (F-19). */
 export function useAgentEvents(session: CliSession, atWork = 1) {
@@ -41,7 +41,9 @@ export function useAgentEvents(session: CliSession, atWork = 1) {
     refetchInterval: busy ? Math.max(session.agent?.status === "awaiting_approval" ? 4000 : 0, 1000 * Math.max(1, atWork)) : false,
   });
   const { refetch } = events;
-  useEffect(() => { if (id) void refetch(); }, [id, session.agent?.status, refetch]);
+  // a message that waited can begin and end between two looks at the page: idle, and idle again
+  const state = busy ? session.agent?.status : `${session.agent?.status} ${session.agent?.events}`;
+  useEffect(() => { if (id) void refetch(); }, [id, state, refetch]);
   return events;
 }
 

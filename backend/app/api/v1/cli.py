@@ -472,6 +472,7 @@ def _agent_out(agent: AgentSession | None) -> AgentStatusOut | None:
         status=agent.status,
         asks=agent_runtime.asks_for(agent),
         last_error=agent.last_error,
+        events=agent.next_seq,
         tokens=(agent.state or {}).get("usage"),
         worktree=(agent.state or {}).get("worktree"),
     )

@@ -21,12 +21,12 @@ const working = { session_id: "g1", mode: "agent" as const, status: "running" as
 const waits = (changes: Partial<Waiting> = {}): Waiting => ({ id: "q1", text: "then the next", steer: false, held: false, problem: null, created_at: NOW, ...changes });
 
 async function openCli(one: CliSession, more: (f: FakeTransport) => unknown = () => {}) {
-  const fake = signedIn().route("GET /api/v1/cli/workspaces", [{ id: "w1", name: "Lab", created_at: NOW }]).route("GET /api/v1/cli/workspaces/:id/sessions", () => [one]).route("GET /api/v1/agent/sessions/:id/events", []);
+  const fake = signedIn().route("GET /api/v1/cli/workspaces", [{ id: "w1", name: "Lab", created_at: NOW }]).route("GET /api/v1/cli/workspaces/:id/sessions", () => [{ ...one }]).route("GET /api/v1/agent/sessions/:id/events", []);
   more(fake);
-  renderApp(fake);
+  const { client } = renderApp(fake);
   const user = userEvent.setup();
   await user.click(await screen.findByRole("button", { name: "CLI" }));
-  return { fake, user, box: await screen.findByLabelText<HTMLTextAreaElement>("Command for Lab") };
+  return { fake, user, client, box: await screen.findByLabelText<HTMLTextAreaElement>("Command for Lab") };
 }
 
 describe("writing while it works", () => {
@@ -38,6 +38,16 @@ describe("writing while it works", () => {
     expect(box).toHaveValue("");
     await user.type(box, "x");
     expect(screen.getByText("tell it now", { exact: false })).toBeInTheDocument();
+  });
+
+  it("shows a turn of a waiting message that was over between two looks", async () => {
+    const one = session({ settings: TOOLS, agent: { ...working, status: "idle", events: 2 } });
+    const said: unknown[] = [];
+    const { client } = await openCli(one, (f) => f.route("GET /api/v1/agent/sessions/:id/events", () => [...said]));
+    said.push({ seq: 2, kind: "assistant", payload: { text: "All done." }, created_at: NOW });
+    one.agent = { ...one.agent!, events: 3 }; // idle before, and idle again
+    await client.invalidateQueries({ queryKey: ["cli"] });
+    expect(await screen.findByText("All done.")).toBeInTheDocument();
   });
 
   it("gives the text back when it can't wait", async () => {

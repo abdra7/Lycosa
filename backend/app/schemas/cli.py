@@ -179,6 +179,7 @@ class AgentStatusOut(BaseModel):
     # what it waits for while it is `awaiting_approval`: a permission, or an answer
     asks: Literal["approval", "question"] | None = None
     last_error: str | None
+    events: int = 0  # how far its timeline goes: a whole turn can lie between two looks
     # tokens of the agent's model calls in this session
     tokens: TokenTotals | None = None
     worktree: AgentCopy | None = None

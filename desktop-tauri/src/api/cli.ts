@@ -27,6 +27,8 @@ export interface CliAgentStatus {
   /** What it waits for, while it does. */
   asks?: "approval" | "question" | null;
   last_error: string | null;
+  /** How far its timeline goes. */
+  events?: number;
   /** Tokens of the agent's model calls in this session. */
   tokens?: Partial<TokenTotals> & { total: number } | null;
   /** Its own copy of the project, once it has worked in one. */

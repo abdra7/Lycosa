@@ -124,7 +124,11 @@ async def test_what_came_after_the_last_step_is_sent_as_the_next_message(
     slow.set()
     await send_all()
     assert len(models.asked) == 2 and "And shorter" in models.seen("Files")
-    assert (await page_of(lab, "Files", chat))["waiting"] == []
+    now = await page_of(lab, "Files", chat)
+    assert now["waiting"] == []
+    # how far the timeline goes, for a page that looked only before and after all of it
+    events = await lab.call("GET", f"/api/v1/agent/sessions/{now['agent']['session_id']}/events")
+    assert now["agent"]["events"] == events[-1]["seq"] + 1
 
 
 async def test_it_is_no_yes_to_an_open_question(lab, models, computer):  # noqa: F811
