@@ -139,6 +139,16 @@ async def test_every_bot_of_a_group_gets_it(lab, models, db_session):  # noqa: F
     assert await kept(db_session) == 0
 
 
+async def test_a_message_without_one_says_an_empty_list(lab, models):  # noqa: F811
+    """The page goes through the list of each message. `null` left the whole window white."""
+    await lab.bot("One")
+    await lab.bot("Two")
+    group = await lab.group("One", "Two")
+    await lab.send(group, "@One hello")
+    page = await lab.page(group)
+    assert {m["kind"]: m["attachments"] for m in page["messages"]} == {"user": [], "bot": []}
+
+
 async def test_a_text_that_was_pasted_names_no_bot(lab, models):  # noqa: F811
     for name in ("One", "Two"):
         await lab.bot(name)
@@ -189,6 +199,10 @@ async def test_an_if_block_finds_a_word_in_it(client, db_session, users):
     await agent_workflow.wait(uuid.UUID(run.json()["id"]))
     latest = (await client.get(f"{board.url}/board", headers=board.headers)).json()["run"]
     assert latest["steps"][block.json()["id"]]["took"] == "yes"
+    plain = await client.post(f"{board.url}/runs", headers=board.headers, json={"input": "See"})
+    assert plain.status_code == 201, plain.text
+    assert plain.json()["attachments"] == []  # the page starts a run again with this list
+    await agent_workflow.wait(uuid.UUID(plain.json()["id"]))
 
 
 # --- what a pasted text can't do --------------------------------------------------------

@@ -3,7 +3,14 @@
 import uuid
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+from pydantic import (
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    model_validator,
+)
 
 # one message, its text and all its attachments together
 MAX_MESSAGE_CHARS = 200_000
@@ -25,6 +32,10 @@ class AttachmentInfo(BaseModel):
     name: str
     chars: int
     lines: int
+
+
+# the row of a message without one has NULL; the page always gets a list
+AttachmentInfos = Annotated[list[AttachmentInfo], BeforeValidator(lambda kept: kept or [])]
 
 
 class AttachmentOut(AttachmentInfo):

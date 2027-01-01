@@ -13,7 +13,7 @@ from pydantic import (
     model_validator,
 )
 
-from app.schemas.attachments import MAX_MESSAGE_CHARS, AttachmentInfo, WithAttachments
+from app.schemas.attachments import MAX_MESSAGE_CHARS, AttachmentInfos, WithAttachments
 from app.schemas.blocks import Rhythm
 from app.schemas.cli import Name, Purpose
 from app.schemas.task import NonBlankText
@@ -172,7 +172,7 @@ class GroupMessageOut(BaseModel):
     icon: str | None
     color: str | None
     text: str
-    attachments: list[AttachmentInfo] | None = None
+    attachments: AttachmentInfos = Field(default_factory=list)
     # what the bot did for it, in numbers: files_read, documents, files_changed, …
     did: dict[str, int] | None
     steps: StepsOut | None

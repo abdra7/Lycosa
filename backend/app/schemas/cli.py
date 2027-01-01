@@ -13,7 +13,7 @@ from pydantic import (
 
 from app.llm.types import Effort, TokenTotals
 from app.models.task import TaskType
-from app.schemas.attachments import MAX_MESSAGE_CHARS, AttachmentInfo, WithAttachments
+from app.schemas.attachments import MAX_MESSAGE_CHARS, AttachmentInfos, WithAttachments
 from app.schemas.blocks import Block, BlockOut, Side
 from app.schemas.task import LLM_ROUTE_PATTERN, NonBlankText, TaskCreate, TaskOut
 
@@ -255,7 +255,7 @@ class AgentRunOut(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     input: str
-    attachments: list[AttachmentInfo] | None = None
+    attachments: AttachmentInfos = Field(default_factory=list)
     status: Literal["running", "succeeded", "failed", "stopped"]
     steps: dict[uuid.UUID, RunStep]
     error: str | None
