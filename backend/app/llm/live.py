@@ -35,20 +35,21 @@ class Line(BaseModel):
     setup: dict[str, Any]
 
 
-def _schema(given: dict[str, Any]) -> dict[str, Any]:
+def _schema(given: dict[str, Any], plain: bool = False) -> dict[str, Any]:
     kind = given.get("type")
     if not isinstance(kind, str):  # "anyOf" and lists of types: the first that says one
         choices = [*given.get("anyOf", []), *given.get("oneOf", [])]
         known = next((c for c in choices if isinstance(c.get("type"), str)), None)
-        return _schema({**known, "description": given.get("description")} if known else _ANY)
-    out = {k: given[k] for k in _KEPT if given.get(k) is not None}
+        return _schema({**known, "description": given.get("description")} if known else _ANY, plain)
+    kept = _KEPT[:3] if plain else _KEPT
+    out = {k: given[k] for k in kept if given.get(k) is not None}
     if kind == "array":
-        out["items"] = _schema(given.get("items") or _ANY)
+        out["items"] = _schema(given.get("items") or _ANY, plain)
     if kind == "object":
         props = given.get("properties") or {}
         if not props:  # an object without names is refused
             return {**_ANY, "description": given.get("description") or "As JSON"}
-        out["properties"] = {name: _schema(p) for name, p in props.items()}
+        out["properties"] = {name: _schema(p, plain) for name, p in props.items()}
         out["required"] = [n for n in given.get("required", []) if n in props]
     return out
 
@@ -56,10 +57,10 @@ def _schema(given: dict[str, Any]) -> dict[str, Any]:
 _ANY = {"type": "string"}
 
 
-def _declared(tool: ToolSpec) -> dict[str, Any]:
+def _declared(tool: ToolSpec, plain: bool) -> dict[str, Any]:
     said: dict[str, Any] = {"name": tool.name, "description": tool.description}
     if (tool.parameters or {}).get("properties"):
-        said["parameters"] = _schema(tool.parameters)
+        said["parameters"] = _schema(tool.parameters, plain)
     return said
 
 
@@ -87,7 +88,7 @@ def setup_of(
         "outputAudioTranscription": {},
     }
     if tools:
-        setup["tools"] = [{"functionDeclarations": [_declared(t) for t in tools]}]
+        setup["tools"] = [{"functionDeclarations": [_declared(t, plain) for t in tools]}]
     if not plain:
         setup["sessionResumption"] = {"handle": handle} if handle else {}
         setup["contextWindowCompression"] = {"slidingWindow": {}}

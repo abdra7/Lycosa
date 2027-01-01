@@ -26,24 +26,42 @@ pub const CHANNEL: &str = "lycosa://voice";
 /// How long the settings listen to show that a microphone works.
 const TRY: Duration = Duration::from_secs(8);
 
+struct Current {
+    wishes: UnboundedSender<Wish>,
+    /// The microphone is closed, and only the last words are still being written down.
+    over: Arc<AtomicBool>,
+}
+
 #[derive(Default)]
 pub struct Voice {
-    talk: Mutex<Option<UnboundedSender<Wish>>>,
+    talk: Mutex<Option<Current>>,
 }
 
 impl Voice {
-    fn held(&self) -> MutexGuard<'_, Option<UnboundedSender<Wish>>> {
+    fn held(&self) -> MutexGuard<'_, Option<Current>> {
         self.talk.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn wish(&self, wish: Wish) {
         if let Some(talk) = self.held().as_ref() {
-            let _ = talk.send(wish);
+            let _ = talk.wishes.send(wish);
         }
     }
 
     fn running(&self) -> bool {
-        self.held().as_ref().is_some_and(|talk| !talk.is_closed())
+        self.held()
+            .as_ref()
+            .is_some_and(|talk| !talk.over.load(Ordering::SeqCst))
+    }
+
+    /// The controller knows one talk at a time: the one before has to be written down.
+    async fn until_the_last_is_done(&self) {
+        for _ in 0..160 {
+            if self.held().as_ref().is_none_or(|t| t.wishes.is_closed()) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
     }
 
     /// The window goes, or Lycosa ends: the microphone closes.
@@ -63,13 +81,22 @@ pub struct VoiceStart {
 }
 
 #[tauri::command]
-pub fn voice_start(app: AppHandle, voice: State<'_, Voice>, start: VoiceStart) -> AppResult<()> {
+pub async fn voice_start(
+    app: AppHandle,
+    voice: State<'_, Voice>,
+    start: VoiceStart,
+) -> AppResult<()> {
     if voice.running() {
         return Err(AppError::invalid("A talk is running already"));
     }
+    voice.until_the_last_is_done().await;
     let mouth = sound::speak(start.loudspeaker.as_deref()).map_err(AppError::internal)?;
     let (wish, wishes) = unbounded_channel();
-    *voice.held() = Some(wish);
+    let over = Arc::new(AtomicBool::new(false));
+    *voice.held() = Some(Current {
+        wishes: wish,
+        over: over.clone(),
+    });
     let looked = AtomicBool::new(false);
     let (to_page, for_posts, microphone) = (app.clone(), app, start.microphone);
     let talk = Talk {
@@ -84,6 +111,15 @@ pub fn voice_start(app: AppHandle, voice: State<'_, Voice>, start: VoiceStart) -
                 && !looked.swap(true, Ordering::Relaxed)
             {
                 say_that_it_looks(&to_page);
+            }
+            if matches!(
+                told,
+                Told::State {
+                    state: line::State::Ended,
+                    ..
+                }
+            ) {
+                over.store(true, Ordering::SeqCst);
             }
             let _ = to_page.emit(CHANNEL, told);
         }),

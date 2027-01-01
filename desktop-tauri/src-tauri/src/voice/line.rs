@@ -275,15 +275,15 @@ pub async fn run(talk: Talk) {
         "why": why,
         "usage": running.used.public(),
     });
+    tell(Told::State {
+        state: State::Ended,
+        why,
+    });
     drop(running.jobs.take());
     if let Some(worker) = running.worker.take() {
         // the last words are written down before the talk is closed
         let _ = tokio::time::timeout(Duration::from_secs(5), worker).await;
     }
-    tell(Told::State {
-        state: State::Ended,
-        why,
-    });
     if let Err(error) = post(path(&id, "end"), end, QUICK).await {
         log::warn!("the end of a talk was not written down: {error}");
     }

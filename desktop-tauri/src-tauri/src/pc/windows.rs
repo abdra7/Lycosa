@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use serde_json::{json, Value};
 use windows::core::{w, BOOL, HSTRING, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
@@ -16,12 +16,15 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
 use windows::Win32::Media::Audio::{eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::Security::{TOKEN_DUPLICATE, TOKEN_QUERY};
 use windows::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
-    COINIT_MULTITHREADED,
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, COINIT_MULTITHREADED,
 };
+use windows::Win32::System::Environment::{CreateEnvironmentBlock, DestroyEnvironmentBlock};
 use windows::Win32::System::Threading::{
-    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, OpenProcess, OpenProcessToken, QueryFullProcessImageNameW,
+    PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::System::Variant::VARIANT;
 use windows::Win32::UI::Accessibility::{
@@ -70,7 +73,8 @@ pub fn act(request: &Request) -> Outcome {
     // the places on the screen are its real points, also where Windows enlarges programs
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        CoInitializeEx(None, COINIT_MULTITHREADED)
+        // what the Start menu and a web address open with wants this kind
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)
             .ok()
             .map_err(said)?;
     }
@@ -132,7 +136,43 @@ fn programs() -> Result<Vec<Program>, String> {
     }
 }
 
+/// The user's own environment, as Windows gives it to a program of the Start menu: the local node
+/// has only the few names that it needs, and a program would start with those.
+fn take_the_users_environment() {
+    unsafe {
+        let mut token = HANDLE::default();
+        if OpenProcessToken(
+            GetCurrentProcess(),
+            TOKEN_QUERY | TOKEN_DUPLICATE,
+            &mut token,
+        )
+        .is_err()
+        {
+            return;
+        }
+        let mut block = std::ptr::null_mut();
+        if CreateEnvironmentBlock(&mut block, Some(token), false).is_ok() {
+            let mut at = block.cast::<u16>();
+            while *at != 0 {
+                let mut length = 0;
+                while *at.add(length) != 0 {
+                    length += 1;
+                }
+                let line = String::from_utf16_lossy(std::slice::from_raw_parts(at, length));
+                // "=C:=C:\\" stands there too, and is no variable
+                if let Some((name, value)) = line.split_once('=').filter(|(n, _)| !n.is_empty()) {
+                    std::env::set_var(name, value);
+                }
+                at = at.add(length + 1);
+            }
+            let _ = DestroyEnvironmentBlock(block);
+        }
+        let _ = CloseHandle(token);
+    }
+}
+
 fn start(what: &str) -> Result<(), String> {
+    take_the_users_environment();
     let code = unsafe {
         ShellExecuteW(
             None,
@@ -184,6 +224,8 @@ fn open_website(url: &str) -> Outcome {
         return Err("Only an address that begins with https:// or http://".into());
     }
     start(url)?;
+    // the browser may take the address over only now
+    std::thread::sleep(Duration::from_millis(1_000));
     Ok(json!({ "opened": url }).into())
 }
 
@@ -234,7 +276,10 @@ fn is_lycosa(handle: HWND) -> bool {
     let own = std::env::current_exe()
         .map(|p| p.to_string_lossy().to_lowercase())
         .unwrap_or_default();
-    !own.is_empty() && file_of(handle).to_lowercase() == own
+    let file = file_of(handle).to_lowercase();
+    // also another one: the installed app beside one in dev mode
+    let name = |path: &str| path.rsplit('\\').next().unwrap_or_default().to_string();
+    !own.is_empty() && !file.is_empty() && name(&file) == name(&own)
 }
 
 unsafe extern "system" fn collect(handle: HWND, list: LPARAM) -> BOOL {

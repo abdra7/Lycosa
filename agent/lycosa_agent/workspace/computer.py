@@ -41,16 +41,27 @@ class Computer:
             for k, v in os.environ.items()
             if not k.upper().startswith("LYCOSA") and not _SECRET.search(k)
         }
-        try:
-            done = subprocess.run(
+        quiet = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        # Windows ends all that belongs to Lycosa when Lycosa ends. What is opened for the user
+        # has to stay, so the helper leaves that job first, where it may
+        alone = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0)
+
+        def run(flags: int) -> subprocess.CompletedProcess[bytes]:
+            return subprocess.run(
                 [str(self.program), "--pc"],
                 input=request.encode(),
                 capture_output=True,
                 timeout=SECONDS,
                 env=env,
                 check=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                creationflags=flags,
             )
+
+        try:
+            try:
+                done = run(quiet | alone)
+            except PermissionError:
+                done = run(quiet)
         except subprocess.TimeoutExpired:
             raise ComputerError("This took too long, and was stopped") from None
         try:
