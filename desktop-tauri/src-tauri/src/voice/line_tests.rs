@@ -41,8 +41,12 @@ impl Drop for Closed {
     }
 }
 
+/// What the controller says to each part of an exchange (ADR-099), in order.
+type Said = Vec<(&'static str, Result<Value, &'static str>)>;
+
 struct Room {
     listener: TcpListener,
+    said: Arc<Mutex<Said>>,
     wish: mpsc::UnboundedSender<Wish>,
     speak: mpsc::UnboundedSender<Heard>,
     closed: Arc<AtomicBool>,
@@ -61,6 +65,26 @@ async fn room(headset: bool, answers: Vec<Value>, locked: fn() -> bool) -> Room 
         "token": TOKEN,
         "setup": { "setup": { "model": "m" } },
     });
+    room_on(listener, line, headset, answers, vec![], locked)
+}
+
+/// A talk without a live model. `here`: this computer itself reads.
+async fn three(headset: bool, here: bool, answers: Vec<Value>, said: Said) -> Room {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let line = json!({ "parts": true, "here": here });
+    let room = room_on(listener, line, headset, answers, said, || false);
+    room.until(|r| r.states().contains(&State::Listening)).await;
+    room
+}
+
+fn room_on(
+    listener: TcpListener,
+    line: Value,
+    headset: bool,
+    answers: Vec<Value>,
+    said: Said,
+    locked: fn() -> bool,
+) -> Room {
     let (wish, wishes) = mpsc::unbounded_channel();
     let (speak, frames) = mpsc::unbounded_channel();
     let closed = Arc::new(AtomicBool::new(false));
@@ -69,7 +93,9 @@ async fn room(headset: bool, answers: Vec<Value>, locked: fn() -> bool) -> Room 
     let posts = Arc::new(Mutex::new(Vec::new()));
     let answers = Arc::new(Mutex::new(answers));
     let mouth = FakeMouth::default();
+    let said = Arc::new(Mutex::new(said));
     let (log, seen, given) = (told.clone(), posts.clone(), answers.clone());
+    let to_say = said.clone();
     let post: Post = Arc::new(move |path, body, _| {
         lock(&seen).push((path.clone(), body));
         let answer = match path.rsplit('/').next().unwrap() {
@@ -78,6 +104,14 @@ async fn room(headset: bool, answers: Vec<Value>, locked: fn() -> bool) -> Room 
             "calls" => {
                 let next = lock(&given).drain(..1).next();
                 next.ok_or_else(|| AppError::internal("no answer is left"))
+            }
+            what @ ("hear" | "think" | "aloud") => {
+                let mut said = lock(&to_say);
+                let at = said.iter().position(|(part, _)| *part == what);
+                match at.map(|at| said.remove(at).1) {
+                    Some(answer) => answer.map_err(AppError::internal),
+                    None => Err(AppError::internal(format!("nothing is left for {what}"))),
+                }
             }
             _ => Ok(Value::Null),
         };
@@ -96,10 +130,12 @@ async fn room(headset: bool, answers: Vec<Value>, locked: fn() -> bool) -> Room 
             })
         }),
         mouth: Box::new(mouth.clone()),
+        here: Arc::new(|_| Ok(vec![5, 6])),
         locked,
     }));
     Room {
         listener,
+        said,
         wish,
         speak,
         closed,
@@ -146,7 +182,8 @@ impl Room {
             }
             tokio::time::sleep(Duration::from_millis(25)).await;
         }
-        panic!("it never came: {:?} {:?}", self.states(), lock(&self.posts));
+        let posts: Vec<String> = lock(&self.posts).iter().map(|(p, _)| p.clone()).collect();
+        panic!("it never came: {:?} {posts:?}", self.states());
     }
 
     async fn over(self) -> Option<String> {
@@ -508,4 +545,193 @@ async fn a_cancelled_call_gets_no_answer() {
     assert_eq!(answer["toolResponse"]["functionResponses"][0]["id"], "c2");
     room.wish.send(Wish::Stop).unwrap();
     room.over().await;
+}
+
+// --- without a live model (ADR-099) ------------------------------------------------
+
+fn words(text: &str) -> (&'static str, Result<Value, &'static str>) {
+    ("hear", Ok(json!({ "text": text })))
+}
+
+fn thought(said: &str) -> (&'static str, Result<Value, &'static str>) {
+    let aloud: Vec<&str> = if said.is_empty() { vec![] } else { vec![said] };
+    (
+        "think",
+        Ok(json!({ "said": said, "aloud": aloud, "calls": [] })),
+    )
+}
+
+fn wants(id: &str, name: &str) -> (&'static str, Result<Value, &'static str>) {
+    let call = json!({ "id": id, "name": name, "args": { "path": "x" } });
+    (
+        "think",
+        Ok(json!({ "said": "", "aloud": [], "calls": [call] })),
+    )
+}
+
+impl Room {
+    /// The user says something, and stops.
+    fn speaks(&self) {
+        let loud: Vec<i16> = (0..super::super::sound::FRAME)
+            .map(|n| if n % 2 == 0 { 3_000 } else { -3_000 })
+            .collect();
+        for _ in 0..12 {
+            self.speak.send(Heard::Frame(loud.clone())).unwrap();
+        }
+        for _ in 0..20 {
+            let quiet = loud.iter().map(|s| s / 100).collect();
+            self.speak.send(Heard::Frame(quiet)).unwrap();
+        }
+    }
+
+    async fn ends(self) {
+        self.wish.send(Wish::Stop).unwrap();
+        assert_eq!(self.over().await, None);
+    }
+}
+
+#[tokio::test]
+async fn three_parts_make_the_same_talk() {
+    let sound = json!({ "sound": BASE64.encode([1, 0, 2, 0]), "rate": 24_000 });
+    let said = vec![
+        words("Good morning"),
+        thought("Hello"),
+        ("aloud", Ok(sound)),
+    ];
+    let room = three(false, false, vec![], said).await;
+    room.speaks();
+    room.until(|r| !r.posts("words").is_empty()).await;
+    assert_eq!(
+        room.posts("words"),
+        [json!({ "heard": "Good morning", "said": "Hello" })]
+    );
+    assert_eq!(lock(&room.mouth.0).samples, [1, 2]);
+    assert_eq!(room.posts("think"), [json!({ "heard": "Good morning" })]);
+    let sent = room.posts("hear")[0]["sound"].as_str().unwrap().len();
+    assert!(sent > 30_000, "{sent}");
+    let states = room.states();
+    let at = |s| states.iter().position(|x| *x == s).unwrap();
+    assert!(at(State::Thinking) < at(State::Speaking));
+    room.ends().await;
+}
+
+#[tokio::test]
+async fn a_yes_counts_only_when_it_began_after_the_question() {
+    let yes = json!({ "answer": { "status": "needs_yes" } });
+    let done = json!({ "answer": { "status": "succeeded" } });
+    let said = vec![
+        words("delete it"),
+        wants("c1", "delete_file"),
+        words("yes yes"), // said while the action was still looked at
+        thought("Shall I delete it?"),
+        wants("c2", "user_answered"),
+        thought("Shall I delete it, yes or no?"),
+        words("yes"),
+        wants("c3", "user_answered"),
+        thought("Done"),
+    ];
+    let room = three(true, true, vec![yes.clone(), yes, done], said).await;
+    room.speaks();
+    room.speaks();
+    room.until(|r| r.posts("calls").len() == 2).await;
+    assert_eq!(
+        room.posts("calls")[1]["heard"],
+        "",
+        "words from before the question answered it"
+    );
+    room.until(|r| r.posts("think").len() == 4).await;
+    lock(&room.mouth.0).on = false;
+    room.until(|r| *r.states().last().unwrap() == State::Asks)
+        .await;
+    room.speaks();
+    room.until(|r| r.posts("calls").len() == 3).await;
+    assert_eq!(room.posts("calls")[2]["heard"], "yes");
+    let results = &room.posts("think")[1]["results"];
+    assert_eq!(results[0]["id"], "c1");
+    assert_eq!(results[0]["answer"]["status"], "needs_yes");
+    room.ends().await;
+}
+
+#[tokio::test]
+async fn what_came_of_an_action_goes_before_new_words() {
+    let seen = json!({ "answer": { "status": "succeeded" },
+        "picture": { "media_type": "image/jpeg", "data": "QUJD" } });
+    let said = vec![
+        words("look"),
+        wants("c1", "look_at_screen"),
+        thought("I see it"),
+        words("and now"),
+        thought("Yes"),
+    ];
+    let room = three(true, true, vec![seen], said).await;
+    room.speaks();
+    room.until(|r| r.posts("think").len() == 2).await;
+    let result = &room.posts("think")[1]["results"][0];
+    assert_eq!(result["picture"]["data"], "QUJD");
+    assert_eq!(result["picture"]["media_type"], "image/jpeg");
+    room.speaks();
+    room.until(|r| r.posts("think").len() == 3).await;
+    assert_eq!(room.posts("think")[2], json!({ "heard": "and now" }));
+    room.ends().await;
+}
+
+#[tokio::test]
+async fn speaking_into_an_answer_stops_it() {
+    let room = three(true, true, vec![], vec![words("tell me"), thought("Long")]).await;
+    room.speaks();
+    room.until(|r| r.mouth.speaking()).await;
+    lock(&room.said).extend([words("stop"), thought("")]);
+    room.speaks();
+    room.until(|r| r.posts("think").len() == 2).await;
+    assert!(!room.mouth.speaking());
+    room.ends().await;
+}
+
+#[tokio::test]
+async fn a_provider_without_a_voice_leaves_it_to_this_computer() {
+    let said = vec![
+        words("hi"),
+        thought("Hello"),
+        ("aloud", Err("no quota is left")),
+    ];
+    let room = three(false, false, vec![], said).await;
+    room.speaks();
+    room.until(|r| !r.posts("words").is_empty()).await;
+    assert_eq!(lock(&room.mouth.0).samples, [5, 6]);
+    assert!(format!("{:?}", lock(&room.told)).contains("no quota is left"));
+    room.ends().await;
+}
+
+#[tokio::test]
+async fn one_fault_is_said_and_three_end_the_talk() {
+    let room = three(
+        false,
+        true,
+        vec![],
+        vec![("hear", Err("too many requests"))],
+    )
+    .await;
+    room.speaks();
+    room.until(|r| {
+        let trouble = |t: &Told| matches!(t, Told::Trouble { text } if text.contains("too many"));
+        lock(&r.told).iter().any(trouble)
+    })
+    .await;
+    lock(&room.said).extend([words("hi"), ("think", Err("busy"))]);
+    room.speaks();
+    room.until(|r| r.posts("think").len() == 1).await;
+    lock(&room.said).push(("hear", Err("still busy")));
+    room.speaks();
+    assert!(room.over().await.unwrap().contains("still busy"));
+}
+
+#[tokio::test]
+async fn noise_is_not_sent_to_the_model() {
+    let room = three(false, true, vec![], vec![words("")]).await;
+    room.speaks();
+    room.until(|r| r.posts("hear").len() == 1).await;
+    room.until(|r| *r.states().last().unwrap() == State::Listening)
+        .await;
+    assert!(room.posts("think").is_empty());
+    room.ends().await;
 }

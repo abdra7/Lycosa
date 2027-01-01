@@ -92,11 +92,18 @@ async def _send(
     json_body: Any,
     params: dict[str, Any] | None,
     form_body: dict[str, str] | None = None,
+    files: dict[str, tuple[str, bytes, str]] | None = None,
 ) -> httpx.Response:
     token = provider_request_var.set(True)
     try:
         request = client.build_request(
-            method, url, headers=headers, json=json_body, params=params, data=form_body
+            method,
+            url,
+            headers=headers,
+            json=json_body,
+            params=params,
+            data=form_body,
+            files=files,
         )
         return await client.send(request, stream=True)
     except httpx.TimeoutException:
@@ -150,7 +157,7 @@ def _url(conn: Connection, path: str) -> str:
     return path if path.startswith(("https://", "http://")) else f"{conn.base_url}{path}"
 
 
-async def request_json(
+async def request_bytes(
     conn: Connection,
     method: str,
     path: str,
@@ -160,7 +167,9 @@ async def request_json(
     params: dict[str, Any] | None = None,
     max_bytes: int = MAX_RESPONSE_BYTES,
     form_body: dict[str, str] | None = None,
-) -> Any:
+    files: dict[str, tuple[str, bytes, str]] | None = None,
+) -> bytes:
+    """`files`: name of the field to (file name, content, media type)."""
     async with _client(conn) as client:
         response = await _send(
             client,
@@ -171,12 +180,18 @@ async def request_json(
             json_body=json_body,
             params=params,
             form_body=form_body,
+            files=files,
         )
         try:
             await _raise_for_status(response, conn.provider)
-            raw = await _read_capped(response, max_bytes, conn.provider)
+            return await _read_capped(response, max_bytes, conn.provider)
         finally:
             await response.aclose()
+
+
+async def request_json(conn: Connection, method: str, path: str, **given: Any) -> Any:
+    """As `request_bytes` takes it; the answer read as JSON."""
+    raw = await request_bytes(conn, method, path, **given)
     try:
         return json.loads(raw)
     except ValueError:

@@ -26,17 +26,21 @@ export interface ModelGroup { title: string; models: ModelChoice[] }
 
 export const accountName = (a: LlmAccount) => (a.label && a.label !== a.provider_name ? `${a.provider_name} · ${a.label}` : a.provider_name);
 
-export function useModelGroups(settings: CliSettings, nodeId: string | null): { groups: ModelGroup[]; busy: boolean } {
+/** What says which model it is now. */
+export type NowModel = Pick<CliSettings, "route" | "llm_account_id" | "model" | "model_runtime" | "reasoning_effort">;
+
+/** `acts`: only models of accounts that can use tools. */
+export function useModelGroups(settings: NowModel, nodeId: string | null, acts = false): { groups: ModelGroup[]; busy: boolean } {
   const accounts = useLlmAccounts();
   const nodes = useNodes();
   const usable = (accounts.data ?? []).filter((a) => a.usable && accountIsActive(a));
-  const online = (nodes.data ?? []).filter((n) => n.status === "online");
+  const online = acts ? [] : (nodes.data ?? []).filter((n) => n.status === "online");
   const ofAccounts = useQueries({ queries: usable.map((a) => ({ queryKey: ["llm", "accounts", a.id, "models"], queryFn: () => api.listLlmAccountModels(a.id), staleTime: 60_000, retry: false })) });
   const ofNodes = useQueries({ queries: online.map((n) => ({ queryKey: ["nodes", n.id, "models"], queryFn: () => api.getNodeModels(n.id), staleTime: 60_000, retry: false })) });
   const none = { provider: "ollama", route: null, model_runtime: null };
   const effort = settings.reasoning_effort ?? null;
   const groups = [
-    ...usable.map((a, i) => ({ title: accountName(a), models: chatModels(ofAccounts[i]?.data ?? []).map((m): ModelChoice => ({
+    ...usable.map((a, i) => ({ title: accountName(a), models: chatModels(ofAccounts[i]?.data ?? []).filter((m) => !acts || m.capabilities?.["tool_calling"] !== false).map((m): ModelChoice => ({
       key: `${a.id} ${m.id}`, label: m.display_name ?? m.id, hint: m.capabilities?.["vision"] ? "sees pictures" : undefined,
       now: settings.llm_account_id === a.id && settings.model === m.id,
       // how much it thinks stays when this model has that level too

@@ -4,8 +4,11 @@
 
 mod line;
 mod locked;
+mod parts;
+mod reader;
 mod shortcut;
 mod sound;
+mod wake;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -35,6 +38,7 @@ struct Current {
 #[derive(Default)]
 pub struct Voice {
     talk: Mutex<Option<Current>>,
+    wake: wake::Wake,
 }
 
 impl Voice {
@@ -67,6 +71,7 @@ impl Voice {
     /// The window goes, or Lycosa ends: the microphone closes.
     pub fn stop(&self) {
         self.wish(Wish::Stop);
+        self.wake.stop();
     }
 }
 
@@ -78,6 +83,8 @@ pub struct VoiceStart {
     microphone: Option<String>,
     loudspeaker: Option<String>,
     headset: bool,
+    /// The voice of this computer that reads the answers; None: the one that fits them.
+    reader: Option<String>,
 }
 
 #[tauri::command]
@@ -99,6 +106,9 @@ pub async fn voice_start(
     });
     let looked = AtomicBool::new(false);
     let (to_page, for_posts, microphone) = (app.clone(), app, start.microphone);
+    let languages: Vec<String> =
+        serde_json::from_value(start.wanted["languages"].clone()).unwrap_or_default();
+    let reader = start.reader;
     let talk = Talk {
         wanted: start.wanted,
         headset: start.headset,
@@ -126,6 +136,7 @@ pub async fn voice_start(
         wishes,
         listen: Box::new(move || sound::listen(microphone.as_deref())),
         mouth: Box::new(mouth),
+        here: Arc::new(move |text| reader::read(text, reader.as_deref(), &languages)),
         locked: locked::locked,
     };
     tauri::async_runtime::spawn(line::run(talk));
@@ -152,7 +163,7 @@ fn say_that_it_looks(app: &AppHandle) {
 
 #[tauri::command]
 pub fn voice_stop(voice: State<'_, Voice>) {
-    voice.stop();
+    voice.wish(Wish::Stop);
 }
 
 /// Stop speaking, and listen.
@@ -218,4 +229,20 @@ pub async fn voice_try(
 #[tauri::command]
 pub fn voice_shortcut(app: AppHandle, keys: Option<String>) -> AppResult<()> {
     shortcut::set(&app, keys.as_deref()).map_err(AppError::invalid)
+}
+
+/// Listen for "Hey Prince", or no longer.
+#[tauri::command]
+pub async fn voice_wake(app: AppHandle, on: bool) -> AppResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let voice = app.state::<Voice>();
+        if on {
+            voice.wake.start(&app).map_err(AppError::invalid)
+        } else {
+            voice.wake.stop();
+            Ok(())
+        }
+    })
+    .await
+    .map_err(|e| AppError::internal(e.to_string()))?
 }

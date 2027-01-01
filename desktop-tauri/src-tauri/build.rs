@@ -65,6 +65,7 @@ const COMMANDS: &[&str] = &[
     "voice_devices",
     "voice_try",
     "voice_shortcut",
+    "voice_wake",
 ];
 
 fn main() {

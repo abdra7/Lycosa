@@ -78,8 +78,9 @@ def test_the_seventeen_original_specs_are_unchanged():
         got["kind"] = spec.kind.value
         got["base_url_mode"] = spec.base_url_mode.value
         got["auth_methods"] = [m.value for m in spec.auth_methods]
-        # `live` came later (ADR-095)
-        got["capabilities"] = spec.capabilities.model_dump(mode="json", exclude={"live"})
+        # these came later (ADR-095, ADR-099)
+        later = {"live", "hears", "reads_aloud"}
+        got["capabilities"] = spec.capabilities.model_dump(mode="json", exclude=later)
         for key in ("official_base_urls", "official_base_url_patterns", "notes"):
             got[key] = list(getattr(spec, key))
         got["adapter"] = type(adapter).__name__

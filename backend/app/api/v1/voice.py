@@ -1,15 +1,18 @@
 """The voice assistant (ADR-095). The app holds the line to the model; here it gets a token for
 it, and here every action is decided and run."""
 
+import base64
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent_runtime import gallery, runtime, screen, voice
+from app.agent_runtime import gallery, parts, runtime, screen, voice
 from app.api.deps import DbDep, Principal, require_roles
-from app.llm import live, usage
+from app.llm import live, speech, usage
 from app.llm.accounts import AccountError, Actor, require_account
 from app.llm.errors import LLMError
 from app.llm.types import ToolCall
@@ -20,9 +23,18 @@ from app.schemas.voice import (
     CallOut,
     ChatOut,
     EndIn,
+    HeardOut,
+    HearIn,
     LineIn,
+    Parts,
+    PartsLine,
+    ReadIn,
+    SoundOut,
     TalkIn,
     TalkOut,
+    ThinkIn,
+    ThoughtOut,
+    Wish,
     WordsIn,
 )
 
@@ -47,15 +59,28 @@ async def _talk(db: AsyncSession, actor: Actor, talk: str) -> AgentSession:
     return session
 
 
+@asynccontextmanager
+async def _in_words() -> AsyncIterator[None]:
+    """What goes wrong at a provider, as the user reads it."""
+    try:
+        yield
+    except (AccountError, runtime.RuntimeError_) as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    except LLMError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, exc.public_message) from None
+
+
 async def _line(
     db: AsyncSession, actor: Actor, session: AgentSession, body: TalkIn, **more: object
-) -> live.Line:
-    try:
+) -> live.Line | PartsLine:
+    async with _in_words():
         account = await require_account(db, actor, body.account_id, "use")
         tools, why = await voice.tools_of(db, session)
         told = voice.system(
             session, tools, why, manner=body.manner, languages=body.languages, now=body.now
         )
+        if body.parts is not None:
+            return await _parts(db, actor, session, body, body.parts, told)
         setup = live.setup_of(
             body.model,
             system=told,
@@ -65,17 +90,35 @@ async def _line(
             **more,  # type: ignore[arg-type]
         )
         return await live.open_line(db, account, setup)
-    except AccountError as exc:
-        raise HTTPException(exc.status, exc.message) from None
-    except LLMError as exc:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, exc.public_message) from None
+
+
+async def _parts(
+    db: AsyncSession, actor: Actor, session: AgentSession, body: TalkIn, chosen: Parts, told: str
+) -> PartsLine:
+    for part in (chosen.ear, chosen.reads):
+        if part is not None:
+            await require_account(db, actor, part.account_id, "use")
+    parts.begin(
+        session,
+        told=told,
+        ear=chosen.ear.model_dump(mode="json"),
+        reads=chosen.reads.model_dump(mode="json") if chosen.reads else None,
+        languages=body.languages,
+        manner=body.manner,
+        effort=chosen.effort,
+    )
+    return PartsLine(here=chosen.reads is None)
 
 
 @router.get("", response_model=ChatOut)
 async def chat(principal: OperatorDep, db: DbDep) -> ChatOut:
     actor = _actor(principal)
     session = await voice.chat_of(db, actor.user_id) if actor.user_id else None
-    return ChatOut(session_id=session.id if session else None, voices=live.VOICES)
+    return ChatOut(
+        session_id=session.id if session else None,
+        voices=speech.GOOGLE_VOICES,
+        readers=speech.READERS,
+    )
 
 
 @router.delete("", status_code=status.HTTP_204_NO_CONTENT)
@@ -114,13 +157,46 @@ async def begin(body: TalkIn, principal: OperatorDep, db: DbDep) -> TalkOut:
     return TalkOut(talk=talk, session_id=session.id, line=line)
 
 
-@router.post("/talks/{talk}/line", response_model=live.Line)
-async def another_line(talk: str, body: LineIn, principal: OperatorDep, db: DbDep) -> live.Line:
+@router.post("/talks/{talk}/line", response_model=live.Line | PartsLine)
+async def another_line(
+    talk: str, body: LineIn, principal: OperatorDep, db: DbDep
+) -> live.Line | PartsLine:
     actor = _actor(principal)
     session = await _talk(db, actor, talk)
     line = await _line(db, actor, session, body, handle=body.handle, plain=body.plain)
     await db.commit()
     return line
+
+
+@router.post("/talks/{talk}/hear", response_model=HeardOut)
+async def hear(talk: str, body: HearIn, principal: OperatorDep, db: DbDep) -> HeardOut:
+    """What was said in a recording, in a talk without a live model (ADR-099)."""
+    actor = _actor(principal)
+    session = await _talk(db, actor, talk)
+    async with _in_words():
+        return HeardOut(text=await parts.hear(db, session, actor, parts.sound_of(body.sound)))
+
+
+@router.post("/talks/{talk}/think", response_model=ThoughtOut)
+async def think(talk: str, body: ThinkIn, principal: OperatorDep, db: DbDep) -> ThoughtOut:
+    actor = _actor(principal)
+    session = await _talk(db, actor, talk)
+    results = [r.model_dump(exclude_none=True) for r in body.results]
+    async with _in_words():
+        said, calls = await parts.think(
+            db, session, actor, heard=body.heard, note=body.note, results=results
+        )
+    wishes = [Wish(id=c.id, name=c.name, args=c.arguments) for c in calls]
+    return ThoughtOut(said=said, aloud=parts.sentences(said), calls=wishes)
+
+
+@router.post("/talks/{talk}/aloud", response_model=SoundOut)
+async def aloud(talk: str, body: ReadIn, principal: OperatorDep, db: DbDep) -> SoundOut:
+    actor = _actor(principal)
+    session = await _talk(db, actor, talk)
+    async with _in_words():
+        data, rate = await parts.aloud(db, session, actor, body.text)
+    return SoundOut(sound=base64.b64encode(data).decode(), rate=rate)
 
 
 @router.post("/talks/{talk}/calls", response_model=CallOut)

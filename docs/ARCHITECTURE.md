@@ -152,6 +152,22 @@ sequenceDiagram
   same lease tasks (ADR-035) and workflow runs (ADR-034) use. Waiting for an
   approval holds no lease; approving resumes the turn on any worker.
 
+## The voice assistant
+
+- **The line is in the desktop app's Rust side** (ADR-095, `desktop-tauri/src-tauri/src/voice/`):
+  microphone, loudspeaker and the connection to a live model. The page gets no network and no new
+  rights. The account's key stays on the controller, which makes a token for one line.
+- **The controller decides and runs** (`app/agent_runtime/voice.py`). Each call of the model goes
+  through the same approvals, undo and audit log as an agent's. Whether the user said yes is read
+  from the words that were heard after the question (`spoken.py`), never from the model.
+- **Without a live model** (ADR-099) the app finds out when the user speaks and asks the controller
+  for each part: the words, the answer of any model with tools, the sound (`parts.py`). It gives the
+  talk the same messages as a live line, so all that follows is one and the same.
+- **This computer** (ADR-096, ADR-098): the Local Agent checks the controller's signature, and
+  starts Lycosa's own program with `--pc` for one action in programs, sound or on the screen. A
+  click means something that the last picture showed; the controller turns it into a place.
+- **"Hey Prince"** (ADR-100) is the speech recognition of Windows with a list of a few words.
+
 ## Hardware and models
 
 The Local Agent's probes (`agent/lycosa_agent/probes/`) enumerate devices
@@ -171,10 +187,12 @@ to the official page and rescans after the user installs (ADR-044, ADR-050).
 | Tools on the node | Allowed folders only, relative paths, no links, atomic writes with checkpoints, git hooks and filters disabled |
 | MCP servers | Only the ones the computer's owner lists; no Lycosa keys in their environment; every call signed for exactly that call. **Not a sandbox** |
 | Terminal commands | Off by default per computer; working directory confined to the folder; environment without Lycosa secrets; approvals bound to the command text and cwd. **Not a sandbox**: an approved command runs with the user's rights |
+| The voice assistant | Its tools for programs, screen, mouse and keyboard exist only for it and only after the computer's owner turns them on; Lycosa's own window and password fields are left out; a yes counts for one call |
 | Cloud consent | A session on a cloud model needs the user's explicit yes, checked on every turn |
 
 ## Further reading
 
+- [Prince, the voice assistant](VOICE.md)
 - [What a Lycosa agent may do](AGENT_PERMISSIONS.md)
 - [Which models work with Lycosa](SUPPORTED_MODELS.md)
 - [Back up, update, go back](OPERATIONS.md), with the known limits

@@ -1,18 +1,17 @@
 import { useId, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
-import type { CliSettings } from "../../api/cli";
 import type { Effort } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { fitting } from "../../components/message/typing";
 import { Spinner } from "../../components/ui";
 import { useFloating } from "../../components/useFloating";
 import { EFFORT_LABELS } from "../tasks/SessionSettings";
-import { useModelGroups, type ModelChoice } from "./models";
+import { useModelGroups, type ModelChoice, type NowModel } from "./models";
 
 /** What a chat thinks with, and how to change it: from useCommands, which asks before files may go
  * to another provider. */
-export interface ModelPlace { settings: CliSettings; node_id: string | null; onModel: (model: ModelChoice) => void; onEffort: (effort: Effort | null) => void }
+export interface ModelPlace { /** Only models of accounts that can use tools. */ acts?: boolean; settings: NowModel; node_id: string | null; onModel: (model: ModelChoice) => void; onEffort: (effort: Effort | null) => void }
 
 /** The one way to choose a model, in every chat: its name on a button, and under it all models with
  * a search and how much the chosen one thinks. */
@@ -33,7 +32,7 @@ function Models({ place, more, onClose }: { place: ModelPlace; more?: { label: s
   const id = useId();
   const [words, setWords] = useState("");
   const [at, setAt] = useState(0);
-  const { groups, busy } = useModelGroups(place.settings, place.node_id);
+  const { groups, busy } = useModelGroups(place.settings, place.node_id, place.acts);
   const found = groups.map((g) => ({ ...g, models: fitting(words, g.models, (m) => `${m.label} ${m.settings.model} ${g.title}`) })).filter((g) => g.models.length);
   const all = found.flatMap((g) => g.models);
   const now = groups.flatMap((g) => g.models).find((m) => m.now);

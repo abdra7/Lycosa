@@ -15,7 +15,8 @@ import { useNav } from "../../state/nav";
 import { useToast } from "../../state/toast";
 import { useAgentTalk } from "../tasks/Activity";
 import { doingNow } from "../tasks/steps";
-import { useLastTalk, useVoice, useVoiceChat } from "./useVoice";
+import { useVoiceChat } from "./useModels";
+import { useLastTalk, useVoice } from "./useVoice";
 import "../../styles/voice.css";
 
 const SAYS: Record<TalkState, string> = {
@@ -82,7 +83,7 @@ function Panel({ left }: { left: number }) {
         {rows.map((r) => <div key={r.key} className={`voice-line ${r.who}`}>{r.node}</div>)}
         {voice.heard && <div className="voice-line you"><p className="own-direction">{voice.heard}</p></div>}
         {voice.said && <div className="voice-line agent"><p className="own-direction">{voice.said}</p></div>}
-        {voice.why && <p className="voice-why" role="alert">{voice.why}</p>}
+        {(voice.why ?? voice.trouble) && <p className="voice-why" role="alert">{voice.why ?? voice.trouble}</p>}
         {!rows.length && !voice.heard && !voice.said && !voice.why && <p className="muted small">{voice.on ? "Say what you need, in your own words." : "Click the spider and say what you need."}</p>}
       </div>
       <footer>

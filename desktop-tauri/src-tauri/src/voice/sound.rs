@@ -12,6 +12,8 @@ use cpal::{Device, ErrorKind, FromSample, Sample, SampleFormat, SizedSample, Str
 use serde::Serialize;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender};
 
+use super::reader::Reader;
+
 /// What the line takes, and what it gives: 16 bit, one channel.
 pub const HEARD_RATE: u32 = 16_000;
 pub const SPOKEN_RATE: u32 = 24_000;
@@ -48,6 +50,8 @@ pub struct SoundDevice {
 pub struct Devices {
     pub inputs: Vec<SoundDevice>,
     pub outputs: Vec<SoundDevice>,
+    /// Who of this computer itself can read aloud.
+    pub voices: Vec<Reader>,
 }
 
 pub fn devices() -> Devices {
@@ -66,6 +70,7 @@ pub fn devices() -> Devices {
     Devices {
         inputs: named(host.input_devices()),
         outputs: named(host.output_devices()),
+        voices: super::reader::voices(),
     }
 }
 
@@ -288,6 +293,21 @@ pub fn level(frame: &[i16]) -> f32 {
     f32::from(most) / f32::from(i16::MAX)
 }
 
+/// A whole sound at the rate that the loudspeaker takes.
+pub fn at_the_line(rate: u32, samples: Vec<i16>) -> Vec<i16> {
+    if rate == SPOKEN_RATE || rate == 0 {
+        return samples;
+    }
+    let mut out = Vec::new();
+    let mut from = Resampler::new(rate, SPOKEN_RATE);
+    let given: Vec<f32> = samples.iter().map(|s| s.to_sample::<f32>()).collect();
+    from.feed(&given, |s| out.push(to_16_bit(s)));
+    from.feed(&vec![0.0; from.before.len() + 64], |s| {
+        out.push(to_16_bit(s))
+    });
+    out
+}
+
 /// From one rate to another, piece by piece and without the whistling that leaving samples
 /// out makes: each new sample is a weighted sum of the old ones around it.
 pub struct Resampler {
@@ -383,6 +403,17 @@ mod tests {
                 loudest(&out)
             );
         }
+    }
+
+    #[test]
+    fn a_whole_sound_keeps_its_end() {
+        let given: Vec<i16> = tone(16_000, 440.0, 0.1)
+            .iter()
+            .map(|s| to_16_bit(*s))
+            .collect();
+        let out = at_the_line(16_000, given.clone());
+        assert!(out.len() >= given.len() * 3 / 2, "{}", out.len());
+        assert_eq!(at_the_line(SPOKEN_RATE, given.clone()), given);
     }
 
     #[test]

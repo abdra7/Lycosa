@@ -10,6 +10,7 @@ import time
 from collections.abc import AsyncIterator
 from typing import Any
 
+from app.llm import speech
 from app.llm.adapters.base import (
     LLMAdapter,
     ToolCallAccumulator,
@@ -30,7 +31,15 @@ from app.llm.errors import (
     explained,
     from_stream_payload,
 )
-from app.llm.http import Connection, iter_sse, loads_event, request_json, stream_lines
+from app.llm.http import (
+    Connection,
+    iter_sse,
+    loads_event,
+    request_bytes,
+    request_json,
+    stream_lines,
+)
+from app.llm.speech import Sound
 from app.llm.types import (
     EFFORTS,
     Effort,
@@ -323,6 +332,53 @@ class OpenAICompatibleAdapter(LLMAdapter):
             yield StreamEvent(type=StreamEventType.USAGE, usage=usage)
         yield StreamEvent(type=StreamEventType.FINISH, finish_reason=finish or FinishReason.OTHER)
 
+    # --- sound (ADR-099) -------------------------------------------------------
+
+    async def _heard(self, conn: Connection, asked: dict[str, Any], sound: bytes) -> dict[str, Any]:
+        headers = {k: v for k, v in self.headers(conn).items() if k != "Content-Type"}
+        heard = await request_json(
+            conn,
+            "POST",
+            "/audio/transcriptions",
+            headers=headers,
+            form_body=asked,
+            files={"file": ("talk.wav", speech.as_wav(sound), "audio/wav")},
+        )
+        if not isinstance(heard, dict) or not isinstance(heard.get("text"), str):
+            raise MalformedResponseError(provider=self.provider)
+        return heard
+
+    async def write_down(
+        self, conn: Connection, model: str, sound: bytes, languages: list[str]
+    ) -> tuple[str, Usage]:
+        self.require_credential(conn)
+        codes = speech.codes(languages)
+        whisper = "whisper" in model.lower()  # only Whisper says how sure it was
+        asked: dict[str, Any] = {"model": model, "response_format": "json"}
+        if whisper:
+            asked |= {"response_format": "verbose_json", "temperature": "0"}
+        if len(codes) == 1:
+            asked["language"] = codes[0]
+        elif codes and model.startswith("gpt-transcribe"):
+            asked["languages[]"] = codes
+        heard = await self._heard(conn, asked, sound)
+        said = str(heard.get("language") or "").lower()
+        if whisper and len(codes) > 1 and said and not speech.is_one_of(said, codes):
+            # a short "yes" is often taken for another language: the user's first one counts
+            heard = await self._heard(conn, {**asked, "language": codes[0]}, sound)
+        return speech.sure(heard), Usage()
+
+    async def read_aloud(
+        self, conn: Connection, model: str, voice: str, text: str, manner: str
+    ) -> Sound:
+        self.require_credential(conn)
+        speech.check_voice(self.provider, model, voice)
+        body = {"model": model, "voice": voice, "input": text, "response_format": "wav"}
+        wav = await request_bytes(
+            conn, "POST", "/audio/speech", headers=self.headers(conn), json_body=body
+        )
+        return Sound(*speech.from_wav(wav, self.provider), Usage())
+
     # --- model discovery -------------------------------------------------------
 
     def model_capabilities(self, item: dict[str, Any]) -> LLMCapabilities:
@@ -351,7 +407,9 @@ class OpenAICompatibleAdapter(LLMAdapter):
             context_window=context,
             max_output_tokens=as_positive(item.get("max_output_tokens"))
             or as_positive(top.get("max_completion_tokens")),
-            capabilities=self.model_capabilities(item),
+            capabilities=self.model_capabilities(item).model_copy(
+                update=speech.known(self.provider, item["id"])
+            ),
         )
 
     async def list_models(self, conn: Connection) -> list[ModelInfo]:

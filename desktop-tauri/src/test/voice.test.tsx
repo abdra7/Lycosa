@@ -245,6 +245,110 @@ describe("its settings", () => {
   });
 });
 
+describe("three parts instead of a live model (ADR-099)", () => {
+  const GROQ = { ...ACCOUNT, id: "q1", provider: "groq", provider_name: "Groq", label: "Free key" };
+  const part = (id: string, capabilities: object) => ({ ...model(id, false), account_id: "q1", account_label: "Free key", capabilities });
+  const ORPHEUS = "canopylabs/orpheus-arabic-saudi";
+  const both = (voices: object[] = []) => ready()
+    .route("GET /api/v1/llm/accounts", [ACCOUNT, GROQ])
+    .route("GET /api/v1/llm/accounts/q1/models", { models: [part("whisper-large-v3", { hears: true, chat: false }), part("whisper-large-v3-turbo", { hears: true, chat: false }), part("llama-9", {}), part("no-tools", { tool_calling: false }), part(ORPHEUS, { reads_aloud: true, chat: false })] })
+    .route("GET /api/v1/voice", { session_id: null, voices: ["Kore", "Puck"], readers: { [ORPHEUS]: ["fahad", "noura"] } })
+    .on("voice_devices", { inputs: [], outputs: [], voices });
+  const NAAYF = { id: "v1", name: "Microsoft Naayf", language: "ar-SA" };
+  const saved = (more: object) => { localStorage.setItem("lycosa_voice", JSON.stringify({ languages: ["ar-SA", "en-US"], ...more })); forgetVoice(); };
+  const open = async (fake: FakeTransport) => { renderApp(fake); await openPage("Voice assistant"); await screen.findByRole("heading", { name: "Voice assistant" }); };
+
+  it("are chosen one by one, and every account is read about before the first talk", async () => {
+    const fake = both([NAAYF]);
+    saved({});
+    await open(fake);
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "How it works" }), "parts");
+    // Whisper that is small and fast comes first
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "It hears with" })).toHaveValue("q1 whisper-large-v3-turbo"));
+    expect(screen.getByText("Choose below which model thinks.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Talk now" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "It thinks with" }));
+    const list = await screen.findByRole("listbox", { name: "Models" });
+    expect(within(list).queryByText("no-tools")).not.toBeInTheDocument();
+    expect(within(list).queryByText("whisper-large-v3")).not.toBeInTheDocument();
+    await userEvent.click(within(list).getByText("gemini-9-pro"));
+    expect(screen.getByText(/This computer has no voice for American English/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Talk now" }));
+    for (const name of ["Groq", "Google Gemini"]) {
+      expect(await screen.findByText(new RegExp(`what you say goes to ${name}`))).toBeInTheDocument();
+      expect(started(fake)).toHaveLength(0);
+      await userEvent.click(screen.getByRole("button", { name: "Start talking" }));
+    }
+    await waitFor(() => expect(started(fake)).toHaveLength(1));
+    expect(started(fake)[0]!.wanted).toMatchObject({ account_id: "g1", model: "gemini-9-pro", parts: { ear: { account_id: "q1", model: "whisper-large-v3-turbo" }, reads: null } });
+    expect(started(fake)[0]).toMatchObject({ reader: null });
+  });
+
+  it("speak with the voice of a provider where this computer has none", async () => {
+    const fake = both();
+    saved({ way: "parts", brain: { account: "q1", model: "llama-9", effort: null }, read: ["q1", "g1"] });
+    await open(fake);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Its voice" })).toHaveValue("fahad"));
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Its voice" }), "noura");
+    await userEvent.click(screen.getByRole("button", { name: "Talk now" }));
+    await waitFor(() => expect(started(fake)).toHaveLength(1));
+    expect(started(fake)[0]!.wanted).toMatchObject({ parts: { reads: { account_id: "q1", model: ORPHEUS, voice: "noura" } } });
+  });
+
+  it("come by themselves when no account has a live model", async () => {
+    const fake = both([NAAYF]).route("GET /api/v1/llm/accounts", [GROQ]);
+    saved({});
+    await open(fake);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "How it works" })).toHaveValue("parts"));
+  });
+
+  it("say what went wrong, and the talk goes on", async () => {
+    const fake = both([NAAYF]);
+    await talking(fake);
+    const panel = await screen.findByRole("region", { name: "Talk with Prince" });
+    await says(fake, { kind: "trouble", text: "The provider rate-limited the request" });
+    expect(within(panel).getByRole("alert")).toHaveTextContent("rate-limited");
+    await says(fake, { kind: "words", by_user: true, text: "Again" });
+    expect(within(panel).queryByRole("alert")).not.toBeInTheDocument();
+    expect(within(panel).getByRole("button", { name: "End the talk" })).toBeInTheDocument();
+  });
+});
+
+describe("“Hey Prince” (ADR-100)", () => {
+  const wakes = (fake: FakeTransport) => fake.called("voice_wake").map((c) => (c.args as { on: boolean }).on);
+
+  it("is off until the user turns it on, starts a talk, and never listens during one", async () => {
+    const fake = ready();
+    localStorage.setItem("lycosa_voice", JSON.stringify({ read: ["g1"] }));
+    forgetVoice();
+    renderApp(fake);
+    await openPage("Voice assistant");
+    const toggle = await screen.findByRole("switch", { name: "“Hey Prince”" });
+    expect(toggle).not.toBeChecked();
+    expect(wakes(fake)).not.toContain(true);
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    await waitFor(() => { act(() => fake.emit("lycosa://voice-wake", null)); expect(started(fake)).toHaveLength(1); });
+    await says(fake, { kind: "state", state: "listening" });
+    await waitFor(() => expect(wakes(fake).at(-1)).toBe(false));
+    act(() => fake.emit("lycosa://voice-wake", null));
+    expect(fake.called("voice_stop")).toHaveLength(0);
+    await says(fake, { kind: "state", state: "ended" });
+    await waitFor(() => expect(wakes(fake).at(-1)).toBe(true));
+  });
+
+  it("says why this computer can't, and stays off", async () => {
+    const fake = ready();
+    renderApp(fake);
+    await openPage("Voice assistant");
+    fake.on("voice_wake", () => { throw { kind: "invalid", message: "Windows needs its English speech for this" }; });
+    await userEvent.click(await screen.findByRole("switch", { name: "“Hey Prince”" }));
+    expect(await screen.findByText(/Windows needs its English speech for this/)).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "“Hey Prince”" })).not.toBeChecked();
+  });
+});
+
 describe("Ctrl + N", () => {
   it("opens the window for a new session of the CLI from every page", async () => {
     const fake = ready().route("GET /api/v1/cli/workspaces", [{ id: "w1", name: "Lab", created_at: "2027-01-01T00:00:00Z" }]).route("GET /api/v1/cli/workspaces/:id/sessions", []);

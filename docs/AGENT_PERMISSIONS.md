@@ -148,6 +148,13 @@ The search words go to the engine you chose, and only public pages are read. Mor
 It names the website and the button before each action, never types a password, and never
 reaches your network at home. More: [The browser of an agent](BROWSER.md).
 
+## The voice assistant
+
+Prince works in one allowed folder like an agent in *Autonomous* mode, unless you let it ask
+more often or never. Programs, sound, screen, mouse and keyboard are a permission of their own,
+on Windows only, off at first, and **only for the voice assistant**. More:
+[Prince](VOICE.md#what-it-can-do-on-your-computer).
+
 ## MCP servers
 
 `mcp.json` has the format other MCP clients use:

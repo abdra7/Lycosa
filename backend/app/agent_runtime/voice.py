@@ -58,7 +58,8 @@ each other, with blocks If, HTTP, Schedule and Webhook, its runs, a log and the 
 - knowledge: collections of documents that bots, agents and chats read. Each has the tabs \
 Documents and Try a question.
 - Settings, at the bottom of the bar, has these pages: voice_assistant (you: the tabs Voice and \
-On this computer, with the model, your voice, languages, microphone and when you ask); providers \
+On this computer, with one model for everything or three parts, your voice, languages, \
+microphone, "Hey Prince" and when you ask); providers \
 (accounts of model providers under Subscriptions, API keys and Local, and the usual model); usage \
 (tokens and costs); this_computer (Node with its folders, terminal commands, web search and \
 browser; Network; Storage with the backup; Services with the logs); appearance (light or dark, the \
@@ -226,6 +227,7 @@ async def begin(
         bot=NAME,
         pending=[],
         screen=None,
+        parts=None,
         iterations=0,
     )
     await runtime.emit(db, session, "talk", model=model, asks=asks_when)
@@ -326,7 +328,7 @@ async def end(
         await runtime.stop(db, session, actor)
         await db.refresh(session)
     session.status = "idle"
-    runtime._set_state(session, talk=None, pending=[], screen=None)
+    runtime._set_state(session, talk=None, pending=[], screen=None, parts=None)
     await runtime.emit(db, session, "talk_over", seconds=seconds, **({"why": why} if why else {}))
     await db.commit()
     await runtime.close_browser(db, session, rest=True)  # its page stays open for the user

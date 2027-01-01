@@ -7,7 +7,26 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.llm.live import VOICES, Line
-from app.llm.types import Usage
+from app.llm.types import Effort, Usage
+
+
+class Part(BaseModel):
+    """An ear or a voice on its own (ADR-099)."""
+
+    model_config = ConfigDict(extra="forbid")
+    account_id: uuid.UUID
+    model: str = Field(min_length=1, max_length=200)
+
+
+class Reader(Part):
+    voice: str = Field(min_length=1, max_length=100)
+
+
+class Parts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    ear: Part
+    reads: Reader | None = None  # None: the user's own computer reads the answers
+    effort: Effort | None = None  # how much the model thinks before it answers
 
 
 class TalkIn(BaseModel):
@@ -23,6 +42,8 @@ class TalkIn(BaseModel):
     node_id: uuid.UUID | None = None
     workspace: str = Field(default="", max_length=1024)
     now: str = Field(default="", max_length=80)  # the user's own clock
+    # None: the model hears and speaks itself
+    parts: Parts | None = None
 
     @field_validator("voice")
     @classmethod
@@ -39,10 +60,17 @@ class TalkIn(BaseModel):
         return tags
 
 
+class PartsLine(BaseModel):
+    """No line: the app asks for each part of an exchange."""
+
+    parts: Literal[True] = True
+    here: bool  # the computer itself reads the answers
+
+
 class TalkOut(BaseModel):
     talk: str
     session_id: uuid.UUID
-    line: Line
+    line: Line | PartsLine
 
 
 class LineIn(TalkIn):
@@ -50,6 +78,12 @@ class LineIn(TalkIn):
 
     handle: str | None = Field(default=None, max_length=4_000)
     plain: bool = False
+
+
+class Picture(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    media_type: Literal["image/jpeg", "image/png"]
+    data: str = Field(min_length=4, max_length=12_000_000, repr=False)
 
 
 class CallIn(BaseModel):
@@ -63,6 +97,56 @@ class CallOut(BaseModel):
     answer: dict[str, Any] = Field(default_factory=dict)  # for the model
     picture: dict[str, str] | None = Field(default=None, repr=False)
     app: dict[str, Any] | None = None  # what the app itself has to do
+
+
+class HearIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    # base64, 16 bit, 16 kHz, one channel: a minute and a bit at most
+    sound: str = Field(min_length=4, max_length=3_000_000, repr=False)
+
+
+class HeardOut(BaseModel):
+    text: str  # empty: nobody spoke
+
+
+class Result(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=64)
+    answer: dict[str, Any] = Field(default_factory=dict)
+    picture: Picture | None = None
+
+
+class ThinkIn(BaseModel):
+    """What the model didn't know yet: the user's words, what came of its calls, or a note of
+    the app."""
+
+    model_config = ConfigDict(extra="forbid")
+    heard: str = Field(default="", max_length=20_000)
+    note: str = Field(default="", max_length=40_000)
+    results: list[Result] = Field(default_factory=list, max_length=32)
+
+
+class Wish(BaseModel):
+    id: str
+    name: str
+    args: dict[str, Any]
+
+
+class ThoughtOut(BaseModel):
+    said: str
+    aloud: list[str]  # the same in pieces that a voice reads
+    calls: list[Wish]
+
+
+class ReadIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(min_length=1, max_length=400)
+
+
+class SoundOut(BaseModel):
+    sound: str = Field(repr=False)  # base64, 16 bit, one channel
+    rate: int
 
 
 class WordsIn(BaseModel):
@@ -81,3 +165,4 @@ class EndIn(BaseModel):
 class ChatOut(BaseModel):
     session_id: uuid.UUID | None
     voices: list[str]
+    readers: dict[str, list[str]]  # a model that only reads aloud, and its voices

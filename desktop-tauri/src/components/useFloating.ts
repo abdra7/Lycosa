@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
 const GAP = 4;
+/** The buttons of the window lie over everything at the top. */
+const WINDOW_BAR = 50;
 
 /** Something under a button and over everything, so that no panel cuts it off: where it stands,
  * and that a click beside it or another size of the window closes it. */
@@ -14,7 +16,7 @@ export function useFloating() {
     const button = place.current.getBoundingClientRect();
     const { offsetWidth: w, offsetHeight: h } = panel.current;
     const below = button.bottom + GAP + h <= window.innerHeight - 8;
-    setAt({ left: Math.max(8, Math.min(button.left, window.innerWidth - w - 8)), top: below ? button.bottom + GAP : Math.max(8, button.top - GAP - h) });
+    setAt({ left: Math.max(8, Math.min(button.left, window.innerWidth - w - 8)), top: below ? button.bottom + GAP : Math.max(WINDOW_BAR, button.top - GAP - h) });
   }, [open]);
   useEffect(() => {
     if (!open) return;

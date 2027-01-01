@@ -2,13 +2,23 @@
 
 import { useSyncExternalStore } from "react";
 
+import type { Effort } from "../../api/types";
 import type { Asks } from "../../api/voice";
+
+/** One model for everything, or an ear, a model and a voice on their own (ADR-099). */
+export type Way = "live" | "parts";
 
 export interface VoiceSettings {
   /** Null: the first account with a voice model, and its best one. */
   account: string | null;
   model: string | null;
   voice: string;
+  /** Null: one model, when there is one. */
+  way: Way | null;
+  ear: { account: string; model: string } | null;
+  brain: { account: string; model: string; effort: Effort | null } | null;
+  /** No account: a voice of this computer, and without its id the one that fits the words. */
+  reads: { account: string | null; model: string; voice: string | null } | null;
   /** How it speaks, in the user's own words. Empty until he writes something. */
   manner: string;
   languages: string[];
@@ -19,6 +29,8 @@ export interface VoiceSettings {
   loudspeaker: string | null;
   headset: boolean;
   keys: boolean;
+  /** "Hey Prince" starts a talk. */
+  wake: boolean;
   /** Accounts for which the user read what their provider does with a talk. */
   read: string[];
 }
@@ -31,7 +43,7 @@ const own = () => {
   // "en" says nothing that "en-US" doesn't
   return all.filter((l) => l.includes("-") || !all.some((x) => x.startsWith(`${l}-`))).slice(0, 4);
 };
-const START = (): VoiceSettings => ({ account: null, model: null, voice: "Kore", manner: "", languages: own(), asks: "risky", folder: null, microphone: null, loudspeaker: null, headset: false, keys: true, read: [] });
+const START = (): VoiceSettings => ({ account: null, model: null, voice: "Kore", way: null, ear: null, brain: null, reads: null, manner: "", languages: own(), asks: "risky", folder: null, microphone: null, loudspeaker: null, headset: false, keys: true, wake: false, read: [] });
 
 let now: VoiceSettings | null = null;
 const watching = new Set<() => void>();

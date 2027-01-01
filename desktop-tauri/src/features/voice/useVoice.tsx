@@ -1,21 +1,20 @@
 // The running talk, for the spider, the panel with its words and the settings.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 
 import { friendly } from "../../api/errors";
 import type { AgentEvent, Ask } from "../../api/types";
-import { voiceApi, VOICE_EVENTS, VOICE_KEYS, type TalkState, type VoiceEvent } from "../../api/voice";
+import { voiceApi, VOICE_EVENTS, VOICE_KEYS, VOICE_WAKE, type TalkState, type VoiceEvent } from "../../api/voice";
 import { useListen } from "../../ipc/useListen";
 import { useNav } from "../../state/nav";
 import { useStandalone } from "../../state/standalone";
+import { useToast } from "../../state/toast";
 import { ASKS } from "../asks/useAsks";
 import { KEYS, setVoice, useVoiceSettings } from "./settings";
 import { useDeeds } from "./useDeeds";
 import { useHere } from "./useHere";
-import { useVoiceModels } from "./useModels";
-
-export const CHAT = ["voice"];
+import { CHAT, useVoiceModels } from "./useModels";
 
 interface Talk {
   /** "ended": nothing runs. */
@@ -28,8 +27,10 @@ interface Talk {
   said: string;
   /** What it does now. */
   tool: string | null;
+  /** What went wrong in a talk that goes on. */
+  trouble: string | null;
 }
-const QUIET: Talk = { state: "ended", why: null, session: null, heard: "", said: "", tool: null };
+const QUIET: Talk = { state: "ended", why: null, session: null, heard: "", said: "", tool: null, trouble: null };
 
 interface Voice extends Talk {
   on: boolean;
@@ -55,9 +56,6 @@ export function useVoice(): Voice {
   return value;
 }
 
-/** The kept words of all talks, from the newest. */
-export const useVoiceChat = (wanted: boolean) => useQuery({ queryKey: CHAT, queryFn: voiceApi.chat, enabled: wanted, retry: false });
-
 const clock = () => new Date().toLocaleString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
 
 export function VoiceProvider({ asks, children }: { asks: Ask[]; children: ReactNode }) {
@@ -75,25 +73,33 @@ export function VoiceProvider({ asks, children }: { asks: Ask[]; children: React
   const on = talk.state !== "ended";
 
   const begin = useCallback(async () => {
-    const model = models.chosen;
-    if (!model) return;
+    const { way, ear, brain, reader } = models;
+    const model = way === "live" ? models.chosen : brain;
+    if (!model || !models.ready) return;
     show(true);
     setTalk({ ...QUIET, state: "connecting" });
     try {
       await voiceApi.start(
-        { account_id: model.account.id, model: model.id, voice: settings.voice, manner: settings.manner, languages: settings.languages, asks: settings.asks, node_id: here.folder ? here.node?.id ?? null : null, workspace: here.folder ?? "", now: clock() },
-        { microphone: settings.microphone, loudspeaker: settings.loudspeaker, headset: settings.headset },
+        {
+          account_id: model.account.id, model: model.id, voice: settings.voice, manner: settings.manner, languages: settings.languages, asks: settings.asks, node_id: here.folder ? here.node?.id ?? null : null, workspace: here.folder ?? "", now: clock(),
+          ...(way === "parts" && ear ? { parts: {
+            ear: { account_id: ear.account.id, model: ear.id }, effort: settings.brain?.effort ?? null,
+            reads: reader && { account_id: reader.account.id, model: reader.id, voice: models.voice },
+          } } : {}),
+        },
+        { microphone: settings.microphone, loudspeaker: settings.loudspeaker, headset: settings.headset, reader: reader ? null : settings.reads?.voice ?? null },
       );
     } catch (e) { setTalk({ ...QUIET, why: friendly(e) }); }
-  }, [models.chosen, settings, here.node, here.folder]);
+  }, [models, settings, here.node, here.folder]);
+  const unread = useCallback((also: string[] = []) => models.goesTo.find((a) => !settings.read.includes(a.id) && !also.includes(a.id))?.id ?? null, [models.goesTo, settings.read]);
 
   const start = useCallback(() => {
     if (on || models.loading) return;
-    const model = models.chosen;
-    if (!model) { nav.go("voice"); return; }
-    if (!settings.read.includes(model.account.id)) { setNotice(model.account.id); return; }
+    if (!models.ready) { nav.go("voice"); return; }
+    const first = unread();
+    if (first) { setNotice(first); return; }
     void begin();
-  }, [on, models.loading, models.chosen, settings.read, begin, nav]);
+  }, [on, models.loading, models.ready, unread, begin, nav]);
   const stop = useCallback(() => void voiceApi.stop(), []);
   const hush = useCallback(() => void voiceApi.hush(), []);
   const click = () => (!on ? start() : talk.state === "speaking" ? hush() : stop());
@@ -105,7 +111,8 @@ export function VoiceProvider({ asks, children }: { asks: Ask[]; children: React
         queries.setQueryData(CHAT, (old: object | undefined) => ({ voices: [], ...old, session_id: e.session_id }));
         setTalk((t) => ({ ...t, session: e.session_id }));
         return;
-      case "words": setTalk((t) => (e.by_user ? { ...t, heard: e.text } : { ...t, said: e.text })); return;
+      case "words": setTalk((t) => (e.by_user ? { ...t, heard: e.text, trouble: null } : { ...t, said: e.text })); return;
+      case "trouble": setTalk((t) => ({ ...t, trouble: e.text })); return;
       case "acts": setTalk((t) => ({ ...t, tool: e.tool })); return;
       case "kept":
         // the same words stand in the chat now
@@ -129,6 +136,14 @@ export function VoiceProvider({ asks, children }: { asks: Ask[]; children: React
     void voiceApi.keys(keys).catch(() => {});
   }, [keys]);
 
+  // while it talks it has the microphone for itself
+  const wake = settings.wake && !on && info?.os === "windows";
+  useListen(VOICE_WAKE, start);
+  const { show: say } = useToast();
+  useEffect(() => {
+    void voiceApi.wake(wake).catch((e) => { if (wake) say(`It doesn't listen for "Hey Prince" now. ${friendly(e)}`, "error"); });
+  }, [wake, say]);
+
   // a click on its question, here or on another device, is an answer too
   const asked = asks.find((a) => a.kind === "voice");
   const before = useRef<string | null>(null);
@@ -140,10 +155,12 @@ export function VoiceProvider({ asks, children }: { asks: Ask[]; children: React
   useEffect(() => { if (talk.state === "asks") void queries.invalidateQueries({ queryKey: ASKS }); }, [talk.state, queries]);
 
   const agree = useCallback(() => {
-    if (notice) setVoice({ read: [...settings.read, notice] });
-    setNotice(null);
-    void begin();
-  }, [notice, settings.read, begin]);
+    if (!notice) return;
+    setVoice({ read: [...settings.read, notice] });
+    const next = unread([notice]);
+    setNotice(next);
+    if (!next) void begin();
+  }, [notice, settings.read, unread, begin]);
   const value: Voice = { ...talk, on, level, start, stop, hush, click, shown, show, notice, agree, refuse: () => setNotice(null) };
   return <VoiceContext.Provider value={value}>{children}{dialogs}</VoiceContext.Provider>;
 }

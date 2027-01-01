@@ -15,16 +15,13 @@ from pydantic import BaseModel, Field
 from app.llm.accounts import connection_for
 from app.llm.errors import UnsupportedCapabilityError
 from app.llm.http import request_json
+from app.llm.speech import GOOGLE_VOICES as VOICES
 from app.llm.types import ToolSpec
+
+__all__ = ["VOICES", "Line", "open_line", "setup_of"]
 
 _SERVICE = "google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContentConstrained"
 OPENS_WITHIN, GOOD_FOR = timedelta(minutes=1), timedelta(minutes=30)
-# the voices that Google's guide to the Live API names
-VOICES = (
-    "Kore Achernar Achird Algenib Algieba Alnilam Aoede Autonoe Callirrhoe Charon Despina "
-    "Enceladus Erinome Fenrir Gacrux Iapetus Laomedeia Leda Orus Puck Pulcherrima Rasalgethi "
-    "Sadachbia Sadaltager Schedar Sulafat Umbriel Vindemiatrix Zephyr Zubenelgenubi"
-).split()
 # of a tool's schema the live line takes these; Lycosa checks a call by the whole schema
 _KEPT = ("type", "description", "enum", "minimum", "maximum")
 

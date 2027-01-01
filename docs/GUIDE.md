@@ -18,7 +18,7 @@ where its limits are.
 - [Roadmap](#roadmap)
 - [Development](#development)
 
-More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMISSIONS.md),
+More guides: [Prince, the voice assistant](VOICE.md), [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMISSIONS.md),
 [which models work](SUPPORTED_MODELS.md), [back up, update, go back](OPERATIONS.md),
 [architecture](ARCHITECTURE.md).
 
@@ -35,6 +35,9 @@ More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMIS
   per provider), keys are encrypted on the controller, models are discovered
   with their documented capabilities, and per-purpose routes give a default
   model with automatic fallback, retries, streaming and usage/cost tracking.
+- **Prince, the voice assistant** — talk to Lycosa. It opens pages, prepares bots and
+  workflows, and, when you allow it, uses your Windows computer. It asks aloud before it
+  deletes, overwrites or runs a command. See [Prince](VOICE.md).
 - **An agent inside your CLI sessions** — pick Plan, Agent or Autonomous in a
   session and the model reads, writes and edits files and runs terminal
   commands in a folder you allow, with Claude Code-style permissions,
@@ -70,8 +73,8 @@ More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMIS
   Tool · Vision · Storage**, with a human-readable rationale and per-role
   confidence scores. Accept the recommendation or override it.
 - **CLI workspaces and sessions** — saved conversations with per-session
-  provider, model and node settings. One session fills the workspace;
-  additional sessions share it and can run concurrently.
+  provider, model and node settings. One is open at a time; the others can go
+  on working meanwhile.
 - **Task scheduling** — the scheduler places work by role and
   capacity and retries on the next best candidate when a node drops.
 - **Knowledge routing (RAG)** — upload documents into collections (PDF, Word,

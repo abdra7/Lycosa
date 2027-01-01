@@ -17,6 +17,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+use super::parts::{self, Here};
 use super::sound::{level, Ears, Heard, Mouth};
 use crate::error::AppResult;
 
@@ -62,6 +63,10 @@ pub enum Told {
         by_user: bool,
         text: String,
     },
+    /// Something went wrong, and the talk goes on.
+    Trouble {
+        text: String,
+    },
     /// An exchange is over and kept.
     Kept,
     Level {
@@ -105,7 +110,25 @@ pub struct Talk {
     pub wishes: mpsc::UnboundedReceiver<Wish>,
     pub listen: Box<dyn FnOnce() -> Result<Ears, String> + Send>,
     pub mouth: Box<dyn Mouth>,
+    /// The voice of this computer, for a talk without a live model.
+    pub here: Here,
     pub locked: fn() -> bool,
+}
+
+/// What the two ways of a talk have in common: the messages of a live model (ADR-095), from it
+/// or from the stand-in for it (ADR-099). Dropped, the line is closed.
+pub struct Link {
+    pub send: mpsc::UnboundedSender<Value>,
+    pub receive: mpsc::UnboundedReceiver<Came>,
+}
+
+pub enum Came {
+    Message(Value),
+    /// The stand-in works on what was said.
+    Thinks(bool),
+    Trouble(String),
+    /// It can't go on.
+    Over(String),
 }
 
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -178,7 +201,7 @@ enum Lost {
     Broken,
 }
 
-async fn open(line: &Value) -> Result<Socket, Lost> {
+async fn open(line: &Value) -> Result<Link, Lost> {
     let (Some(url), Some(token)) = (line["url"].as_str(), line["token"].as_str()) else {
         return Err(Lost::Refused("The controller gave no line".into()));
     };
@@ -210,7 +233,38 @@ async fn open(line: &Value) -> Result<Socket, Lost> {
     tokio::time::timeout(SETUP_WITHIN, ready)
         .await
         .map_err(|_| Lost::Broken)??;
-    Ok(socket)
+    let (send, out) = mpsc::unbounded_channel();
+    let (give, receive) = mpsc::unbounded_channel();
+    tokio::spawn(carry(socket, out, give));
+    Ok(Link { send, receive })
+}
+
+/// Between the open line and the talk, until one of them is done.
+async fn carry(
+    socket: Socket,
+    mut out: mpsc::UnboundedReceiver<Value>,
+    give: mpsc::UnboundedSender<Came>,
+) {
+    let (mut send, mut receive) = socket.split();
+    loop {
+        tokio::select! {
+            message = out.recv() => match message {
+                Some(message) => if send.send(Message::text(message.to_string())).await.is_err() {
+                    return;
+                },
+                None => {
+                    let _ = send.close().await;
+                    return;
+                }
+            },
+            message = receive.next() => match message {
+                Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return,
+                Some(Ok(message)) => if let Some(said) = read(&message) {
+                    let _ = give.send(Came::Message(said));
+                },
+            },
+        }
+    }
 }
 
 fn read(message: &Message) -> Option<Value> {
@@ -238,11 +292,11 @@ fn in_words(why: &str) -> String {
 }
 
 /// The path of the running talk, without its secrets.
-fn path(talk: &str, what: &str) -> String {
+pub fn path(talk: &str, what: &str) -> String {
     format!("/api/v1/voice/talks/{talk}/{what}")
 }
 
-const QUICK: Duration = Duration::from_secs(40);
+pub const QUICK: Duration = Duration::from_secs(40);
 
 pub async fn run(talk: Talk) {
     let (post, tell) = (talk.post.clone(), talk.tell.clone());
@@ -329,6 +383,7 @@ struct Running {
     listen: Option<Box<dyn FnOnce() -> Result<Ears, String> + Send>>,
     ears: Option<Ears>,
     mouth: Box<dyn Mouth>,
+    here: Here,
     locked: fn() -> bool,
     jobs: Option<mpsc::UnboundedSender<Job>>,
     worker: Option<tokio::task::JoinHandle<()>>,
@@ -345,6 +400,8 @@ struct Running {
     /// The user wanted quiet: the rest of this answer isn't played.
     hushed: bool,
     turn_over: bool,
+    /// The stand-in for a live model works on what was said.
+    thinks: bool,
     goodbye: Option<Instant>,
     handle: Option<String>,
     leaving: bool,
@@ -381,6 +438,7 @@ impl Running {
             listen: Some(talk.listen),
             ears: None,
             mouth: talk.mouth,
+            here: talk.here,
             locked: talk.locked,
             jobs: Some(jobs),
             worker: Some(worker),
@@ -395,6 +453,7 @@ impl Running {
             cancelled: HashSet::new(),
             hushed: false,
             turn_over: true,
+            thinks: false,
             goodbye: None,
             handle: None,
             leaving: false,
@@ -409,8 +468,14 @@ impl Running {
     async fn hold(&mut self, first: Value) -> Option<String> {
         let (mut line, mut tries, mut plain) = (first, 0, false);
         loop {
-            match open(&line).await {
-                Ok(socket) => {
+            let opened = if line["parts"].as_bool() == Some(true) {
+                let (post, here) = (self.post.clone(), self.here.clone());
+                Ok(parts::open(&self.id, post, here, &line))
+            } else {
+                open(&line).await
+            };
+            match opened {
+                Ok(link) => {
                     if self.ears.is_none() {
                         match self.listen.take().map(|listen| listen()) {
                             Some(Ok(ears)) => self.ears = Some(ears),
@@ -421,7 +486,7 @@ impl Running {
                     let opened = Instant::now();
                     self.leaving = false;
                     self.show();
-                    match self.talk(socket).await {
+                    match self.talk(link).await {
                         Over::Talk(why) => return why,
                         Over::Line => {}
                     }
@@ -459,8 +524,8 @@ impl Running {
         }
     }
 
-    async fn talk(&mut self, socket: Socket) -> Over {
-        let (mut send, mut receive) = socket.split();
+    async fn talk(&mut self, link: Link) -> Over {
+        let Link { send, mut receive } = link;
         let mut tick = tokio::time::interval(Duration::from_millis(100));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut ticks = 0u32;
@@ -471,10 +536,7 @@ impl Running {
             tokio::select! {
                 biased;
                 wish = self.wishes.recv() => match wish {
-                    None | Some(Wish::Stop) => {
-                        let _ = send.close().await;
-                        return Over::Talk(None);
-                    }
+                    None | Some(Wish::Stop) => return Over::Talk(None),
                     Some(Wish::Hush) => {
                         self.mouth.quiet();
                         self.hushed = !self.turn_over;
@@ -493,13 +555,12 @@ impl Running {
                     }
                 },
                 did = self.done.recv() => if let Some(did) = did { self.did(did, &mut out) },
-                message = receive.next() => match message {
-                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => return Over::Line,
-                    Some(Ok(message)) => {
-                        if let Some(said) = read(&message) {
-                            self.hear_the_line(&said);
-                        }
-                    }
+                came = receive.recv() => match came {
+                    None => return Over::Line,
+                    Some(Came::Message(said)) => self.hear_the_line(&said),
+                    Some(Came::Thinks(on)) => self.thinks = on,
+                    Some(Came::Trouble(text)) => (self.tell)(Told::Trouble { text }),
+                    Some(Came::Over(why)) => return Over::Talk(Some(why)),
                 },
                 frame = async { match ears { Some(frames) => frames.recv().await, None => None } } => match frame {
                     Some(Heard::Frame(mut frame)) => {
@@ -519,7 +580,7 @@ impl Running {
                 _ = tick.tick() => {
                     ticks += 1;
                     (self.tell)(Told::Level { level: std::mem::take(&mut loud) });
-                    if self.mouth.speaking() || self.busy > 0 {
+                    if self.mouth.speaking() || self.busy > 0 || self.thinks {
                         self.spoke = Instant::now();
                     }
                     if ticks.is_multiple_of(10) && (self.locked)() {
@@ -531,19 +592,17 @@ impl Running {
                     if let Some(at) = self.goodbye {
                         let silent = self.turn_over && self.busy == 0 && !self.mouth.speaking();
                         if silent && at.elapsed() > Duration::from_millis(700) || at.elapsed() > GOODBYE_WITHIN {
-                            let _ = send.close().await;
                             return Over::Talk(None);
                         }
                     }
                     if self.leaving && self.turn_over && self.busy == 0 && !self.mouth.speaking() && self.handle.is_some() {
-                        let _ = send.close().await;
                         return Over::Line;
                     }
                 }
             }
             self.show();
             for message in out {
-                if send.send(Message::text(message.to_string())).await.is_err() {
+                if send.send(message).is_err() {
                     return Over::Line;
                 }
             }
@@ -563,6 +622,8 @@ impl Running {
             State::Speaking
         } else if self.busy > 0 {
             State::Working
+        } else if self.thinks {
+            State::Thinking
         } else if asks {
             State::Asks
         } else if !self.heard.is_empty()
@@ -648,7 +709,9 @@ impl Running {
             self.heard.push_str(text);
             self.spoke = Instant::now();
             self.last_heard = Some(Instant::now());
-            lock(&self.since).hear(text);
+            if content["inputTranscription"]["early"].as_bool() != Some(true) {
+                lock(&self.since).hear(text);
+            }
             (self.tell)(Told::Words {
                 by_user: true,
                 text: self.heard.clone(),

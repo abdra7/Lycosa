@@ -67,6 +67,7 @@
     "allow-voice-clicked",
     "allow-voice-devices",
     "allow-voice-try",
-    "allow-voice-shortcut"
+    "allow-voice-shortcut",
+    "allow-voice-wake"
   ]
 }
