@@ -1,6 +1,7 @@
 """The list that installed apps look at for a newer version: latest.json of a release (ADR-094).
 
     python update_list.py 0.11.0 artifacts
+    python update_list.py --check 0.11.0 file    only the signature beside one file
 
 `artifacts` holds the files of the release under their names there, each one that an app can
 install with the signature of `tauri signer sign` beside it (`<name>.sig`). Every signature is
@@ -64,11 +65,20 @@ def news(changelog: str, version: str) -> str:
     return " ".join(found[1].split()) if found else ""
 
 
+def beside(file: Path) -> Path:
+    return file.with_name(f"{file.name}.sig")
+
+
+def check_file(version: str, file: Path) -> None:
+    check(public_key(), file.read_bytes(), beside(file).read_text("utf-8").strip(), version)
+    print(f"{file.name}: signed with the key that the app knows")
+
+
 def make(version: str, folder: Path, key: str, changelog: str) -> dict[str, object]:
     platforms = {}
     for target, pattern in FILES.items():
         file = folder / pattern.format(version)
-        signature = file.with_name(f"{file.name}.sig")
+        signature = beside(file)
         for needed in (file, signature):
             if not needed.is_file():
                 raise SystemExit(f"missing: {needed.name}")
@@ -93,4 +103,5 @@ def main(version: str, folder: Path) -> None:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], Path(sys.argv[2]))
+    *only, number, place = sys.argv[1:]
+    (check_file if only == ["--check"] else main)(number, Path(place))

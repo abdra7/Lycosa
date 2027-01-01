@@ -96,6 +96,17 @@ def test_a_release_that_no_app_could_install_is_stopped(release, keys, change, s
         make(release, keys)
 
 
+def test_the_key_is_looked_at_before_anything_is_built(keys, tmp_path, monkeypatch):
+    monkeypatch.setattr(update_list, "public_key", lambda: (keys / "ours.pub").read_text())
+    small = tmp_path / "small"
+    small.write_text("Lycosa")
+    sign(keys / "ours", small)
+    update_list.check_file("0.12.0", small)
+    sign(keys / "other", small)
+    with pytest.raises(SystemExit, match="another key"):
+        update_list.check_file("0.12.0", small)
+
+
 def test_without_a_public_key_there_is_no_release(release):
     with pytest.raises(SystemExit, match="no public key"):
         update_list.make("0.12.0", release, "", CHANGES)
