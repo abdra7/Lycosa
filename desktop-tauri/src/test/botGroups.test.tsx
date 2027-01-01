@@ -153,6 +153,16 @@ describe("the box", () => {
     expect(input).toHaveValue("@Document Q&A ");
   });
 
+  it("sends a long pasted text as a file, and an @ behind it still finds its bot", async () => {
+    const fake = withGroup(IDLE).route("POST /api/v1/bots/groups/:id/messages", IDLE);
+    const user = await open(fake);
+    await user.click(await box());
+    const log = "line\n".repeat(900);
+    await user.paste(log);
+    await user.keyboard(" @res{Enter}read it{Enter}");
+    await waitFor(() => expect(fake.apiCall("POST", `${url}/messages`)[0]!.body).toEqual({ text: "[pasted-text-1.txt] @Research Bot read it", attachments: [{ name: "pasted-text-1.txt", text: log }] }));
+  });
+
   it("gives back what was typed when the controller refuses it", async () => {
     const fake = withGroup(IDLE).route("POST /api/v1/bots/groups/:id/messages", () => { throw apiError(409, "The bots are still answering."); });
     const user = await open(fake);

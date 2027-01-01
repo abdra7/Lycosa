@@ -1,9 +1,12 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import { agentProblem, modelLabel, type AgentRun, type AgentState, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { EMPTY } from "../../../api/attachments";
 import { sessionIsRunning, usesTools } from "../../../api/cli";
 import { tokenCount, tokenDetails } from "../../../components/tokens";
 import { Icon } from "../../../components/icons";
+import { ready, unless } from "../../../components/message/draft";
+import { MessageBox } from "../../../components/message/MessageBox";
 import { Spinner } from "../../../components/ui";
 import { blockNews, BLOCKS, blockSummary } from "./blocks";
 import { colorStyle } from "./color";
@@ -83,19 +86,18 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
   refresh: () => Promise<void>;
 }) {
   const { agent, box, state, run, onAgain } = props;
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(EMPTY);
   const { ask, pending } = useAsk(agent, refresh);
   const busy = pending || sessionIsRunning(agent);
   const tokens = agent.tokens;
   const problem = pending ? null : agentProblem(agent, run);
   const done = run ? next.filter((id) => run.steps[id]?.status === "succeeded").length : 0;
   const counted = !!run && next.some((id) => run.steps[id]);
-  const submit = (e: FormEvent) => {
-    e.preventDefault();
-    const prompt = draft.trim();
+  const submit = () => {
+    const prompt = ready(draft);
     if (!prompt || busy) return;
-    setDraft("");
-    ask(prompt).catch(() => setDraft((now) => now || prompt));
+    setDraft(EMPTY);
+    ask(prompt).catch(() => setDraft((now) => unless(now, prompt)));
   };
   return (
     <CardShell {...props} state={pending && state.key !== "approval" ? { key: "running", label: "Running" } : state}>
@@ -105,9 +107,9 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
         <span className="wf-model" title={`${modelLabel(agent.settings)}${computer ? ` on ${computer}` : ""}`}><Icon name={usesTools(agent) ? "folder" : "memory"} size={14} /><span className="ellipsis">{modelLabel(agent.settings)}{computer ? ` · ${computer}` : ""}</span></span>
         {tokens && tokens.total > 0 && <span title={tokenDetails(tokens)}>{tokenCount(tokens.total, tokens.estimated)} tok</span>}
       </p>}
-      <form className="wf-prompt" onSubmit={submit}>
-        <input aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Working…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} maxLength={10000} autoComplete="off" disabled={busy} onChange={(e) => setDraft(e.target.value)} />
-        <button type="submit" aria-label={`Send to ${agent.name}`} disabled={busy || !draft.trim()}>{busy ? <Spinner small /> : <Icon name="send" size={16} />}</button>
+      <form className="wf-prompt" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+        <MessageBox rows={1} aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Working…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} disabled={busy} onChange={setDraft} onSend={submit} />
+        <button type="submit" aria-label={`Send to ${agent.name}`} disabled={busy || !ready(draft)}>{busy ? <Spinner small /> : <Icon name="send" size={16} />}</button>
       </form>
     </CardShell>
   );

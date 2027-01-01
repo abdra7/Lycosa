@@ -456,11 +456,6 @@ export interface LlmAnswer {
   estimated_cost?: number | null;
 }
 
-export interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-}
-
 export interface OpenRouterSignIn {
   authorization_url: string;
   flow: string;
@@ -542,7 +537,7 @@ export interface AgentEvent {
 export interface AgentNodeWorkspaces {
   workspaces: string[];
   tools: { id: string; risk: string }[];
-  commands: { available?: boolean; reason?: string };
+  commands: { available?: boolean; reason?: string; shell?: string };
   /** Null or missing: an agent from before the browser (ADR-075). */
   browser?: { available: boolean; reason?: string; browser?: string; browsers?: { id: string; name: string }[]; visible?: boolean; sites?: string[] } | null;
 }

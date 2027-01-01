@@ -19,6 +19,13 @@
   --success-text: #15803d;
   --warning-text: #b45309;
   --error-text: #b91c1c;
+  /* code in an answer, and the lines of a diagram */
+  --code-key: #7c3aed;
+  --code-str: #15803d;
+  --code-com: #5f6876;
+  --code-num: #b45309;
+  --code-fn: #2563eb;
+  --diagram-line: #8fb2ef;
   --scrollbar: #c3cad5;
   --popup: #ffffff;
   --popup-hover: #f1f4f8;
@@ -42,6 +49,12 @@
 }
 
 :root[data-theme="dark"] {
+  --code-key: #c4a7fb;
+  --code-str: #8fd6a4;
+  --code-com: #8f9ab0;
+  --code-num: #f0b57a;
+  --code-fn: #a8c7fa;
+  --diagram-line: #5d7fb5;
   --primary-hover: #bbd3fb;
   --primary-light: #22304a;
   --bg: #0f1522;
@@ -289,7 +302,6 @@ details.expander > .expander-body { padding: 12px 14px; }
 .menu button:hover { background: var(--popup-hover); }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
 @media (max-width: 1100px) { .two-col { grid-template-columns: 1fr; } }
-.bubble { max-width: 720px; padding: 12px; border-radius: 12px; margin: 4px 0; white-space: pre-wrap; word-break: break-word; user-select: text; }
 /* each line reads in the direction of its own script: Arabic from the right */
 .own-direction { unicode-bidi: plaintext; text-align: start; }
 /* a model's answer, formatted (components/Answer.tsx); twice .answer beats the
@@ -309,7 +321,63 @@ details.expander > .expander-body { padding: 12px 14px; }
 .answer.answer blockquote { border-inline-start: 3px solid var(--border); padding-inline-start: 12px; color: var(--text-2); }
 .answer.answer hr { border: 0; border-top: 1px solid var(--border); margin: 14px 0; }
 .answer :not(pre) > code { padding: 1px 5px; border-radius: 5px; background: color-mix(in srgb, var(--text) 9%, transparent); font-size: .95em; unicode-bidi: isolate; }
-.answer-code .code { margin: 0; word-break: break-word; overflow-wrap: anywhere; }
+.answer-code { border: 1px solid var(--border); border-radius: 10px; background: var(--bg-2); min-width: 0; }
+.answer-code-head { display: flex; align-items: center; gap: 2px; padding: 3px 5px 3px 12px; border-bottom: 1px solid var(--border); font: 12px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--text-2); }
+.answer-code-head .icon-btn { width: 28px; height: 28px; border-radius: 7px; }
+.answer-code-head .icon-btn[aria-pressed="true"] { background: var(--popup-hover); color: var(--text); }
+.answer-code > pre { margin: 0; padding: 10px 12px; max-height: 60vh; overflow: auto; white-space: pre; line-height: 1.55; font-size: 13px; color: var(--text); user-select: text; }
+.answer-code > pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer-code > pre:focus-visible { outline: 2px solid var(--link); outline-offset: -2px; border-radius: 0 0 9px 9px; }
+.answer-code :is(.hljs-keyword, .hljs-selector-tag, .hljs-tag, .hljs-name, .hljs-literal, .hljs-meta) { color: var(--code-key); }
+.answer-code :is(.hljs-string, .hljs-regexp, .hljs-addition, .hljs-symbol) { color: var(--code-str); }
+.answer-code :is(.hljs-comment, .hljs-quote) { color: var(--code-com); }
+.answer-code :is(.hljs-number, .hljs-variable, .hljs-template-variable, .hljs-deletion, .hljs-bullet) { color: var(--code-num); }
+.answer-code :is(.hljs-title, .hljs-built_in, .hljs-type, .hljs-attr, .hljs-attribute, .hljs-section, .hljs-property) { color: var(--code-fn); }
+.answer-code p.answer-code-note { display: flex; gap: 7px; align-items: center; margin: 0; padding: 7px 12px; border-top: 1px solid var(--border); font: 12.5px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--warning-text); }
+.diagram { display: flex; justify-content: center; padding: 14px; background: var(--bg); border-radius: 0 0 9px 9px; overflow-x: auto; }
+.menu-place { position: relative; display: inline-flex; }
+.menu-place .menu { min-width: 150px; font-size: 13px; }
+.diagram-view { flex-direction: column; align-items: stretch; padding: 0; background: var(--bg); }
+.diagram-bar { display: flex; align-items: center; gap: 4px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.diagram-bar > .small { width: 46px; text-align: center; }
+.diagram-page { flex: 1; min-height: 0; display: grid; place-items: center; overflow: hidden; cursor: grab; touch-action: none; user-select: none; }
+.diagram-page:active { cursor: grabbing; }
+.diagram-page > div { width: 100%; height: 100%; }
+.diagram.large { width: 100%; height: 100%; align-items: center; overflow: visible; background: transparent; }
+.diagram-view > p { padding: 9px 14px; text-align: center; }
+/* what the model thought, and what its answer cost */
+.thinking { margin-bottom: 8px; font-size: 13px; color: var(--text-2); }
+.thinking > summary { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; list-style: none; border-radius: 6px; }
+.thinking > summary::-webkit-details-marker { display: none; }
+.thinking[open] > summary > :last-child { transform: rotate(180deg); }
+.thinking > .thinking-text { margin: 7px 0 4px; padding-inline-start: 12px; border-inline-start: 2px solid var(--border); max-height: 40vh; overflow: auto; }
+.answer-cost.answer-cost { margin: 8px 0 12px; font: 12.5px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--text-2); }
+/* a message of the user (components/message) */
+.own { position: relative; }
+.own > .icon-btn { width: 26px; height: 26px; opacity: 0; transition: opacity var(--fast); }
+.own:hover > .icon-btn, .own > .icon-btn:focus-visible { opacity: 1; }
+.own-text { min-width: 0; }
+.paste { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: var(--link); direction: ltr; unicode-bidi: isolate; white-space: nowrap; cursor: pointer; border-radius: 4px; }
+.paste svg { align-self: center; flex: none; }
+.paste u, .message-file u { text-underline-offset: 3px; }
+.paste small { font-size: .85em; color: var(--text-2); }
+.paste-text { margin: 0; max-height: 60vh; overflow: auto; overflow-wrap: anywhere; }
+.message-box { flex: 1; min-width: 0; max-height: var(--box-height, 160px); overflow-y: auto; }
+.message-field { position: relative; display: grid; }
+.message-field > :is(textarea, .message-over) { display: block; width: 100%; margin: 0; border: 0; padding: 0; outline: 0; background: transparent; font: inherit; line-height: inherit; letter-spacing: inherit; text-align: start; white-space: pre-wrap; overflow-wrap: break-word; word-break: normal; }
+.message-field > :is(textarea, .message-over)[dir="auto"] { unicode-bidi: plaintext; }
+.message-field > textarea { resize: none; overflow: hidden; field-sizing: content; color: inherit; }
+.message-field > textarea:focus-visible { outline: 0; }
+.message-field > textarea::placeholder { color: var(--text-2); opacity: 1; }
+/* the field's own letters are behind the drawn ones, which are the same */
+.message-field > textarea.has-files { color: transparent; caret-color: var(--text); }
+.message-field > textarea.has-files::selection { color: transparent; background: color-mix(in srgb, var(--link) 32%, transparent); }
+.message-over { position: absolute; inset: 0; pointer-events: none; }
+.message-file { color: var(--link); pointer-events: auto; cursor: pointer; }
+.message-file .muted { font-size: inherit; }
+.message-gap { position: relative; }
+.message-gap > svg { position: absolute; right: 1px; top: 50%; transform: translateY(-50%); }
+.message-long { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 12.5px; color: var(--error-text); }
 .answer-table { overflow-x: auto; }
 .answer-table table { border-collapse: collapse; }
 .answer-table :is(th, td) { border: 1px solid var(--border); padding: 5px 9px; vertical-align: top; }
@@ -319,9 +387,6 @@ details.expander > .expander-body { padding: 12px 14px; }
 .answer .katex-error { color: inherit !important; }
 .answer math { font-size: 1.15em; }
 .answer math[display="block"] { margin: 4px 0; }
-.bubble.user { margin-left: auto; background: var(--primary-light); }
-.bubble.assistant { background: var(--bg-2); }
-.bubble.failed { background: var(--error-container); color: var(--on-error-container); }
 .graph-canvas { position: relative; flex: 1; min-height: 360px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--bg-2); touch-action: none; }
 .graph-canvas svg { width: 100%; height: 100%; display: block; }
 .logview { font-size: 12px; max-height: 360px; overflow: auto; background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px; white-space: pre-wrap; word-break: break-all; user-select: text; }
@@ -331,3 +396,6 @@ details.expander > .expander-body { padding: 12px 14px; }
   /* still shows that work goes on */
   .spinner, .linear::after { animation-duration: 2.4s !important; }
 }
+.field .message-box { --box-height: 40vh; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); line-height: 1.5; }
+.field .message-box:focus-within { border-color: var(--link); }
+.field .message-box textarea { min-height: 6em; }

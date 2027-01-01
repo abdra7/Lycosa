@@ -5,8 +5,10 @@ import remarkGfm from "remark-gfm";
 import remarkMath from "remark-math";
 
 import { pieces } from "../features/bots/groups/mentions";
-import { forReading } from "./answerText";
-import { CodeBlock } from "./ui";
+import { inBrackets } from "../api/attachments";
+import { AnswerCode } from "./AnswerCode";
+import { forReading, outsideCode } from "./answerText";
+import { PastedFile, type Pasted } from "./message/PastedFile";
 
 type Node = NonNullable<ExtraProps["node"]>;
 
@@ -42,8 +44,34 @@ function withNames(people: readonly Person[]) {
   return () => (tree: { children: Node["children"] }) => split(tree);
 }
 
+// A name in brackets could be read as a link or as the address of one. Until the Markdown is
+// read, a letter that no text has stands for it.
+const MARK = /\uE000(\d+)\uE001/;
+const marked = (text: string, pasted: readonly Pasted[]) =>
+  outsideCode(text, (part) => pasted.reduce((all, p, i) => all.replaceAll(inBrackets(p.name), `\uE000${i}\uE001`), part));
+
+/** The pasted texts of a message as elements, at their places. */
+function withFiles() {
+  const split = (node: { children: Node["children"] }) => {
+    node.children = node.children.flatMap((child): Node["children"] => {
+      if (child.type === "element") split(child);
+      if (child.type !== "text" || !MARK.test(child.value)) return [child];
+      // split() with a group gives: text, number, text, number, …
+      return child.value.split(MARK).map((part, i) => (i % 2 ? { type: "element", tagName: "samp", properties: { dataFile: part }, children: [] } : { type: "text", value: part }));
+    });
+  };
+  return (tree: { children: Node["children"] }) => split(tree);
+}
+
 const textOf = (node: Node | Node["children"][number]): string =>
   node.type === "text" ? node.value : "children" in node ? node.children.map((c) => textOf(c as Node["children"][number])).join("") : "";
+
+/** What stands behind the three marks: ```python. */
+function languageOf(node: Node | undefined): string {
+  const code = node?.children.find((c) => c.type === "element");
+  const names = code?.type === "element" ? [code.properties["className"]].flat() : [];
+  return names.map(String).find((n) => n.startsWith("language-"))?.slice("language-".length) ?? "";
+}
 
 const heading = (Tag: "h3" | "h4" | "h5") =>
   function Heading({ children }: ComponentProps<"h3">) {
@@ -66,7 +94,7 @@ const COMPONENTS: Components = {
   blockquote: ({ children }) => <blockquote dir="auto">{children}</blockquote>,
   table: ({ children }) => <div className="answer-table" dir="auto"><table>{children}</table></div>,
   // code, and text that is meant to be copied, stays exactly as written
-  pre: ({ node }) => <div className="answer-code" dir="ltr"><CodeBlock text={node ? textOf(node).replace(/\n$/, "") : ""} copyable /></div>,
+  pre: ({ node }) => <AnswerCode language={languageOf(node)} text={node ? textOf(node).replace(/\n$/, "") : ""} />,
   // A model can write any address behind any words, so the address is shown
   // and nothing opens from here. Pictures are never loaded: that alone would
   // tell their server that the answer was read.
@@ -83,16 +111,17 @@ const sameAddress = (shown: string, href: string) => bare(shown) === bare(href);
 /** A model's answer as a person reads it: bold text, headings, lists, tables
  * and formulas without the marks (`**`, `##`, `\[`) that models write them with.
  * HTML in an answer is shown as text and never runs. */
-export const Answer = memo(function Answer({ text, streaming, className, people }: { text: string; streaming?: boolean; className?: string; /** Bots whose names are shown in their color. */ people?: readonly Person[] }) {
-  const named = useMemo(() => people && { plugin: withNames(people), components: { ...COMPONENTS, bdi: ({ children, ...rest }: ComponentProps<"bdi">) => <bdi className="group-name" style={people.find((p) => p.bot_id === (rest as Record<string, unknown>)["data-bot"])?.style}>{children}</bdi> } }, [people]);
+export const Answer = memo(function Answer({ text, className, people, pasted }: { text: string; className?: string; /** Bots whose names are shown in their color. */ people?: readonly Person[]; /** The pasted texts of a message of the user. */ pasted?: readonly Pasted[] }) {
+  const files = useMemo(() => pasted?.length ? { all: pasted, components: { samp: ({ node }: ExtraProps) => { const file = pasted[Number(node?.properties["dataFile"])]; return file ? <PastedFile file={file} /> : null; } } } : null, [pasted]);
+  const named = useMemo(() => people && { plugin: withNames(people), components: { bdi: ({ children, ...rest }: ComponentProps<"bdi">) => <bdi className="group-name" style={people.find((p) => p.bot_id === (rest as Record<string, unknown>)["data-bot"])?.style}>{children}</bdi> } }, [people]);
   return (
     <div className={`answer${className ? ` ${className}` : ""}`}>
       <ReactMarkdown
         remarkPlugins={[[remarkGfm, { singleTilde: false }], [remarkMath, { singleDollarTextMath: false }]]}
-        rehypePlugins={[[rehypeKatex, { output: "mathml", strict: "ignore" }], withoutBlankText, ...(named ? [named.plugin] : [])]}
-        components={named ? named.components : COMPONENTS}
+        rehypePlugins={[[rehypeKatex, { output: "mathml", strict: "ignore" }], withoutBlankText, ...(named ? [named.plugin] : []), ...(files ? [withFiles] : [])]}
+        components={{ ...COMPONENTS, ...named?.components, ...files?.components }}
       >
-        {forReading(text, streaming)}
+        {forReading(files ? marked(text, files.all) : text)}
       </ReactMarkdown>
     </div>
   );

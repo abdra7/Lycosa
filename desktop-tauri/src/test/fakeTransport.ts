@@ -2,7 +2,7 @@
 // `api_request` calls route by "METHOD /path" (":id" segments match
 // anything), and tests can emit backend events.
 
-import type { ApiCall, SseEvent, Transport } from "../ipc/transport";
+import type { ApiCall, Transport } from "../ipc/transport";
 
 type Handler = (args: Record<string, unknown>) => unknown;
 type ApiHandler = (call: ApiCall, params: string[]) => unknown;
@@ -13,7 +13,6 @@ export class FakeTransport implements Transport {
   private commands = new Map<string, Handler>();
   private routes: { method: string; pattern: RegExp; handler: ApiHandler }[] = [];
   private listeners = new Map<string, Set<(payload: unknown) => void>>();
-  streamHandler: (call: ApiCall, onEvent: (e: SseEvent) => void) => Promise<void> = async () => {};
 
   on(command: string, handler: Handler | unknown): this {
     this.commands.set(command, typeof handler === "function" ? (handler as Handler) : () => handler);
@@ -58,11 +57,6 @@ export class FakeTransport implements Transport {
 
   emit(event: string, payload: unknown): void {
     this.listeners.get(event)?.forEach((h) => h(payload));
-  }
-
-  stream(call: ApiCall, streamId: string, onEvent: (e: SseEvent) => void): Promise<void> {
-    this.calls.push({ command: "api_stream", args: { call, streamId } });
-    return this.streamHandler(call, onEvent);
   }
 
   called(command: string) {

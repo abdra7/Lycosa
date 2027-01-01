@@ -1,10 +1,13 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { agentWorkflowApi, type AgentRun, type BlockConfig, type BlockType, type Side, type StepStatus, type WorkflowAgent } from "../../../api/agentWorkflows";
+import type { Message } from "../../../api/attachments";
 import { friendly } from "../../../api/errors";
 import { heartbeatAge, localTime } from "../../../api/format";
 import { Icon } from "../../../components/icons";
+import { ready } from "../../../components/message/draft";
+import { MessageBox } from "../../../components/message/MessageBox";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../../components/ui";
 import { BlockForm } from "./BlockForm";
 import { BLOCK_TYPES, blockProblem, BLOCKS, newBlock } from "./blocks";
@@ -68,11 +71,13 @@ const places = (a: WorkflowAgent) => a.block?.type === "if" ? [{ value: `${a.id}
 const place = (agents: WorkflowAgent[], id: string, side: Side | null) => (agents.find((a) => a.id === id)?.block?.type === "if" ? `${id} ${side ?? "yes"}` : id);
 
 /** `text`: what a schedule or webhook would ask for. */
-export function RunDialog({ count, from, text, onClose, onRun }: { count: number; from: string | null; text: string; onClose: () => void; onRun: (input: string) => Promise<void> }) {
-  const [input, setInput] = useState(text);
+export function RunDialog({ count, from, text, onClose, onRun }: { count: number; from: string | null; text: string; onClose: () => void; onRun: (input: Message) => Promise<void> }) {
+  const [input, setInput] = useState<Message>({ text, pasted: [] });
+  const message = ready(input);
+  const id = useId();
   return (
-    <FormDialog title={from ? `Run from ${from}` : "Run workflow"} action="Run" ready={!!input.trim()} onClose={onClose} onSubmit={() => onRun(input.trim())}>
-      <TextField label="What should they do?" value={input} onChange={setInput} multiline rows={4} maxLength={10000} autoFocus placeholder="e.g. Plan a small online shop for handmade bags." />
+    <FormDialog title={from ? `Run from ${from}` : "Run workflow"} action="Run" ready={!!message} onClose={onClose} onSubmit={() => onRun(message!)}>
+      <div className="field"><label htmlFor={id}>What should they do?</label><MessageBox id={id} rows={4} value={input} onChange={setInput} autoFocus /></div>
       <p className="small muted">{count === 1 ? "One agent gets" : `${count} agents get`} this text, their own job, and the answers of the agents before them.</p>
     </FormDialog>
   );

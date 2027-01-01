@@ -5,7 +5,10 @@ import { api } from "../../api/client";
 import { agentIsBusy, type CliSession } from "../../api/cli";
 import { credentialProblem } from "../../api/errors";
 import type { AgentBackgroundCommand, AgentEvent } from "../../api/types";
+import { attachmentsOf } from "../../api/attachments";
 import { Answer } from "../../components/Answer";
+import { CostLine, Thinking, type Spent, type Thought } from "../../components/AnswerExtras";
+import { OwnMessage } from "../../components/message/OwnMessage";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
@@ -47,6 +50,24 @@ export function useTurn(session: CliSession, events: AgentEvent[] | undefined, r
   const turned = !!latest && ["finish", "stopped", "error", "approval_requested", "question"].includes(latest.kind) && session.agent?.status === "running" ? latest.seq : null;
   useEffect(() => { if (turned !== null) void refresh(); }, [turned, refresh]);
 }
+
+/** What the model thought right before an answer belongs to that answer. */
+export function withThoughts(events: AgentEvent[] | undefined): AgentEvent[] {
+  const all = events ?? [];
+  return all.flatMap((e, i) =>
+    e.kind === "thinking" && all[i + 1]?.kind === "assistant" ? []
+      : e.kind === "assistant" && all[i - 1]?.kind === "thinking" ? [{ ...e, payload: { ...e.payload, thinking: all[i - 1]!.payload } }] : [e]);
+}
+
+/** What stands around an answer of an agent: its thoughts before it, its cost below it. */
+export function Around({ payload: p, children }: { payload: Record<string, unknown>; children?: ReactNode }) {
+  return <>
+    {!!p["thinking"] && <Thinking thought={p["thinking"] as Thought} />}
+    {children}
+    {!!p["spent"] && <CostLine spent={p["spent"] as Spent} />}
+  </>;
+}
+export const AgentAnswer = ({ event, className }: { event: AgentEvent; className: string }) => <Around payload={event.payload}><Answer className={className} text={String(event.payload["text"])} /></Around>;
 
 export function useDecidedApprovals(events: AgentEvent[] | undefined) {
   return useMemo(() => new Set((events ?? []).filter((e) => e.kind === "approval_decided").map((e) => String(e.payload["approval_id"]))), [events]);
@@ -213,6 +234,10 @@ function callText(args: unknown): string {
   return given.length === 1 ? short(given[0]![1]) : given.map(([key, value]) => `${key}: ${short(value)}`).join(" · ");
 }
 
+/** What the user wrote, as the CLI shows it. */
+export const OwnPrompt = ({ text, payload }: { text: string; payload?: Record<string, unknown> | null }) =>
+  <OwnMessage className="cli-prompt" text={text} pasted={attachmentsOf(payload)} before={<span aria-hidden="true">›</span>} />;
+
 export function AgentEventRow({ event: e, session, name = "Agent", decided, waiting, answers, undone, disabled, onDecide, onAnswer, onUndo }: {
   event: AgentEvent;
   /** The agent session, for its pictures. */
@@ -233,9 +258,11 @@ export function AgentEventRow({ event: e, session, name = "Agent", decided, wait
   const p = e.payload;
   switch (e.kind) {
     case "user":
-      return <p className="cli-prompt">› {String(p["text"])}</p>;
+      return <OwnPrompt text={String(p["text"])} payload={p} />;
     case "assistant":
-      return <Answer className="cli-output" text={String(p["text"])} />;
+      return <AgentAnswer className="cli-output" event={e} />;
+    case "thinking":
+      return <Thinking thought={p as unknown as Thought} />;
     case "tool_mode":
     case "blind": // the model takes no pictures (ADR-080)
       return <p className="cli-agent-note small muted"><Icon name="info" size={12} /> {String(p["message"])}</p>;
@@ -244,7 +271,7 @@ export function AgentEventRow({ event: e, session, name = "Agent", decided, wait
     case "tool_call":
       if (p["tool"] === "run_command") {
         const args = (p["arguments"] ?? {}) as Record<string, unknown>;
-        return <pre className="cli-command small">$ {String(args["command"] ?? "")}</pre>;
+        return <>{p["by"] === "user" && <p className="cli-agent-note small muted"><Icon name="terminal" size={12} /> You ran a command</p>}<pre className="cli-command small">$ {String(args["command"] ?? "")}</pre></>;
       }
       return <p className="cli-agent-call small"><Icon name="play" size={12} /> {toolName(p["tool"])} <code>{browserStep(p["tool"], (p["arguments"] ?? {}) as Record<string, unknown>) ?? callText(p["arguments"])}</code></p>;
     case "tool_result": {

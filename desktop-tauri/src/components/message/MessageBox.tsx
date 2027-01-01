@@ -1,0 +1,95 @@
+import { useLayoutEffect, useRef, useState, type ClipboardEvent, type ComponentProps, type KeyboardEvent, type RefObject } from "react";
+
+import { inBrackets, type Message, type PastedText } from "../../api/attachments";
+import { Icon } from "../icons";
+import { asFile, beside, GAP, nameIn, named, places, readBack, repaired, shown, sizeIn, tooLong, type Place } from "./draft";
+import { aboutFile, PastedDialog } from "./PastedFile";
+
+type Own = "value" | "onChange" | "onSelect" | "ref";
+
+/** The box of every message: CLI, bots, groups and workflows. It grows with its text, and a
+ * long pasted text becomes a file in it (ADR-088). Enter sends where `onSend` is given. */
+export function MessageBox({ value, onChange, onSend, onCursor, box, onKeyDown, ...rest }: {
+  value: Message;
+  onChange: (message: Message) => void;
+  onSend?: () => void;
+  /** Where the cursor is, in the text of the box (`shown`). */
+  onCursor?: (at: number) => void;
+  box?: RefObject<HTMLTextAreaElement | null>;
+} & Omit<ComponentProps<"textarea">, Own>) {
+  const own = useRef<HTMLTextAreaElement>(null);
+  const field = box ?? own;
+  const text = shown(value);
+  const files = places(text, value.pasted);
+  const [open, setOpen] = useState<PastedText | null>(null);
+  const last = useRef(text.length); // where the cursor was
+  // a file is in the draft before its name is in the box
+  const pasted = useRef(value.pasted);
+  const jump = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    pasted.current = value.pasted;
+    if (jump.current === null) return;
+    field.current?.setSelectionRange(jump.current, jump.current);
+    jump.current = null;
+  });
+
+  const write = (now: string) => {
+    const whole = repaired(text, now, pasted.current);
+    if (whole) jump.current = whole.cursor;
+    onChange(readBack(whole?.text ?? now, pasted.current));
+    onCursor?.(whole?.cursor ?? field.current?.selectionStart ?? now.length);
+  };
+  const select = () => {
+    const el = field.current!;
+    const [from, to] = [el.selectionStart, el.selectionEnd];
+    const [start, end] = [beside(from, last.current, files), beside(to, last.current, files)];
+    if (start !== from || end !== to) el.setSelectionRange(from === to ? start : Math.min(start, end), from === to ? start : Math.max(start, end), el.selectionDirection);
+    last.current = el.selectionDirection === "backward" ? start : end;
+    onCursor?.(start);
+  };
+  const paste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const file = asFile(e.clipboardData.getData("text/plain").replaceAll("\r\n", "\n"), pasted.current, named(value).length);
+    if (!file) return; // a short one is text, and the system writes it
+    e.preventDefault();
+    pasted.current = [...pasted.current, file];
+    insert(e.currentTarget, shown({ text: inBrackets(file.name), pasted: [file] }));
+  };
+  const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    onKeyDown?.(e);
+    if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+    const el = e.currentTarget;
+    const here = el.selectionStart === el.selectionEnd ? el.selectionStart : null;
+    // beside a file these keys take all of it, and Ctrl + Z brings all of it back
+    const gone = files.find((p) => (e.key === "Backspace" ? p.to === here : e.key === "Delete" && p.from === here));
+    if (gone) el.setSelectionRange(gone.from, gone.to);
+    else if (e.key === "Enter" && !e.shiftKey && onSend) { e.preventDefault(); onSend(); }
+  };
+  const problem = tooLong(value);
+  return <div className="message-box">
+    <div className="message-field">
+      <textarea dir="auto" {...rest} ref={field} className={files.length ? "has-files" : undefined} value={text} aria-invalid={problem ? true : undefined}
+        onChange={(e) => write(e.target.value)} onSelect={select} onPaste={paste} onKeyDown={key} />
+      {files.length > 0 && <Over text={text} files={files} dir={rest.dir ?? "auto"} onOpen={setOpen} />}
+    </div>
+    {problem && <p className="message-long" role="alert"><Icon name="warning" size={15} />{problem}</p>}
+    {open && <PastedDialog file={open} onClose={() => { setOpen(null); field.current?.focus(); }} />}
+  </div>;
+}
+
+/** The same text, letter for letter on the field's own, with the files drawn as files. */
+function Over({ text, files, dir, onOpen }: { text: string; files: Place[]; dir: string; onOpen: (file: PastedText) => void }) {
+  return <div className="message-over" dir={dir} aria-hidden="true">
+    {files.map((p, i) => <span key={p.from}>{text.slice(files[i - 1]?.to ?? 0, p.from)}{text[p.from]}<span className="message-file" title={`${p.pasted.name}\n${aboutFile(p.pasted)}`} onMouseDown={(e) => e.preventDefault()} onClick={() => onOpen(p.pasted)}>
+      <span className="message-gap">{GAP}<Icon name="file" size={12} /></span><u>{nameIn(p.pasted)}</u><span className="muted">{sizeIn(p.pasted)}</span>
+    </span>{text[p.to - 1]}</span>)}
+    {text.slice(files[files.length - 1]!.to)}{"\u200b"}
+  </div>;
+}
+
+/** Write at the cursor as if it were typed, so that Ctrl + Z knows it. */
+function insert(el: HTMLTextAreaElement, text: string) {
+  // no other way keeps the field's own undo; every browser has it
+  if (typeof document.execCommand === "function" && document.execCommand("insertText", false, text)) return;
+  el.setRangeText(text, el.selectionStart, el.selectionEnd, "end");
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}

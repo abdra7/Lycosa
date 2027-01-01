@@ -1,20 +1,26 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { agentProblem, agentState, answersFrom, modelLabel, type AgentFields, type AgentRun, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { attachmentsOf, EMPTY } from "../../../api/attachments";
 import { agentIsBusy, sessionIsRunning, stopOf, usesTools, waitsFor } from "../../../api/cli";
 import { api } from "../../../api/client";
-import { credentialProblem, friendly } from "../../../api/errors";
+import { friendly } from "../../../api/errors";
 import { displayPath, localTime } from "../../../api/format";
 import { useCollections } from "../../../api/queries";
-import { taskOutput, taskPrompt, taskStopped, type AgentEvent, type TaskInfo } from "../../../api/types";
+import { taskOutput, taskPrompt, type AgentEvent, type TaskInfo } from "../../../api/types";
 import { Answer } from "../../../components/Answer";
 import { Icon } from "../../../components/icons";
+import { ready, unless } from "../../../components/message/draft";
+import { MessageBox } from "../../../components/message/MessageBox";
+import { OwnMessage } from "../../../components/message/OwnMessage";
+import { useEnd } from "../../../components/useEnd";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
-import { CredentialAction } from "../../llm/UpdateKey";
 import { TaskList, useAnswers } from "../../tasks/AgentAsks";
-import { AGENT_MODES, AgentEventRow, BackgroundCommands, editsOf, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints } from "../../tasks/AgentTimeline";
+import { AGENT_MODES, AgentEventRow, BackgroundCommands, editsOf, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints, withThoughts } from "../../tasks/AgentTimeline";
+import { RunHere } from "../../tasks/RunHere";
+import { TaskAnswer } from "../../tasks/TaskAnswer";
 import { ruleName } from "../../tasks/browserWords";
 import { agentIcon, StateChip } from "./AgentCard";
 import { CopyFiles, CopySetting } from "./AgentCopy";
@@ -102,7 +108,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   agent: WorkflowAgent; agents: WorkflowAgent[]; run: AgentRun | null; computer: string | null; modelOn: string | null; events: Events; acting: boolean; act: Act;
   onSelect: (id: string) => void; onAddNext: () => void; onAgain: () => void; onConnect: (from: string, to: string, side?: Side) => void; onDisconnect: (from: string, to: string) => void; onModel: () => void; refresh: () => Promise<void>;
 }) {
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(EMPTY);
   const { ask, pending, sent } = useAsk(agent, refresh);
   const busy = pending || sessionIsRunning(agent);
   const decided = useDecidedApprovals(events.data);
@@ -114,21 +120,21 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   // chat turns (tasks) and what an agent with tools did, in the order it happened
   const talk = [
     ...agent.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn key={`t:${t.id}`} agent={agent} task={t} /> })),
-    ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), key: `e:${e.seq}`, node: (
+    ...withThoughts(agentId ? events.data : undefined).map((e) => ({ at: Date.parse(e.created_at), key: `e:${e.seq}`, node: (
       <AgentEventRow key={`e:${e.seq}`} event={e} session={agentId!} name={agent.name} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
         onDecide={(approval, decision, extra) => void act(() => api.decideAgentApproval(agentId!, approval, decision, extra))}
         onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
         onUndo={agentIsBusy(agent) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />
     ) })),
   ].sort((a, b) => (a.at || 0) - (b.at || 0));
-  const log = useRef<HTMLDivElement>(null);
   const last = agent.tasks[agent.tasks.length - 1];
-  useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight; }, [agent.id, talk.length, last?.status, sent, agent.agent?.status]);
+  const { log, end } = useEnd();
+  useEffect(end, [end, agent.id, sent]);
   const submit = () => {
-    const prompt = draft.trim();
+    const prompt = ready(draft);
     if (!prompt || busy) return;
-    setDraft("");
-    ask(prompt).catch(() => setDraft((now) => now || prompt));
+    setDraft(EMPTY);
+    ask(prompt).catch(() => setDraft((now) => unless(now, prompt)));
   };
   const problem = pending ? null : agentProblem(agent, run);
   const before = answersFrom(agents, agent);
@@ -138,8 +144,8 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
         <TaskList key={agentId} events={agentId ? events.data : undefined} />
         <div className="wf-log" ref={log} role="log" aria-label={`Chat with ${agent.name}`} aria-live="polite">
           {!talk.length && !sent && <p className="muted small wf-empty-chat">Nothing here yet. Write to this agent below, or run the workflow.</p>}
-          {talk.map((t) => t.node)}
-          {sent && !(last && taskPrompt(last) === sent && !last.finished_at) && !usesTools(agent) && <p className="wf-you">{sent}</p>}
+          <RunHere session={agent} act={act}>{talk.map((t) => t.node)}</RunHere>
+          {sent && !(last && taskPrompt(last) === sent.text && !last.finished_at) && !usesTools(agent) && <OwnMessage className="wf-you" text={sent.text} pasted={sent.pasted} />}
           {agent.agent?.status === "running" && <p className="wf-working"><Spinner small /> Working…</p>}
           {agentId && background.data && <BackgroundCommands commands={background.data} disabled={acting} onStop={(task) => void act(async () => { await api.stopAgentBackgroundCommand(agentId, task); await background.refetch(); })} />}
           {events.isError && <p className="error-text small">Could not load what the agent did: {friendly(events.error)}</p>}
@@ -149,11 +155,11 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
           {problem.again && <Button variant="outlined" icon="refresh" onClick={onAgain}>Run again from here</Button>}
         </div>}
         <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-          <textarea aria-label={`Message to ${agent.name}`} rows={2} maxLength={10000} value={draft} disabled={busy} placeholder={waiting ? waitsFor(agent) : busy ? "Working…" : "Ask the agent to continue, modify, or provide more details…"}
-            onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); submit(); } }} />
+          <MessageBox aria-label={`Message to ${agent.name}`} rows={2} value={draft} disabled={busy} placeholder={waiting ? waitsFor(agent) : busy ? "Working…" : "Ask the agent to continue, modify, or provide more details…"}
+            onChange={setDraft} onSend={submit} />
           <div className="row">
             <span className="small muted grow">{before.length ? `Also gets the latest answers of ${before.map((b) => b.name).join(", ")}.` : "Shift + Enter for a new line."}</span>
-            <button type="submit" className="wf-send" aria-label={`Send message to ${agent.name}`} disabled={busy || !draft.trim()}>{busy ? <Spinner small /> : <Icon name="send" size={18} />}</button>
+            <button type="submit" className="wf-send" aria-label={`Send message to ${agent.name}`} disabled={busy || !ready(draft)}>{busy ? <Spinner small /> : <Icon name="send" size={18} />}</button>
           </div>
         </form>
       </section>
@@ -174,23 +180,16 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
 
 /** One question and its answer. */
 function Turn({ agent, task }: { agent: WorkflowAgent; task: TaskInfo }) {
-  const output = taskOutput(task);
-  const problem = task.status === "failed" ? credentialProblem(task.result?.["account_id"], task.result?.["fix"]) : null;
-  const model = task.result?.["model"];
-  const node = task.result?.["node_name"];
   const running = !["succeeded", "failed"].includes(task.status);
   return (
     <div className="wf-turn">
-      <p className="wf-you" title={localTime(task.queued_at)}>{taskPrompt(task)}</p>
+      <OwnMessage className="wf-you" text={taskPrompt(task)} pasted={attachmentsOf(task.payload)} title={localTime(task.queued_at)} />
       <div className="wf-answer">
         <span className="wf-avatar"><Icon name={agentIcon(agent)} size={16} /></span>
         <div className="grow">
           <p><strong>{agent.name}</strong> <span className="small muted">{clock(task.finished_at ?? task.queued_at)}</span></p>
           {running && <p className="wf-working"><Spinner small /> Working…</p>}
-          {output !== null && <Answer className="wf-text" text={output} />}
-          {task.error && <p className={taskStopped(task) ? "small muted" : "error-text wf-text"}>{task.error}</p>}
-          {problem && <CredentialAction problem={problem} />}
-          {!!model && <p className="small muted">{String(model)}{node ? ` on ${String(node)}` : ""}</p>}
+          <TaskAnswer task={task} className="wf-text" />
         </div>
       </div>
     </div>

@@ -5,8 +5,7 @@ import { describe, expect, it } from "vitest";
 import { displayPath } from "../api/format";
 import { OPERATOR, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
 import { HARDWARE, recommendations } from "./hwFixtures";
-import { ChatScreen } from "../features/chat/ChatScreen";
-import { openPage, renderApp, renderScreen } from "./render";
+import { openPage, renderApp } from "./render";
 
 const NODE = {
   id: "n1",
@@ -715,105 +714,6 @@ describe("providers", () => {
     expect(within(dialog).getByText(/5-hour: 25% used/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/llm/accounts")[0]!.body).toEqual({ provider: "claude_subscription", label: "My Claude", scope: "personal", node_id: "n1" }));
-  });
-});
-
-describe("the Chat icon", () => {
-  it("is hidden for now; chatting works on the CLI page", async () => {
-    renderApp(signedIn());
-    const sections = within(await screen.findByRole("navigation", { name: "Sections" }));
-    expect(sections.getByRole("button", { name: "CLI" })).toBeInTheDocument();
-    expect(sections.queryByRole("button", { name: "Chat" })).toBeNull();
-  });
-});
-
-describe("chat screen", () => {
-  it("streams an answer into the conversation", async () => {
-    const fake = signedIn();
-    fake.streamHandler = async (_c, onEvent) => {
-      onEvent({ event: "text", data: { text: "Hi there" } });
-      onEvent({ event: "done", data: {} });
-    };
-    renderScreen(fake, <ChatScreen />);
-    const user = userEvent.setup();
-    await user.type(await screen.findByLabelText("Message"), "hello{Enter}");
-    expect(await screen.findByText("Hi there")).toBeInTheDocument();
-    expect(screen.getByText("hello")).toBeInTheDocument();
-  });
-});
-
-describe("chat: the model it starts with", () => {
-  const OPENROUTER = { id: "o1", provider: "openrouter", provider_name: "OpenRouter", label: "Mine", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "", is_local: false, status: "active", api_access: "unknown", credential_configured: true };
-  const model = (id: string) => ({ ref: `openrouter:${id}`, id, provider: "openrouter", account_id: "o1", account_label: "Mine" });
-  const open = async (models: string[], routing = { purposes: ["default"], personal: [] as unknown[], deployment: [] as unknown[] }) => {
-    renderScreen(signedIn().route("GET /api/v1/llm/accounts", [OPENROUTER]).route("GET /api/v1/llm/accounts/:id/models", { models: models.map(model) }).route("GET /api/v1/llm/routing", routing), <ChatScreen />);
-  };
-
-  it("is a free one, not the first of the list, which can cost money", async () => {
-    await open(["claude/opus", "small/model:free", "openrouter/free"]);
-    await waitFor(() => expect(screen.getByLabelText("Model")).toHaveValue("openrouter/free"));
-  });
-
-  it("is the first one when none is free", async () => {
-    await open(["a/one", "b/two"]);
-    await waitFor(() => expect(screen.getByLabelText("Model")).toHaveValue("a/one"));
-  });
-
-  it("is the default route when the user set one", async () => {
-    await open(["claude/opus"], { purposes: ["default"], personal: [{ purpose: "default", scope: "personal", chain: [{ account_id: "o1", model: "small/model:free" }] }], deployment: [] });
-    await screen.findByText(/Answers come from your default route/);
-    await act(async () => { await new Promise((r) => setTimeout(r, 50)); });
-    expect(screen.getByLabelText("Chat target")).toHaveValue("");
-    expect(screen.queryByLabelText("Model")).toBeNull();
-  });
-});
-
-describe("chat: a rejected key", () => {
-  const ACCOUNT = { id: "a1", provider: "openai", provider_name: "OpenAI", label: "Work", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "https://api.openai.com/v1", is_local: false, status: "active", api_access: "unknown", credential_configured: true };
-  const MODELS = { models: [{ id: "gpt-x", ref: "openai:gpt-x", display_name: "GPT X", provider: "openai", account_id: "a1" }] };
-  const rejected = (fake: ReturnType<typeof signedIn>) => {
-    fake.streamHandler = async (_c, onEvent) => {
-      onEvent({ event: "error", data: { code: "provider_auth_failed", message: "The provider rejected the credential; check or replace the API key", account_id: "a1", fix: "update_key" } });
-    };
-  };
-
-  it("offers Update key under the error", async () => {
-    const fake = signedIn().route("GET /api/v1/llm/accounts", [ACCOUNT]).route("GET /api/v1/llm/providers", []).route("GET /api/v1/llm/accounts/:id/models", MODELS);
-    rejected(fake);
-    renderScreen(fake, <ChatScreen />);
-    const user = userEvent.setup();
-    await user.type(await screen.findByLabelText("Message"), "hello{Enter}");
-    expect(await screen.findByText(/rejected the credential/)).toBeInTheDocument();
-    await user.click(await screen.findByRole("button", { name: "Update key" }));
-    expect(await screen.findByRole("dialog", { name: "Update key · Work" })).toBeInTheDocument();
-  });
-
-  it("says why there is no model to pick, with Update key, when listing them is what fails", async () => {
-    // the live case: a wrong key fails here first, so Send is never enabled
-    const fake = signedIn().route("GET /api/v1/llm/accounts", [ACCOUNT]).route("GET /api/v1/llm/providers", [])
-      .route("GET /api/v1/llm/accounts/:id/models", () => {
-        throw { ...apiError(502, "The provider rejected the credential; check or replace the API key", "provider_auth_failed"), account_id: "a1", fix: "update_key" };
-      });
-    renderScreen(fake, <ChatScreen />);
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Could not list this account's models: The provider rejected the credential");
-    await userEvent.setup().click(within(alert).getByRole("button", { name: "Update key" }));
-    expect(await screen.findByRole("dialog", { name: "Update key · Work" })).toBeInTheDocument();
-  });
-
-  it("does not start on an account whose key is known to be rejected", async () => {
-    const fake = signedIn().route("GET /api/v1/llm/accounts", [{ ...ACCOUNT, id: "bad", label: "Broken", credential_status: "invalid" }, ACCOUNT]).route("GET /api/v1/llm/accounts/:id/models", MODELS);
-    renderScreen(fake, <ChatScreen />);
-    await waitFor(() => expect(screen.getByLabelText("Chat target")).toHaveValue("a1"));
-  });
-
-  it("tells an operator who can fix a shared account", async () => {
-    const fake = signedIn(OPERATOR).route("GET /api/v1/llm/accounts", [{ ...ACCOUNT, scope: "deployment", mine: false, manageable: false, label: "Team" }]).route("GET /api/v1/llm/accounts/:id/models", MODELS);
-    rejected(fake);
-    renderScreen(fake, <ChatScreen />);
-    await userEvent.setup().type(await screen.findByLabelText("Message"), "hello{Enter}");
-    expect(await screen.findByText(/“Team” is shared: ask an admin to update its key/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Update key" })).toBeNull();
   });
 });
 

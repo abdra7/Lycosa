@@ -147,7 +147,7 @@ describe("CLI sessions", () => {
     renderApp(fake); await openCli(); const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Command for Session 1"), "Long job"); await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("the task may still be running");
-    expect(screen.getByText("› Long job")).toBeInTheDocument();
+    expect(screen.getByText("Long job")).toBeInTheDocument();
   });
 
   it("reconciles a timed-out submission with its newly polled task, even after an identical earlier instruction", async () => {
@@ -157,11 +157,11 @@ describe("CLI sessions", () => {
     const { client } = renderApp(fake); await openCli(); const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Command for Session 1"), "Repeat"); await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("the task may still be running");
-    expect(screen.getAllByText("› Repeat")).toHaveLength(2);
+    expect(screen.getAllByText("Repeat")).toHaveLength(2);
     fake.route("GET /api/v1/cli/workspaces/:id/sessions", [{ ...initial, tasks: [...initial.tasks, answer("recovered", "Repeat")] }]);
     await act(async () => { await client.invalidateQueries({ queryKey: ["cli"] }); });
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-    expect(screen.getAllByText("› Repeat")).toHaveLength(2);
+    expect(screen.getAllByText("Repeat")).toHaveLength(2);
     expect(screen.getAllByText("Answer: Repeat")).toHaveLength(2);
   });
 
@@ -454,7 +454,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
       .route("POST /api/v1/agent/sessions/:id/stop", { id: "ag1", status: "stopped" });
     renderApp(fake); await openCli(); const user = userEvent.setup();
     expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
-    expect(screen.getByText("› make a.txt")).toBeInTheDocument();
+    expect(screen.getByText("make a.txt")).toBeInTheDocument();
     expect(screen.getByText(/no native tool calling/)).toBeInTheDocument();
     expect(screen.getByText("a.txt")).toBeInTheDocument();
     expect(screen.getByLabelText("Command for Session 1")).toBeDisabled();

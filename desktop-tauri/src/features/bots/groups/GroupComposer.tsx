@@ -1,7 +1,10 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 
+import { EMPTY, type Message } from "../../../api/attachments";
 import type { Group, GroupQuestion } from "../../../api/botGroups";
 import { Icon } from "../../../components/icons";
+import { readBack, ready, shown } from "../../../components/message/draft";
+import { MessageBox } from "../../../components/message/MessageBox";
 import { Spinner } from "../../../components/ui";
 import { colorStyle } from "../../workflows/board/color";
 import { botIcon } from "../look";
@@ -10,17 +13,18 @@ import { directionOf, suggested, typing, withName } from "./mentions";
 interface Choice { key: string; icon: string; color?: string | null; label: string; hint?: string; pick: () => void }
 
 /** The box: a chip for each bot, a list after @, and actions after / . Enter sends. */
-export function GroupComposer({ group, question, works, value, onChange, onSend, onStop, onSettings }: {
-  group: Group; question: GroupQuestion | null; works: boolean; value: string; onChange: (text: string) => void;
-  onSend: (text: string) => void; onStop: () => void; onSettings: () => void;
+export function GroupComposer({ group, question, works, value: draft, onChange, onSend, onStop, onSettings }: {
+  group: Group; question: GroupQuestion | null; works: boolean; value: Message; onChange: (message: Message) => void;
+  onSend: (message: Message) => void; onStop: () => void; onSettings: () => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
+  const value = shown(draft); // as it stands in the box: names and the cursor are looked for there
   const [cursor, setCursor] = useState(value.length);
   const [closed, setClosed] = useState<string | null>(null); // the text at which Escape closed the list
   const [at, setAt] = useState(0);
   const bots = group.members;
   const put = (text: string, place: number) => {
-    onChange(text);
+    onChange(readBack(text, draft.pasted));
     setCursor(place);
     jump.current = place;
   };
@@ -35,20 +39,20 @@ export function GroupComposer({ group, question, works, value, onChange, onSend,
   const summer = bots.find((b) => b.sums_up && b.state !== "stopped");
   const actions = [
     { name: "stop", icon: "stop", hint: "End what the bots are doing", when: works, act: onStop },
-    { name: "summary", icon: "list", hint: summer ? `${summer.name} sums up this chat` : "", when: !works && !!summer, act: () => onSend(`@${summer!.name} Sum up what was said in this chat.`) },
+    { name: "summary", icon: "list", hint: summer ? `${summer.name} sums up this chat` : "", when: !works && !!summer, act: () => onSend({ text: `@${summer!.name} Sum up what was said in this chat.`, pasted: [] }) },
     { name: "settings", icon: "settings", hint: "Bots, order and permissions of this group", when: true, act: onSettings },
   ].filter((a) => a.when);
   const typed = closed === value ? null : typing(value, cursor);
-  const run = (action: (typeof actions)[number]) => { onChange(""); setCursor(0); action.act(); };
+  const run = (action: (typeof actions)[number]) => { onChange(EMPTY); setCursor(0); action.act(); };
   const choices: Choice[] = !typed ? []
     : typed.kind === "/" ? actions.filter((a) => a.name.startsWith(typed.search)).map((a) => ({ key: a.name, icon: a.icon, label: `/${a.name}`, hint: a.hint, pick: () => run(a) }))
       : suggested(typed.search, bots).map((b) => ({ key: b.bot_id, icon: botIcon(b), color: b.color, label: b.name, hint: b.state === "stopped" ? "Switched off" : b.description, pick: () => { const next = withName(value, typed.from, cursor, b.name); put(next.text, next.cursor); } }));
   const chosen = Math.min(at, choices.length - 1);
+  const message = ready(draft);
   const submit = () => {
-    const text = value.trim();
-    const action = actions.find((a) => `/${a.name}` === text.toLowerCase());
+    const action = actions.find((a) => `/${a.name}` === value.trim().toLowerCase());
     if (action) run(action);
-    else if (text && !works) onSend(text);
+    else if (message && !works) onSend(message);
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
@@ -56,7 +60,6 @@ export function GroupComposer({ group, question, works, value, onChange, onSend,
     if (choices.length && move) { e.preventDefault(); setAt((chosen + move + choices.length) % choices.length); }
     else if (choices.length && (e.key === "Enter" || e.key === "Tab") && !e.shiftKey) { e.preventDefault(); choices[chosen]!.pick(); setAt(0); }
     else if (choices.length && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setClosed(value); }
-    else if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
   };
   const asker = question && bots.find((b) => b.bot_id === question.bot_id);
   const worker = bots.find((b) => b.state === "working");
@@ -71,14 +74,14 @@ export function GroupComposer({ group, question, works, value, onChange, onSend,
           </li>)}
         </ul>
       )}
-      <textarea ref={box} aria-label={`Message to ${group.name}`} rows={1} maxLength={10000} dir={direction} value={value} placeholder={hint} autoFocus
+      <MessageBox box={box} aria-label={`Message to ${group.name}`} rows={1} dir={direction} value={draft} placeholder={hint} autoFocus
         role="combobox" aria-expanded={choices.length > 0} aria-controls="group-choices" aria-autocomplete="list" aria-activedescendant={choices.length ? `group-choice-${chosen}` : undefined}
-        onChange={(e) => { onChange(e.target.value); setCursor(e.target.selectionStart); setClosed(null); setAt(0); }} onSelect={(e) => setCursor(e.currentTarget.selectionStart)} onKeyDown={onKey} />
+        onChange={(next) => { onChange(next); setClosed(null); setAt(0); }} onCursor={setCursor} onKeyDown={onKey} onSend={submit} />
       <div className="group-box-row">
         <div className="group-chips" role="group" aria-label="Ask one bot">
           {bots.map((b) => <button key={b.bot_id} type="button" className="own-direction" title={`Ask only ${b.name}`} onClick={() => { const next = withName(value, cursor, cursor, b.name); const space = cursor > 0 && !/\s/.test(value[cursor - 1]!) ? " " : ""; put(value.slice(0, cursor) + space + next.text.slice(cursor), next.cursor + space.length); }}>@{b.name}</button>)}
         </div>
-        <button type="submit" className="wf-send" aria-label="Send" title={works ? "The bots are still answering" : "Send. Shift + Enter makes a new line"} disabled={!value.trim() || (works && !value.trim().startsWith("/"))}>{works && !question ? <Spinner small /> : <Icon name="send" size={18} />}</button>
+        <button type="submit" className="wf-send" aria-label="Send" title={works ? "The bots are still answering" : "Send. Shift + Enter makes a new line"} disabled={!message || (works && !value.trim().startsWith("/"))}>{works && !question ? <Spinner small /> : <Icon name="send" size={18} />}</button>
       </div>
     </form>
   );

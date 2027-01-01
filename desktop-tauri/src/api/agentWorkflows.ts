@@ -3,6 +3,7 @@
 // chat, tools and approvals, plus a job, a color, a place and connections. A
 // card can also be a block, which does something else than ask a model (ADR-062).
 
+import { asBody, type AttachmentInfo, type Message } from "./attachments";
 import type { ApiCall } from "../ipc/transport";
 import { localTime } from "./format";
 import { sessionIsRunning, type CliSession, type CliSettings, type CliWorkspace } from "./cli";
@@ -62,6 +63,8 @@ export interface AgentRun {
   id: string;
   workspace_id: string;
   input: string;
+  /** The texts that were pasted into it. */
+  attachments?: AttachmentInfo[];
   status: "running" | "succeeded" | "failed" | "stopped";
   /** By agent id. */
   steps: Record<string, RunStep>;
@@ -111,14 +114,14 @@ export const agentWorkflowApi = {
   newWebhookAddress: (id: string) => request<BlockState>("POST", `/sessions/${enc(id)}/webhook`),
   removeAgent: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}`),
   /** A chat answer can take minutes; a tool-mode prompt returns at once. */
-  ask: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, { timeoutMs: 11 * 60_000 }),
-  askWithTools: (id: string, prompt: string) => request<WorkflowAgent>("POST", `/sessions/${enc(id)}/agent/messages`, { prompt }),
+  ask: (id: string, message: Message) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, asBody("prompt", message), { timeoutMs: 11 * 60_000 }),
+  askWithTools: (id: string, message: Message) => request<WorkflowAgent>("POST", `/sessions/${enc(id)}/agent/messages`, asBody("prompt", message)),
   copy: (id: string) => request<AgentCopy>("GET", `/sessions/${enc(id)}/copy`, undefined, { timeoutMs: 3 * 60_000 }),
   mergeCopy: (id: string) => request<{ merged: boolean; into: string; files: number }>("POST", `/sessions/${enc(id)}/copy/merge`, undefined, { timeoutMs: 3 * 60_000 }),
   discardCopy: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}/copy`, undefined, { timeoutMs: 3 * 60_000 }),
   runs: (id: string) => request<AgentRun[]>("GET", `/workspaces/${enc(id)}/runs`),
-  run: (id: string, input: string, startAt: string | null) =>
-    request<AgentRun>("POST", `/workspaces/${enc(id)}/runs`, startAt ? { input, start_at: startAt } : { input }),
+  run: (id: string, input: Message, startAt: string | null) =>
+    request<AgentRun>("POST", `/workspaces/${enc(id)}/runs`, { ...asBody("input", input), ...(startAt ? { start_at: startAt } : {}) }),
   stopRun: (id: string) => request<AgentRun>("POST", `/runs/${enc(id)}/stop`),
 };
 

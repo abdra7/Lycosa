@@ -3,6 +3,7 @@
 
 import type { ApiCall } from "../ipc/transport";
 import type { Rhythm } from "./agentWorkflows";
+import { asBody, type AttachmentInfo, type Message } from "./attachments";
 import { send } from "./send";
 import type { AgentEvent } from "./types";
 
@@ -76,6 +77,8 @@ export interface GroupMessage {
   icon: string | null;
   color: string | null;
   text: string;
+  /** The texts that the user pasted into it. */
+  attachments?: AttachmentInfo[];
   did: Did | null;
   /** The events of its agent session that belong to this answer. */
   steps: { session_id: string; after: number; until: number } | null;
@@ -127,7 +130,7 @@ export const groupApi = {
   update: (id: string, changes: Partial<GroupFields>) => request<GroupPage>("PATCH", `/${enc(id)}`, changes),
   remove: (id: string) => request<null>("DELETE", `/${enc(id)}`),
   /** Answers at once; the bots work in the background. */
-  say: (id: string, text: string) => request<GroupPage>("POST", `/${enc(id)}/messages`, { text }),
+  say: (id: string, message: Message) => request<GroupPage>("POST", `/${enc(id)}/messages`, asBody("text", message)),
   /** `schedule`: the one that the card shows. `consent`: files that the steps read may go to the provider. */
   approve: (id: string, plan: string, schedule: Rhythm | null, consent: boolean) => request<GroupPage>("POST", `/${enc(id)}/actions/${enc(plan)}/approve`, { schedule, cloud_consent: consent }, { timeoutMs: 60_000 }),
   discard: (id: string, plan: string) => request<GroupPage>("POST", `/${enc(id)}/actions/${enc(plan)}/discard`),

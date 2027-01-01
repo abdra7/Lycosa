@@ -101,7 +101,7 @@ it("a finished list is one line", async () => {
 
 it("without a list there is nothing", async () => {
   await open(() => [event(1, "plan", { steps: STEPS }), event(2, "user", { text: "next" }), event(3, "plan", { steps: [] })], () => session("idle"));
-  await screen.findByText("› next");
+  await screen.findByText("next");
   expect(screen.queryByRole("region", { name: "Tasks of the agent" })).toBeNull();
 });
 

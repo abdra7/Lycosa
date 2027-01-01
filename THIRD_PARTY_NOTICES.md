@@ -6,7 +6,7 @@ Lycosa itself is under the [MIT License](LICENSE). These parts come from others.
 
 **Solar Linear Icons** by Solar Icons (480 Design)
 
-- Source: <https://www.svgrepo.com/collection/solar-linear-icons/>. Some of them (`arrow`, `bolt`, `bot`, `branch`, `calendar`, `usage`, `clock`, `code`, `globe`, `inbox`, `letter`, `pen`, `search`, `wrench`) are from the same set on Iconify, <https://icon-sets.iconify.design/solar/>. Each icon's own page is named next to it in `desktop-tauri/src/components/solarIcons.ts`.
+- Source: <https://www.svgrepo.com/collection/solar-linear-icons/>. Some of them (`arrow`, `bolt`, `bot`, `branch`, `calendar`, `usage`, `clock`, `code`, `download`, `globe`, `inbox`, `letter`, `lines`, `pen`, `search`, `wrench`) are from the same set on Iconify, <https://icon-sets.iconify.design/solar/>. Each icon's own page is named next to it in `desktop-tauri/src/components/solarIcons.ts`.
 - License: [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)
 - Changes: the fixed color became the color of the text around the icon. The shapes are unchanged.
 
@@ -20,6 +20,14 @@ models Lycosa works with.
 - Source: collected by the owner of Lycosa from each company.
 - They belong to their companies and are **not** under Lycosa's MIT license. They only show which provider a number on the Usage page is about. Lycosa isn't made, supported or checked by these companies.
 - Changes: made smaller, and put on a square with round corners so that they can be seen on a dark and on a light page. The shapes and colors are unchanged.
+
+## Diagrams and code in an answer
+
+**Mermaid** by Knut Sveidqvist and others, **highlight.js** by Ivan Sagalaev and others, and **lowlight** by Titus Wormer
+
+- Source: <https://github.com/mermaid-js/mermaid>, <https://github.com/highlightjs/highlight.js>, <https://github.com/wooorm/lowlight>
+- License: Mermaid and lowlight are under the [MIT License](https://opensource.org/license/mit), highlight.js under the [BSD 3-Clause License](https://github.com/highlightjs/highlight.js/blob/main/LICENSE), Copyright (c) 2006, Ivan Sagalaev.
+- Changes: none. They are built into the app's page.
 
 ## Reading scanned PDF files on Windows
 

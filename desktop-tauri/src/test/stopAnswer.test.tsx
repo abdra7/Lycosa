@@ -35,7 +35,7 @@ describe("Stop for a plain answer", () => {
     await waitFor(() => expect(command).toBeEnabled());
     expect(fake.apiCall("POST", STOP)).toHaveLength(1);
     const log = screen.getByRole("log", { name: "Transcript for Counter" });
-    expect(log).toHaveTextContent("› Count to 1000stopped");
+    expect(log).toHaveTextContent("›Count to 1000stopped");
     expect(log).not.toHaveTextContent("failed");
     expect(log.querySelector(".error-text")).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop Counter" })).toBeNull();

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode }
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { agentState, agentWorkflowApi, isTrigger, modelLabel, type AgentFields, type Point, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { again } from "../../../api/attachments";
 import { agentIsBusy, DEFAULT_CLI_SETTINGS, sessionIsRunning, usesTools, type CliSettings } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
@@ -169,7 +170,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
     } catch (e) { toast.show(friendly(e), "error"); }
   };
   /** The last run once more, from this agent on, with the same text. */
-  const runAgain = (id: string) => attempt(() => agentWorkflowApi.run(flow!.id, run!.input, id));
+  const runAgain = (id: string) => attempt(async () => agentWorkflowApi.run(flow!.id, await again(run!.input, run!.attachments), id));
   const stopAll = () => attempt(async () => {
     if (running) await agentWorkflowApi.stopRun(run.id);
     await Promise.all(agents.filter(agentIsBusy).map((a) => api.stopAgentSession(a.agent!.session_id)));

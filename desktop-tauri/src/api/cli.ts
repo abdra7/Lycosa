@@ -1,5 +1,6 @@
 import type { TokenTotals } from "../components/tokens";
 import type { ApiCall } from "../ipc/transport";
+import { asBody, type Message } from "./attachments";
 import { api } from "./client";
 import type { AgentMode, Effort, TaskInfo } from "./types";
 import { send } from "./send";
@@ -80,11 +81,13 @@ export const cliApi = {
   updateSession: (id: string, changes: Partial<Pick<CliSession, "name" | "archived" | "node_id" | "settings">>) =>
     request<CliSession>("PATCH", `/sessions/${enc(id)}`, changes),
   deleteSession: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}`),
-  send: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, 11 * 60_000),
+  send: (id: string, message: Message) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, asBody("prompt", message), 11 * 60_000),
   /** Ends the plain answer that is being written. */
   stopAnswer: (id: string) => request<CliSession>("POST", `/sessions/${enc(id)}/tasks/stop`),
   /** A prompt in a tool-mode session: the agent loop runs it in the background. */
-  sendToAgent: (id: string, prompt: string) => request<CliSession>("POST", `/sessions/${enc(id)}/agent/messages`, { prompt }),
+  sendToAgent: (id: string, message: Message) => request<CliSession>("POST", `/sessions/${enc(id)}/agent/messages`, asBody("prompt", message)),
+  /** A command of an answer, after the user's yes. Its output comes into the timeline. */
+  run: (id: string, command: string) => request<CliSession>("POST", `/sessions/${enc(id)}/agent/commands`, { command }),
 };
 
 export const taskIsRunning = (task: TaskInfo) => ["queued", "assigned", "running"].includes(task.status);

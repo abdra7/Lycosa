@@ -168,6 +168,11 @@ export const ICONS = {
     { d: "M9.5 11L10 16", cap: true },
     { d: "M14.5 11L14 16", cap: true },
   ],
+  // https://icon-sets.iconify.design/solar/download-minimalistic-linear/
+  download: [
+    { d: "M3 15C3 17.8284 3 19.2426 3.87868 20.1213C4.75736 21 6.17157 21 9 21H15C17.8284 21 19.2426 21 20.1213 20.1213C21 19.2426 21 17.8284 21 15", cap: true, join: true },
+    { d: "M12 3V16M8 11.625L12 16L16 11.625", cap: true, join: true },
+  ],
   // https://www.svgrepo.com/svg/524097/maximize
   expand: [
     { d: "M9 15L2 22M2 22H7.85714M2 22V16.1429", cap: true, join: true },
@@ -247,6 +252,13 @@ export const ICONS = {
   link: [
     { d: "M10.0464 14C8.54044 12.4882 8.67609 9.90087 10.3494 8.22108L15.197 3.35462C16.8703 1.67483 19.4476 1.53865 20.9536 3.05046C22.4596 4.56228 22.3239 7.14956 20.6506 8.82935L18.2268 11.2626", cap: true },
     { d: "M13.9536 10C15.4596 11.5118 15.3239 14.0991 13.6506 15.7789L11.2268 18.2121L8.80299 20.6454C7.12969 22.3252 4.55237 22.4613 3.0464 20.9495C1.54043 19.4377 1.67609 16.8504 3.34939 15.1706L5.77323 12.7373", cap: true },
+  ],
+  // https://icon-sets.iconify.design/solar/text-align-left-linear/
+  lines: [
+    { d: "M5 6H19", cap: true },
+    { d: "M5 10H14", cap: true },
+    { d: "M5 14H19", cap: true },
+    { d: "M5 18H14", cap: true },
   ],
   // https://www.svgrepo.com/svg/524617/hamburger-menu
   list: [

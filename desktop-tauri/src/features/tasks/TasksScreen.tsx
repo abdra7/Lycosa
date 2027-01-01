@@ -1,22 +1,27 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { EMPTY, type Message } from "../../api/attachments";
 import { api } from "../../api/client";
 import { agentIsBusy, cliApi, DEFAULT_CLI_SETTINGS, sessionIsRunning, sessionTokens, stopOf, usesTools, waitsFor, type CliSession } from "../../api/cli";
-import { credentialProblem, friendly, isUnreachable } from "../../api/errors";
+import { friendly, isUnreachable } from "../../api/errors";
 import { displayPath, statusColor } from "../../api/format";
 import { useLlmRouting, useNodes } from "../../api/queries";
-import { routeFor, taskOutput, taskPrompt, taskStopped, type NodeInfo, type TaskInfo } from "../../api/types";
-import { Answer } from "../../components/Answer";
+import { routeFor, taskPrompt, taskStopped, type NodeInfo, type TaskInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
+import { ready, unless } from "../../components/message/draft";
+import { MessageBox } from "../../components/message/MessageBox";
+import { OwnMessage } from "../../components/message/OwnMessage";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
+import { useEnd } from "../../components/useEnd";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
 import { TaskList, useAnswers } from "./AgentAsks";
-import { AGENT_MODES, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints } from "./AgentTimeline";
-import { CredentialAction } from "../llm/UpdateKey";
+import { AGENT_MODES, AgentEventRow, BackgroundCommands, OwnPrompt, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints, withThoughts } from "./AgentTimeline";
 import { PhantomDialog } from "./PhantomDialog";
+import { RunHere } from "./RunHere";
 import { SessionSettings } from "./SessionSettings";
 import { ArchiveDialog, DeleteDialog, HistoryDialog, NameDialog } from "./SessionDialogs";
+import { TaskAnswer } from "./TaskAnswer";
 import "../../styles/cli.css";
 
 type Modal = "workspace" | "session" | "archive" | "history" | "phantom" | { settings: CliSession } | { delete: CliSession } | null;
@@ -134,16 +139,15 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   onSelect: () => void; onSettings: () => void; onDelete: () => void; onNode: (node: string | null) => Promise<void>;
 }) {
   const queries = useQueryClient();
-  const [draft, setDraft] = useState("");
-  const [submitted, setSubmitted] = useState<{ prompt: string; previousTaskIds: string[] } | null>(null);
+  const [draft, setDraft] = useState(EMPTY);
+  const [submitted, setSubmitted] = useState<{ prompt: Message; previousTaskIds: string[] } | null>(null);
   const [nodeBusy, setNodeBusy] = useState(false);
-  const transcript = useRef<HTMLDivElement>(null);
   const mutationKey = ["cli", scope, "send", session.id];
   const pending = useIsMutating({ mutationKey }) > 0;
   const tools = usesTools(session);
   const send = useMutation({
     mutationKey,
-    mutationFn: async (prompt: string) => tools
+    mutationFn: async (prompt: Message) => tools
       ? { agent: await cliApi.sendToAgent(session.id, prompt) }
       : { task: await cliApi.send(session.id, prompt) },
     onSuccess: ({ task, agent }) => {
@@ -154,7 +158,7 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
     onError: (error, prompt) => {
       // A timeout can still leave a real task running. Keep that instruction
       // visible; for rejected requests, return it to the composer for editing.
-      if (!isUnreachable(error)) { setDraft(prompt); setSubmitted(null); }
+      if (!isUnreachable(error)) { setDraft((now) => unless(now, prompt)); setSubmitted(null); }
     },
     onSettled: () => { void queries.invalidateQueries({ queryKey: sessionsKey }); void queries.invalidateQueries({ queryKey: ["tasks"] }); },
   });
@@ -181,7 +185,7 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   // chat turns (tasks) and agent events, in the order they happened
   const timeline = [
     ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), order: 0, key: `t:${t.id}`, node: <TaskTranscript key={`t:${t.id}`} task={t} /> })),
-    ...(agentId ? events.data ?? [] : []).map((e) => ({ at: Date.parse(e.created_at), order: 1, key: `e:${e.seq}`, node: <AgentEventRow key={`e:${e.seq}`} event={e} session={agentId!} name={session.name} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={agentWorking} onDecide={(approval, decision, extra) => void agentAct(() => api.decideAgentApproval(agentId!, approval, decision, extra))} onAnswer={(question, text) => void agentAct(() => api.answerAgentQuestion(agentId!, question, text))} onUndo={agentBusy ? undefined : (checkpoint) => void agentAct(() => api.rollbackAgentChange(agentId!, checkpoint))} /> })),
+    ...withThoughts(agentId ? events.data : undefined).map((e) => ({ at: Date.parse(e.created_at), order: 1, key: `e:${e.seq}`, node: <AgentEventRow key={`e:${e.seq}`} event={e} session={agentId!} name={session.name} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={agentWorking} onDecide={(approval, decision, extra) => void agentAct(() => api.decideAgentApproval(agentId!, approval, decision, extra))} onAnswer={(question, text) => void agentAct(() => api.answerAgentQuestion(agentId!, question, text))} onUndo={agentBusy ? undefined : (checkpoint) => void agentAct(() => api.rollbackAgentChange(agentId!, checkpoint))} /> })),
   ].sort((a, b) => (a.at || 0) - (b.at || 0) || a.order - b.order);
   const modeLabel = AGENT_MODES.find((m) => m.value === session.settings.agent?.mode)?.label ?? "Chat";
   const running = pending || sessionIsRunning(session);
@@ -189,15 +193,16 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   const viaLlm = !!session.settings.route || !!session.settings.llm_account_id;
   const controllerProvider = !["ollama", "anthropic"].includes(session.settings.provider);
   const tokens = sessionTokens(session);
-  const lastTask = session.tasks[session.tasks.length - 1];
   const node = nodes.find((n) => n.id === session.node_id);
   // A timed-out POST may have completed on the controller. Reconcile only a
   // newly discovered task, never an earlier turn containing the same prompt.
-  const discoveredTask = submitted && session.tasks.find((task) => !submitted.previousTaskIds.includes(task.id) && taskPrompt(task) === submitted.prompt);
-  useEffect(() => { if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight; }, [session.tasks.length, lastTask?.status, submitted, events.data?.length]);
+  const discoveredTask = submitted && session.tasks.find((task) => !submitted.previousTaskIds.includes(task.id) && taskPrompt(task) === submitted.prompt.text);
+  const { log: transcript, end } = useEnd();
+  useEffect(end, [end, submitted]);
   const submit = () => {
-    if (!draft.trim() || running || session.archived || nodeBusy) return;
-    const prompt = draft.trim(); setDraft(""); setSubmitted({ prompt, previousTaskIds: session.tasks.map((task) => task.id) }); onSelect(); send.mutate(prompt);
+    const prompt = ready(draft);
+    if (!prompt || running || session.archived || nodeBusy) return;
+    setDraft(EMPTY); setSubmitted({ prompt, previousTaskIds: session.tasks.map((task) => task.id) }); onSelect(); send.mutate(prompt);
   };
   return <section className={`cli-card ${selected ? "selected" : ""}`} aria-label={session.name}>
     <header className="cli-card-header">
@@ -208,23 +213,26 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
     <div className="cli-terminal" ref={transcript} role="log" aria-label={`Transcript for ${session.name}`} aria-live="polite">
       <p className="cli-terminal-label">LYCOSA / {workspaceName}{tools && session.settings.agent.workspace ? ` · ${modeLabel} in ${displayPath(session.settings.agent.workspace)}` : ""}</p>
       {!timeline.length && !submitted && <><p className="cli-welcome">A fresh session. A clear workspace.</p><p>Your conversation starts here. Send an instruction to your connected model.</p><p className="cli-ready">› Ready when you are.</p></>}
-      {timeline.map((item) => item.node)}
+      <RunHere session={session} act={agentAct}>{timeline.map((item) => item.node)}</RunHere>
       {session.agent?.status === "running" && <p className="cli-task-status"><Spinner small /> Working…</p>}
       {agentId && background.data && <BackgroundCommands commands={background.data} disabled={agentWorking} onStop={(task) => void agentAct(async () => { await api.stopAgentBackgroundCommand(agentId, task); await background.refetch(); })} />}
       {events.isError && <p className="error-text">Could not load the agent's timeline: {friendly(events.error)}</p>}
       {agentError && <p className="error-text" role="alert">{agentError}</p>}
-      {submitted && !discoveredTask && <><p className="cli-prompt">› {submitted.prompt}</p>{pending && <p className="cli-task-status"><Spinner small /> Sending to controller…</p>}</>}
+      {submitted && !discoveredTask && <><OwnMessage className="cli-prompt" text={submitted.prompt.text} pasted={submitted.prompt.pasted} before={<span aria-hidden="true">›</span>} />{pending && <p className="cli-task-status"><Spinner small /> Sending to controller…</p>}</>}
       {send.isError && !discoveredTask && <p className="error-text" role="alert">{friendly(send.error)}{isUnreachable(send.error) ? " — the task may still be running. This session will refresh when the controller reconnects." : ""}</p>}
     </div>
     {session.archived ? <div className="cli-composer cli-archive-note"><Icon name="archive" size={14} />Archived · restore this session to continue.</div> : <form className="cli-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <div className="cli-input-wrap"><span aria-hidden="true">›</span><input aria-label={`Command for ${session.name}`} placeholder={waiting ? waitsFor(session) : running ? "Session is running…" : tools ? "Tell the agent what to do in the folder…" : "Ask a question or enter an instruction…"} value={draft} maxLength={10000} autoComplete="off" disabled={running || nodeBusy} onChange={(e) => setDraft(e.target.value)} /><button type="submit" aria-label={`Send to ${session.name}`} title={`Send to ${session.name}`} disabled={!draft.trim() || running || nodeBusy}>{running ? <Spinner small /> : <Icon name="send" size={15} />}</button></div>
+      <div className="cli-input-wrap"><span aria-hidden="true">›</span><MessageBox aria-label={`Command for ${session.name}`} rows={1} placeholder={waiting ? waitsFor(session) : running ? "Session is running…" : tools ? "Tell the agent what to do in the folder…" : "Ask a question or enter an instruction…"} value={draft} disabled={running || nodeBusy} onChange={setDraft} onSend={submit} /><button type="submit" aria-label={`Send to ${session.name}`} title={`Send to ${session.name}`} disabled={!ready(draft) || running || nodeBusy}>{running ? <Spinner small /> : <Icon name="send" size={15} />}</button></div>
     </form>}
   </section>;
 }
 
 export function TaskTranscript({ task }: { task: TaskInfo }) {
-  const output = taskOutput(task);
   const stopped = taskStopped(task);
-  const problem = task.status === "failed" ? credentialProblem(task.result?.["account_id"], task.result?.["fix"]) : null;
-  return <div className="cli-turn"><p className="cli-prompt">› {taskPrompt(task)}</p><p className="cli-task-status"><StatusDot color={stopped ? "var(--text-2)" : statusColor(task.status)} />{stopped ? "stopped" : task.status}{task.result?.["model"] ? ` · ${String(task.result["model"])}` : ""}{task.result?.["node_name"] ? ` on ${String(task.result["node_name"])}` : ""}</p>{output !== null && <Answer className="cli-output" text={output} />}{task.error && !stopped && <p className="error-text">{task.error}</p>}{problem && <CredentialAction problem={problem} />}{(task.executions?.length ?? 0) > 0 && <details className="cli-trace"><summary>Execution trace · {task.executions!.length} attempt(s)</summary>{task.executions!.map((attempt) => <p key={`${attempt.node_id}:${attempt.attempt}`}>attempt {attempt.attempt}: {attempt.status}{attempt.error ? ` — ${attempt.error}` : ""}</p>)}</details>}</div>;
+  return <div className="cli-turn">
+    <OwnPrompt text={taskPrompt(task)} payload={task.payload} />
+    <p className="cli-task-status"><StatusDot color={stopped ? "var(--text-2)" : statusColor(task.status)} />{stopped ? "stopped" : task.status}{task.result?.["model"] ? ` · ${String(task.result["model"])}` : ""}{task.result?.["node_name"] ? ` on ${String(task.result["node_name"])}` : ""}</p>
+    <TaskAnswer task={task} className="cli-output" named />
+    {(task.executions?.length ?? 0) > 0 && <details className="cli-trace"><summary>Execution trace · {task.executions!.length} attempt(s)</summary>{task.executions!.map((attempt) => <p key={`${attempt.node_id}:${attempt.attempt}`}>attempt {attempt.attempt}: {attempt.status}{attempt.error ? ` — ${attempt.error}` : ""}</p>)}</details>}
+  </div>;
 }

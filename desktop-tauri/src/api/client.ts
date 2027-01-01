@@ -3,7 +3,7 @@
 // the active profile's URL and token. Slow calls (model installs, task
 // and workflow runs) set their own, longer timeout.
 
-import { transport, type ApiCall, type SseEvent } from "../ipc/transport";
+import { transport, type ApiCall } from "../ipc/transport";
 import type {
   AgentBackgroundCommand,
   AgentEvent,
@@ -12,7 +12,6 @@ import type {
   AgentSession,
   ApiKeyInfo,
   AuditLogEntry,
-  ChatMessage,
   ClaudeNode,
   CollectionInfo,
   DocumentInfo,
@@ -279,30 +278,6 @@ export const api = {
     post<OpenRouterSignIn>("/api/v1/llm/oauth/openrouter/start", compact({ callback_url: callbackUrl })),
   completeOpenRouterSignIn: (flow: string, code: string, label: string, scope = "personal") =>
     post<LlmAccount>("/api/v1/llm/oauth/openrouter/complete", { flow, code, label, scope }, { timeoutMs: MINUTE, secret: true }),
-
-  /** A streamed chat: normalized server-sent events ending with done or error. */
-  chatStream: (
-    t: { messages: ChatMessage[]; accountId?: string | null; model?: string | null; purpose?: string | null; system?: string | null },
-    streamId: string,
-    onEvent: (event: SseEvent) => void,
-  ) =>
-    transport().stream(
-      {
-        method: "POST",
-        path: "/api/v1/llm/chat",
-        body: compact({
-          messages: t.messages,
-          account_id: t.accountId,
-          model: t.model,
-          purpose: t.purpose,
-          system: t.system,
-          stream: true,
-        }),
-      },
-      streamId,
-      onEvent,
-    ),
-  cancelStream: (streamId: string) => transport().invoke<void>("api_stream_cancel", { streamId }),
 };
 
 export type Api = typeof api;

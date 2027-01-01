@@ -6,7 +6,7 @@ import { ToastProvider } from "../state/toast";
 import { Answer } from "./Answer";
 import { forReading } from "./answerText";
 
-const show = (text: string, streaming = false) => render(<ToastProvider><Answer text={text} streaming={streaming} /></ToastProvider>).container.querySelector<HTMLElement>(".answer")!;
+const show = (text: string) => render(<ToastProvider><Answer text={text} /></ToastProvider>).container.querySelector<HTMLElement>(".answer")!;
 /** What a person sees: the formula's own source is in the page, but not shown. */
 const seen = (el: HTMLElement) => {
   const copy = el.cloneNode(true) as HTMLElement;
@@ -73,17 +73,6 @@ describe("a model's answer", () => {
     expect(el.querySelector("ul")).toHaveAttribute("dir", "auto");
     expect(el.querySelector("table")!.parentElement).toHaveAttribute("dir", "auto");
     expect(within(el).getAllByRole("cell")).toHaveLength(2);
-  });
-
-  it("shows no half-written marks while the answer arrives", () => {
-    const whole = "## Plan\n\nThis is **very important** text with `code` in it.\n\n**Note:** done";
-    for (let n = 1; n <= whole.length; n++) {
-      const text = seen(show(whole.slice(0, n), true));
-      expect(text, whole.slice(0, n)).not.toMatch(/\*\*|#/);
-      expect(text).toContain("▍");
-    }
-    // inside code everything stays as it comes
-    expect(show("```py\nx = 2 **", true).querySelector("pre")!.textContent).toBe("x = 2 **▍");
   });
 });
 

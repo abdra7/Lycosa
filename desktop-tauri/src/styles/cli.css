@@ -45,7 +45,9 @@
 .cli-terminal-label { font-size: 12px; letter-spacing: 1.2px; text-transform: uppercase; }
 .cli-welcome { color: var(--text); font-weight: 600; }
 .cli-ready { padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); }
-.cli-prompt { background: var(--primary-light); border: 1px solid color-mix(in srgb,var(--cli-accent) 12%,var(--border)); padding: 9px 10px; border-radius: 7px; color: var(--cli-accent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.cli-prompt { background: var(--primary-light); border: 1px solid color-mix(in srgb,var(--cli-accent) 12%,var(--border)); padding: 9px 10px; border-radius: 7px; color: var(--cli-accent); display: flex; gap: 8px; margin-bottom: 12px; }
+.cli-prompt > .own-text { flex: 1; }
+.cli-prompt > .icon-btn { position: absolute; inset-inline-end: 4px; top: 4px; background: var(--primary-light); }
 .cli-task-status { display: flex; align-items: center; gap: 6px; font-size: 12px; margin-top: -5px !important; }
 .cli-output { color: var(--text); max-width: 100ch; user-select: text; margin-bottom: 12px; }
 .cli-turn + .cli-turn { margin-top: 20px; }
@@ -53,10 +55,11 @@
 .cli-trace summary { cursor: pointer; color: var(--text-2); }
 .cli-trace p { margin: 6px 0 0; }
 .cli-composer { flex-shrink: 0; border-top: 1px solid var(--border); background: var(--cli-surface); padding: 11px; display: flex; gap: 7px; }
-.cli-input-wrap { display: flex; align-items: center; gap: 7px; width: 100%; border: 1px solid var(--border); background: var(--bg); border-radius: 7px; padding: 0 9px; color: var(--text-2); }
+.cli-input-wrap { display: flex; align-items: flex-end; gap: 7px; width: 100%; border: 1px solid var(--border); background: var(--bg); border-radius: 7px; padding: 6px 9px; color: var(--text-2); font: 13px/1.55 "Cascadia Mono",Consolas,monospace; }
+.cli-input-wrap > :is(span, .message-box) { margin: 4px 0; }
+.cli-input-wrap > span { align-self: flex-start; }
+.cli-input-wrap .message-box { color: var(--text); }
 .cli-input-wrap:focus-within { border-color: var(--cli-accent); box-shadow: 0 0 0 2px color-mix(in srgb,var(--cli-accent) 15%,transparent); }
-.cli-input-wrap input { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; padding: 10px 0; color: var(--text); font: 13px "Cascadia Mono",Consolas,monospace; }
-.cli-input-wrap input::placeholder { color: var(--text-2); opacity: .8; }
 .cli-input-wrap button { border: 0; background: transparent; width: 28px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center; flex: none; border-radius: 6px; color: var(--cli-accent); cursor: pointer; }
 .cli-input-wrap button:disabled { opacity: .4; cursor: default; }
 .cli-archive-note { color: var(--text-2); font-size: 12px; align-items: center; min-height: 58px; }
@@ -93,6 +96,7 @@
 .cli-args pre { margin: 0; max-height: 18em; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 /* terminal commands (ADR-049) */
 .cli-command { margin: 4px 0; padding: 4px 8px; border-radius: 5px; background: var(--surface-2, rgba(127,127,127,.12)); white-space: pre-wrap; word-break: break-word; font-family: var(--font-mono, monospace); }
+.cli-command.run-command { max-height: 45vh; overflow: auto; padding: 9px 11px; }
 .cli-command-output { flex-basis: 100%; min-width: 0; }
 .cli-command-output pre { margin: 4px 0 0; max-height: 24em; overflow: auto; white-space: pre-wrap; word-break: break-word; font-size: 12px; }
 .cli-exit { display: inline-block; padding: 0 6px; border-radius: 4px; font-size: 12px; margin-right: 6px; }

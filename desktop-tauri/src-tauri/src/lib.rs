@@ -22,7 +22,7 @@ use tauri::{Emitter, Manager, RunEvent};
 
 use commands::AppState;
 use controller::events::EventsHub;
-use controller::http::{http_client, Streams};
+use controller::http::http_client;
 use controller::profiles::{KeyringTokens, ProfileStore};
 use controller::renew::Renewals;
 use oauth::Receivers;
@@ -118,7 +118,6 @@ pub fn run() {
                 profiles,
                 http: http_client(),
                 events: EventsHub::default(),
-                streams: Streams::default(),
                 oauth: Receivers::default(),
                 supervisor,
                 renewals: Renewals::default(),
@@ -136,8 +135,6 @@ pub fn run() {
             commands::session_switch,
             commands::session_remove_profile,
             commands::api_request,
-            commands::api_stream,
-            commands::api_stream_cancel,
             commands::knowledge_upload,
             commands::events_start,
             commands::events_stop,
@@ -159,6 +156,7 @@ pub fn run() {
             commands::standalone_set_browser,
             commands::pick_folder,
             commands::save_picture,
+            commands::save_diagram,
             commands::standalone_status,
             commands::standalone_enable,
             commands::standalone_disable,

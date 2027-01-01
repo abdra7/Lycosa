@@ -18,6 +18,8 @@
   "dependencies": {
     "@tanstack/react-query": "5.104.1",
     "@tauri-apps/api": "2.12.1",
+    "lowlight": "3.3.0",
+    "mermaid": "13.0.0",
     "react": "19.3.0",
     "react-dom": "19.3.0",
     "react-markdown": "10.1.0",
