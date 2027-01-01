@@ -48,7 +48,8 @@ export function Palette({ deeds, onClose }: { deeds: Deed[]; onClose: () => void
     const look = words.trim();
     const fit = (all: Entry[]) => all.filter((e) => fitsWords(look, e.label, e.kind ?? "", e.more ?? "")).slice(0, MOST + (look ? 0 : 4));
     const found: Entry[] = look.length > 1 && look === wanted ? (chats.data ?? []).slice(0, MOST).map((c, i) => ({ id: `chat-${i}`, icon: CHAT_KINDS[c.kind].icon, label: c.text, kind: c.kind === "group" ? c.place : `${c.place} · ${c.chat}`, run: () => nav.open(c) })) : [];
-    return [["Go to", fit(pages)], ["Open", look ? fit(things) : fit(things).slice(0, 5)], ["In chats", found], ["Do", fit(deeds)]].filter(([, all]) => all!.length) as [string, Entry[]][];
+    const runs: Entry[] = look ? (flows.data ?? []).map((f) => ({ id: `run-${f.id}`, icon: "play", label: `Run ${f.name}`, kind: "Workflow", run: () => nav.open({ kind: "agent" as const, place_id: f.id, session_id: null, run: true }) })) : [];
+    return [["Go to", fit(pages)], ["Open", look ? fit(things) : fit(things).slice(0, 5)], ["In chats", found], ["Do", fit([...deeds, ...runs])]].filter(([, all]) => all!.length) as [string, Entry[]][];
   }, [words, wanted, flows.data, bots.data, groups.data, chats.data, deeds, nav, info]);
   const all = shown.flatMap(([, entries]) => entries);
   const chosen = Math.max(0, all.findIndex((e) => e.id === picked));

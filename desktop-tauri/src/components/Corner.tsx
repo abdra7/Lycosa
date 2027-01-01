@@ -14,7 +14,7 @@ export function Corner({ children }: { children: ReactNode }) {
     const measure = () => {
       const here = place.current?.getBoundingClientRect();
       if (!here?.width) return;
-      const boxes = [...document.querySelectorAll("main :is(.wf-composer, .group-box, .cli-composer, .wf-run-bar)")].map((b) => b.getBoundingClientRect())
+      const boxes = [...document.querySelectorAll("main :is(.wf-composer, .group-box, .talk-box, .wf-run-bar, .wf-tools)")].map((b) => b.getBoundingClientRect())
         // one that the cards would touch, and that stands at the bottom of the window
         .filter((b) => b.width && b.right > here.left && b.left < here.right && b.bottom > window.innerHeight - 160);
       setBottom(Math.min(window.innerHeight / 2, Math.max(EDGE, ...boxes.map((b) => window.innerHeight - b.top + 10))));

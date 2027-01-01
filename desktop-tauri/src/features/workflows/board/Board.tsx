@@ -71,12 +71,15 @@ export function Board({ scope, view, onView }: { scope: string; view: WorkflowVi
   const fold = (next: ReadonlySet<string>) => { setFolded(next); rememberFolds(flow!.id, next); };
   const toggleFold = (id: string) => { const next = new Set(folded); if (!next.delete(id)) next.add(id); fold(next); };
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const running = run?.status === "running";
   const [modal, setModal] = useState<Modal>(null);
   const [log, setLog] = useState(() => remembered(LOG) === "on");
   const showLog = (on: boolean) => { setLog(on); remember(LOG, on ? "on" : null); };
+  /** Opened to be run: its window waits for the agents. */
+  const [runNext, setRunNext] = useState<string | null>(null);
+  if (runNext && runNext === flow?.id && board.data) { setRunNext(null); if (agents.length && !running) setModal({ kind: "run", from: null }); }
   const [building, setBuilding] = useState<string | null>(null);
   const selected = selectedId ? byId.get(selectedId) ?? null : null;
-  const running = run?.status === "running";
   // the room for the cards; an open panel doesn't change where they stand
   const whole = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState({ w: 1200, h: 620 });
@@ -100,7 +103,7 @@ export function Board({ scope, view, onView }: { scope: string; view: WorkflowVi
 
   const choose = (id: string) => { setFlowId(id); remember(openedKey(scope), id); setSelectedId(null); setMenuFor(null); };
   const select = (id: string | null, to: PanelTab = "chat") => { setSelectedId(id); setTab(to); setMenuFor(null); };
-  useArrival("agent", (chat) => { choose(chat.place_id); if (chat.session_id) select(chat.session_id); });
+  useArrival("agent", (chat) => { choose(chat.place_id); if (chat.session_id) select(chat.session_id); if (chat.run) setRunNext(chat.place_id); });
   const open = (next: Modal) => { setModal(next); setMenuFor(null); };
   const attempt = async (fn: () => Promise<unknown>) => {
     try { await fn(); } catch (e) { toast.show(friendly(e), "error"); } finally { void refresh(); }

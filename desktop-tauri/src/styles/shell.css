@@ -3,6 +3,7 @@
 .top-bar .icon-btn { width: 34px; height: 34px; border-radius: 10px; }
 .top-bar .icon-btn:is([aria-pressed="true"], [aria-expanded="true"]) { background: var(--chosen); color: var(--link); }
 .find-button { display: flex; align-items: center; gap: 8px; height: 30px; margin: 0 6px; padding: 0 7px 0 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--glass); color: var(--text-2); font-size: 13px; cursor: pointer; }
+.find-button, .find-button kbd { white-space: nowrap; flex: none; }
 .find-button:hover { color: var(--text); border-color: var(--text-2); }
 /* only when it lasts: the first moment of each start is no news */
 .late-chip { animation: fade 300ms 4s both; }

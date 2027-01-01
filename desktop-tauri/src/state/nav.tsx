@@ -9,7 +9,7 @@ import type { ChatPlace } from "../api/cli";
 export type Section = "nodes" | "tasks" | "bots" | "workflows" | "knowledge" | "voice" | "providers" | "admin" | "local" | "usage" | "appearance" | "about";
 
 /** What a page can be opened for: a chat, or a collection of documents. */
-export type Goal = Omit<ChatPlace, "kind"> & { kind: ChatPlace["kind"] | "collection" };
+export type Goal = Omit<ChatPlace, "kind"> & { kind: ChatPlace["kind"] | "collection"; /** A workflow: with its window to run it. */ run?: boolean };
 
 export type View =
   | { kind: "node"; nodeId: string }

@@ -107,7 +107,7 @@ describe("the search", () => {
     expect(options()).toEqual(["AdminSettings"]);
     await user.clear(screen.getByRole("combobox"));
     await user.keyboard("weekly");
-    expect(await screen.findByRole("option", { name: /Weekly report/ })).toHaveTextContent("Workflow");
+    expect(await screen.findByRole("option", { name: /^Weekly report/ })).toHaveTextContent("Workflow");
     expect(await screen.findByRole("option", { name: /the weekly numbers/ })).toHaveTextContent("Lab · Plain");
   });
 
@@ -121,7 +121,7 @@ describe("the search", () => {
     const last = screen.getAllByRole("option").at(-1)!;
     expect(last).toHaveAttribute("aria-selected", "true");
     // more is found above it, and the same one stays chosen
-    await screen.findByRole("option", { name: /Weekly report/ });
+    await screen.findByRole("option", { name: /^Weekly report/ });
     expect(screen.getByRole("option", { selected: true })).toHaveTextContent(last.textContent!);
     await user.keyboard("{ArrowDown}");
     expect(screen.getAllByRole("option")[0]).toHaveAttribute("aria-selected", "true");

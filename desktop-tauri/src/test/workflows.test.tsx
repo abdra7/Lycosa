@@ -320,6 +320,17 @@ describe("the board of agents", () => {
     expect(within(await card("Backend")).getByText("Skipped")).toBeInTheDocument();
   });
 
+  it("is run from the search of Lycosa, on any page", async () => {
+    const { fake } = controller([LEAD, BACK]);
+    renderApp(fake);
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "Workflows" });
+    await user.keyboard("{Control>}k{/Control}");
+    await user.keyboard("run online");
+    await user.click(await screen.findByRole("option", { name: /^Run Online shop/ }));
+    expect(await screen.findByRole("dialog", { name: /Run/ })).toHaveTextContent("2 agents get this text");
+  });
+
   it("says why an agent waits for its model, and until when", async () => {
     const waits = run("running", { lead: "waiting", back: "waiting" });
     Object.assign(waits.steps["lead"]!, { error: "Too many requests to this model.", retry_at: new Date(2026, 11, 23, 12, 41, 5).toISOString() });
