@@ -66,7 +66,7 @@ from app.schemas.bot_groups import (
 )
 from app.schemas.cli import CliAgentSettings, CliSettings, SessionCreate, WorkspaceCreate
 from app.schemas.waiting import WaitingOut
-from app.services import attachments, bot_groups, group_turns, waiting
+from app.services import asks, attachments, bot_groups, group_turns, waiting
 from app.services.attachments import Pasted
 from app.services.audit import audit
 from app.services.bot_groups import ACTIVE, Answer, GroupTurn, TurnFailed
@@ -182,27 +182,11 @@ async def _question(db: AsyncSession, run: GroupRunOut | None, group_id: uuid.UU
     )
     if agent is None or agent.status != "awaiting_approval":
         return None
-    event = await db.scalar(
-        select(AgentEvent)
-        .where(
-            AgentEvent.session_id == agent.id,
-            AgentEvent.kind.in_(("approval_requested", "question")),
-        )
-        .order_by(AgentEvent.seq.desc())
-        .limit(1)
-    )
+    event = await asks.event_of(db, agent)
     if event is None:
         return None
     return GroupQuestion(
-        bot_id=turn.bot_id,
-        session_id=agent.id,
-        folder=agent.workspace,
-        event={
-            "seq": event.seq,
-            "kind": event.kind,
-            "payload": event.payload,
-            "created_at": event.created_at,
-        },
+        bot_id=turn.bot_id, session_id=agent.id, folder=agent.workspace, event=event
     )
 
 

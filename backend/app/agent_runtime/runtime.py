@@ -70,7 +70,7 @@ from app.llm.types import (
 from app.models import CliSession, LLMProviderAccount, Node
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.node import NodeStatus
-from app.services import memory, message_pictures, node_link, waiting
+from app.services import asks, memory, message_pictures, node_link, waiting
 from app.services.attachments import Pasted, infos
 from app.services.audit import audit
 from app.services.chat_history import DIAGRAMS, Turn, aware, marked, newest, with_pasted
@@ -1479,6 +1479,7 @@ async def _process(
             if not await _own_tool(db, session, call, answered=call.id in decided):
                 _set_state(session, pending=calls[index:])
                 await db.commit()
+                asks.changed()
                 return False
             continue
         tool = by_id.get(call.name)
@@ -1627,6 +1628,7 @@ async def _process(
                 **extra,
             )
             await db.commit()
+            asks.changed()
             return False
         if approval is not None and approval.status != "approved":
             feedback = (session.state.get("feedback") or {}).get(call.id)
@@ -2054,6 +2056,7 @@ async def answer_question(
         answer=text,
     )
     await db.commit()
+    asks.changed()
     spawn_resume(session.id, actor, question.id)
 
 
@@ -2123,6 +2126,7 @@ async def decide(
         detail={"tool": approval.tool, "decision": approval.status, "saved_rules": saved},
     )
     await db.commit()
+    asks.changed()
     spawn_resume(session.id, actor, approval.id)
 
 
@@ -2298,6 +2302,7 @@ async def stop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
     _set_state(session, pending=[], iterations=0)
     await emit(db, session, "stopped")
     await db.commit()
+    asks.changed()
     await close_browser(db, session)
     await db.commit()
 

@@ -19,6 +19,7 @@ from app.db.base import storable
 from app.llm.accounts import Actor
 from app.models.agent_session import AgentCommandRule, AgentSession
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
+from app.services import asks
 
 router = APIRouter(prefix="/agent", tags=["agent"])
 OperatorDep = Annotated[Principal, Depends(require_roles(ROLE_ADMIN, ROLE_OPERATOR))]
@@ -106,6 +107,14 @@ async def node_workspaces(node_id: uuid.UUID, principal: OperatorDep, db: DbDep)
         "tools": [{"id": t.get("id"), "risk": t.get("risk")} for t in listing["tools"]],
         "commands": listing.get("commands", {}),
     }
+
+
+@router.get("/asks", response_model=list[asks.Ask])
+async def what_waits(principal: OperatorDep, db: DbDep) -> list[asks.Ask]:
+    """Everything that waits for this user's yes or answer, in one request (ADR-093)."""
+    if principal.type != "user":
+        return []
+    return await asks.of(db, principal.id)
 
 
 @router.get("/sessions/{session_id}", response_model=SessionOut)
