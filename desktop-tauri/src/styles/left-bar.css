@@ -1,0 +1,32 @@
+/* The left bar: a floating panel, 14 from the edges (mockup 05) */
+.left-bar { position: relative; z-index: 45; grid-row: 2; min-height: 0; margin: 14px 0 14px 14px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 18px; background: var(--glass); backdrop-filter: blur(14px); box-shadow: var(--float); }
+.left-bar.icons { width: 56px; }
+.left-bar.open { width: var(--own-width); }
+.left-bar.over { position: fixed; left: 0; top: 52px; bottom: 28px; background: var(--popup); animation: fade var(--fast) var(--ease); }
+/* in a low window the pages scroll; the spider and Settings stay in reach */
+.bar-sections { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 4px; padding: 10px 7px 4px; }
+.bar-foot { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 4px 7px 10px; }
+.bar-item { position: relative; flex: none; width: 100%; height: 40px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 12px; background: transparent; color: var(--text-2); cursor: pointer; transition: background var(--fast) var(--ease), color var(--fast) var(--ease); }
+.bar-item svg { flex: none; }
+.bar-item:hover { background: var(--chosen); color: var(--text); }
+.bar-item:is([aria-current="page"], [aria-expanded="true"]) { background: var(--chosen); color: var(--link); }
+:is(.bar-item, .spider-button):focus-visible { outline-offset: -2px; border-radius: 12px; }
+.bar-waits { position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--warning); }
+.left-bar.icons .bar-item .bar-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.left-bar .spider-button { display: flex; align-items: center; font-size: 12px; }
+.left-bar.icons .spider-button { flex-direction: column; align-self: center; width: 46px; }
+.left-bar.open .bar-item { justify-content: flex-start; gap: 12px; padding: 0 12px; font-size: 13px; }
+.left-bar.open .bar-item[aria-current="page"] { color: var(--text); }
+.left-bar.open .bar-item[aria-current="page"] svg { color: var(--link); }
+.left-bar.open .bar-waits { top: 16px; right: 12px; }
+.left-bar.open .spider-button { gap: 6px; height: 44px; padding-left: 1px; font-size: 13px; }
+.bar-pull { position: absolute; top: 18px; bottom: 18px; right: -5px; width: 9px; cursor: col-resize; touch-action: none; }
+.bar-pull::after { content: ""; position: absolute; inset: 0 4px; border-radius: 2px; background: transparent; transition: background var(--fast) var(--ease); }
+.bar-pull:is(:hover, :focus-visible)::after { background: var(--link); }
+/* hidden: a thin edge, and the spider looks in from the side */
+.bar-edge { position: fixed; z-index: 44; left: 0; top: 40%; width: 14px; height: 110px; padding: 0; border: 0; background: none; cursor: pointer; }
+.bar-edge::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--primary) 60%, var(--text-2)); }
+.spider-button.peeks { position: fixed; z-index: 44; left: -16px; bottom: 74px; transform: rotate(8deg); }
+.spider-button.peeks .bar-name { display: none; }
+/* room for it, so that it covers no words */
+.shell.bar-hidden .main { margin-left: 32px; }

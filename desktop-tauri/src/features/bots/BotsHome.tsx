@@ -66,7 +66,7 @@ export function BotsHome({ all, onAll, tab, onTab, group, onGroup }: { all: bool
         {all && tab === "bots" && <IconButton icon="back" label="Back" onClick={() => onAll(false)} />}
         <span className="wf-avatar bots-tile"><Icon name="bot" size={28} /></span>
         <div className="bots-title">
-          <h1>Bot</h1>
+          <h1>Bots</h1>
           <p>Create, manage and run powerful AI bots with ease</p>
         </div>
         <div className="bots-tools">

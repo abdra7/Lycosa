@@ -38,12 +38,10 @@ export function SettingsMenu() {
     button.current?.focus();
   };
   return (
-    <div className="nav-settings" ref={ref}>
-      <button ref={button} className="nav-item" aria-haspopup="menu" aria-expanded={open} aria-current={PAGES.includes(nav.section) ? "page" : undefined} onClick={() => setOpen((v) => !v)}>
-        <span className="pill">
-          <Icon name="settings" size={20} />
-        </span>
-        Settings
+    <div ref={ref}>
+      <button ref={button} className="bar-item" aria-haspopup="menu" aria-expanded={open} aria-current={PAGES.includes(nav.section) ? "page" : undefined} onClick={() => setOpen((v) => !v)}>
+        <Icon name="settings" size={20} />
+        <span className="bar-name">Settings</span>
       </button>
       {open && (
         <SettingsPanel

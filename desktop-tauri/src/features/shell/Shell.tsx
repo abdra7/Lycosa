@@ -8,7 +8,8 @@ import { Corner } from "../../components/Corner";
 import { PageFault } from "../../components/PageFault";
 import { IconButton, StatusDot, useConfirm, useOutsideClick } from "../../components/ui";
 import { useLiveEvents } from "../../state/events";
-import { useNav, type Section } from "../../state/nav";
+import { useBar, type BarState } from "../../state/bar";
+import { useNav } from "../../state/nav";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
 import { useStandalone } from "../../state/standalone";
 import { useTheme } from "../../state/theme";
@@ -25,21 +26,13 @@ import { NodeDetail } from "../nodes/NodeDetail";
 import { NodesScreen } from "../nodes/NodesScreen";
 import { AboutScreen } from "../settings/AboutScreen";
 import { AppearanceScreen } from "../settings/AppearanceScreen";
-import { SettingsMenu } from "../settings/SettingsMenu";
 import { AddControllerDialog } from "../setup/ConnectionForm";
 import { TasksScreen } from "../tasks/TasksScreen";
 import { UpdateCard } from "../update/UpdateCard";
 import { UsageScreen } from "../usage/UsageScreen";
 import { RunView } from "../workflows/RunView";
 import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
-
-const SECTIONS: { id: Section; label: string; icon: string }[] = [
-  { id: "nodes", label: "Nodes", icon: "nodes" },
-  { id: "tasks", label: "CLI", icon: "terminal" },
-  { id: "bots", label: "Bot", icon: "bot" },
-  { id: "workflows", label: "Workflows", icon: "workflows" },
-  { id: "knowledge", label: "Knowledge", icon: "knowledge" },
-];
+import { LeftBar } from "./LeftBar";
 
 /** Authenticated shell: nav rail, profile switcher, identity and sign-out,
  * plus the live event strip fed by the /events WebSocket (ADR-016). */
@@ -78,26 +71,12 @@ export function Shell() {
 
   const asks = useAsks();
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+  const bar = useBar();
 
   return (
-    <div className="shell">
-      <Header waiting={asks.length} onWaiting={() => setHidden(new Set())} />
-      <nav className="nav" aria-label="Sections">
-        {SECTIONS.map((s) => (
-          <button
-            key={s.id}
-            className="nav-item"
-            aria-current={nav.section === s.id ? "page" : undefined}
-            onClick={() => nav.go(s.id)}
-          >
-            <span className="pill">
-              <Icon name={s.icon} size={20} />
-            </span>
-            {s.label}
-          </button>
-        ))}
-        <SettingsMenu />
-      </nav>
+    <div className={`shell bar-${bar.state}`}>
+      <Header bar={bar.state} onBar={bar.set} waiting={asks.length} onWaiting={() => setHidden(new Set())} />
+      <LeftBar bar={bar} asks={asks} />
       <main className="main">
         <PageFault page={nav.view?.kind ?? nav.section} version={info?.version}>
           <Content />
@@ -162,8 +141,15 @@ function LocalIndicator() {
   );
 }
 
+/** One button for the three states of the left bar, and what each click brings. */
+const NEXT_BAR: Record<BarState, { to: BarState; icon: string; label: string }> = {
+  icons: { to: "open", icon: "expand", label: "Show the names in the left bar" },
+  open: { to: "hidden", icon: "collapse", label: "Hide the left bar" },
+  hidden: { to: "icons", icon: "view", label: "Show the left bar" },
+};
+
 /** `waiting`: how many agents wait for the user. A click brings their cards back. */
-function Header({ waiting, onWaiting }: { waiting: number; onWaiting: () => void }) {
+function Header({ bar, onBar, waiting, onWaiting }: { bar: BarState; onBar: (state: BarState) => void; waiting: number; onWaiting: () => void }) {
   const session = useSession();
   const principal = usePrincipal();
   const theme = useTheme();
@@ -190,6 +176,7 @@ function Header({ waiting, onWaiting }: { waiting: number; onWaiting: () => void
 
   return (
     <header className="shell-header" aria-label="Application header">
+      <IconButton icon={NEXT_BAR[bar].icon} label={NEXT_BAR[bar].label} onClick={() => onBar(NEXT_BAR[bar].to)} />
       <span className="spacer" />
       {waiting > 0 && <button type="button" className="chip waiting-chip" title="Show their cards again" onClick={onWaiting}><Icon name="bell" size={16} />{waiting} wait{waiting === 1 ? "s" : ""} for you</button>}
       {!keychain && (

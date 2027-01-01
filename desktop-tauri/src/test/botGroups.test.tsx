@@ -41,7 +41,7 @@ function withGroup(page: GroupPage | null, bots = BOTS): FakeTransport & { page:
 async function open(fake: FakeTransport) {
   renderApp(fake);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Bot" }));
+  await user.click(await screen.findByRole("button", { name: "Bots" }));
   await user.click(await screen.findByRole("tab", { name: /Group Chat/ }));
   return user;
 }

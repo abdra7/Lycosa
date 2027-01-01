@@ -1,5 +1,5 @@
 /* Settings: the panel beside the menu, and the pages in it (ADR-079) */
-.settings-panel { position: fixed; left: 104px; bottom: 36px; width: min(380px, calc(100vw - 112px)); max-height: calc(100vh - 96px); overflow-y: auto; padding: 16px 12px 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--popup); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 12px 32px rgba(0, 0, 0, 0.22); animation: fade var(--fast) var(--ease); }
+.settings-panel { position: absolute; left: calc(100% + 8px); bottom: 0; width: min(380px, calc(100vw - 112px)); max-height: calc(100vh - 96px); overflow-y: auto; padding: 16px 12px 12px; border: 1px solid var(--border); border-radius: 16px; background: var(--popup); box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12), 0 12px 32px rgba(0, 0, 0, 0.22); animation: fade var(--fast) var(--ease); }
 .settings-head { display: flex; align-items: center; gap: 12px; padding: 0 8px 12px; }
 .settings-head h2 { font-size: 18px; }
 .settings-tile { width: 36px; height: 36px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 10px; background: var(--primary-light); color: var(--link); }
@@ -78,4 +78,4 @@
   .usage-tiles { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
   .usage-tiles > div + div { border-left: 0; }
 }
-@media (max-width: 720px) { .settings-panel { left: 92px; width: calc(100vw - 100px); } .usage { padding: 16px; } }
+@media (max-width: 720px) { .usage { padding: 16px; } }

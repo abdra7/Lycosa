@@ -1,0 +1,12 @@
+/* The pixel spider. One picture holds every frame, 46 x 38 each; it is never stretched by a part
+   of a point, so the points stay sharp. Made with spider_sheet.py from the owner's drawing. */
+:root { --spider-theme: 3; }
+:root[data-theme="dark"] { --spider-theme: 0; }
+.spider {
+  display: block; flex: none; width: 46px; height: 38px; image-rendering: pixelated;
+  background: image-set(url("../features/voice/spider-1x.png") 1x, url("../features/voice/spider-2x.png") 2x) 0 calc((var(--row) + var(--spider-theme)) * -38px) / 1840px 228px no-repeat;
+  animation: spider linear infinite;
+}
+@keyframes spider { to { background-position-x: var(--end); } }
+.spider-button { border: 0; padding: 0; background: none; cursor: pointer; color: var(--text-2); }
+@media (prefers-reduced-motion: reduce) { .spider { animation: none !important; } }

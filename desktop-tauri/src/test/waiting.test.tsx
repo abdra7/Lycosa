@@ -78,7 +78,7 @@ describe("writing while it works", () => {
     const fake = signedIn().route("GET /api/v1/bots/groups", [page.group]).route("GET /api/v1/bots", []).route("GET /api/v1/bots/groups/:id", page).route("POST /api/v1/waiting", waits());
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Bot" }));
+    await user.click(await screen.findByRole("button", { name: "Bots" }));
     await user.click(await screen.findByRole("tab", { name: /Group Chat/ }));
     expect(await screen.findByText("Next, when the group is done")).toBeInTheDocument();
     await user.type(screen.getByRole("combobox"), "only 2026{Control>}{Enter}{/Control}");

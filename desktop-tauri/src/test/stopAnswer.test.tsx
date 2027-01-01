@@ -51,7 +51,7 @@ describe("Stop for a plain answer", () => {
       .route(`POST ${STOP}`, () => { now = session({ workspace_id: "b1", tasks: [stopped] }); return now; });
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Bot" }));
+    await user.click(await screen.findByRole("button", { name: "Bots" }));
     await user.click(within(await screen.findByRole("article", { name: "Support" })).getByRole("button", { name: "Support" }));
     await user.click(await screen.findByRole("button", { name: "Stop this chat" }));
     const log = await screen.findByRole("log", { name: "Chat with Support" });

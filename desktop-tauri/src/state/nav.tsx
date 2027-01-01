@@ -25,7 +25,7 @@ interface NavApi {
   arrived: () => void;
 }
 
-const SECTION_OF: Record<ChatPlace["kind"], Section> = { session: "tasks", bot: "bots", group: "bots", agent: "workflows" };
+export const SECTION_OF: Record<ChatPlace["kind"], Section> = { session: "tasks", bot: "bots", group: "bots", agent: "workflows" };
 
 const NavContext = createContext<NavApi | null>(null);
 

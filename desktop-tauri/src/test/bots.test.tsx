@@ -36,8 +36,8 @@ function withBots(...list: Bot[]): FakeTransport & { bots: Bot[] } {
 async function openBots(fake: FakeTransport) {
   renderApp(fake);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Bot" }));
-  await screen.findByRole("heading", { name: "Bot", level: 1 });
+  await user.click(await screen.findByRole("button", { name: "Bots" }));
+  await screen.findByRole("heading", { name: "Bots", level: 1 });
   return user;
 }
 const card = (name: string) => screen.findByRole("article", { name });
@@ -46,7 +46,7 @@ describe("the menu", () => {
   it("has Bot between CLI and Workflows", async () => {
     renderApp(withBots());
     const sections = within(await screen.findByRole("navigation", { name: "Sections" })).getAllByRole("button").map((b) => b.textContent);
-    expect(sections.slice(0, 4)).toEqual(["Nodes", "CLI", "Bot", "Workflows"]);
+    expect(sections.slice(0, 4)).toEqual(["Nodes", "CLI", "Bots", "Workflows"]);
   });
 });
 

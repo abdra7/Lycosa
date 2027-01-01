@@ -144,7 +144,7 @@ describe("the commands", () => {
     const page = { ...(example as unknown as GroupPage), question: null };
     renderApp(signedIn().route("GET /api/v1/bots/groups", [page.group]).route("GET /api/v1/bots", []).route("GET /api/v1/bots/groups/:id", page));
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Bot" }));
+    await user.click(await screen.findByRole("button", { name: "Bots" }));
     await user.click(await screen.findByRole("tab", { name: /Group Chat/ }));
     await user.type(await screen.findByRole("combobox", { name: /^Message to/ }), "/");
     expect(names().slice(-4)).toEqual(["/settings", "/search", "/routine", "/attach"]);

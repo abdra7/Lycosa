@@ -10,14 +10,14 @@
   --bg-2: #f8fafc;
   --border: #e5e7eb;
   --text: #111827;
-  --text-2: #5b6472;
+  --text-2: #4d586b;
   --success: #22c55e;
   --warning: #f59e0b;
   --error: #ef4444;
   /* the same meanings as text: the fills above are too light to read */
-  --link: #2563eb;
-  --success-text: #15803d;
-  --warning-text: #b45309;
+  --link: #1d4ed8;
+  --success-text: #0f5f59;
+  --warning-text: #92400e;
   --error-text: #b91c1c;
   /* code in an answer, and the lines of a diagram */
   --code-key: #7c3aed;
@@ -37,6 +37,13 @@
   --inverse-bg: #111827;
   --inverse-text: #ffffff;
   --shadow: 0 1px 2px rgba(17, 24, 39, 0.06), 0 4px 16px rgba(17, 24, 39, 0.06);
+  /* the window, and the panels that float over it (Sprint 26) */
+  --canvas: radial-gradient(1100px 620px at 50% 38%, #fbfcff 0%, #eef2f8 70%);
+  --canvas-dots: rgba(80, 110, 160, 0.28);
+  --glass: rgba(255, 255, 255, 0.82);
+  --line: #d9e0ea;
+  --chosen: #e3edfd;
+  --float: 0 14px 34px rgba(30, 50, 90, 0.12);
   --radius: 12px;
   --radius-sm: 8px;
   --fast: 150ms;
@@ -61,9 +68,9 @@
   --bg-2: #161e30;
   --border: #283349;
   --text: #e6eaf2;
-  --text-2: #97a1b3;
+  --text-2: #93a3bd;
   --link: var(--primary);
-  --success-text: #22c55e;
+  --success-text: #5eead4;
   --warning-text: #f59e0b;
   --error-text: #f87171;
   --scrollbar: #3a475f;
@@ -71,6 +78,12 @@
   --popup-hover: #1f2a40;
   --chevron-down: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2397a1b3' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 9L12 15L5 9'/%3E%3C/svg%3E");
   --chevron-up: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2397a1b3' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 15L12 9L5 15'/%3E%3C/svg%3E");
+  --canvas: radial-gradient(1100px 620px at 50% 38%, #16213a 0%, #0f1522 46%, #0b111e 100%);
+  --canvas-dots: rgba(168, 199, 250, 0.28);
+  --glass: rgba(22, 30, 48, 0.78);
+  --line: rgba(90, 115, 160, 0.28);
+  --chosen: rgba(168, 199, 250, 0.13);
+  --float: 0 18px 44px rgba(0, 0, 0, 0.45);
   --error-container: #3b1d22;
   --on-error-container: #fecaca;
   --inverse-bg: #e6eaf2;
@@ -134,7 +147,7 @@ p { margin: 0; }
 .icon-btn:disabled { opacity: 0.4; cursor: default; }
 .icon-btn.danger { color: var(--error); }
 button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, [tabindex="0"]:focus-visible {
-  outline: 2px solid var(--primary); outline-offset: 2px;
+  outline: 2px solid var(--link); outline-offset: 2px;
 }
 
 /* inputs */
@@ -188,7 +201,7 @@ select option:disabled { color: var(--text-2); }
 .checkbox { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 
 /* surfaces */
-.card { background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); padding: 16px; }
+.card { background: var(--glass); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
 .card.flat { box-shadow: none; }
 .card-title { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
 .card-title svg { color: var(--text-2); }
@@ -272,31 +285,15 @@ details.expander > .expander-body { padding: 12px 14px; }
 .hero .word { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -0.4px; }
 .brand img { width: 32px; height: 32px; }
-.shell { display: grid; grid-template-rows: 52px minmax(0, 1fr) 28px; grid-template-columns: 96px minmax(0, 1fr); height: 100%; }
-.shell-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--border); background: var(--bg); }
-.nav { border-right: 1px solid var(--border); padding: 14px 8px; display: flex; flex-direction: column; gap: 5px; overflow-y: auto; background: var(--bg); }
-.nav-item { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 12px 2px; border: 0; background: transparent; border-radius: 10px; cursor: pointer; color: var(--text-2); font-size: 12px; line-height: 1.25; font-weight: 500; }
-.nav-item .pill { width: 28px; height: 22px; display: flex; align-items: center; justify-content: center; }
-.nav-item:hover { background: var(--bg-2); }
-/* the weight stays the same: a bolder label took a second line and moved its neighbors */
-.nav-item[aria-current="page"] { color: var(--link); background: var(--primary-light); }
-.nav-item[aria-expanded="true"] { color: var(--link); background: var(--primary-light); }
-/* always in reach: in a low window the menu scrolls behind it. The z-index is the
-   panel's: a sticky element is a layer of its own, and the page lay over it */
-.nav-settings { position: sticky; z-index: 45; bottom: -14px; margin: auto -8px -14px; padding: 0 8px 14px; background: var(--bg); }
-.nav-settings > .nav-item { width: 100%; }
-.main { overflow: auto; min-width: 0; position: relative; }
+.shell { display: grid; grid-template-rows: 52px minmax(0, 1fr) 28px; grid-template-columns: auto minmax(0, 1fr); height: 100%; background: var(--canvas); }
+/* points at the corners only, never behind text */
+.shell::before { content: ""; position: fixed; inset: 0; pointer-events: none; background: radial-gradient(var(--canvas-dots) 1.1px, transparent 1.2px) 0 0 / 9px 9px; mask-image: radial-gradient(420px 560px at -6% 96%, #000, transparent 62%), radial-gradient(520px 620px at 106% 98%, #000, transparent 60%); }
+.shell-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; }
+.main { grid-column: 2; grid-row: 2; overflow: auto; min-width: 0; position: relative; }
 .page { padding: 16px 20px; }
 .page-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
-.statusbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-top: 1px solid var(--border); background: var(--bg-2); font-size: 12px; color: var(--text-2); }
+.statusbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 16px; font-size: 12px; color: var(--text-2); }
 .statusbar .dot { width: 7px; height: 7px; }
-@media (max-width: 720px) {
-  .shell { grid-template-columns: 84px minmax(0, 1fr); }
-  .nav { padding: 12px 4px; }
-  .nav-settings { bottom: -12px; margin: auto -4px -12px; padding: 0 4px 12px; }
-  .shell-header { padding: 0 8px; gap: 4px; }
-  .shell-header .chip { max-width: 200px !important; font-size: 12px; }
-}
 .menu { position: absolute; right: 0; top: calc(100% + 4px); min-width: 220px; background: var(--popup); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; z-index: 40; }
 .menu button { width: 100%; text-align: left; display: flex; gap: 8px; align-items: center; border: 0; background: transparent; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .menu button:hover { background: var(--popup-hover); }

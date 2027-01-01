@@ -15,7 +15,7 @@ describe("the Settings panel", () => {
     renderApp(signedIn());
     await settings();
     const menu = screen.getByRole("navigation", { name: "Sections" });
-    expect(within(menu).getAllByRole("button").map((b) => b.textContent)).toEqual(["Nodes", "CLI", "Bot", "Workflows", "Knowledge", "Settings"]);
+    expect(within(menu).getAllByRole("button").map((b) => b.textContent)).toEqual(["Nodes", "CLI", "Bots", "Workflows", "Knowledge", "Voice", "Settings"]);
     expect(screen.queryByRole("menu")).toBeNull();
     await userEvent.setup().click(await settings());
     await waitFor(() => expect(rows()).toEqual(["Usage", "Appearance", "About", "Providers", "Admin", "This computer"]));
