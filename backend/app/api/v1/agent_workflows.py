@@ -41,7 +41,7 @@ from app.models import (
 )
 from app.models.agent_session import AgentSession
 from app.models.user import ROLE_ADMIN
-from app.schemas.attachments import PastedText
+from app.schemas.attachments import Given
 from app.schemas.blocks import TRIGGERS, BlockOut, HttpBlock, IfBlock
 from app.schemas.cli import (
     AgentRunOut,
@@ -318,7 +318,7 @@ async def launch(
     text: str,
     start_at: uuid.UUID | None,
     started_by: str | None = None,
-    given: Sequence[PastedText] = (),
+    given: Sequence[Given] = (),
 ) -> AgentWorkflowRun:
     """`started_by`: the schedule or webhook that starts it, not the user. `given`: pasted
     texts of its input (ADR-088)."""

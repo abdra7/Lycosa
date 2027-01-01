@@ -1,4 +1,5 @@
-"""What belongs to a message but stands beside its text (ADR-088): a long pasted text."""
+"""What belongs to a message but stands beside its text: a long pasted text (ADR-088), or a
+picture (ADR-090)."""
 
 import uuid
 
@@ -21,3 +22,6 @@ class Attachment(UUIDPkMixin, TimestampMixin, Base):
     chars: Mapped[int] = mapped_column(Integer)
     lines: Mapped[int] = mapped_column(Integer)
     text: Mapped[str] = mapped_column(Text())
+    # only of a picture, which is a file: services/message_pictures.py
+    media_type: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    size: Mapped[int | None] = mapped_column(Integer, nullable=True)

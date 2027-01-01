@@ -10,13 +10,14 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.llm import gateway, routing, spent
+from app.llm import gateway, local_model, pictures, routing, spent
 from app.llm.accounts import AccountError, Actor, require_account
 from app.llm.errors import LLMError, retry_hint
-from app.llm.types import FinishReason, LLMRequest, Message
+from app.llm.types import FinishReason, LLMRequest, LLMResponse, Message
 from app.models.task import TaskType
 from app.models.user import ROLE_OPERATOR
 from app.schemas.task import TaskCreate
+from app.services import message_pictures
 
 MAX_THINKING_CHARS = 40_000
 
@@ -31,6 +32,88 @@ def thought(text: str | None, latency_ms: int | None) -> dict[str, Any]:
         text = text[:MAX_THINKING_CHARS] + " … (shortened)"
     return {
         "thinking": {"text": text, "seconds": None if latency_ms is None else latency_ms // 1000}
+    }
+
+
+async def _asked(
+    db: AsyncSession,
+    ctx: gateway.CallContext,
+    body: TaskCreate,
+    prompt: str,
+    targets: list[routing.Target],
+) -> tuple[gateway.GatewayResult, bool]:
+    """The model's answer, and whether it answered without pictures that the prompt has."""
+    blind = gateway.sees(targets[0]) is False
+    owner = ctx.actor.user_id or ctx.actor.api_key_id
+    said = [Message(role="user", content=prompt)]
+    request = LLMRequest(
+        model=targets[0].model,
+        messages=await message_pictures.shown(db, said, owner, blind=blind),
+        max_tokens=body.max_tokens,
+        # only an explicitly chosen temperature is sent; several newer models
+        # reject anything but their own default
+        temperature=body.temperature if "temperature" in body.model_fields_set else None,
+        reasoning_effort=body.reasoning_effort,
+    )
+    try:
+        result = await gateway.generate(db, ctx, request, targets)
+    except asyncio.CancelledError:
+        await db.rollback()
+        await gateway.record_stopped(db, ctx)
+        await db.commit()
+        raise
+    except LLMError as exc:
+        if not pictures.refused(exc, request):
+            raise
+        blind = True
+        told = request.model_copy(update={"messages": pictures.without(request.messages)})
+        result = await gateway.generate(db, ctx, told, targets)
+    return result, blind and message_pictures.has_any(prompt)
+
+
+def _refusal(response: LLMResponse) -> str | None:
+    """Why this isn't an answer."""
+    if response.finish_reason == FinishReason.LENGTH:
+        return "Output was truncated at max_tokens; raise max_tokens and resubmit"
+    if response.finish_reason == FinishReason.CONTENT_FILTER:
+        return "The provider withheld the answer (content filter)"
+    return None if response.content.strip() else "The provider returned no text"
+
+
+async def complete_on_node(
+    db: AsyncSession,
+    body: TaskCreate,
+    prompt: str,
+    *,
+    task_id: uuid.UUID,
+    chosen: tuple[uuid.UUID, str, str | None],
+    user_id: uuid.UUID | None,
+    api_key_id: uuid.UUID | None,
+) -> dict[str, Any]:
+    """A prompt with pictures for a computer's own model. `/execute` of its agent takes only
+    text; the way that agents use for these models takes pictures (ADR-090)."""
+    ctx = gateway.CallContext(
+        actor=Actor(role=ROLE_OPERATOR, user_id=user_id, api_key_id=api_key_id),
+        task_id=task_id,
+        requires_privacy=body.requires_privacy,
+    )
+    try:
+        found = await local_model.find(db, *chosen)
+        target = routing.Target(found, found.model.id)
+        result, blind = await _asked(db, ctx, body, prompt, [target])
+    except local_model.NodeModelError as exc:
+        return {"status": "failed", "error": str(exc)}
+    except LLMError as exc:
+        return {"status": "failed", "error": exc.public_message}
+    if refusal := _refusal(result.response):
+        return {"status": "failed", "error": refusal}
+    return {
+        "status": "succeeded",
+        "output": result.response.content,
+        "reasoning": result.response.reasoning,
+        "latency_ms": result.latency_ms,
+        "usage": result.response.usage.counts(),
+        "blind": blind,
     }
 
 
@@ -49,6 +132,8 @@ async def complete_task(
     actor = Actor(role=ROLE_OPERATOR, user_id=user_id, api_key_id=api_key_id)
     # "auto": route by task type (coding -> coding route, vision -> vision
     # route, else default); resolution falls back to the default route
+    if message_pictures.has_any(prompt):
+        task_type = TaskType.VISION
     purpose = routing.purpose_for_task(task_type) if body.route == "auto" else body.route
     try:
         if body.llm_account_id is not None:
@@ -65,15 +150,6 @@ async def complete_task(
     except LLMError as exc:
         return {"error": exc.public_message}
 
-    request = LLMRequest(
-        model=targets[0].model,
-        messages=[Message(role="user", content=prompt)],
-        max_tokens=body.max_tokens,
-        # only an explicitly chosen temperature is sent; several newer models
-        # reject anything but their own default
-        temperature=body.temperature if "temperature" in body.model_fields_set else None,
-        reasoning_effort=body.reasoning_effort,
-    )
     ctx = gateway.CallContext(
         actor=actor,
         purpose=purpose,
@@ -82,12 +158,7 @@ async def complete_task(
         requires_privacy=body.requires_privacy,
     )
     try:
-        result = await gateway.generate(db, ctx, request, targets)
-    except asyncio.CancelledError:
-        await db.rollback()
-        await gateway.record_stopped(db, ctx)
-        await db.commit()
-        raise
+        result, blind = await _asked(db, ctx, body, prompt, targets)
     except LLMError as exc:
         tried = len(getattr(exc, "skipped", []) or [1])
         return {
@@ -98,12 +169,8 @@ async def complete_task(
         }
 
     response = result.response
-    if response.finish_reason == FinishReason.LENGTH:
-        return {"error": "Output was truncated at max_tokens; raise max_tokens and resubmit"}
-    if response.finish_reason == FinishReason.CONTENT_FILTER:
-        return {"error": "The provider withheld the answer (content filter)"}
-    if not response.content.strip():
-        return {"error": "The provider returned no text"}
+    if refusal := _refusal(response):
+        return {"error": refusal}
     used = result.target.account
     local = routing.is_local_target(used)
     on_node = used.node_id is not None  # node-run provider (ADR-032)
@@ -122,6 +189,7 @@ async def complete_task(
             result.cost_source,
         ),
         **thought(response.reasoning, result.latency_ms),
+        **({"blind": True} if blind else {}),
         "routing": {
             "provider": used.provider,
             "account_id": str(used.id),

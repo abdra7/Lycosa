@@ -15,7 +15,7 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import WaitingMessage
-from app.schemas.attachments import PastedText
+from app.schemas.attachments import Given
 from app.services import attachments
 from app.services.attachments import Pasted
 
@@ -31,7 +31,7 @@ async def add(
     principal: Any,
     place_id: uuid.UUID,
     text: str,
-    given: Iterable[PastedText],
+    given: Iterable[Given],
     *,
     steer: bool,
 ) -> WaitingMessage:
@@ -114,12 +114,13 @@ async def hold(db: AsyncSession, place_id: uuid.UUID, problem: str | None = None
     )
 
 
-async def take(db: AsyncSession, row: WaitingMessage) -> Waited:
+async def take(db: AsyncSession, row: WaitingMessage) -> tuple[str, list[Given]]:
     """Out again, before anybody read it."""
     message = await whole(db, row)
+    given = attachments.again(message.pasted)
     await attachments.drop(db, {"attachments": row.attachments})
     await db.delete(row)
-    return message
+    return message.text, given
 
 
 async def forget(db: AsyncSession, place_ids: Sequence[uuid.UUID]) -> None:

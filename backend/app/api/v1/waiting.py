@@ -18,7 +18,6 @@ from app.db.session import get_runtime_sessionmaker
 from app.models import BotGroup, BotGroupRun, CliSession, Task, User, WaitingMessage
 from app.models.task import TaskStatus
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
-from app.schemas.attachments import PastedText
 from app.schemas.cli import CliSettings
 from app.schemas.waiting import MAX_WAITING, WaitingIn, WaitingOut, WaitingTaken
 from app.services import bot_groups, waiting
@@ -94,13 +93,10 @@ async def take_out(waiting_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> 
     """Deleted, and given back whole: to change it, it goes into the box again."""
     row = await _owned(db, waiting_id, principal)
     place = row.place_id
-    message = await waiting.take(db, row)
+    text, given = await waiting.take(db, row)
     await db.commit()
     bot_groups.changed(place)
-    return WaitingTaken(
-        text=message.text,
-        attachments=[PastedText(name=p.name, text=p.text) for p in message.pasted],
-    )
+    return WaitingTaken(text=text, attachments=given)
 
 
 # --- the next one -----------------------------------------------------------------------

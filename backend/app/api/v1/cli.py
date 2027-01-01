@@ -52,7 +52,7 @@ from app.models import (
 )
 from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
-from app.schemas.attachments import AttachmentOut, PastedText
+from app.schemas.attachments import AttachmentOut, Given, Picture, PictureReader
 from app.schemas.blocks import TRIGGERS, Block
 from app.schemas.cli import (
     AgentStatusOut,
@@ -69,7 +69,15 @@ from app.schemas.cli import (
 )
 from app.schemas.task import TaskCreate, TaskOut
 from app.schemas.waiting import WaitingOut
-from app.services import attachments, chat_history, node_models, waiting, workflow_blocks
+from app.services import (
+    attachments,
+    chat_history,
+    message_pictures,
+    node_models,
+    picture_readers,
+    waiting,
+    workflow_blocks,
+)
 from app.services.agent_workflow import Link
 from app.services.attachments import Pasted
 from app.services.audit import audit
@@ -994,11 +1002,51 @@ async def _with_history(
 async def read_attachment(
     attachment_id: uuid.UUID, db: DbDep, principal: OperatorDep
 ) -> AttachmentOut:
-    """A pasted text of one of the user's own messages."""
+    """A pasted text or a picture of one of the user's own messages."""
     found = await attachments.find(db, attachment_id, principal)
     if found is None:
-        raise HTTPException(404, "This text isn't kept any more")
-    return AttachmentOut.model_validate(found)
+        raise HTTPException(404, "This isn't kept any more")
+    out = AttachmentOut.model_validate(found)
+    if found.media_type is not None:
+        out.data = message_pictures.get(found.place_id, found.id)
+        if out.data is None:
+            raise HTTPException(404, "This picture isn't kept any more")
+    return out
+
+
+@router.get("/picture-readers/{place_id}", response_model=list[PictureReader])
+async def read_picture_readers(
+    place_id: uuid.UUID, db: DbDep, principal: OperatorDep
+) -> list[PictureReader]:
+    """Who would get a picture that is sent here: in a chat, a group of bots or a workflow."""
+    actor = Actor.from_principal(principal)
+    mine = CliSession.workspace_id.in_(_owned_workspaces(principal))
+    in_group = select(BotGroupMember.session_id).where(BotGroupMember.group_id == place_id)
+    blocks = select(WorkflowBlock.session_id)
+    sessions = await db.scalars(
+        select(CliSession)
+        .where(
+            mine,
+            CliSession.id.not_in(blocks),
+            CliSession.archived.is_(False),
+            (CliSession.id == place_id)
+            | (CliSession.workspace_id == place_id)
+            | CliSession.id.in_(in_group),
+        )
+        .order_by(CliSession.created_at, CliSession.id)
+    )
+    readers = [await picture_readers.of_session(db, actor, s) for s in sessions.all()]
+    return [PictureReader.model_validate(r) for r in readers]
+
+
+async def _seen(
+    db: AsyncSession, principal: Principal, session: CliSession, given: Sequence[Given]
+) -> None:
+    """A picture is never left out without a word: what can't be seen isn't sent."""
+    if any(isinstance(g, Picture) for g in given):
+        reader = await picture_readers.of_session(db, Actor.from_principal(principal), session)
+        if reader.sees is False:
+            raise HTTPException(409, picture_readers.CANT)
 
 
 @router.post(
@@ -1041,7 +1089,7 @@ async def dispatch_prompt(
     prompt: str,
     without: Collection[Link] = (),
     group: GroupTurn | None = None,
-    given: Sequence[PastedText] = (),
+    given: Sequence[Given] = (),
     pasted: Sequence[Pasted] = (),
     waited: uuid.UUID | None = None,
 ) -> Task:
@@ -1065,6 +1113,7 @@ async def dispatch_prompt(
                     409, f"This session is in {settings.agent.mode} mode; prompts go to its agent."
                 )
             await _validate_target(db, session.node_id, settings)
+            await _seen(db, principal, session, given)
             task_body = TaskCreate(
                 prompt=prompt.strip(), node_id=session.node_id, **settings.task_fields()
             )
@@ -1222,7 +1271,7 @@ async def start_agent_prompt(
     without: Collection[Link] = (),
     alone: bool = False,
     group: GroupTurn | None = None,
-    given: Sequence[PastedText] = (),
+    given: Sequence[Given] = (),
     pasted: Sequence[Pasted] = (),
     waited: uuid.UUID | None = None,
 ) -> tuple[CliSession, AgentSession]:
@@ -1234,6 +1283,7 @@ async def start_agent_prompt(
         await agent_runtime.continue_turn(db, agent, Actor.from_principal(principal))
         await db.refresh(agent)
         return session, agent
+    await _seen(db, principal, session, given)
     prompt = prompt.strip()
     knowledge = await _agent_knowledge(db, principal, settings, prompt)
     said = await chat_history.of_tasks(db, await _tasks(db, session_id))

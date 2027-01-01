@@ -45,14 +45,12 @@ from app.agent_runtime import (
 from app.core.config import get_settings
 from app.db.base import storable
 from app.db.session import get_runtime_sessionmaker
-from app.llm import catalog, gateway, local_model, routing, spent, token_estimate
+from app.llm import gateway, local_model, pictures, routing, spent, token_estimate
 from app.llm.accounts import Actor
 from app.llm.catalog import spec as provider_spec
 from app.llm.errors import (
     InvalidRequestError,
     LLMError,
-    ModelNotFoundError,
-    NodeUnavailableError,
     UnsupportedCapabilityError,
     retry_hint,
 )
@@ -72,7 +70,7 @@ from app.llm.types import (
 from app.models import CliSession, LLMProviderAccount, Node
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.node import NodeStatus
-from app.services import node_link, waiting
+from app.services import message_pictures, node_link, waiting
 from app.services.attachments import Pasted, infos
 from app.services.audit import audit
 from app.services.chat_history import DIAGRAMS, Turn, aware, marked, newest, with_pasted
@@ -254,16 +252,6 @@ async def _think(
     return result
 
 
-def _refused_a_picture(exc: LLMError, request: LLMRequest) -> bool:
-    """Whether this failure can come from the picture in the request. Each provider says
-    it another way, and most only that the request is wrong."""
-    if not request.uses_vision():
-        return False
-    if isinstance(exc, NodeUnavailableError):  # some local programs answer with a 500
-        return exc.status in (500, 501)
-    return isinstance(exc, UnsupportedCapabilityError | InvalidRequestError | ModelNotFoundError)
-
-
 async def _ask_model(
     db: AsyncSession,
     session: AgentSession,
@@ -276,9 +264,9 @@ async def _ask_model(
     try:
         return await _think(db, session.id, ctx, request, target)
     except LLMError as exc:
-        if not _refused_a_picture(exc, request):
+        if not pictures.refused(exc, request):
             raise
-    told = request.model_copy(update={"messages": looks.without(request.messages)})
+    told = request.model_copy(update={"messages": pictures.without(request.messages)})
     result = await _think(db, session.id, ctx, told, target)
     looks.forget(session.id)
     _set_state(session, blind=True)
@@ -495,9 +483,20 @@ def _messages(session: AgentSession) -> list[Message]:
     return whole + [_not_run(call) for call in open_calls]
 
 
-def _sent(session: AgentSession, tools: list[ToolSpec]) -> tuple[list[Message], list[ToolSpec]]:
-    """The conversation as this step sends it, and the tools: long results from
-    before go short (ADR-076). Without tools nobody could ask for them again."""
+async def _sent(
+    db: AsyncSession, session: AgentSession, tools: list[ToolSpec], target: Target
+) -> tuple[list[Message], list[ToolSpec]]:
+    """The conversation as this step sends it, and the tools: with its pictures, and long
+    results from before go short (ADR-076). Without tools nobody could ask for them again."""
+    messages, tools = _shortened(session, tools)
+    blind = _sees(session, target) is False
+    owner = session.owner_user_id
+    return await message_pictures.shown(db, messages, owner, blind=blind), tools
+
+
+def _shortened(
+    session: AgentSession, tools: list[ToolSpec]
+) -> tuple[list[Message], list[ToolSpec]]:
     blind = bool(session.state.get("blind"))
     messages = looks.attach(session.id, _with_plan(session, _messages(session)), blind=blind)
     if blind:
@@ -933,8 +932,7 @@ def _sees(session: AgentSession, target: Target) -> bool | None:
     refusal is remembered (`_ask_model`)."""
     if session.state.get("blind"):
         return False
-    adapter = catalog.get(target.account.provider)
-    return adapter.capabilities(gateway.known_model(target)).vision
+    return gateway.sees(target)
 
 
 def _offered(
@@ -1026,7 +1024,7 @@ async def _loop(db: AsyncSession, session: AgentSession, actor: Actor) -> None:
             await _announce(db, session, PROMPT_JSON)
             content, calls = await _prompt_json_step(db, ctx, session, target, system, specs)
         else:
-            sent, given = _sent(session, specs)
+            sent, given = await _sent(db, session, specs, target)
             request = LLMRequest(
                 model=target.model,
                 system=system,
@@ -1353,7 +1351,7 @@ async def _prompt_json_step(
 ) -> tuple[str, list[ToolCall]]:
     """One step in prompt-JSON: at most MAX_REPAIRS repairs. Returns the final
     text, or exactly one validated tool call. The model's text is never run."""
-    sent, specs = _sent(session, specs)
+    sent, specs = await _sent(db, session, specs, target)
     by_name = {s.name: s for s in specs}
     messages = prompt_tools.render(sent)
     # where the provider can bind an answer to a JSON schema, the model can't miss
@@ -1379,7 +1377,7 @@ async def _prompt_json_step(
             await db.commit()
             continue
         if session.state.get("blind"):
-            messages = looks.without(messages)
+            messages = pictures.without(messages)
         _count_usage(session, result)
         await _emit_thinking(db, session, result)
         text = result.response.content or ""

@@ -48,7 +48,7 @@ from app.models import (
     TaskStatus,
 )
 from app.models.agent_session import AgentEvent, AgentSession
-from app.schemas.attachments import PastedText
+from app.schemas.attachments import Given
 from app.schemas.blocks import ScheduleBlock
 from app.schemas.bot_groups import (
     GroupCreate,
@@ -391,7 +391,7 @@ async def say(
     group_id: uuid.UUID,
     text: str,
     *,
-    given: Sequence[PastedText] = (),
+    given: Sequence[Given] = (),
     pasted: Sequence[Pasted] = (),
     waited: uuid.UUID | None = None,
 ) -> int:

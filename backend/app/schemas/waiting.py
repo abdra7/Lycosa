@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from app.schemas.attachments import (
     MAX_MESSAGE_CHARS,
     AttachmentInfos,
-    PastedText,
+    Given,
     WithAttachments,
 )
 from app.schemas.task import NonBlankText
@@ -48,4 +48,4 @@ class WaitingTaken(BaseModel):
     """Taken out again, whole, so that the user can change it."""
 
     text: str
-    attachments: list[PastedText]
+    attachments: list[Given]

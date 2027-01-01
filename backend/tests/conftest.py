@@ -258,7 +258,10 @@ __all__ = ["ROLE_ADMIN", "ROLE_NODE", "ROLE_OPERATOR", "bearer", "login"]
 
 @pytest.fixture(autouse=True)
 def pictures_folder(tmp_path, monkeypatch):
-    """The pictures of the agents' web pages (ADR-086) never go into the real data folder."""
+    """The pictures of the agents' web pages (ADR-086) and of messages (ADR-090) never go into
+    the real data folder."""
     from app.agent_runtime import gallery
+    from app.services import message_pictures
 
     monkeypatch.setattr(gallery, "root", lambda: tmp_path / "pictures")
+    monkeypatch.setattr(message_pictures, "root", lambda: tmp_path / "message-pictures")

@@ -29,14 +29,14 @@ from app.core.metrics import TASK_DURATION, TASK_FAILOVERS, TASKS_TOTAL
 from app.llm import spent, token_estimate
 from app.llm import usage as llm_usage
 from app.llm.local_model import provider_of
+from app.llm.task_bridge import complete_on_node, thought
 from app.llm.task_bridge import complete_task as complete_llm_task
-from app.llm.task_bridge import thought
 from app.llm.types import Usage
 from app.models import ExecutionStatus, Node, Task, TaskExecution, TaskStatus
 from app.models.node import NodeStatus
 from app.models.task import TaskType
 from app.schemas.task import TaskCreate
-from app.services import node_link, node_models
+from app.services import message_pictures, node_link, node_models
 from app.services.audit import audit
 from app.services.chat_history import DIAGRAMS
 from app.services.classifier import classify, preferred_roles
@@ -545,6 +545,10 @@ async def _execute(
         )
         return await _finish(db, task, TaskStatus.SUCCEEDED, result=outcome)
 
+    pictured = message_pictures.has_any(prompt)
+    left_out = {}
+    if pictured and body.provider != "ollama":  # the older routes take only text
+        prompt, left_out = message_pictures.left_out(prompt), {"blind": True}
     if body.provider not in {"ollama", "anthropic"}:
         task.status = TaskStatus.RUNNING
         task.started_at = datetime.now(UTC)
@@ -565,7 +569,7 @@ async def _execute(
             resource_id=str(task.id),
             detail=outcome["routing"],
         )
-        return await _finish(db, task, TaskStatus.SUCCEEDED, result=outcome)
+        return await _finish(db, task, TaskStatus.SUCCEEDED, result=outcome | left_out)
 
     credentials_available = False
     if body.provider != "ollama" and not body.requires_privacy:
@@ -641,19 +645,32 @@ async def _execute(
             provider = body.provider
             if provider == "ollama":
                 provider = provider_of(node, decision.runtime)
-            async with _counted(db, task, provider, model) as done:
-                try:
-                    outcome = (
-                        await _dispatch_cloud(node, body, prompt)
-                        if body.provider != "ollama"
-                        else await _dispatch(node, model, prompt, options, decision.runtime)
-                    )
-                except NodeLinkError:
-                    await done(None)
-                    raise
-                good = outcome.get("status") == "succeeded"
-                used = _local_usage(decision, outcome, prompt)
-                await done(used if good else None)
+            if pictured and not left_out:
+                outcome = await complete_on_node(
+                    db,
+                    body,
+                    prompt,
+                    task_id=task.id,
+                    chosen=(node.id, model, decision.runtime),
+                    user_id=created_by_user_id,
+                    api_key_id=created_by_api_key_id,
+                )
+                good = outcome["status"] == "succeeded"
+                used = node_usage(outcome)
+            else:
+                async with _counted(db, task, provider, model) as done:
+                    try:
+                        outcome = (
+                            await _dispatch_cloud(node, body, prompt)
+                            if body.provider != "ollama"
+                            else await _dispatch(node, model, prompt, options, decision.runtime)
+                        )
+                    except NodeLinkError:
+                        await done(None)
+                        raise
+                    good = outcome.get("status") == "succeeded"
+                    used = _local_usage(decision, outcome, prompt)
+                    await done(used if good else None)
         except NodeLinkError as exc:
             last_error = str(exc)
             logger.warning("dispatch attempt %d failed: %s", attempt, last_error)
@@ -678,6 +695,7 @@ async def _execute(
                     **({"usage": counts} if (counts := used.counts()) else {}),
                     "spent": spent.of_answer(provider, model, used, None, None),
                     **thought(outcome.get("reasoning"), outcome.get("latency_ms")),
+                    **({"blind": True} if outcome.get("blind") else left_out),
                 },
             )
 
