@@ -1,7 +1,7 @@
 // What the user wrote while something worked (ADR-089). The controller keeps it and sends it
 // by itself, also when the app is closed.
 
-import { asBody, type AttachmentInfo, type Message, type PastedText } from "./attachments";
+import { asBody, type AttachmentInfo, type Beside, type Message } from "./attachments";
 import { send } from "./send";
 
 export interface Waiting {
@@ -25,7 +25,7 @@ export const waitingApi = {
   send: (id: string) => send<Waiting>({ method: "POST", path: `${url(id)}/send` }),
   /** Out again, whole. */
   take: async (id: string): Promise<Message> => {
-    const { text, attachments } = await send<{ text: string; attachments: PastedText[] }>({ method: "DELETE", path: url(id) });
+    const { text, attachments } = await send<{ text: string; attachments: Beside[] }>({ method: "DELETE", path: url(id) });
     return { text, pasted: attachments };
   },
 };

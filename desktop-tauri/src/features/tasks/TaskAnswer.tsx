@@ -15,6 +15,7 @@ export function TaskAnswer({ task, className, named }: { task: TaskInfo; classNa
   const on = result["node_name"] ? String(result["node_name"]) : null;
   return <>
     {thinking && <Thinking thought={thinking} />}
+    {!!result["blind"] && <p className="small muted">This model can't see pictures: it answered without them.</p>}
     {output !== null && <Answer className={className} text={output} />}
     {task.error && <p className={taskStopped(task) ? "small muted" : `error-text ${className}`}>{task.error}</p>}
     {problem && <CredentialAction problem={problem} />}

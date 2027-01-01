@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 
-import type { Message } from "../../api/attachments";
+import { isPicture, type Message } from "../../api/attachments";
 import { heartbeatAge } from "../../api/format";
 import { Icon } from "../icons";
 import { IconButton, useOutsideClick } from "../ui";
@@ -28,7 +28,7 @@ export function StashTab({ stash, onTake }: { stash: Stash; onTake: (message: Me
         <button type="button" className="stash-head" aria-expanded onClick={() => setOpen(false)}>{head}<span className="grow" /><Icon name="chevron" size={14} /></button>
         <ul>{stash.list.map((d, i) => <li key={d.id}>
           <button type="button" ref={i ? undefined : first} className="stash-draft" onClick={() => { const draft = stash.take(d.id); setOpen(false); if (draft) onTake(draft.message); }}>
-            <Icon name={d.message.pasted.length ? "file" : "pen"} size={15} /><span className="grow ellipsis own-direction">{d.message.text.trim() || "(empty)"}</span><span className="small muted">{heartbeatAge(new Date(d.at).toISOString())}</span>
+            <Icon name={d.message.pasted.some(isPicture) ? "gallery" : d.message.pasted.length ? "file" : "pen"} size={15} /><span className="grow ellipsis own-direction">{d.message.text.trim() || d.message.pasted.map((p) => p.name).join(", ")}</span><span className="small muted">{heartbeatAge(new Date(d.at).toISOString())}</span>
           </button>
           <IconButton icon="close" label="Delete this draft" onClick={() => stash.take(d.id)} />
         </li>)}</ul>

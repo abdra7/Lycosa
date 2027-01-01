@@ -5,8 +5,9 @@ import { EMPTY } from "../../../api/attachments";
 import { sessionIsRunning, usesTools } from "../../../api/cli";
 import { tokenCount, tokenDetails } from "../../../components/tokens";
 import { Icon } from "../../../components/icons";
-import { ready, unless } from "../../../components/message/draft";
+import { unless } from "../../../components/message/draft";
 import { MessageBox } from "../../../components/message/MessageBox";
+import { AttachButton, useReady } from "../../../components/message/Pictures";
 import { useWait } from "../../../components/message/WaitingList";
 import { Spinner } from "../../../components/ui";
 import { blockNews, BLOCKS, blockSummary } from "./blocks";
@@ -95,8 +96,8 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
   const done = run ? next.filter((id) => run.steps[id]?.status === "succeeded").length : 0;
   const counted = !!run && next.some((id) => run.steps[id]);
   const wait = useWait({ session_id: agent.id }, refresh, (message) => setDraft((now) => unless(now, message)));
+  const prompt = useReady(agent.id, draft);
   const submit = (now: boolean) => {
-    const prompt = ready(draft);
     if (!prompt) return;
     setDraft(EMPTY);
     if (busy) return void wait(prompt, now);
@@ -111,8 +112,9 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
         {tokens && tokens.total > 0 && <span title={tokenDetails(tokens)}>{tokenCount(tokens.total, tokens.estimated)} tok</span>}
       </p>}
       <form className="wf-prompt" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
-        <MessageBox rows={1} aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Next message…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} onChange={setDraft} onSend={submit} />
-        <button type="submit" aria-label={`Send to ${agent.name}`} disabled={!ready(draft)}>{busy && !ready(draft) ? <Spinner small /> : <Icon name="send" size={16} />}</button>
+        <MessageBox place={agent.id} rows={1} aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Next message…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} onChange={setDraft} onSend={submit} />
+        <AttachButton value={draft} onChange={setDraft} size={15} />
+        <button type="submit" aria-label={`Send to ${agent.name}`} disabled={!prompt}>{busy && !prompt ? <Spinner small /> : <Icon name="send" size={16} />}</button>
       </form>
     </CardShell>
   );

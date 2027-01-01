@@ -377,7 +377,48 @@ details.expander > .expander-body { padding: 12px 14px; }
 .message-file .muted { font-size: inherit; }
 .message-gap { position: relative; }
 .message-gap > svg { position: absolute; right: 1px; top: 50%; transform: translateY(-50%); }
-.message-long { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font-size: 12.5px; color: var(--error-text); }
+.message-long { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; font: 12.5px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--error-text); }
+.message-long.muted { color: var(--text-2); }
+.message-long svg { flex: none; }
+
+/* pictures in a box, and in a message that was sent */
+.attach { flex: none; }
+.thumbs { display: flex; flex-wrap: wrap; gap: 10px; padding: 7px 7px 9px 0; }
+.thumb { position: relative; }
+.thumb-open { display: block; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-2); line-height: 0; cursor: zoom-in; }
+.thumb-open img { height: 44px; max-width: 110px; min-width: 24px; object-fit: cover; border-radius: 6px; }
+.thumb-x { position: absolute; right: -7px; top: -7px; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: var(--popup); color: var(--text); cursor: pointer; }
+.thumb :is(button):focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+.message-box:has(> .thumbs) { --box-height: 230px; }
+.message-drop { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; gap: 9px; margin: 0; border: 1px dashed var(--link); border-radius: 11px; background: var(--primary-light); color: var(--link); pointer-events: none; }
+:is(form, .field):has(.message-drop) { position: relative; }
+.sent-pictures { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 7px; }
+.sent-pictures:last-child { margin-bottom: 0; }
+.sent-picture { display: grid; place-items: center; min-width: 60px; min-height: 60px; padding: 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--bg-2); color: inherit; font: inherit; cursor: zoom-in; }
+.sent-picture:disabled { cursor: default; }
+.sent-picture:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.sent-picture img { display: block; max-width: 220px; max-height: 150px; }
+.sent-picture .small { padding: 8px 10px; }
+
+/* drawing on a picture (PictureEditor) */
+.draw-tools { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; }
+.draw-tool { display: grid; justify-items: center; gap: 3px; min-width: 52px; padding: 6px 9px; border: 0; border-radius: 8px; background: none; color: #d6deeb; font: 11.5px/1.3 "Segoe UI", system-ui, sans-serif; cursor: pointer; }
+.draw-tool:hover:not(:disabled) { background: #1d2a42; }
+.draw-tool[aria-pressed="true"] { background: #2b3c5c; color: #fff; }
+.draw-tool:disabled { opacity: .45; cursor: default; }
+.draw-line { width: 1px; height: 30px; background: #334155; margin: 0 5px; }
+.draw-color { width: 24px; height: 24px; padding: 0; border: 1px solid #64748b; border-radius: 50%; cursor: pointer; }
+.draw-color[aria-pressed="true"] { outline: 2px solid #a8c7fa; outline-offset: 2px; }
+.draw-tool:focus-visible { outline: 2px solid #a8c7fa; outline-offset: 1px; }
+.draw-page { flex: 1; min-height: 0; width: 100%; display: grid; place-items: center; container-type: size; }
+.draw-sheet { position: relative; display: grid; line-height: 0; }
+.draw-sheet img { max-width: 100cqw; max-height: 100cqh; border-radius: 6px; user-select: none; }
+.draw-sheet canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+
+/* a page that has a fault (PageFault) */
+.page-fault { display: grid; place-items: center; align-content: center; gap: 12px; margin: 24px; padding: 46px 20px; text-align: center; }
+.page-fault > svg { color: var(--warning-text); }
+.page-fault p { max-width: 430px; }
 .answer-table { overflow-x: auto; }
 .answer-table table { border-collapse: collapse; }
 .answer-table :is(th, td) { border: 1px solid var(--border); padding: 5px 9px; vertical-align: top; }

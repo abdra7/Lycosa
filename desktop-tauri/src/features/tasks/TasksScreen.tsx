@@ -10,9 +10,10 @@ import { useLlmRouting, useNodes } from "../../api/queries";
 import { routeFor, taskPrompt, taskStopped, type NodeInfo, type TaskInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { BoxHint } from "../../components/message/BoxHint";
-import { ready, unless } from "../../components/message/draft";
+import { hasContent, unless } from "../../components/message/draft";
 import { MessageBox } from "../../components/message/MessageBox";
 import { OwnMessage } from "../../components/message/OwnMessage";
+import { AttachButton, useReady } from "../../components/message/Pictures";
 import { useReplace } from "../../components/message/stash";
 import { useWait, WaitingList } from "../../components/message/WaitingList";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
@@ -204,8 +205,8 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   useEffect(end, [end, submitted]);
   const edit = useReplace(draft, setDraft);
   const wait = useWait({ session_id: session.id }, onTurn, (message) => setDraft((now) => unless(now, message)));
+  const prompt = useReady(session.id, draft);
   const submit = (now: boolean) => {
-    const prompt = ready(draft);
     if (!prompt || session.archived || nodeBusy) return;
     if (running) { setDraft(EMPTY); void wait(prompt, now); return; }
     setDraft(EMPTY); setSubmitted({ prompt, previousTaskIds: session.tasks.map((task) => task.id) }); onSelect(); send.mutate(prompt);
@@ -229,8 +230,8 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
       {send.isError && !discoveredTask && <p className="error-text" role="alert">{friendly(send.error)}{isUnreachable(send.error) ? " — the task may still be running. This session will refresh when the controller reconnects." : ""}</p>}
     </div>
     {session.archived ? <div className="cli-composer cli-archive-note"><Icon name="archive" size={14} />Archived · restore this session to continue.</div> : <form className="cli-composer" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
-      <div className="cli-input-wrap"><span aria-hidden="true">›</span><MessageBox aria-label={`Command for ${session.name}`} rows={1} placeholder={waiting ? waitsFor(session) : running ? "Write the next message…" : tools ? "Tell the agent what to do in the folder…" : "Ask a question or enter an instruction…"} value={draft} disabled={nodeBusy} onChange={setDraft} onSend={submit} /><button type="submit" aria-label={`Send to ${session.name}`} title={`Send to ${session.name}`} disabled={!ready(draft) || nodeBusy}>{running && !ready(draft) ? <Spinner small /> : <Icon name="send" size={15} />}</button></div>
-      {running && !!draft.text.trim() && <BoxHint busy steers={tools} />}
+      <div className="cli-input-wrap"><span aria-hidden="true">›</span><MessageBox place={session.id} aria-label={`Command for ${session.name}`} rows={1} placeholder={waiting ? waitsFor(session) : running ? "Write the next message…" : tools ? "Tell the agent what to do in the folder…" : "Ask a question or enter an instruction…"} value={draft} disabled={nodeBusy} onChange={setDraft} onSend={submit} /><AttachButton value={draft} onChange={setDraft} disabled={nodeBusy} size={15} /><button type="submit" aria-label={`Send to ${session.name}`} title={`Send to ${session.name}`} disabled={!prompt || nodeBusy}>{running && !prompt ? <Spinner small /> : <Icon name="send" size={15} />}</button></div>
+      {running && hasContent(draft) && <BoxHint busy steers={tools} />}
     </form>}
   </section>;
 }

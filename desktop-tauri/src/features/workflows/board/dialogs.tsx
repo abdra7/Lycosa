@@ -6,8 +6,8 @@ import type { Message } from "../../../api/attachments";
 import { friendly } from "../../../api/errors";
 import { heartbeatAge, localTime } from "../../../api/format";
 import { Icon } from "../../../components/icons";
-import { ready } from "../../../components/message/draft";
 import { MessageBox } from "../../../components/message/MessageBox";
+import { AttachButton, useReady } from "../../../components/message/Pictures";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../../components/ui";
 import { BlockForm } from "./BlockForm";
 import { BLOCK_TYPES, blockProblem, BLOCKS, newBlock } from "./blocks";
@@ -71,13 +71,13 @@ const places = (a: WorkflowAgent) => a.block?.type === "if" ? [{ value: `${a.id}
 const place = (agents: WorkflowAgent[], id: string, side: Side | null) => (agents.find((a) => a.id === id)?.block?.type === "if" ? `${id} ${side ?? "yes"}` : id);
 
 /** `text`: what a schedule or webhook would ask for. */
-export function RunDialog({ count, from, text, onClose, onRun }: { count: number; from: string | null; text: string; onClose: () => void; onRun: (input: Message) => Promise<void> }) {
+export function RunDialog({ flow, count, from, text, onClose, onRun }: { flow: string; count: number; from: string | null; text: string; onClose: () => void; onRun: (input: Message) => Promise<void> }) {
   const [input, setInput] = useState<Message>({ text, pasted: [] });
-  const message = ready(input);
+  const message = useReady(flow, input);
   const id = useId();
   return (
     <FormDialog title={from ? `Run from ${from}` : "Run workflow"} action="Run" ready={!!message} onClose={onClose} onSubmit={() => onRun(message!)}>
-      <div className="field"><label htmlFor={id}>What should they do?</label><MessageBox id={id} rows={4} value={input} onChange={setInput} autoFocus /></div>
+      <div className="field"><label htmlFor={id}>What should they do?</label><MessageBox place={flow} id={id} rows={4} value={input} onChange={setInput} autoFocus /><AttachButton value={input} onChange={setInput} /></div>
       <p className="small muted">{count === 1 ? "One agent gets" : `${count} agents get`} this text, their own job, and the answers of the agents before them.</p>
     </FormDialog>
   );

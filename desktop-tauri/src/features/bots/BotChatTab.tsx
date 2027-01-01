@@ -9,10 +9,10 @@ import { heartbeatAge, localTime } from "../../api/format";
 import { taskPrompt, type TaskInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { BoxHint } from "../../components/message/BoxHint";
-import { ready, unless } from "../../components/message/draft";
+import { unless } from "../../components/message/draft";
 import { MessageBox } from "../../components/message/MessageBox";
-import { OwnMessage } from "../../components/message/OwnMessage";
-import type { Pasted } from "../../components/message/PastedFile";
+import { OwnMessage, type Added } from "../../components/message/OwnMessage";
+import { AttachButton, useReady } from "../../components/message/Pictures";
 import { useReplace } from "../../components/message/stash";
 import { useWait, WaitingList } from "../../components/message/WaitingList";
 import { Button, IconButton, Spinner, useConfirm } from "../../components/ui";
@@ -118,7 +118,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
         </div>
         {bot.stopped ? (
           <div className="bots-off" role="status"><p className="grow">This bot is off. It takes no messages until you start it.</p><Button icon="play" busy={starting} onClick={onStart}>Start</Button></div>
-        ) : <Composer key={open} name={bot.name} value={draft} onChange={(message) => sending.draft(open, message)} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
+        ) : <Composer key={open} place={chat?.id} name={bot.name} value={draft} onChange={(message) => sending.draft(open, message)} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
       </section>
       {element}
     </div>
@@ -126,13 +126,14 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
 }
 
 /** `locked`: a new chat is being made, and nothing can wait for it yet. */
-function Composer({ name, value, onChange, busy, locked, steers, hint, onSend }: { name: string; value: Message; onChange: (message: Message) => void; busy: boolean; locked: boolean; steers: boolean; hint: string; onSend: (message: Message, now: boolean) => void }) {
-  const message = ready(value);
+function Composer({ place, name, value, onChange, busy, locked, steers, hint, onSend }: { place?: string; name: string; value: Message; onChange: (message: Message) => void; busy: boolean; locked: boolean; steers: boolean; hint: string; onSend: (message: Message, now: boolean) => void }) {
+  const message = useReady(place, value);
   const submit = (now: boolean) => { if (message && !locked) onSend(message, now); };
   return (
     <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
-      <MessageBox aria-label={`Message to ${name}`} rows={2} value={value} disabled={locked} placeholder={hint} autoFocus onChange={onChange} onSend={submit} />
+      <MessageBox place={place} aria-label={`Message to ${name}`} rows={2} value={value} disabled={locked} placeholder={hint} autoFocus onChange={onChange} onSend={submit} />
       <div className="row">
+        <AttachButton value={value} onChange={onChange} disabled={locked} />
         <BoxHint busy={busy} steers={steers} />
         <button type="submit" className="wf-send" aria-label="Send" title="Send" disabled={locked || !message}>{busy && !message ? <Spinner small /> : <Icon name="send" size={18} />}</button>
       </div>
@@ -140,7 +141,7 @@ function Composer({ name, value, onChange, busy, locked, steers, hint, onSend }:
   );
 }
 
-const You = ({ text, pasted, at }: { text: string; pasted: readonly Pasted[]; at?: string }) => <OwnMessage className="wf-you" text={text} pasted={pasted} title={at && localTime(at)} />;
+const You = ({ text, pasted, at }: { text: string; pasted: readonly Added[]; at?: string }) => <OwnMessage className="wf-you" text={text} pasted={pasted} title={at && localTime(at)} />;
 
 const Said = ({ bot, children }: { bot: Bot; children: ReactNode }) => (
   <div className="wf-answer">

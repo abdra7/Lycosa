@@ -4,8 +4,9 @@ import { EMPTY, type Message } from "../../../api/attachments";
 import type { Group, GroupQuestion } from "../../../api/botGroups";
 import { Icon } from "../../../components/icons";
 import { BoxHint } from "../../../components/message/BoxHint";
-import { readBack, ready, shown } from "../../../components/message/draft";
+import { readBack, shown } from "../../../components/message/draft";
 import { MessageBox } from "../../../components/message/MessageBox";
+import { AttachButton, useReady } from "../../../components/message/Pictures";
 import { Spinner } from "../../../components/ui";
 import { colorStyle } from "../../workflows/board/color";
 import { botIcon } from "../look";
@@ -50,7 +51,7 @@ export function GroupComposer({ group, question, works, value: draft, onChange, 
     : typed.kind === "/" ? actions.filter((a) => a.name.startsWith(typed.search)).map((a) => ({ key: a.name, icon: a.icon, label: `/${a.name}`, hint: a.hint, pick: () => run(a) }))
       : suggested(typed.search, bots).map((b) => ({ key: b.bot_id, icon: botIcon(b), color: b.color, label: b.name, hint: b.state === "stopped" ? "Switched off" : b.description, pick: () => { const next = withName(value, typed.from, cursor, b.name); put(next.text, next.cursor); } }));
   const chosen = Math.min(at, choices.length - 1);
-  const message = ready(draft);
+  const message = useReady(group.id, draft);
   const submit = (now: boolean) => {
     const action = actions.find((a) => `/${a.name}` === value.trim().toLowerCase());
     if (action) run(action);
@@ -76,11 +77,12 @@ export function GroupComposer({ group, question, works, value: draft, onChange, 
           </li>)}
         </ul>
       )}
-      <MessageBox box={box} aria-label={`Message to ${group.name}`} rows={1} dir={direction} value={draft} placeholder={hint} autoFocus
+      <MessageBox box={box} place={group.id} aria-label={`Message to ${group.name}`} rows={1} dir={direction} value={draft} placeholder={hint} autoFocus
         role="combobox" aria-expanded={choices.length > 0} aria-controls="group-choices" aria-autocomplete="list" aria-activedescendant={choices.length ? `group-choice-${chosen}` : undefined}
         onChange={(next) => { onChange(next); setClosed(null); setAt(0); }} onCursor={setCursor} onKeyDown={onKey} onSend={submit} />
       {works && !!message && <BoxHint busy steers />}
       <div className="group-box-row">
+        <AttachButton value={draft} onChange={onChange} />
         <div className="group-chips" role="group" aria-label="Ask one bot">
           {bots.map((b) => <button key={b.bot_id} type="button" className="own-direction" title={`Ask only ${b.name}`} onClick={() => { const next = withName(value, cursor, cursor, b.name); const space = cursor > 0 && !/\s/.test(value[cursor - 1]!) ? " " : ""; put(value.slice(0, cursor) + space + next.text.slice(cursor), next.cursor + space.length); }}>@{b.name}</button>)}
         </div>

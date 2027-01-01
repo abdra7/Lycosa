@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { Message } from "../../api/attachments";
 import { activeProfile, useSession } from "../../state/session";
-import { named } from "./draft";
+import { hasContent, named } from "./draft";
 
 export interface Draft { id: string; at: number; message: Message }
 export const MAX_STASHED = 20;
@@ -87,7 +87,7 @@ export function useReplace(value: Message, onChange: (message: Message) => void)
   const stash = useStash();
   return (next: Message) => {
     const now = { text: value.text, pasted: named(value) };
-    if (now.text.trim()) void stash.add(now);
+    if (hasContent(now)) void stash.add(now);
     onChange(next);
   };
 }

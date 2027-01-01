@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isApiError } from "../../api/errors";
 import { eventSummary, principalName, type LycosaEvent } from "../../api/types";
 import { Icon } from "../../components/icons";
+import { PageFault } from "../../components/PageFault";
 import { IconButton, StatusDot, useConfirm, useOutsideClick } from "../../components/ui";
 import { useLiveEvents } from "../../state/events";
 import { useNav, type Section } from "../../state/nav";
@@ -47,8 +48,12 @@ export function Shell() {
 
   useEffect(() => { // Ctrl + S puts a draft aside (MessageBox); the window never saves its page
     const stop = (e: KeyboardEvent) => { if (e.code === "KeyS" && (e.ctrlKey || e.metaKey)) e.preventDefault(); };
+    // a file that misses a box would open in the window, in place of Lycosa
+    const miss = (e: DragEvent) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "none"; } };
     window.addEventListener("keydown", stop);
-    return () => window.removeEventListener("keydown", stop);
+    window.addEventListener("dragover", miss);
+    window.addEventListener("drop", miss);
+    return () => { window.removeEventListener("keydown", stop); window.removeEventListener("dragover", miss); window.removeEventListener("drop", miss); };
   }, []);
 
   const [last, setLast] = useState<LycosaEvent | null>(null);
@@ -86,7 +91,9 @@ export function Shell() {
         <SettingsMenu />
       </nav>
       <main className="main">
-        <Content />
+        <PageFault page={nav.view?.kind ?? nav.section} version={info?.version}>
+          <Content />
+        </PageFault>
       </main>
       <footer className="statusbar">
         <StatusDot color={connected ? "var(--success)" : "var(--text-2)"} />

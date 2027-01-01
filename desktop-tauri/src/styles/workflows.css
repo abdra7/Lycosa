@@ -93,7 +93,11 @@
 .wf-meta .wf-model { flex: 0 1 auto; min-width: 0; }
 .wf-prompt { display: flex; margin-top: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .wf-prompt > button { border-radius: 0 7px 7px 0; }
+.wf-prompt > .attach { width: 28px; height: auto; border-radius: 0; background: none; color: var(--text-2); }
 .wf-prompt:not(:focus-within) > .stash { display: none; }
+.wf-prompt .message-box:has(> .thumbs) { --box-height: 82px; }
+.wf-prompt .thumbs { padding: 9px 9px 2px; }
+.wf-prompt .thumb-open img { height: 24px; max-width: 54px; }
 .wf-prompt:focus-within { border-color: var(--agent-line); }
 .wf-prompt { --box-height: 33px; align-items: stretch; font-size: 12.5px; }
 .wf-prompt .message-field { padding: 7px 9px; }

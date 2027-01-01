@@ -17,7 +17,8 @@ use super::profiles::is_loopback;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Model pulls (16 min) are the longest call the app makes.
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(20 * 60);
-const MAX_BODY: usize = 8 * 1024 * 1024;
+// a message can have 20 MB of pictures, a third more in base64
+const MAX_BODY: usize = 32 * 1024 * 1024;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

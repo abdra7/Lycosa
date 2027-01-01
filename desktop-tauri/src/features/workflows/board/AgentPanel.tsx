@@ -12,9 +12,10 @@ import { taskOutput, taskPrompt, type AgentEvent, type TaskInfo } from "../../..
 import { Answer } from "../../../components/Answer";
 import { Icon } from "../../../components/icons";
 import { BoxHint } from "../../../components/message/BoxHint";
-import { ready, unless } from "../../../components/message/draft";
+import { unless } from "../../../components/message/draft";
 import { MessageBox } from "../../../components/message/MessageBox";
 import { OwnMessage } from "../../../components/message/OwnMessage";
+import { AttachButton, useReady } from "../../../components/message/Pictures";
 import { useReplace } from "../../../components/message/stash";
 import { useWait, WaitingList } from "../../../components/message/WaitingList";
 import { useEnd } from "../../../components/useEnd";
@@ -135,8 +136,8 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   useEffect(end, [end, agent.id, sent]);
   const edit = useReplace(draft, setDraft);
   const wait = useWait({ session_id: agent.id }, refresh, (message) => setDraft((now) => unless(now, message)));
+  const prompt = useReady(agent.id, draft);
   const submit = (now: boolean) => {
-    const prompt = ready(draft);
     if (!prompt) return;
     setDraft(EMPTY);
     if (busy) return void wait(prompt, now);
@@ -162,11 +163,12 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
           {problem.again && <Button variant="outlined" icon="refresh" onClick={onAgain}>Run again from here</Button>}
         </div>}
         <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
-          <MessageBox aria-label={`Message to ${agent.name}`} rows={2} value={draft} placeholder={waiting ? waitsFor(agent) : busy ? "Write the next message…" : "Ask the agent to continue, modify, or provide more details…"}
+          <MessageBox place={agent.id} aria-label={`Message to ${agent.name}`} rows={2} value={draft} placeholder={waiting ? waitsFor(agent) : busy ? "Write the next message…" : "Ask the agent to continue, modify, or provide more details…"}
             onChange={setDraft} onSend={submit} />
           <div className="row">
+            <AttachButton value={draft} onChange={setDraft} />
             <BoxHint busy={busy} steers={usesTools(agent)} idle={before.length ? `Also gets the latest answers of ${before.map((b) => b.name).join(", ")}.` : undefined} />
-            <button type="submit" className="wf-send" aria-label={`Send message to ${agent.name}`} disabled={!ready(draft)}>{busy && !ready(draft) ? <Spinner small /> : <Icon name="send" size={18} />}</button>
+            <button type="submit" className="wf-send" aria-label={`Send message to ${agent.name}`} disabled={!prompt}>{busy && !prompt ? <Spinner small /> : <Icon name="send" size={18} />}</button>
           </div>
         </form>
       </section>
