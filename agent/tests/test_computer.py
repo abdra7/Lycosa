@@ -7,6 +7,7 @@ import json
 import stat
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -121,6 +122,13 @@ def test_the_picture_stands_apart(pc):
     assert done["result"] == {"window": "Mail"}
     assert base64.b64decode(done["picture"]["base64"]) == JPEG
     assert done["picture"]["sha256"] == hashlib.sha256(JPEG).hexdigest()
+
+
+def test_lycosas_own_browsers_are_named_so_that_none_is_taken_for_the_users(pc):
+    """Both can be the same program: the address opened in the user's (F-68)."""
+    pc.runner.browsers = SimpleNamespace(processes=lambda: [41, 42])
+    done = pc.run("open_website", url="https://example.com/")
+    assert done.result["own"] == [41, 42]
 
 
 def test_faults_are_said_and_secrets_stay_here(pc, monkeypatch):

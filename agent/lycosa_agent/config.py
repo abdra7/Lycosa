@@ -118,7 +118,8 @@ class AgentSettings(BaseSettings):
     browser_visible: bool = True
     browser_app: str = ""  # edge, chrome or brave; empty = the first that is there
     # Programs, windows, sound, screen, mouse and keyboard for the voice assistant (ADR-096).
-    # Lycosa's desktop app does it and gives its own path in computer_program.
+    # Lycosa's desktop app does it and gives its own path in computer_program, which also
+    # brings the window of the browser above to the front in a talk.
     computer_control: bool = False
     computer_program: str = ""
     # where checkpoints (copies taken before a change, for rollback) are kept;

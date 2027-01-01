@@ -1576,6 +1576,7 @@ class ToolRunner:
         workspace: str,
         approval: dict[str, Any] | None = None,
         agent_name: str = "",
+        watched: bool = False,
     ) -> ToolResult:
         started = time.monotonic()
         result = ToolResult(call_id=call_id, tool=tool, status="failed")
@@ -1583,7 +1584,9 @@ class ToolRunner:
             if tool in COMMAND_TOOLS:
                 return self._run_command_tool(result, started, tool, arguments, workspace, approval)
             if tool in BROWSER_TOOLS and self.browsers is not None:
-                self._run_browser_tool(result, tool, arguments, workspace, approval, agent_name)
+                self._run_browser_tool(
+                    result, tool, arguments, workspace, approval, agent_name, watched
+                )
                 result.duration_ms = int((time.monotonic() - started) * 1000)
                 return result
             if tool in COMPUTER_TOOLS and self.computer is not None:
@@ -1592,7 +1595,8 @@ class ToolRunner:
                 self.approvals.check(
                     approval, call_id=call_id, tool=tool, arguments=args, workspace=workspace
                 )
-                result.result, result.picture = self.computer.act(tool, args)
+                own = self.browsers.processes() if self.browsers is not None else []
+                result.result, result.picture = self.computer.act(tool, args, own)
                 result.status = "succeeded"
                 result.duration_ms = int((time.monotonic() - started) * 1000)
                 return result
@@ -1649,6 +1653,7 @@ class ToolRunner:
         workspace: str,
         approval: dict[str, Any] | None,
         agent_name: str = "",
+        watched: bool = False,
     ) -> None:
         assert self.browsers is not None
         definition = BROWSER_TOOLS[tool]
@@ -1671,7 +1676,9 @@ class ToolRunner:
         wanted = args.pop("path", None)
         if wanted is not None and ws.kind(wanted) != "absent":
             raise FsError("exists", f"already exists: {wanted}. Nothing was downloaded")
-        value = self.browsers.act(_agent_of(result.call_id), tool, {**args, **seen}, agent_name)
+        value = self.browsers.act(
+            _agent_of(result.call_id), tool, {**args, **seen}, agent_name, watched=watched
+        )
         if isinstance(value, Saved):
             path = wanted or _free_name(ws, value.name)
             checkpoint = self.checkpoints.take(ws, [path])

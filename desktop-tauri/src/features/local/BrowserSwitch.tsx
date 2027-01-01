@@ -40,7 +40,7 @@ export function BrowserSwitch({ status }: { status: StandaloneStatus }) {
             ...(app && !here.some((b) => b.id === app) ? [{ value: app, label: NAMES[app] ?? app }] : []),
           ]} />
       </SettingsRow>
-      <SettingsSwitch title="Show its window" on={saved.visible} disabled={busy} onChange={(visible) => void set({ sites: saved.sites, visible, app })} help="With the agent's mouse and name, so that you can see what it does." />
+      <SettingsSwitch title="Show its window" on={saved.visible} disabled={busy} onChange={(visible) => void set({ sites: saved.sites, visible, app })} help="With the agent's mouse and name, so that you can see what it does. In a talk with Prince its window always shows." />
       <div className="set-row wide"><div className="stack-8">
         <TextField label="Websites to open and read without a question" value={sites} onChange={setTyped} multiline rows={4} maxLength={10_000} placeholder={"github.com\n*.example.com"} help="One per line. *.example.com means every website that ends in .example.com. Every other website asks you first." />
         <div><Button variant="outlined" busy={busy} disabled={typed === null || typed.trim() === saved.sites} onClick={() => void set({ sites, visible: saved.visible, app })}>Save websites</Button></div>

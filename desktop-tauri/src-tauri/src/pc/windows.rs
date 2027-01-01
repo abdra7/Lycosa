@@ -46,17 +46,23 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
 };
 use windows::Win32::UI::Shell::{
-    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, SHCreateItemInKnownFolder,
-    ShellExecuteW, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    AssocQueryStringW, BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem,
+    SHCreateItemInKnownFolder, ShellExecuteW, ASSOCF_IS_PROTOCOL, ASSOCSTR_EXECUTABLE,
+    ASSOCSTR_FRIENDLYAPPNAME, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY,
+    SIGDN_PARENTRELATIVEPARSING,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
-    SetCursorPos, SetForegroundWindow, ShowWindow, WindowFromPoint, GA_ROOT, GWL_EXSTYLE,
-    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE, WS_EX_TOOLWINDOW,
+    EnumWindows, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    PostMessageW, SetCursorPos, SetForegroundWindow, SetWindowPos, ShowWindow, WindowFromPoint,
+    GA_ROOT, GWL_EXSTYLE, HWND_NOTOPMOST, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
-use super::{find, keys, plain, runs_commands, small, volume, Done, Outcome, Program, Request};
+use super::{
+    find, is_of, keys, opened, plain, plain_program, runs_commands, small, volume, way, Done,
+    Outcome, Program, Request, Window,
+};
 
 const ALT: u16 = 0x12;
 const SHIFT: u16 = 0x10;
@@ -64,6 +70,8 @@ const ENTER: u16 = 0x0D;
 const MAX_NAMES: usize = 120;
 /// How long a program may take to say what stands in its window.
 const NAMES_WITHIN: Duration = Duration::from_secs(4);
+/// One step of the mouse: its whole way takes 0.4 seconds.
+const MOUSE_STEP: Duration = Duration::from_millis(16);
 
 fn said(error: windows::core::Error) -> String {
     error.message().to_string()
@@ -83,7 +91,9 @@ pub fn act(request: &Request) -> Outcome {
     let place = || Some((a["x"].as_i64()? as i32, a["y"].as_i64()? as i32));
     match request.tool.as_str() {
         "open_program" => open_program(text("name")),
-        "open_website" => open_website(text("url")),
+        "open_website" => open_website(text("url"), &request.own),
+        // not one of the model's tools: the node agent asks for its own browser
+        "show_program" => show_program(a["process"].as_u64().unwrap_or(0) as u32),
         "list_windows" => Ok(json!({ "windows": listed() }).into()),
         "use_window" => use_window(text("title"), text("action")),
         "set_sound" => set_sound(text("action"), a["percent"].as_i64()),
@@ -202,39 +212,104 @@ fn open_program(name: &str) -> Outcome {
             names.join(", ")
         ));
     };
-    let before: Vec<isize> = windows_now().iter().map(|w| w.handle.0 as isize).collect();
+    let before = windows_now();
     start(&format!("shell:AppsFolder\\{}", program.id))?;
-    // one that was started from behind stays behind: bring its window to the front
-    let until = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < until {
-        std::thread::sleep(Duration::from_millis(250));
-        let new = windows_now()
-            .into_iter()
-            .find(|w| !before.contains(&(w.handle.0 as isize)));
-        if let Some(window) = new {
-            to_front(window.handle);
-            return Ok(json!({ "opened": program.name, "window": window.title }).into());
-        }
+    Ok(match show_opened(&before, &[], &[], Duration::from_secs(5)) {
+        Some(window) => json!({ "opened": program.name, "window": window.title }),
+        None => json!({ "opened": program.name, "note": "No new window showed up yet. It may have been open already" }),
     }
-    Ok(json!({ "opened": program.name, "note": "No new window showed up yet. It may have been open already" }).into())
+    .into())
 }
 
-fn open_website(url: &str) -> Outcome {
+/// What was started from behind stays behind, where the user doesn't see it (F-68). Bring the
+/// window to the front in which it opened, or else the one of `programs` that was used last.
+fn show_opened(
+    before: &[Window],
+    programs: &[String],
+    own: &[u32],
+    longest: Duration,
+) -> Option<Window> {
+    // a page that was open already changes nothing that can be seen
+    const SAME_AGAIN: Duration = Duration::from_millis(1_500);
+    let begun = Instant::now();
+    while begun.elapsed() < longest {
+        std::thread::sleep(Duration::from_millis(250));
+        let mut now = windows_now();
+        now.retain(|w| !own.contains(&w.process));
+        let last_used = || {
+            now.iter()
+                .find(|w| begun.elapsed() >= SAME_AGAIN && is_of(w, programs))
+        };
+        if let Some(window) = opened(before, &now, programs).or_else(last_used) {
+            to_front(window.handle());
+            return Some(window.clone());
+        }
+    }
+    None
+}
+
+/// The programs that open such an address here: by the file, and by the name that the user sees,
+/// because for one of the Store Windows names a file that only starts it.
+fn browsers_for(url: &str) -> Vec<String> {
+    let scheme = HSTRING::from(url.split(':').next().unwrap_or_default());
+    [ASSOCSTR_EXECUTABLE, ASSOCSTR_FRIENDLYAPPNAME]
+        .into_iter()
+        .filter_map(|what| {
+            let mut buffer = [0u16; 1024];
+            let mut length = buffer.len() as u32;
+            unsafe {
+                AssocQueryStringW(
+                    ASSOCF_IS_PROTOCOL,
+                    what,
+                    &scheme,
+                    w!("open"),
+                    Some(PWSTR(buffer.as_mut_ptr())),
+                    &mut length,
+                )
+            }
+            .ok()
+            .ok()?;
+            let end = buffer.iter().position(|&unit| unit == 0)?;
+            Some(plain_program(&String::from_utf16_lossy(&buffer[..end])))
+        })
+        .filter(|name| !name.is_empty())
+        .collect()
+}
+
+fn open_website(url: &str, own: &[u32]) -> Outcome {
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return Err("Only an address that begins with https:// or http://".into());
     }
+    let (before, browsers) = (windows_now(), browsers_for(url));
     start(url)?;
-    // the browser may take the address over only now
-    std::thread::sleep(Duration::from_millis(1_000));
-    Ok(json!({ "opened": url }).into())
+    // a browser that wasn't open takes longer than most programs
+    Ok(match show_opened(&before, &browsers, own, Duration::from_secs(10)) {
+        Some(window) => json!({ "opened": url, "window": plain(&window.title) }),
+        None => json!({ "opened": url, "note": "The window of the browser didn't come to the front. The user finds it in the taskbar" }),
+    }
+    .into())
+}
+
+/// Bring the window of Lycosa's own browser to the front, by the number of its program.
+fn show_program(process: u32) -> Outcome {
+    let until = Instant::now() + Duration::from_secs(3);
+    loop {
+        if let Some(window) = windows_now().iter().find(|w| w.process == process) {
+            return Ok(json!({ "front": to_front(window.handle()) }).into());
+        }
+        if Instant::now() >= until {
+            return Err("This program has no window".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 // --- windows -----------------------------------------------------------------------
 
-struct Window {
-    handle: HWND,
-    title: String,
-    program: String,
+impl Window {
+    fn handle(&self) -> HWND {
+        HWND(self.id as *mut _)
+    }
 }
 
 fn text_of(handle: HWND) -> String {
@@ -243,12 +318,18 @@ fn text_of(handle: HWND) -> String {
     String::from_utf16_lossy(&buffer[..length.max(0) as usize])
 }
 
-/// The file of the program that a window belongs to.
+/// The number of the program that a window belongs to.
+fn process_of(handle: HWND) -> u32 {
+    let mut id = 0;
+    unsafe { GetWindowThreadProcessId(handle, Some(&mut id)) };
+    id
+}
+
+/// The file of that program.
 fn file_of(handle: HWND) -> String {
     unsafe {
-        let mut id = 0;
-        GetWindowThreadProcessId(handle, Some(&mut id));
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else {
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process_of(handle))
+        else {
             return String::new();
         };
         let mut buffer = [0u16; 1024];
@@ -306,9 +387,10 @@ fn windows_now() -> Vec<Window> {
                 IsWindowVisible(handle).as_bool() && hidden == 0 && style & WS_EX_TOOLWINDOW.0 == 0
             })
             .map(|handle| Window {
-                handle,
+                id: handle.0 as isize,
                 title: text_of(handle),
                 program: program_of(handle),
+                process: process_of(handle),
             })
             .filter(|w| !w.title.trim().is_empty() && w.title != "Program Manager")
             .collect()
@@ -335,7 +417,17 @@ fn to_front(handle: HWND) -> bool {
         let _ = send(&[key(ALT, false), key(ALT, true)]);
         let _ = SetForegroundWindow(handle);
         std::thread::sleep(Duration::from_millis(150));
-        GetForegroundWindow() == handle
+        if GetForegroundWindow() == handle {
+            return true;
+        }
+        // Windows refused it. Above the others the user sees it all the same
+        if GetWindowLongPtrW(handle, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 == 0 {
+            for place in [HWND_TOPMOST, HWND_NOTOPMOST] {
+                let still = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+                let _ = SetWindowPos(handle, Some(place), 0, 0, 0, 0, still);
+            }
+        }
+        false
     }
 }
 
@@ -359,27 +451,28 @@ fn use_window(title: &str, action: &str) -> Outcome {
             json!(listed())
         ));
     };
-    if action == "close" && is_lycosa(window.handle) {
+    if action == "close" && is_lycosa(window.handle()) {
         return Err("Lycosa itself is closed by the user only".into());
     }
     unsafe {
         match action {
             "minimize" => {
-                let _ = ShowWindow(window.handle, SW_MINIMIZE);
+                let _ = ShowWindow(window.handle(), SW_MINIMIZE);
             }
             "maximize" => {
-                let _ = ShowWindow(window.handle, SW_MAXIMIZE);
-                to_front(window.handle);
+                let _ = ShowWindow(window.handle(), SW_MAXIMIZE);
+                to_front(window.handle());
             }
             "close" => {
-                PostMessageW(Some(window.handle), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(said)?;
+                PostMessageW(Some(window.handle()), WM_CLOSE, WPARAM(0), LPARAM(0))
+                    .map_err(said)?;
                 std::thread::sleep(Duration::from_millis(600));
-                if windows_now().iter().any(|w| w.handle == window.handle) {
+                if windows_now().iter().any(|w| w.id == window.id) {
                     return Ok(json!({ "window": window.title, "note": "It is still open. It may ask the user something, such as to save" }).into());
                 }
             }
             _ => {
-                if !to_front(window.handle) {
+                if !to_front(window.handle()) {
                     return Err("Windows didn't let it come to the front. A click on it in the taskbar does".into());
                 }
             }
@@ -515,25 +608,36 @@ fn refused_for_text() -> Option<String> {
     None
 }
 
-fn click((x, y): (i32, i32), right: bool, twice: bool) -> Outcome {
-    unsafe {
-        let under = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
-        if let Some(why) = refused(under) {
-            return Err(why);
-        }
-        SetCursorPos(x, y).map_err(said)?;
-        std::thread::sleep(Duration::from_millis(60));
-        let (down, up) = if right {
-            (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
-        } else {
-            (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
-        };
-        for _ in 0..if twice { 2 } else { 1 } {
-            send(&[mouse(down, 0), mouse(up, 0)])?;
-            std::thread::sleep(Duration::from_millis(60));
-        }
-        Ok(json!({ "clicked": true, "window": text_of(under) }).into())
+/// The mouse goes there so that the user can follow it.
+fn go_to(place: (i32, i32)) -> Result<(), String> {
+    let mut from = POINT::default();
+    unsafe { GetCursorPos(&mut from) }.map_err(said)?;
+    for (x, y) in way((from.x, from.y), place) {
+        unsafe { SetCursorPos(x, y) }.map_err(said)?;
+        std::thread::sleep(MOUSE_STEP);
     }
+    Ok(())
+}
+
+fn click((x, y): (i32, i32), right: bool, twice: bool) -> Outcome {
+    let under = || {
+        let window = unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) };
+        refused(window).map_or(Ok(window), Err)
+    };
+    under()?;
+    go_to((x, y))?;
+    std::thread::sleep(Duration::from_millis(60));
+    let window = under()?; // another one may have come there meanwhile
+    let (down, up) = if right {
+        (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+    } else {
+        (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+    };
+    for _ in 0..if twice { 2 } else { 1 } {
+        send(&[mouse(down, 0), mouse(up, 0)])?;
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    Ok(json!({ "clicked": true, "window": text_of(window) }).into())
 }
 
 /// Whether the cursor is in a field for a password.
@@ -600,15 +704,13 @@ fn press_keys(text: &str) -> Outcome {
 }
 
 fn scroll(up: bool, place: Option<(i32, i32)>) -> Outcome {
-    unsafe {
-        if let Some((x, y)) = place {
-            SetCursorPos(x, y).map_err(said)?;
-        } else {
-            let mut area = RECT::default();
-            let front = GetForegroundWindow();
-            if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(front, &mut area).is_ok() {
-                let _ = SetCursorPos((area.left + area.right) / 2, (area.top + area.bottom) / 2);
-            }
+    if let Some(place) = place {
+        go_to(place)?;
+    } else {
+        let mut area = RECT::default();
+        if unsafe { GetWindowRect(GetForegroundWindow(), &mut area) }.is_ok() {
+            let middle = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
+            let _ = go_to(middle);
         }
     }
     let turn = if up { 120 } else { -120 };

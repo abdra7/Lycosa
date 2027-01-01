@@ -13,7 +13,7 @@ import pytest
 import respx
 from sqlalchemy import select
 
-from app.agent_runtime import runtime, screen
+from app.agent_runtime import runtime, screen, voice
 from app.agent_runtime.spoken import yes_or_no
 from app.llm.live import setup_of
 from app.llm.types import ToolSpec
@@ -173,6 +173,32 @@ async def test_a_talk_gets_a_token_for_one_line_and_never_the_key(talk, caplog):
     assert {"open_program", "click_screen", "open_in_lycosa", "end_talk", "delete_file"} <= names
     for event in await talk.events("talk", "user", "assistant", "tool_call"):
         assert TOKEN not in json.dumps(event)
+
+
+async def test_what_the_user_wants_to_see_opens_in_their_own_browser(talk):
+    """Found live (F-68): it opened pages where the user didn't see them."""
+
+    async def told(*tools):
+        talk.listing = {**TOOLS, "tools": [*TOOLS["tools"], *tools]}
+        await talk.begin()
+        return talk.line["setup"]["setup"]["systemInstruction"]["parts"][0]["text"]
+
+    own = tool("browser_open", "browser", "url", url={"type": "string"})
+    assert voice.TWO_BROWSERS in await told(*PC, own)
+    assert voice.TWO_BROWSERS not in await told(*PC)
+    assert voice.TWO_BROWSERS not in await told(own)
+
+
+async def test_lycosas_own_browser_is_told_that_the_user_watches(talk):
+    """Then it has a window, in front of the others (F-68)."""
+    own = tool("browser_open", "browser", "url", url={"type": "string"})
+    talk.listing = {**TOOLS, "tools": [*TOOLS["tools"], own]}
+    look = {"site": "example.com", "what": "https://example.com/", "refuse": None}
+    look |= {"ask": False, "remember": True, "plan": True}
+    talk.mock.post(f"{AGENT}/tools/look-browser").mock(return_value=httpx.Response(200, json=look))
+    await talk.begin()
+    await talk.call("browser_open", url="https://example.com/")
+    assert [(d["tool"], d["watched"]) for d in talk.done()] == [("browser_open", True)]
 
 
 async def test_another_line_goes_on_with_the_same_talk(talk):

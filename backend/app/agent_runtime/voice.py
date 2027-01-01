@@ -161,6 +161,12 @@ NO_PC = (
     "Programs, sound, mouse and keyboard are off. The user can turn them on in Lycosa under "
     "Settings, Voice assistant, On this computer. Don't use a command instead."
 )
+# found live (F-68): a page that the user wanted to see opened in Lycosa's own browser
+TWO_BROWSERS = (
+    "There are two browsers. When the user wants a page opened or shown, use open_website: it "
+    "opens in their own browser, with their sign-ins. browser_open is a browser of yours, only "
+    "for reading a page yourself or working on it."
+)
 NEEDS_YES = {
     "status": "needs_yes",
     "next": "Ask the user now in one short question whether you should do exactly this. Then "
@@ -286,6 +292,8 @@ def system(
         parts.append(FOLDER_NOTE.format(folder=session.workspace))
         has_pc = any(t.get("risk") in runtime.OF_THE_VOICE for t in tools)
         parts.append(PC_NOTE if has_pc else NO_PC)
+        if {"open_website", "browser_open"} <= {t["id"] for t in tools}:
+            parts.append(TWO_BROWSERS)
     else:
         parts.append(NO_TOOLS.format(why=why))
     if now:

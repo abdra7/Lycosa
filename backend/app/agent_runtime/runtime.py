@@ -1851,6 +1851,8 @@ async def _execute(
         _set_state(session, browser_used=True)
         # beside its mouse in the browser; a computer from before doesn't read it
         body["agent_name"] = str(session.state.get("bot") or session.title or "")[:200]
+        if session.state.get("voice"):
+            body["watched"] = True  # its window shows, in front of the others (F-68)
         looks.acted(session.id)
     if risk in (DESTRUCTIVE, COMMAND, EXTERNAL, BROWSER, POINT, *OF_THE_VOICE):
         # the agent runs destructive actions, commands and MCP tools only with this

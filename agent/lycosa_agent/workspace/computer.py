@@ -13,6 +13,7 @@ import os
 import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -32,9 +33,18 @@ class Computer:
     def available(self) -> bool:
         return sys.platform == "win32" and self.program is not None and self.program.is_file()
 
-    def act(self, tool: str, arguments: dict[str, Any]) -> tuple[Any, dict[str, Any] | None]:
-        """(what it says, a picture of the screen or None)."""
-        request = json.dumps({"tool": tool, "arguments": arguments}, ensure_ascii=True)
+    def show(self, process: int) -> None:
+        """Bring the window of Lycosa's own browser to the front. Windows lets nothing that
+        runs in the background do it alone."""
+        self.act("show_program", {"process": process})
+
+    def act(
+        self, tool: str, arguments: dict[str, Any], own: Sequence[int] = ()
+    ) -> tuple[Any, dict[str, Any] | None]:
+        """(what it says, a picture of the screen or None). `own`: the browsers that Lycosa
+        leads, so that none of them is taken for the user's."""
+        asked = {"tool": tool, "arguments": arguments, **({"own": list(own)} if own else {})}
+        request = json.dumps(asked, ensure_ascii=True)
         # a program that is opened gets this environment too
         env = {
             k: v

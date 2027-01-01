@@ -129,6 +129,7 @@ def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None
         if settings.checkpoint_dir
         else (Path.home() / ".lycosa-agent" / "checkpoints")
     )
+    computer = Computer(settings.computer_program)
     try:
         runner = ToolRunner(
             settings.workspace_roots,
@@ -137,11 +138,14 @@ def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None
             commands=settings.agent_commands,
             mcp=_mcp_servers(settings),
             browsers=Browsers(
-                settings.browser_sites, visible=settings.browser_visible, app=settings.browser_app
+                settings.browser_sites,
+                visible=settings.browser_visible,
+                app=settings.browser_app,
+                front=computer.show if computer.available() else None,
             )
             if settings.browser
             else None,
-            computer=Computer(settings.computer_program) if settings.computer_control else None,
+            computer=computer if settings.computer_control else None,
         )
     except (OSError, ValueError) as exc:
         raise Problem(

@@ -15,7 +15,7 @@ that need a program to show anything, and for doing something on a page.
 |---|---|
 | `LYCOSA_BROWSER=true` | turns it on |
 | `LYCOSA_BROWSER_SITES=github.com,*.example.com` | the websites on your list |
-| `LYCOSA_BROWSER_VISIBLE=false` | hides its window |
+| `LYCOSA_BROWSER_VISIBLE=false` | hides its window, but not in a talk with [Prince](VOICE.md) |
 | `LYCOSA_BROWSER_APP=brave` | which browser: `edge`, `chrome` or `brave`; without it the first that is there |
 
 It counts for the bots and CLI sessions of this computer that have a folder. In a bot's

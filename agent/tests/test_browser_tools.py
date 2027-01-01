@@ -47,6 +47,8 @@ def runner(root, tmp_path):
 class Controller:
     """What the controller does: look, let the user decide, sign, send."""
 
+    watched = False  # a talk with the voice assistant
+
     def __init__(self, runner, root):
         self.runner, self.workspace, self.count = runner, str(root.resolve()), 0
 
@@ -78,6 +80,7 @@ class Controller:
             arguments=arguments,
             workspace=self.workspace,
             approval=approval,
+            watched=self.watched,
         )
 
 
@@ -214,7 +217,7 @@ def test_the_answer_with_a_picture_is_the_example_that_the_controller_reads(
 ):
     data = base64.b64decode(EXAMPLE["picture"]["base64"])
     given = Picture(data, EXAMPLE["picture"]["line"], EXAMPLE["result"]["content"])
-    monkeypatch.setattr(runner.browsers, "act", lambda *_: given)
+    monkeypatch.setattr(runner.browsers, "act", lambda *_, **__: given)
     call = {"tool": "browser_look", "arguments": {}, "workspace": str(root.resolve())}
     answer = runner.run(call_id="c1.aaaaaaaaaaaa", **call).public()
     assert {**answer, "duration_ms": 0} == EXAMPLE

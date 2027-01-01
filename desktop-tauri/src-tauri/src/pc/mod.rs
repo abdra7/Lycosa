@@ -22,6 +22,9 @@ pub struct Request {
     pub tool: String,
     #[serde(default)]
     pub arguments: Value,
+    /// The browsers that Lycosa leads, by their number: none of them is the user's own.
+    #[serde(default)]
+    pub own: Vec<u32>,
 }
 
 /// What a tool says, and a picture of the screen with `look_at_screen`.
@@ -127,6 +130,58 @@ pub fn find<'a>(programs: &'a [Program], wanted: &str) -> Option<&'a Program> {
         .map(|(_, p)| p)
 }
 
+/// A window that the taskbar shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Window {
+    pub id: isize,
+    pub title: String,
+    pub program: String,
+    pub process: u32,
+}
+
+/// The name of a program's file as people compare it: "C:\\…\\Chrome.EXE" is chrome.
+pub fn plain_program(file: &str) -> String {
+    let name = file.rsplit('\\').next().unwrap_or_default().to_lowercase();
+    name.strip_suffix(".exe").unwrap_or(&name).to_owned()
+}
+
+/// Whether a window belongs to one of these programs.
+pub fn is_of(window: &Window, programs: &[String]) -> bool {
+    programs.contains(&plain_program(&window.program))
+}
+
+/// The window in which something opened (F-68): a new one, or one of `programs` that shows
+/// something else now, as a browser does with a new tab. Without programs any new one counts.
+pub fn opened<'a>(before: &[Window], now: &'a [Window], programs: &[String]) -> Option<&'a Window> {
+    now.iter().find(|w| {
+        let old = before.iter().find(|b| b.id == w.id);
+        if programs.is_empty() {
+            old.is_none()
+        } else {
+            is_of(w, programs) && old.is_none_or(|b| b.title != w.title)
+        }
+    })
+}
+
+/// The way of the mouse to a place, for one step after the other. In one jump nobody sees where
+/// it went (F-68). It ends exactly at the place.
+pub fn way(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+    const STEPS: i32 = 25;
+    if from == to {
+        return vec![to];
+    }
+    (1..=STEPS)
+        .map(|n| {
+            // fast at first, slow at the end
+            let done = 1.0 - (1.0 - f64::from(n) / f64::from(STEPS)).powi(3);
+            let between = |a: i32, b: i32| {
+                (f64::from(a) + (f64::from(b) - f64::from(a)) * done).round() as i32
+            };
+            (between(from.0, to.0), between(from.1, to.1))
+        })
+        .collect()
+}
+
 /// The keys of "ctrl+shift+s" as Windows numbers them, the ones that are held first.
 pub fn keys(text: &str) -> Result<Vec<u16>, String> {
     let parts: Vec<&str> = text.split('+').collect();
@@ -196,8 +251,7 @@ pub fn runs_commands(program: &str) -> bool {
         "regedit",
         "mmc",
     ];
-    let name = program.to_lowercase();
-    SHELLS.contains(&name.strip_suffix(".exe").unwrap_or(&name))
+    SHELLS.contains(&plain_program(program).as_str())
 }
 
 /// The size of the picture that a model gets of a screen, and how much smaller it is.
@@ -344,6 +398,53 @@ mod tests {
     #[test]
     fn a_request_is_read_with_and_without_arguments() {
         let request: Request = serde_json::from_str(r#"{"tool":"list_windows"}"#).unwrap();
-        assert!(request.arguments.is_null());
+        assert!(request.arguments.is_null() && request.own.is_empty());
+        let request: Request =
+            serde_json::from_str(r#"{"tool":"open_website","own":[41,42]}"#).unwrap();
+        assert_eq!(request.own, [41, 42]);
+    }
+
+    fn window(id: isize, title: &str, program: &str) -> Window {
+        Window {
+            id,
+            title: title.into(),
+            program: program.into(),
+            process: 1,
+        }
+    }
+
+    #[test]
+    fn the_window_that_something_opened_in_is_found() {
+        let browser = [plain_program(r"C:\Program Files\Chrome\Chrome.EXE")];
+        let notes = window(1, "Notes", "notepad.exe");
+        let before = [notes.clone(), window(2, "News - Chrome", "chrome.exe")];
+        let found = |now: &[Window], of: &[String]| opened(&before, now, of).map(|w| w.id);
+
+        assert_eq!(found(&before, &browser), None, "nothing happened yet");
+        let tab = [notes.clone(), window(2, "Maps - Chrome", "chrome.exe")];
+        assert_eq!(found(&tab, &browser), Some(2), "a new tab");
+        let new = [window(3, "Maps - Chrome", "chrome.exe"), before[1].clone()];
+        assert_eq!(found(&new, &browser), Some(3), "a new window");
+
+        let typed = [window(1, "*Notes", "notepad.exe"), before[1].clone()];
+        assert_eq!(found(&typed, &browser), None, "another program's window");
+        assert_eq!(found(&typed, &[]), None, "no new one");
+        let paint = [window(4, "Paint", "mspaint.exe"), notes];
+        assert_eq!(found(&paint, &browser), None);
+        assert_eq!(found(&paint, &[]), Some(4));
+    }
+
+    #[test]
+    fn the_mouse_goes_its_way_and_ends_at_the_place() {
+        for (from, to) in [((0, 0), (1900, 1000)), ((900, 20), (-1200, 700))] {
+            let steps = way(from, to);
+            assert!(steps.len() > 20, "{} steps are a jump", steps.len());
+            assert_eq!(steps.last(), Some(&to));
+            let far = |p: &(i32, i32)| (p.0 - to.0).abs() + (p.1 - to.1).abs();
+            assert!(steps.windows(2).all(|two| far(&two[1]) <= far(&two[0])));
+            let first = (steps[0].0 - from.0).abs() + (steps[0].1 - from.1).abs();
+            assert!(first * 4 < far(&from), "the first step is a jump: {first}");
+        }
+        assert_eq!(way((5, 5), (5, 5)), [(5, 5)], "it is there already");
     }
 }
