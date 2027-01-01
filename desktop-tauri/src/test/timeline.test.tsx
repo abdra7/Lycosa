@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { DEFAULT_CLI_SETTINGS, type CliSession } from "../api/cli";
 import { signedIn } from "./fakeTransport";
-import { renderApp } from "./render";
+import { openSteps, renderApp } from "./render";
 
 const NOW = "2026-12-26T07:00:00Z";
 const session = (changes: Partial<CliSession> = {}): CliSession => ({ id: "s1", workspace_id: "w1", name: "Searcher", archived: false, node_id: null, settings: DEFAULT_CLI_SETTINGS, tasks: [], agent: null, created_at: NOW, ...changes });
@@ -24,7 +24,8 @@ describe("the timeline", () => {
     await open(session({ settings, agent: { session_id: "a1", mode: "agent", status: "awaiting_approval", last_error: null } }), (fake) =>
       fake.route("GET /api/v1/agent/sessions/a1/events", events.map((e, i) => ({ ...e, seq: i + 1, created_at: NOW }))));
     const log = await screen.findByRole("log", { name: "Transcript for Searcher" });
-    await waitFor(() => expect(log.querySelector(".cli-agent-call, .cli-agent-result, .cli-approval")).not.toBeNull());
+    await waitFor(() => expect(log.querySelector(".steps-head, .cli-approval")).not.toBeNull());
+    if (log.querySelector(".steps-head")) await openSteps(log);
     return log;
   };
   const SEARCH = "mcp__lycosa_web__web_search";

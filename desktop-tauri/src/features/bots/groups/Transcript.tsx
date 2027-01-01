@@ -5,7 +5,7 @@ import type { Message } from "../../../api/attachments";
 import type { GroupMessage, GroupPage } from "../../../api/botGroups";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
-import { localTime } from "../../../api/format";
+import { localTime, shortTime } from "../../../api/format";
 import { Answer, type Person } from "../../../components/Answer";
 import { Icon } from "../../../components/icons";
 import { OwnMessage } from "../../../components/message/OwnMessage";
@@ -13,13 +13,15 @@ import { WaitingList } from "../../../components/message/WaitingList";
 import { Button, Spinner } from "../../../components/ui";
 import { useEnd } from "../../../components/useEnd";
 import { useAnswers } from "../../tasks/AgentAsks";
-import { AgentEventRow, Around, useDecidedApprovals, useUndoneCheckpoints, withThoughts } from "../../tasks/AgentTimeline";
+import { StepList, StepsHead, Working } from "../../tasks/Activity";
+import { AgentEventRow, Around, decidedIn, undoneIn, withThoughts } from "../../tasks/AgentTimeline";
+import { partsOf } from "../../tasks/steps";
 import { colorStyle } from "../../workflows/board/color";
 import { botIcon } from "../look";
 import { nameStyle } from "./nameColor";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
-import { didLine, shortTime } from "./words";
+import { didLine } from "./words";
 
 type Act = (what: () => Promise<unknown>) => Promise<boolean>;
 
@@ -57,7 +59,7 @@ export function Transcript({ page, works, acting, act, onOlder, refresh, onEdit 
           <p className="small muted">In a group a bot asks every time.{more ? " The next bot waits for your answer." : ""}</p>
         </Row>
       )}
-      {working && <div className="group-line" style={colorStyle(working.color)}><span className="wf-avatar"><Icon name={botIcon(working)} size={18} /></span><p className="wf-working"><Spinner small /> <bdi>{working.name}</bdi> is working…</p></div>}
+      {working && <div className="group-line" style={colorStyle(working.color)}><span className="wf-avatar"><Icon name={botIcon(working)} size={18} /></span><Working label={`${working.name} is working`} /></div>}
       <WaitingList list={page.waiting} who="the group" refresh={refresh} onEdit={onEdit} className="wf-you" />
       </div>
     </div>
@@ -95,8 +97,7 @@ function Line({ group, message: m, people, works, acting, act }: { group: string
     <Row bot={m} at={m.created_at}>
       <Answer className="group-text" text={m.text} people={people} />
       {m.plan && <PlanCard group={group} plan={m.plan} disabled={acting} act={act} />}
-      {(did || (m.steps && m.did)) && <p className="group-did small muted">{did && <><Icon name={did.icon} size={16} /> {did.text}</>}{m.steps && <button type="button" className="group-show" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? "Hide what it did" : "Show what it did"}</button>}</p>}
-      {open && m.steps && <Steps steps={m.steps} name={m.name ?? ""} works={works} acting={acting} act={act} />}
+      {m.steps && m.did ? <div className="steps"><StepsHead text={did ?? "What it did"} open={open} onToggle={() => setOpen(!open)} />{open && <Steps steps={m.steps} name={m.name ?? ""} works={works} acting={acting} act={act} />}</div> : did && <p className="steps-line">{did}</p>}
     </Row>
   );
 }
@@ -105,20 +106,18 @@ function Line({ group, message: m, people, works, acting, act }: { group: string
 function Steps({ steps, name, works, acting, act }: { steps: NonNullable<GroupMessage["steps"]>; name: string; works: boolean; acting: boolean; act: Act }) {
   const id = steps.session_id;
   const events = useQuery({ queryKey: ["agent", "events", id], queryFn: () => api.agentEvents(id, []), staleTime: 5_000 });
-  const decided = useDecidedApprovals(events.data);
-  const undone = useUndoneCheckpoints(events.data);
   const answers = useAnswers(events.data);
   if (events.isPending) return <Spinner small />;
   if (events.isError) return <p className="small muted">These steps aren't kept any more: {friendly(events.error)}</p>;
   const mine = withThoughts(events.data).filter((e) => e.seq > steps.after && e.seq <= steps.until && e.kind !== "user");
   const said = mine.filter((e) => e.kind === "assistant");
   const last = said[said.length - 1]; // the answer itself stands in the chat already
+  const from = Date.parse(mine[0]?.created_at ?? "") / 1000;
   return (
     <div className="group-steps" role="group" aria-label={`What ${name} did`}>
-      {mine.filter((e) => e !== last).map((e) => (
-        <AgentEventRow key={e.seq} event={e} session={id} name={name} decided={decided.has(String(e.payload["approval_id"]))} waiting={false} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
-          onDecide={() => {}} onAnswer={() => {}} onUndo={works ? undefined : (checkpoint) => void act(async () => { await api.rollbackAgentChange(id, checkpoint); await events.refetch(); })} />
-      ))}
+      {partsOf(mine.filter((e) => e !== last), decidedIn(events.data)).map((p) => p.kind === "steps"
+        ? <StepList key={p.events[0]!.seq} events={p.events} from={p.from || from} session={id} name={name} undone={undoneIn(events.data)} disabled={acting} onUndo={works ? undefined : (checkpoint) => void act(async () => { await api.rollbackAgentChange(id, checkpoint); await events.refetch(); })} />
+        : <AgentEventRow key={p.event.seq} event={p.event} session={id} name={name} decided={false} waiting={false} answers={answers} undone={false} disabled={acting} onDecide={() => {}} onAnswer={() => {}} />)}
       {last && <Around payload={last.payload} />}
     </div>
   );

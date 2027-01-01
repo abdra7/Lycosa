@@ -1,0 +1,42 @@
+/* One chat in the middle of the page (mockups 01, 06 and 07): a line with a dot for each turn,
+   the box below it, and what the computer does */
+.talk { --talk: 800px; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.talk-log { flex: 1; min-height: 0; overflow: auto; padding: 26px 28px 20px; user-select: text; }
+.talk-lines { max-width: var(--talk); margin: 0 auto; font-size: 14px; line-height: 1.6; }
+.talk-lines > :is(.error-text, .cli-background) { margin: 12px 0 0 28px; }
+.talk-empty { padding: 12vh 20px 0; text-align: center; }
+.talk-empty p { margin-top: 6px; }
+.turn { position: relative; padding: 0 0 26px 28px; }
+.turn::before { content: ""; position: absolute; left: 5px; top: 20px; bottom: -4px; border-left: 1px dashed color-mix(in srgb, var(--text-2) 45%, transparent); }
+.turn > .dot { position: absolute; left: 1px; top: 6px; width: 9px; height: 9px; box-shadow: 0 0 0 4px color-mix(in srgb, currentColor 9%, transparent); }
+.turn-who { display: flex; align-items: baseline; gap: 12px; margin: 0 0 3px; }
+.turn-who strong { min-width: 0; font-weight: 650; overflow-wrap: anywhere; }
+.turn-who time { flex: none; margin-inline-start: auto; font-size: 12.5px; color: var(--text-2); }
+.turn .cli-output { max-width: none; margin-bottom: 8px; }
+.turn > p { margin: 6px 0; overflow-wrap: anywhere; }
+.turn .cleared { margin-left: 28px; }
+.talk-own { display: flex; align-items: flex-start; gap: 8px; }
+.talk-own .own-text { flex: 1; }
+.talk-own > .icon-btn { flex: none; margin-top: -24px; margin-inline-end: 78px; }
+.talk-lines .waiting { justify-items: stretch; margin-left: 28px; }
+.talk-lines .wait { max-width: none; justify-items: stretch; }
+.talk-waits.own { padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; }
+
+.talk-foot { flex: none; padding: 0 28px; }
+.talk-foot > * { max-width: calc(var(--talk) + 24px); margin-inline: auto; }
+.talk-box { position: relative; display: flex; flex-direction: column; gap: 6px; padding: 13px 14px 10px 16px; border: 1px solid color-mix(in srgb, var(--text-2) 45%, var(--line)); border-radius: 18px; background: var(--glass); backdrop-filter: blur(14px); box-shadow: var(--float); font-size: 14px; line-height: 1.5; }
+.talk-box:focus-within { border-color: var(--link); }
+.talk-box > .message-box { flex: none; }
+.talk-tools { display: flex; align-items: center; gap: 8px; margin-left: -7px; }
+.talk-model { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 280px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font-size: 13px; cursor: pointer; }
+.talk-model svg { flex: none; color: var(--text-2); }
+.talk-model:hover:not(:disabled) { border-color: var(--text-2); }
+.talk-model:disabled { opacity: .55; cursor: default; }
+.talk-send { flex: none; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--primary); color: var(--on-primary); cursor: pointer; transition: background var(--fast) var(--ease); }
+.talk-send:hover:not(:disabled) { background: var(--primary-hover); }
+.talk-send:disabled { background: var(--chosen); color: var(--text-2); cursor: default; }
+.talk-send.stop { border: 1px solid var(--line); background: none; color: var(--text); }
+.talk-archived { flex-direction: row; align-items: center; gap: 10px; min-height: 54px; color: var(--text-2); }
+.talk-status { display: flex; align-items: center; gap: 16px; height: 30px; margin-block: 0; padding: 0 12px; font-size: 12px; color: var(--text-2); }
+.talk-status > span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+.talk-status .dot { width: 7px; height: 7px; }

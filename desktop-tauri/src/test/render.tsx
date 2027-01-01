@@ -1,6 +1,7 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
+import { expect } from "vitest";
 
 import { Root } from "../App";
 import { setTransport } from "../ipc/transport";
@@ -16,6 +17,14 @@ export function renderApp(fake: FakeTransport) {
   setTransport(fake);
   const client = newClient();
   return { ...render(<Root client={client} />), client };
+}
+
+/** What an agent did stands in one line: open it, and every step in it. */
+export async function openSteps(place: HTMLElement) {
+  const user = userEvent.setup();
+  const closed = () => place.querySelector<HTMLElement>(".steps-head [aria-expanded=false], .steps-row [aria-expanded=false]");
+  await waitFor(() => expect(place.querySelector(".steps-head")).not.toBeNull());
+  for (let next = closed(); next; next = closed()) await user.click(next);
 }
 
 const IN_SETTINGS = ["Usage", "Appearance", "About", "Providers", "Admin", "This computer"];

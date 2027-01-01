@@ -52,6 +52,8 @@ async def test_workspace_session_lifecycle_and_owner_isolation(client, auth, use
     assert restored.status_code == 200 and restored.json()["name"] == "Renamed"
     listed = await client.get(f"/api/v1/cli/workspaces/{w['id']}/sessions", headers=auth)
     assert listed.json()[0]["name"] == "Renamed"
+    # the list puts what was used last first
+    assert listed.json()[0]["used_at"] >= listed.json()[0]["created_at"]
 
     other = bearer(await login(client, OPERATOR_EMAIL))
     assert (await client.get("/api/v1/cli/workspaces", headers=other)).json() == []

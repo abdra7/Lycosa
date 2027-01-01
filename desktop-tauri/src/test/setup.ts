@@ -13,6 +13,14 @@ class NoopResizeObserver {
 }
 (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver ??= NoopResizeObserver;
 
+// the window as it opens at first (tauri.conf.json), for what depends on its width
+window.innerWidth = 1320;
+window.innerHeight = 860;
+window.matchMedia ??= ((query: string) => {
+  const least = Number(/min-width: (\d+)px/.exec(query)?.[1] ?? Infinity);
+  return { matches: window.innerWidth >= least, media: query, addEventListener: () => {}, removeEventListener: () => {} };
+}) as unknown as typeof window.matchMedia;
+
 afterEach(() => {
   cleanup();
   localStorage.clear();

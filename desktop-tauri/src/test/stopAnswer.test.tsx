@@ -17,7 +17,7 @@ const session = (changes: Partial<CliSession> = {}): CliSession => ({ id: "s1", 
 const STOP = "/api/v1/cli/sessions/s1/tasks/stop";
 
 describe("Stop for a plain answer", () => {
-  it("is on the session's card from the moment it was sent, and says Stopped, not failed", async () => {
+  it("is in the session from the moment it was sent, and says Stopped, not failed", async () => {
     let now = session();
     let finish!: (task: TaskInfo) => void;
     const fake = signedIn()
@@ -35,7 +35,7 @@ describe("Stop for a plain answer", () => {
     await waitFor(() => expect(command).toBeEnabled());
     expect(fake.apiCall("POST", STOP)).toHaveLength(1);
     const log = screen.getByRole("log", { name: "Transcript for Counter" });
-    expect(log).toHaveTextContent("›Count to 1000stopped");
+    expect(log).toHaveTextContent(/Count to 1000.*Stopped\./);
     expect(log).not.toHaveTextContent("failed");
     expect(log.querySelector(".error-text")).toBeNull();
     expect(screen.queryByRole("button", { name: "Stop Counter" })).toBeNull();

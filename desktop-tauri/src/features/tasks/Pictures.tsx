@@ -12,7 +12,7 @@ import { useSeen } from "../../components/useSeen";
 export interface Mouse { x: number; y: number }
 interface Shown { id: string; line: string; mouse?: Mouse }
 
-const picturesOf = (events: AgentEvent[] | undefined): Shown[] =>
+export const picturesOf = (events: readonly AgentEvent[] | undefined): Shown[] =>
   (events ?? []).filter((e) => e.kind === "tool_result" && e.payload["picture_id"]).map((e) => ({ id: String(e.payload["picture_id"]), line: String(e.payload["picture"]), mouse: e.payload["mouse"] as Mouse | undefined }));
 
 /** Which of them the controller still has: one question for a whole chat, asked again
@@ -49,6 +49,26 @@ export function PagePicture({ session, id, line, mouse, name }: { session: strin
     {src ? <button type="button" aria-label={`Open ${line}`} onClick={() => setOpen(true)}><img src={src} alt={line} />{mouse && <AgentMouse at={mouse} name={name} />}</button> : <span className="page-picture-wait" />}
     {open && <PagePictureView session={session} name={name} first={id} pictures={all.filter((p) => kept.data?.pictures.includes(p.id))} onClose={() => setOpen(false)} />}
   </div>;
+}
+
+/** The last pictures of some steps, small, and how many more there are. */
+export function SmallPictures({ session, events, name }: { session: string; events: readonly AgentEvent[]; name: string }) {
+  const all = picturesOf(events);
+  const kept = useKept(session, all[all.length - 1]!.id);
+  const there = all.filter((p) => kept.data?.pictures.includes(p.id));
+  const [open, setOpen] = useState<string | null>(null);
+  if (!there.length) return null;
+  const more = there.length - 3;
+  return <span className="steps-pictures">
+    {more > 0 && <button type="button" className="muted" aria-label={`Open the other ${more} pictures`} onClick={() => setOpen(there[0]!.id)}>+{more}</button>}
+    {there.slice(-3).map((p) => <SmallPicture key={p.id} session={session} picture={p} onOpen={() => setOpen(p.id)} />)}
+    {open && <PagePictureView session={session} name={name} first={open} pictures={there} onClose={() => setOpen(null)} />}
+  </span>;
+}
+
+function SmallPicture({ session, picture, onOpen }: { session: string; picture: Shown; onOpen: () => void }) {
+  const { src } = usePicture(session, picture.id, true);
+  return <button type="button" aria-label={`Open ${picture.line}`} title={picture.line} onClick={onOpen}>{src && <img src={src} alt="" />}</button>;
 }
 
 /** The big picture, with the ones before and after it. */

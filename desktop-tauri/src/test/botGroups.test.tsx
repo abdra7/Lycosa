@@ -10,7 +10,8 @@ import { directionOf, pieces, suggested, withName } from "../features/bots/group
 import { typing } from "../components/message/typing";
 import { contrast, readable } from "../features/bots/groups/nameColor";
 import { joined } from "../features/bots/groups/useGroup";
-import { didLine, feedOf, shortTime } from "../features/bots/groups/words";
+import { shortTime } from "../api/format";
+import { didLine, feedOf } from "../features/bots/groups/words";
 import { apiError, signedIn, type FakeTransport } from "./fakeTransport";
 import { renderApp } from "./render";
 
@@ -113,11 +114,12 @@ describe("the chat", () => {
       event(1, "user", { text: "q" }), event(2, "tool_call", { tool: "read_file", arguments: { path: "a.txt" } }), event(9, "assistant", { text: "I read the notes." }), event(12, "tool_call", { tool: "read_file", arguments: { path: "later.txt" } }),
     ]));
     const user = await open(fake);
-    const show = await screen.findByRole("button", { name: "Show what it did" });
+    const show = await screen.findByRole("button", { name: /^Read 3 files/ });
     expect(fake.apiCalls.some((c) => c.path.includes("/events"))).toBe(false);
     await user.click(show);
     const steps = await screen.findByRole("group", { name: "What Research Bot did" });
-    expect(await within(steps).findByText("a.txt")).toBeInTheDocument();
+    await user.click(await within(steps).findByRole("button", { name: /Reading a file/ }));
+    expect(within(steps).getByText("a.txt")).toBeInTheDocument();
     expect(within(steps).queryByText("later.txt")).toBeNull();
   });
 
@@ -355,7 +357,7 @@ describe("what is said about the bots", () => {
   });
   it("says only what was counted", () => {
     expect(didLine(null)).toBeNull();
-    expect(didLine({ files_read: 1, commands: 2 })?.text).toBe("Ran 2 commands, read 1 file");
+    expect(didLine({ files_read: 1, commands: 2 })).toBe("Ran 2 commands, read 1 file");
     const feed = feedOf({ ...IDLE, messages: [line(1), line(2, { kind: "bot", bot_id: R, name: "A" }), line(3, { kind: "bot", bot_id: R, name: "B", did: { documents: 1 } }), line(4, { kind: "note", bot_id: R, name: "C" }), line(5, { kind: "note" })] });
     expect(feed.map((d) => `${d.bot.name} ${d.text}`)).toEqual(["C didn't answer", "B used 1 document", "A answered"]);
   });

@@ -233,6 +233,7 @@ class SessionOut(BaseModel):
     clears: list[ClearOut] = Field(default_factory=list)
     next_model: NextModelOut | None = None
     created_at: datetime
+    used_at: datetime  # when something last happened in it
 
 
 class SessionPrompt(WithAttachments):

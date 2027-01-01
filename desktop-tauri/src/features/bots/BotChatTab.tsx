@@ -1,8 +1,8 @@
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 
 import { attachmentsOf, EMPTY, type Message } from "../../api/attachments";
 import { botApi, type Bot, type BotChat } from "../../api/bots";
-import { agentIsBusy, cliApi, sessionIsRunning, stopOf, usesTools, waitsFor, type CliSession } from "../../api/cli";
+import { cliApi, sessionIsRunning, stopOf, usesTools, waitsFor, type CliSession } from "../../api/cli";
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
 import { heartbeatAge, localTime } from "../../api/format";
@@ -21,8 +21,9 @@ import { useEnd } from "../../components/useEnd";
 import { useToast } from "../../state/toast";
 import { clearedRows } from "../commands/Memory";
 import { useCommands } from "../commands/useCommands";
-import { TaskList, useAnswers } from "../tasks/AgentAsks";
-import { AgentAnswer, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints, withThoughts } from "../tasks/AgentTimeline";
+import { useAgentTalk, Working } from "../tasks/Activity";
+import { TaskList } from "../tasks/AgentAsks";
+import { AgentAnswer, BackgroundCommands, useAgentEvents, useBackgroundCommands, useTurn } from "../tasks/AgentTimeline";
 import { RunHere } from "../tasks/RunHere";
 import { TaskAnswer } from "../tasks/TaskAnswer";
 import { asSession, botIcon } from "./look";
@@ -38,9 +39,6 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const { confirm, element } = useConfirm();
   const session = chat ?? asSession(bot);
   const events = useAgentEvents(session);
-  const decided = useDecidedApprovals(events.data);
-  const undone = useUndoneCheckpoints(events.data);
-  const answers = useAnswers(events.data);
   const background = useBackgroundCommands(session, events.data);
   const [acting, setActing] = useState(false);
   const agentId = chat?.agent?.session_id;
@@ -54,15 +52,13 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
       if (agentId) void events.refetch();
     }
   };
+  const done = useAgentTalk({ session, name: bot.name, events: events.data, disabled: acting, act,
+    own: (e) => <You text={String(e.payload["text"])} pasted={attachmentsOf(e.payload)} at={e.created_at} />,
+    said: (e) => <Said bot={bot}><AgentAnswer className="wf-text" event={e} /></Said> });
   // plain answers and what the bot did with tools, in the order it happened
   const talk = [
-    ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn key={`t:${t.id}`} bot={bot} task={t} /> })),
-    ...withThoughts(agentId ? events.data : undefined).map((e) => ({ at: Date.parse(e.created_at), key: `e:${e.seq}`, node: e.kind === "user" ? <You key={`e:${e.seq}`} text={String(e.payload["text"])} pasted={attachmentsOf(e.payload)} at={e.created_at} /> : e.kind === "assistant" ? <Said key={`e:${e.seq}`} bot={bot}><AgentAnswer className="wf-text" event={e} /></Said> : (
-      <AgentEventRow key={`e:${e.seq}`} event={e} session={agentId!} name={bot.name} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
-        onDecide={(approval, decision, extra) => void act(() => api.decideAgentApproval(agentId!, approval, decision, extra))}
-        onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
-        onUndo={agentIsBusy(session) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />
-    ) })),
+    ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn bot={bot} task={t} /> })),
+    ...done,
     ...clearedRows(session),
   ].sort((a, b) => (a.at || 0) - (b.at || 0));
   const sent = sending.sent[open] ?? null;
@@ -114,9 +110,8 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
               <p className="muted">{bot.description || "Write your first message below."}</p>
             </div>
           )}
-          <RunHere session={session} act={act}>{talk.map((t) => t.node)}</RunHere>
-          {sent && !saved && <><You text={sent.text} pasted={sent.pasted} /><p className="wf-working"><Spinner small /> Working…</p></>}
-          {!sent && chat?.agent?.status === "running" && <p className="wf-working"><Spinner small /> Working…</p>}
+          <RunHere session={session} act={act}>{talk.map((t) => <Fragment key={t.key}>{t.node}</Fragment>)}</RunHere>
+          {sent && !saved && <><You text={sent.text} pasted={sent.pasted} /><Working /></>}
           {agentId && background.data && <BackgroundCommands commands={background.data} disabled={acting} onStop={(task) => void act(async () => { await api.stopAgentBackgroundCommand(agentId, task); await background.refetch(); })} />}
           <WaitingList list={chat?.waiting} who="the bot" refresh={refresh} onEdit={edit} className="wf-you" />
           {events.isError && <p className="error-text small">Could not load what the bot did: {friendly(events.error)}</p>}
@@ -161,7 +156,7 @@ const Turn = ({ bot, task }: { bot: Bot; task: TaskInfo }) => (
   <div className="wf-turn">
     <You text={taskPrompt(task)} pasted={attachmentsOf(task.payload)} at={task.queued_at} />
     <Said bot={bot}>
-      {!["succeeded", "failed"].includes(task.status) && <p className="wf-working"><Spinner small /> Working…</p>}
+      {!["succeeded", "failed"].includes(task.status) && <Working since={task.queued_at} />}
       <TaskAnswer task={task} className="wf-text" />
     </Said>
   </div>

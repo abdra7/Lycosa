@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { isApiError } from "../../api/errors";
@@ -36,6 +36,7 @@ import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
 import { LeftBar } from "./LeftBar";
 import { Palette, type Deed } from "./Palette";
 import { RightCards } from "./RightCards";
+import { SlotsProvider } from "./slots";
 import { TopBar } from "./TopBar";
 import "../../styles/settings.css";
 import "../../styles/shell.css";
@@ -81,7 +82,14 @@ export function Shell() {
 
   useNotice(asks);
   const [searching, setSearching] = useState(false);
-  const cards = useCards();
+  const cards = useSide("lycosa_right_cards", CARDS_ROOM);
+  // without the left bar one reads and writes, and nothing else is there
+  const list = useSide("lycosa_second_panel", PANEL_ROOM, bar.state === "hidden");
+  const [panel, setPanel] = useState<HTMLElement | null>(null);
+  const [title, setTitle] = useState<HTMLElement | null>(null);
+  const [cardsAt, setCardsAt] = useState<HTMLElement | null>(null);
+  const [hasPanel, setHasPanel] = useState(false);
+  const slots = useMemo(() => ({ panel, title, cards: cardsAt, onPanel: setHasPanel, chosen: list.close }), [panel, title, cardsAt, list.close]);
   const settings = useSettingsWay();
   const theme = useTheme();
 
@@ -95,45 +103,50 @@ export function Shell() {
   });
   const deeds: Deed[] = [
     { id: "bar", icon: "view", label: bar.state === "hidden" ? "Show the left bar" : "Hide the left bar", keys: "Ctrl \\", run: bar.toggle },
-    { id: "cards", icon: "view", label: cards.shown ? "Hide the cards at the right" : "Show the cards at the right", keys: "Ctrl J", run: cards.toggle },
+    { id: "cards", icon: "grid", label: cards.shown ? "Hide the cards at the right" : "Show the cards at the right", keys: "Ctrl J", run: cards.toggle },
+    ...(hasPanel ? [{ id: "list", icon: "list", label: list.shown ? "Hide the list" : "Show the list", run: list.toggle }] : []),
     { id: "theme", icon: theme.mode === "dark" ? "sun" : "moon", label: theme.mode === "dark" ? "Light mode" : "Dark mode", run: theme.toggle },
   ];
 
   return (
-    <div className={`shell bar-${bar.state}`}>
-      <TopBar bar={bar.state} onBar={bar.set} cards={cards.shown} onCards={cards.toggle} onSearch={() => setSearching(true)} connected={connected} waiting={asks.length} onWaiting={() => setHidden(new Set())} />
+    <SlotsProvider value={slots}><div className={`shell bar-${bar.state}`}>
+      <TopBar bar={bar.state} onBar={bar.set} panel={hasPanel ? list.shown : null} onPanel={list.toggle} title={setTitle} cards={cards.shown} onCards={cards.toggle} onSearch={() => setSearching(true)} connected={connected} waiting={asks.length} onWaiting={() => setHidden(new Set())} />
       <LeftBar bar={bar} asks={asks} onSettings={settings.enter} />
-      {settings.inside && <div className="second-panel"><SettingsList onLeave={settings.leave} /></div>}
+      {settings.inside && <div className="second-panel settings"><SettingsList onLeave={settings.leave} /></div>}
+      {hasPanel && list.shown && <div className={`second-panel${list.beside ? "" : " over"}`} ref={setPanel} onKeyDown={(e) => { if (!list.beside && e.key === "Escape" && !e.defaultPrevented) list.close(); }} />}
       <main className="main">
         <PageFault page={nav.view?.kind ?? nav.section} version={info?.version}>
           <Content />
         </PageFault>
       </main>
-      {cards.shown && <RightCards connected={connected} last={last} over={!cards.beside} onClose={cards.toggle} />}
+      {cards.shown && <RightCards connected={connected} last={last} over={!cards.beside} onClose={cards.close} slot={setCardsAt} />}
       <Corner>
         <AskCards asks={asks} hidden={hidden} onHide={(id) => setHidden((old) => new Set([...old, id]))} />
         <UpdateCard />
       </Corner>
       {searching && <Palette deeds={deeds} onClose={() => setSearching(false)} />}
-    </div>
+    </div></SlotsProvider>
   );
 }
 
-/** From this width on, the cards at the right stand beside the page. Below it they lie over it,
- * only when they are called, so that they never squeeze it. */
-const ROOM = "(min-width: 1440px)";
-function useCards() {
-  const [kept, keep] = useKept("lycosa_right_cards", true);
+/** A part at the side stands beside the page from its width on. Below it, it lies over the page,
+ * only when it is called, so that it never squeezes the page. */
+const CARDS_ROOM = "(min-width: 1440px)";
+const PANEL_ROOM = "(min-width: 1100px)";
+/** `hold`: it doesn't stand beside the page now, and can still be called. */
+function useSide(key: string, room: string, hold = false) {
+  const [kept, keep] = useKept(key, true);
   const [called, setCalled] = useState(false);
-  const [beside, setBeside] = useState(() => !!window.matchMedia?.(ROOM).matches);
+  const [fits, setFits] = useState(() => !!window.matchMedia?.(room).matches);
   useEffect(() => {
-    const room = window.matchMedia?.(ROOM);
-    if (!room) return;
-    const look = () => { setBeside(room.matches); setCalled(false); };
-    room.addEventListener("change", look);
-    return () => room.removeEventListener("change", look);
-  }, []);
-  return { beside, shown: beside ? kept : called, toggle: () => (beside ? keep(!kept) : setCalled(!called)) };
+    const wide = window.matchMedia?.(room);
+    if (!wide) return;
+    const look = () => { setFits(wide.matches); setCalled(false); };
+    wide.addEventListener("change", look);
+    return () => wide.removeEventListener("change", look);
+  }, [room]);
+  const beside = fits && !hold;
+  return { beside, shown: beside ? kept : called, toggle: () => (beside ? keep(!kept) : setCalled(!called)), close: useCallback(() => setCalled(false), []) };
 }
 
 /** Into Settings where one was last, and out to the page before it. */

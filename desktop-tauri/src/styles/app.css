@@ -16,6 +16,7 @@
   --error: #ef4444;
   /* the same meanings as text: the fills above are too light to read */
   --link: #1d4ed8;
+  --violet: #7c3aed;
   --success-text: #0f5f59;
   --warning-text: #92400e;
   --error-text: #b91c1c;
@@ -70,6 +71,7 @@
   --text: #e6eaf2;
   --text-2: #93a3bd;
   --link: var(--primary);
+  --violet: #b79bf7;
   --success-text: #5eead4;
   --warning-text: #f59e0b;
   --error-text: #f87171;
@@ -292,6 +294,9 @@ details.expander > .expander-body { padding: 12px 14px; }
 .page { padding: 16px 20px; }
 .page-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .menu { position: absolute; right: 0; top: calc(100% + 4px); min-width: 220px; background: var(--popup); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; z-index: 40; }
+.menu.floating { position: fixed; z-index: 70; right: auto; max-width: min(300px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; }
+.menu.floating > div + div { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
+.menu button:disabled { opacity: .45; cursor: default; }
 .menu button { width: 100%; text-align: left; display: flex; gap: 8px; align-items: center; border: 0; background: transparent; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .menu button:hover { background: var(--popup-hover); }
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
@@ -496,10 +501,9 @@ details.expander > .expander-body { padding: 12px 14px; }
 .field .message-box textarea { min-height: 6em; }
 
 /* drafts that were put aside, on the edge of a box, and messages that wait */
-:is(.wf-composer, .cli-input-wrap, .wf-prompt, .field):has(> .stash) { position: relative; }
+:is(.wf-composer, .talk-box, .wf-prompt, .field):has(> .stash) { position: relative; }
 /* the tab has a line of its own, so that it covers nothing of the chat */
-:is(.wf-composer, .group-box):has(> .stash) { margin-top: 33px; }
-.cli-composer:has(.stash) { padding-top: 33px; }
+:is(.wf-composer, .group-box, .talk-box):has(> .stash) { margin-top: 33px; }
 .stash { position: absolute; z-index: 7; right: 14px; bottom: 100%; font: 13px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--text); text-align: start; }
 .stash:has(.stash-list) { left: 14px; }
 .stash b { color: var(--link); font-weight: 600; }
@@ -513,10 +517,8 @@ details.expander > .expander-body { padding: 12px 14px; }
 .stash-head > :last-child { transform: rotate(180deg); }
 .waiting { display: grid; justify-items: end; gap: 10px; }
 .wait { display: grid; justify-items: end; gap: 4px; max-width: 80%; min-width: 0; }
-.cli-terminal .wait { max-width: 100%; width: 100%; }
 .wait .own.wf-you { max-width: 100%; margin-bottom: 0; }
 .wait .own.wf-you > .icon-btn { display: none; }
-.cli-terminal .wait > .own { width: 100%; }
 .wait.queued > .own { background: transparent; border: 1px dashed color-mix(in srgb, var(--link) 45%, var(--border)); }
 .wait p.wait-line { display: flex; align-items: center; gap: 6px; margin: 0; font: 12.5px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--text-2); }
 .wait p.wait-line.error-text { color: var(--error-text); }

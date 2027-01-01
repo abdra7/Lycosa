@@ -4,7 +4,8 @@ import { Button, IconButton } from "../../../components/ui";
 import { useNav } from "../../../state/nav";
 import { colorStyle } from "../../workflows/board/color";
 import { botIcon } from "../look";
-import { feedOf, shortTime } from "./words";
+import { shortTime } from "../../../api/format";
+import { feedOf } from "./words";
 
 /** Who is in the group, and what really happened. On a narrow window it opens over the chat. */
 export function GroupSide({ page, open, onClose, onAdd }: { page: GroupPage; open: boolean; onClose: () => void; onAdd: () => void }) {

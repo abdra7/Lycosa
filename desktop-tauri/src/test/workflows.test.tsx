@@ -326,7 +326,7 @@ describe("the board of agents", () => {
     const user = await openBoard(fake);
     await card("Lead");
     await user.click(screen.getByRole("button", { name: "CLI" }));
-    expect(await screen.findByRole("button", { name: "Workspace: agent-lab" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /workspace: agent-lab$/ })).toBeInTheDocument();
     expect(fake.apiCall("GET", "/api/v1/cli/workspaces").at(-1)!.query).toBeUndefined();
     expect(screen.queryByText("Lead")).not.toBeInTheDocument();
   });

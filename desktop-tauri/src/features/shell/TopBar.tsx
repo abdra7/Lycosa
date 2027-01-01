@@ -18,8 +18,8 @@ const NEXT_BAR: Record<BarState, { to: BarState; icon: string; label: string }> 
 
 /** The only header. Between its buttons the window can be held (components/WindowFrame).
  * `waiting`: how many agents wait for the user. A click brings their cards back. */
-export function TopBar({ bar, onBar, cards, onCards, onSearch, connected, waiting, onWaiting }: {
-  bar: BarState; onBar: (state: BarState) => void; cards: boolean; onCards: () => void; onSearch: () => void; connected: boolean; waiting: number; onWaiting: () => void;
+export function TopBar({ bar, onBar, panel, onPanel, title, cards, onCards, onSearch, connected, waiting, onWaiting }: {
+  bar: BarState; onBar: (state: BarState) => void; /** Null: the page has no list. */ panel: boolean | null; onPanel: () => void; /** Where the page says what is open. */ title: (place: HTMLElement | null) => void; cards: boolean; onCards: () => void; onSearch: () => void; connected: boolean; waiting: number; onWaiting: () => void;
 }) {
   const nav = useNav();
   const session = useSession();
@@ -27,8 +27,11 @@ export function TopBar({ bar, onBar, cards, onCards, onSearch, connected, waitin
   return (
     <header className="top-bar" aria-label="Application header">
       <IconButton icon={NEXT_BAR[bar].icon} label={NEXT_BAR[bar].label} onClick={() => onBar(NEXT_BAR[bar].to)} />
+      {panel !== null && <IconButton icon="list" label={panel ? "Hide the list" : "Show the list"} aria-pressed={panel} onClick={onPanel} />}
       <IconButton icon="back" label="Go back" disabled={!nav.before} onClick={() => nav.before?.()} />
       <IconButton icon="next" label="Go forward" disabled={!nav.after} onClick={() => nav.after?.()} />
+      <span className="spacer" />
+      <div className="top-title" ref={title} />
       <span className="spacer" />
       {!connected && <span className="chip small late-chip" title="Lycosa tries again by itself">connecting…</span>}
       {waiting > 0 && <button type="button" className="chip waiting-chip" title="Show their cards again" onClick={onWaiting}><Icon name="bell" size={16} />{waiting} wait{waiting === 1 ? "s" : ""} for you</button>}
@@ -38,7 +41,7 @@ export function TopBar({ bar, onBar, cards, onCards, onSearch, connected, waitin
         </span>
       )}
       <button type="button" className="find-button" onClick={onSearch}><Icon name="search" size={15} />Search<kbd>Ctrl K</kbd></button>
-      <IconButton icon="view" label={cards ? "Hide the cards at the right (Ctrl + J)" : "Show the cards at the right (Ctrl + J)"} aria-pressed={cards} onClick={onCards} />
+      <IconButton icon="grid" label={cards ? "Hide the cards at the right (Ctrl + J)" : "Show the cards at the right (Ctrl + J)"} aria-pressed={cards} onClick={onCards} />
       <Account />
     </header>
   );

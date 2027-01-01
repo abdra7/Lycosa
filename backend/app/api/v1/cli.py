@@ -517,6 +517,7 @@ def _session_out(
         next_model=after
         and NextModelOut(model=after["settings"]["model"], mode=after["agent"]["mode"]),
         created_at=session.created_at,
+        used_at=max(chat_history.aware(x.updated_at) for x in (session, agent) if x is not None),
     )
 
 
@@ -527,6 +528,9 @@ async def _whole_out(
     block: WorkflowBlock | None = None,
 ) -> SessionOut:
     """One session with all that belongs to it."""
+    for row in (session, agent):
+        if row is not None:  # the database sets it, and it isn't read back by itself
+            await db.refresh(row, ["updated_at"])
     waits = (await waiting.of(db, [session.id])).get(session.id, ())
     place = await db.get(CliWorkspace, session.workspace_id)
     return _session_out(session, await _tasks(db, session.id), agent, block, waits, place)

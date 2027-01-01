@@ -6,7 +6,7 @@ import { DEFAULT_CLI_SETTINGS, sessionTokens, type CliSession, type CliSettings,
 import type { ApiCall } from "../ipc/transport";
 import type { TaskInfo } from "../api/types";
 import { apiError, signedIn } from "./fakeTransport";
-import { renderApp } from "./render";
+import { openPage, openSteps, renderApp } from "./render";
 
 const workspace: CliWorkspace = { id: "w1", name: "Lycosa", created_at: "2026-11-06T10:00:00Z" };
 const makeSession = (id = "s1", name = "Session 1"): CliSession => ({ id, workspace_id: "w1", name, archived: false, node_id: null, settings: { ...DEFAULT_CLI_SETTINGS }, tasks: [], agent: null, created_at: "2026-11-06T10:00:00Z" });
@@ -40,11 +40,13 @@ function setupCli(initial = [makeSession()], initialWorkspaces = [workspace]) {
 }
 
 const openCli = async () => userEvent.setup().click(await screen.findByRole("button", { name: "CLI" }));
-const menuAction = async (name: string | RegExp) => {
+const menuAction = async (name: string | RegExp, of = "Workspace and session actions") => {
   const user = userEvent.setup();
-  await user.click(screen.getByRole("button", { name: "Workspace and session actions" }));
+  await user.click(screen.getByRole("button", { name: of }));
   await user.click(screen.getByRole("menuitem", { name }));
 };
+const list = () => within(screen.getByRole("navigation", { name: "Sessions" }));
+const openSession = async (name: string) => userEvent.setup().click(list().getByRole("button", { name: new RegExp(`^${name} ·`) }));
 
 describe("CLI sessions", () => {
   it("creates real workspaces and sessions, preselects the default route, and runs through the session API", async () => {
@@ -63,40 +65,66 @@ describe("CLI sessions", () => {
     await user.type(command, "Find the login component"); await user.click(screen.getByRole("button", { name: "Send to Login" }));
     expect(await screen.findByText("Answer: Find the login component")).toBeInTheDocument();
     expect(fake.apiCall("POST", "/api/v1/cli/sessions/s1/tasks")[0]!.body).toEqual({ prompt: "Find the login component" });
-    expect(screen.getByText("Tokens 124")).toBeInTheDocument();
-    expect(screen.getByLabelText("Node for Login")).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: /^Show the cards at the right/ }));
+    expect(screen.getByRole("region", { name: "This session" })).toHaveTextContent("Tokens124");
   });
 
-  it("persists node choice, renders unavailable nodes and restores submitted instructions after rejection", async () => {
-    const { fake } = setupCli([{ ...makeSession(), node_id: "gone" }]);
-    fake.route("GET /api/v1/nodes", [{ id: "n1", name: "Desk", status: "online" }, { id: "n2", name: "Offline", status: "offline" }]);
-    renderApp(fake); await openCli(); const user = userEvent.setup();
-    const picker = await screen.findByLabelText("Node for Session 1");
-    expect(picker).toHaveValue("gone"); expect(screen.getByRole("option", { name: "Unavailable node" })).toBeInTheDocument();
-    await user.selectOptions(picker, "n1");
-    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toEqual({ node_id: "n1" }));
+  it("returns a refused instruction to the box", async () => {
+    const { fake } = setupCli();
     fake.route("POST /api/v1/cli/sessions/:id/tasks", () => { throw apiError(422, "Selected node is unavailable"); });
-    await user.type(screen.getByLabelText("Command for Session 1"), "Keep my instruction");
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Command for Session 1"), "Keep my instruction");
     await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Selected node is unavailable");
     expect(screen.getByLabelText("Command for Session 1")).toHaveValue("Keep my instruction");
   });
 
-  it("supports independent concurrent sessions and locks the settings only on the running card", async () => {
-    const { fake } = setupCli([makeSession(), makeSession("s2", "Session 2")]);
+  it("shows one session at a time, and the others go on working", async () => {
+    const { fake } = setupCli([{ ...makeSession(), used_at: "2026-11-07T10:00:00Z" }, makeSession("s2", "Session 2")]);
     let finish!: (task: TaskInfo) => void;
     fake.route("POST /api/v1/cli/sessions/s1/tasks", () => new Promise<TaskInfo>((resolve) => { finish = resolve; }));
     renderApp(fake); await openCli(); const user = userEvent.setup();
-    await user.type(await screen.findByLabelText("Command for Session 1"), "Slow job");
+    await user.type(await screen.findByLabelText("Command for Session 1"), "Slow job"); // the one used last
     await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
     expect(screen.getByLabelText("Command for Session 1")).toBeEnabled(); // the next message can be written
     expect(screen.getByRole("button", { name: "Settings for Session 1" })).toBeDisabled();
-    expect(screen.getByLabelText("Command for Session 2")).toBeEnabled();
+    await openSession("Session 2");
+    expect(screen.queryByLabelText("Command for Session 1")).toBeNull();
+    expect(list().getByRole("button", { name: /^Session 1 ·/ })).toHaveAccessibleDescription("Working");
     await user.type(screen.getByLabelText("Command for Session 2"), "Quick job");
     await user.click(screen.getByRole("button", { name: "Send to Session 2" }));
     expect(await screen.findByText("Answer: Quick job")).toBeInTheDocument();
     await act(async () => finish(answer("t1", "Slow job")));
-    await waitFor(() => expect(screen.getByLabelText("Command for Session 1")).toBeEnabled());
+    await waitFor(() => expect(list().getByRole("button", { name: /^Session 1 ·/ })).not.toHaveAccessibleDescription("Working"));
+  });
+
+  it("says so when a session that isn't open any more was refused, and keeps its instruction", async () => {
+    const { fake } = setupCli([{ ...makeSession(), used_at: "2026-11-07T10:00:00Z" }, makeSession("s2", "Session 2")]);
+    let refuse!: (error: unknown) => void;
+    fake.route("POST /api/v1/cli/sessions/s1/tasks", () => new Promise((_, reject) => { refuse = reject; }));
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Command for Session 1"), "Slow job{Enter}");
+    await openSession("Session 2");
+    await act(async () => refuse(apiError(422, "No model there")));
+    expect(await screen.findByText("Session 1: No model there")).toBeInTheDocument();
+    await openSession("Session 1");
+    expect(screen.getByLabelText("Command for Session 1")).toHaveValue("Slow job");
+  });
+
+  it("puts those that wait for the user first, finds by name, and comes back to the one that was open", async () => {
+    const asks = { session_id: "ag", mode: "agent" as const, status: "awaiting_approval" as const, last_error: null };
+    const { fake } = setupCli([{ ...makeSession("s1", "Old one"), used_at: "2026-11-01T10:00:00Z" }, { ...makeSession("s2", "Waiting one"), agent: asks, used_at: "2026-11-01T09:00:00Z" }, { ...makeSession("s3", "New one"), used_at: new Date().toISOString() }]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", []);
+    renderApp(fake); await openCli(); const user = userEvent.setup();
+    await screen.findByLabelText("Command for New one");
+    const groups = list().getAllByRole("region").map((g) => [g.getAttribute("aria-label"), within(g).getAllByRole("button", { name: / ·/ }).map((b) => b.textContent!.split(" ·")[0])]);
+    expect(groups).toEqual([["Needs you", ["Waiting one"]], ["Today", ["New one"]], ["Earlier", ["Old one"]]]);
+    await user.keyboard("{Escape}");
+    await user.type(screen.getByRole("searchbox", { name: "Search sessions" }), "old{Enter}");
+    expect(await screen.findByLabelText("Command for Old one")).toBeInTheDocument();
+    await openPage("Nodes"); await screen.findByRole("heading", { name: "Nodes", level: 1 });
+    await openCli();
+    expect(await screen.findByLabelText("Command for Old one")).toBeInTheDocument();
   });
 
   it("archives multiple sessions, restores them, and confirms deletion without affecting task history", async () => {
@@ -106,16 +134,20 @@ describe("CLI sessions", () => {
     await user.click(screen.getByRole("checkbox", { name: "Session 1" })); await user.click(screen.getByRole("checkbox", { name: "Session 2" }));
     await user.click(screen.getByRole("button", { name: "Archive selected" }));
     await screen.findByText("Start your first session"); expect(sessions().every((s) => s.archived)).toBe(true);
-    await menuAction("View archived sessions (2)");
-    expect(await screen.findByRole("heading", { name: "Archived Sessions (2)" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Archived (2)" }));
+    await openSession("Session 1");
     expect(screen.queryByLabelText("Command for Session 1")).not.toBeInTheDocument();
+    expect(screen.getByText("This session is archived.")).toBeInTheDocument();
     await menuAction("Restore sessions…"); await user.click(screen.getByRole("checkbox", { name: "Session 1" }));
     await user.click(screen.getByRole("button", { name: "Restore selected" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await menuAction("View active sessions");
-    await user.click(await screen.findByRole("button", { name: "Delete Session 1" }));
+    expect(await screen.findByLabelText("Command for Session 1")).toBeInTheDocument();
+    await menuAction("Archive", "Actions for Session 1");
+    await user.click(await screen.findByRole("button", { name: "Restore it" }));
+    await screen.findByLabelText("Command for Session 1");
+    await menuAction("Delete…", "Actions for Session 1");
     await user.click(screen.getByRole("button", { name: "Cancel" })); expect(fake.apiCall("DELETE", "/api/v1/cli/sessions/s1")).toHaveLength(0);
-    await user.click(screen.getByRole("button", { name: "Delete Session 1" }));
+    await menuAction("Delete…", "Actions for Session 1");
     await user.click(screen.getByRole("button", { name: "Delete session" }));
     await waitFor(() => expect(fake.apiCall("DELETE", "/api/v1/cli/sessions/s1")).toHaveLength(1));
   });
@@ -168,11 +200,11 @@ describe("CLI sessions", () => {
   it("switches between server-backed workspaces and rejects duplicate workspace names", async () => {
     const { fake } = setupCli([makeSession(), { ...makeSession("s2", "Research session"), workspace_id: "w2" }], [workspace, { ...workspace, id: "w2", name: "Research" }]);
     renderApp(fake); await openCli(); const user = userEvent.setup(); await screen.findByLabelText("Command for Session 1");
-    await user.click(screen.getByRole("button", { name: "Workspace: Lycosa" }));
-    await user.click(screen.getByRole("menuitem", { name: "Research" }));
+    await user.click(screen.getByRole("button", { name: "Open: Session 1, workspace: Lycosa" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Research" }));
     expect(await screen.findByLabelText("Command for Research session")).toBeInTheDocument();
     expect(screen.queryByLabelText("Command for Session 1")).not.toBeInTheDocument();
-    await menuAction("Add workspace");
+    await menuAction("Add workspace…");
     await user.type(screen.getByLabelText("Workspace name"), "research"); await user.click(screen.getByRole("button", { name: "Create" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("already exists");
   });
@@ -379,6 +411,8 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(screen.getByText("store.css")).toBeInTheDocument();
     expect(screen.getByText((_, el) => el?.tagName === "PRE" && el.textContent === "body {\n  margin: 0;\n}")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+    await openSteps(screen.getByRole("log"));
     expect(screen.getByText(/Undone: restored 1/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
   });
@@ -397,6 +431,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(within(card).getByText("prices.txt")).toBeInTheDocument();
     expect(within(card).getByRole("button", { name: "Approve" })).toBeEnabled();
     expect(card.textContent).not.toContain('{"');
+    await openSteps(screen.getByRole("log"));
     expect(screen.getByText("2 edits: menu.txt, prices.txt")).toBeInTheDocument();
   });
 
@@ -407,7 +442,9 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
       { seq: 2, kind: "knowledge", payload: { sources: [{ collection: "test", file: "venom.txt", score: 0.7 }, { collection: "test", file: "venom.txt", score: 0.5 }, { collection: "test", file: "paper.pdf", score: 0.3 }] }, created_at: at(2) },
     ]);
     renderApp(fake); await openCli();
-    expect(await screen.findByText("Knowledge: test/venom.txt, test/paper.pdf")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Used 2 documents" })).toBeInTheDocument();
+    await openSteps(screen.getByRole("log"));
+    expect(screen.getByText("Knowledge: test/venom.txt, test/paper.pdf")).toBeInTheDocument();
   });
 
   it("offers Update key when the agent's turn ends on a rejected key", async () => {
@@ -437,7 +474,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     fake.route("POST /api/v1/cli/sessions/:id/agent/messages", { ...agentSession("running"), settings: toolSettings("plan") })
       .route("GET /api/v1/agent/sessions/:id/events", [{ seq: 1, kind: "user", payload: { text: "List the files" }, created_at: at(1) }]);
     renderApp(fake); await openCli(); const user = userEvent.setup();
-    expect(await screen.findByText(`LYCOSA / Lycosa · Plan in ${LAB}`)).toBeInTheDocument();
+    expect(await screen.findByText(`Tell the agent what to do in ${LAB}.`)).toBeInTheDocument();
     await user.type(screen.getByLabelText("Command for Session 1"), "List the files");
     await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/cli/sessions/s1/agent/messages")[0]!.body).toEqual({ prompt: "List the files" }));
@@ -479,6 +516,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     const text = log.textContent ?? "";
     expect(text.indexOf("Earlier question")).toBeLessThan(text.indexOf("make x.txt"));
     expect(text.indexOf("make x.txt")).toBeLessThan(text.indexOf("Created x.txt."));
+    await openSteps(log);
     expect(screen.getByText(/created x\.txt/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/rollback")[0]!.body).toEqual({ checkpoint_id: "a".repeat(32) }));
@@ -522,7 +560,9 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
         { seq: 2, kind: "tool_result", payload: { call_id: "c1", tool: "run_command", status: "succeeded", affected_paths: [], command: { command: "npm test", exit_code: 1, output, cwd: "." } }, created_at: at(2) },
       ]);
       renderApp(fake); await openCli(); const user = userEvent.setup();
-      expect(await screen.findByText("$ npm test")).toBeInTheDocument();
+      expect(await screen.findByText("· 1 failed")).toBeInTheDocument();
+      await openSteps(screen.getByRole("log"));
+      expect(screen.getByText("$ npm test")).toBeInTheDocument();
       expect(screen.getByText("exit 1")).toBeInTheDocument();
       expect(screen.getByText(/line 20/)).toBeInTheDocument();
       expect(screen.queryByText(/line 30/)).not.toBeInTheDocument();

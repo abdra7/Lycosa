@@ -1,0 +1,37 @@
+// Places of the frame that the open page fills: its list beside the left bar, its name in the
+// middle of the top bar, and its cards at the right. The page keeps its state and its data; only
+// where it draws is the frame's.
+
+import { createContext, useContext, useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+
+export interface Slots {
+  panel: HTMLElement | null;
+  title: HTMLElement | null;
+  cards: HTMLElement | null;
+  /** The page has a list, also while it is hidden. */
+  onPanel: (there: boolean) => void;
+  /** Something in the list was chosen: over the page, the list goes. */
+  chosen: () => void;
+}
+const Context = createContext<Slots>({ panel: null, title: null, cards: null, onPanel: () => {}, chosen: () => {} });
+export const SlotsProvider = Context.Provider;
+
+/** The list of a page, such as the sessions of the CLI. */
+export function SecondPanel({ label, children }: { label: string; children: ReactNode }) {
+  const { panel, onPanel } = useContext(Context);
+  useEffect(() => { onPanel(true); return () => onPanel(false); }, [onPanel]);
+  return panel && createPortal(<section className="panel-page" aria-label={label}>{children}</section>, panel);
+}
+export const useChosen = () => useContext(Context).chosen;
+
+/** What is open, in the middle of the top bar. */
+export function TopTitle({ children }: { children: ReactNode }) {
+  const { title } = useContext(Context);
+  return title && createPortal(children, title);
+}
+
+export function SideCards({ children }: { children: ReactNode }) {
+  const { cards } = useContext(Context);
+  return cards && createPortal(children, cards);
+}

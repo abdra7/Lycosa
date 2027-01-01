@@ -9,7 +9,7 @@ import type { CostKind } from "../api/types";
 import { costIn } from "../components/AnswerExtras";
 import { harmless, lineOf } from "../components/drawDiagram";
 import { signedIn, type FakeTransport } from "./fakeTransport";
-import { renderApp } from "./render";
+import { openSteps, renderApp } from "./render";
 
 const draw = vi.hoisted(() => vi.fn<(text: string, dark: boolean) => Promise<string>>());
 vi.mock("../components/drawDiagram", async (real) => ({ ...(await real<typeof import("../components/drawDiagram")>()), drawn: draw }));
@@ -142,7 +142,9 @@ describe("what stands around an answer", () => {
       event(1, "user", { text: "go" }), event(2, "thinking", { text: "one" }), event(3, "tool_call", { tool: "list_files", arguments: {} }), event(4, "thinking", { text: "two" }),
       event(5, "assistant", { text: "Done.", spent: { model: "m", prompt_tokens: null, completion_tokens: null, estimated: false, kind: "unknown", cost: null } }),
     ]));
-    expect(await screen.findAllByText("Thinking")).toHaveLength(2);
+    expect(await screen.findAllByText("Thinking")).toHaveLength(1); // of the answer; the other one is a step
+    await openSteps(screen.getByRole("log"));
+    expect(screen.getAllByRole("button", { name: /^Thought/ })).toHaveLength(1);
     expect(screen.getByText("m · cost unknown")).toBeInTheDocument();
     expect(screen.queryByText(/\$0/)).toBeNull();
   });

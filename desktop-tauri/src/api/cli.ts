@@ -78,6 +78,8 @@ export interface CliSession {
   /** It takes these when its work is done. */
   next_model?: { model: string | null; mode: AgentMode } | null;
   created_at: string;
+  /** When something last happened in it. */
+  used_at?: string;
 }
 
 export const DEFAULT_CLI_SETTINGS: CliSettings = {

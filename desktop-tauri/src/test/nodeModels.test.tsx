@@ -86,7 +86,7 @@ describe("choosing a computer's model", () => {
     const tasks = [{ id: "t1", type: "general", status: "succeeded", queued_at: "2026-11-06T10:00:00Z", payload: { prompt: "hi" }, result: { output: "hello", model: "small:1b", node_name: "Laptop" } }];
     renderApp(setup({ tasks }));
     await userEvent.setup().click(await screen.findByRole("button", { name: "CLI" }));
-    expect(await screen.findByText("succeeded · small:1b on Laptop")).toBeInTheDocument();
+    expect(await screen.findByText("small:1b on Laptop")).toBeInTheDocument();
   });
 });
 

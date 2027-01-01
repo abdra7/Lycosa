@@ -1,7 +1,7 @@
 // How often the CLI page asks (Sprint 21, F-19). Lycosa takes 120 requests a
 // minute from one computer, the page's and the local agent's together. Two
 // agents at work asked for their timelines once a second each, and the page
-// was refused, at times also a Stop or an approval.
+// was refused, at times also a Stop or an approval. Now one session is open at a time.
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
@@ -26,7 +26,7 @@ async function asked(...sessions: CliSession[]) {
   renderApp(fake);
   await userEvent.setup().click(await screen.findByRole("button", { name: "CLI" }));
   const count = () => fake.apiCalls.filter((c) => c.path.endsWith("/events")).length;
-  await waitFor(() => expect(count()).toBeGreaterThanOrEqual(sessions.length));
+  await waitFor(() => expect(count()).toBeGreaterThanOrEqual(1));
   const before = count();
   await new Promise((done) => setTimeout(done, 4_300));
   return count() - before;
@@ -38,10 +38,10 @@ it("asks once a second for one agent at work", async () => {
   expect(count).toBeLessThanOrEqual(5);
 }, 10_000);
 
-it("asks no more often for all of them together when several work", async () => {
+it("asks only for the one that is open when several work", async () => {
   const count = await asked(agent("a", "running"), agent("b", "running"), agent("c", "running"));
-  expect(count).toBeGreaterThanOrEqual(3); // each of them once in this time
-  expect(count).toBeLessThanOrEqual(6);
+  expect(count).toBeGreaterThanOrEqual(3);
+  expect(count).toBeLessThanOrEqual(5);
 }, 10_000);
 
 it("shows a question of an agent at once, though it asks for the list less often", async () => {
