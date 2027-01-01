@@ -27,15 +27,23 @@ class Reader:
 async def of_session(db: AsyncSession, actor: Actor, session: CliSession) -> Reader:
     """A bot's chat as its next message finds it: with the bot's settings of now."""
     bot = await db.get(Bot, session.workspace_id)
-    workspace = await db.get(CliWorkspace, session.workspace_id) if bot is not None else None
     settings = CliSettings.model_validate((bot or session).settings)
-    reader = await _of(db, actor, (workspace or session).name, settings, (bot or session).node_id)
+    if bot is not None:
+        reader = await of_bot(db, actor, bot)
+    else:
+        reader = await _of(db, actor, session.name, settings, session.node_id)
     state = await db.scalar(
         select(AgentSession.state).where(AgentSession.cli_session_id == session.id)
     )
     if settings.agent.mode != "chat" and (state or {}).get("blind"):  # its provider refused one
         return Reader(reader.name, False, reader.goes_to)
     return reader
+
+
+async def of_bot(db: AsyncSession, actor: Actor, bot: Bot) -> Reader:
+    workspace = await db.get(CliWorkspace, bot.workspace_id)
+    settings = CliSettings.model_validate(bot.settings)
+    return await _of(db, actor, workspace.name if workspace else "", settings, bot.node_id)
 
 
 async def _of(

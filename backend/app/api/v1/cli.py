@@ -1086,9 +1086,16 @@ async def read_attachment(
 async def read_picture_readers(
     place_id: uuid.UUID, db: DbDep, principal: OperatorDep
 ) -> list[PictureReader]:
-    """Who would get a picture that is sent here: in a chat, a group of bots or a workflow."""
+    """Who would get a picture that is sent here: in a chat, a group of bots or a workflow, or
+    in a bot's new chat, which isn't there before its first message."""
     actor = Actor.from_principal(principal)
-    mine = CliSession.workspace_id.in_(_owned_workspaces(principal))
+    owned = _owned_workspaces(principal)
+    bot = await db.scalar(
+        select(Bot).where(Bot.workspace_id == place_id, Bot.workspace_id.in_(owned))
+    )
+    if bot is not None:
+        return [PictureReader.model_validate(await picture_readers.of_bot(db, actor, bot))]
+    mine = CliSession.workspace_id.in_(owned)
     blocks = select(WorkflowBlock.session_id)
     sessions = await db.scalars(
         select(CliSession)

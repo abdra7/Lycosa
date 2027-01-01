@@ -126,6 +126,8 @@ async def test_a_model_known_to_be_blind_gets_no_message_with_a_picture(
         assert "can't see pictures" in refused["error"]["message"] and not models.asked
         (reader,) = await lab.call("GET", f"{CLI}/picture-readers/{chat.split('/')[-1]}")
         assert reader == {"name": bot, "sees": False, "goes_to": None}
+        # a new chat isn't there before its first message: then the bot itself is asked
+        assert await lab.call("GET", f"{CLI}/picture-readers/{lab.bots[bot]}") == [reader]
     assert await db_session.scalar(select(func.count()).select_from(Attachment)) == 0
 
 
@@ -203,6 +205,8 @@ async def test_nobody_else_gets_it_and_it_goes_with_its_chat(
     assert (await client.get(f"{CLI}/attachments/{number}", headers=other)).status_code == 404
     readers = await client.get(f"{CLI}/picture-readers/{chat.split('/')[-1]}", headers=other)
     assert readers.json() == []
+    bots = await client.get(f"{CLI}/picture-readers/{lab.bots['Eyes']}", headers=other)
+    assert bots.json() == []
     # a mark that somebody wrote himself brings nobody else's picture to a model
     said = [Message(role="user", content=message_pictures.mark(number, "screen.png"))]
     (got,) = await message_pictures.shown(db_session, said, users["admin"].id, blind=False)

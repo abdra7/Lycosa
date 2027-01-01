@@ -122,7 +122,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
         </div>
         {bot.stopped ? (
           <div className="bots-off" role="status"><p className="grow">This bot is off. It takes no messages until you start it.</p><Button icon="play" busy={starting} onClick={onStart}>Start</Button></div>
-        ) : <Composer key={open} menu={commands.menu} place={chat?.id} name={bot.name} value={draft} onChange={(message) => sending.draft(open, message)} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
+        ) : <Composer key={open} menu={commands.menu} place={chat?.id ?? bot.id} name={bot.name} value={draft} onChange={(message) => sending.draft(open, message)} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
       </section>
       {element}
       {commands.windows}

@@ -119,7 +119,7 @@ function SentView({ pictures, at, onStep, onClose }: { pictures: readonly (Pictu
 }
 
 /** What is to say about the pictures in a box before they are sent. `place`: the session, the
- * group of bots or the workflow. `blocked`: nobody there can see them. */
+ * group of bots, the workflow, or the bot of a new chat. `blocked`: nobody there can see them. */
 export function usePictureNote(place: string | undefined, draft: Message): { text: string; blocked: boolean } | null {
   const has = picturesOf(draft).length > 0;
   // its model can be changed while the picture is in the box

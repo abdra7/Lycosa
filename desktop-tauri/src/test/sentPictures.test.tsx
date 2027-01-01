@@ -94,6 +94,17 @@ describe("a picture in the box", () => {
     expect(screen.getByRole("button", { name: "Send to Lab" })).toBeEnabled();
   }, 15_000);
 
+  it("is asked of the bot itself in a new chat, which isn't there before its first message", async () => {
+    const bot = { id: "b1", name: "Support", description: "", icon: "chat", color: null, instructions: "", settings: DEFAULT_CLI_SETTINGS, node_id: null, stopped: false, created_at: NOW, chat_count: 0, last_chat: null };
+    renderApp(signedIn().route("GET /api/v1/bots", [bot]).route("GET /api/v1/bots/b1", { bot, chats: [] }).route("GET /api/v1/cli/picture-readers/b1", [{ name: "Support", sees: false, goes_to: null }]));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Bot" }));
+    await user.click(await screen.findByText("Support"));
+    const box = await screen.findByLabelText("Message to Support");
+    await user.upload(box.closest("form")!.querySelector<HTMLInputElement>("input[type=file]")!, file("screen.png"));
+    expect(await screen.findByText(/^This model can't see pictures/)).toBeInTheDocument();
+  });
+
   it("is put aside and comes back with its text", async () => {
     const { box, user, choose } = await openCli();
     await choose(file("screen.png"));
