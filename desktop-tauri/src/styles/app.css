@@ -251,7 +251,7 @@ select option:disabled { color: var(--text-2); }
 @keyframes fade { from { opacity: 0; } }
 
 /* toasts */
-.toasts { position: fixed; bottom: 44px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 60; align-items: center; }
+.toasts { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 60; align-items: center; }
 .toast { background: var(--inverse-bg); color: var(--inverse-text); padding: 10px 16px; border-radius: 10px; box-shadow: var(--shadow); max-width: 640px; animation: fade var(--base) var(--ease); }
 .toast.error { background: var(--error); color: #fff; }
 
@@ -285,15 +285,12 @@ details.expander > .expander-body { padding: 12px 14px; }
 .hero .word { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -0.4px; }
 .brand img { width: 32px; height: 32px; }
-.shell { display: grid; grid-template-rows: 52px minmax(0, 1fr) 28px; grid-template-columns: auto minmax(0, 1fr); height: 100%; background: var(--canvas); }
+.shell { display: grid; grid-template-rows: 46px minmax(0, 1fr); grid-template-columns: auto auto minmax(0, 1fr) auto; height: 100%; background: var(--canvas); }
 /* points at the corners only, never behind text */
 .shell::before { content: ""; position: fixed; inset: 0; pointer-events: none; background: radial-gradient(var(--canvas-dots) 1.1px, transparent 1.2px) 0 0 / 9px 9px; mask-image: radial-gradient(420px 560px at -6% 96%, #000, transparent 62%), radial-gradient(520px 620px at 106% 98%, #000, transparent 60%); }
-.shell-header { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; }
-.main { grid-column: 2; grid-row: 2; overflow: auto; min-width: 0; position: relative; }
+.main { grid-column: 3; grid-row: 2; overflow: auto; min-width: 0; position: relative; }
 .page { padding: 16px 20px; }
 .page-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
-.statusbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; padding: 0 16px; font-size: 12px; color: var(--text-2); }
-.statusbar .dot { width: 7px; height: 7px; }
 .menu { position: absolute; right: 0; top: calc(100% + 4px); min-width: 220px; background: var(--popup); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; z-index: 40; }
 .menu button { width: 100%; text-align: left; display: flex; gap: 8px; align-items: center; border: 0; background: transparent; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .menu button:hover { background: var(--popup-hover); }
@@ -525,4 +522,4 @@ details.expander > .expander-body { padding: 12px 14px; }
 .wait p.wait-line.error-text { color: var(--error-text); }
 .wait-line .icon-btn { width: 26px; height: 26px; }
 .wait-line .btn { min-height: 26px; padding: 0 8px; font-size: 12.5px; color: var(--link); }
-kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; font: inherit; font-size: 11.5px; background: var(--bg-2); }
+kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; font: inherit; font-size: 12px; background: var(--bg-2); }

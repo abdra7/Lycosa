@@ -2,29 +2,22 @@ import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, ty
 
 import { Icon } from "../../components/icons";
 import { NARROWEST, WIDEST, type useBar } from "../../state/bar";
-import { SECTION_OF, useNav, type Section } from "../../state/nav";
+import { SECTION_OF, useNav } from "../../state/nav";
 import type { Ask } from "../../api/types";
-import { SettingsMenu } from "../settings/SettingsMenu";
+import { isSettings } from "../settings/pages";
 import { Spider } from "../voice/Spider";
+import { SECTIONS } from "./sections";
 import "../../styles/left-bar.css";
-
-const SECTIONS: { id: Section; label: string; icon: string }[] = [
-  { id: "nodes", label: "Nodes", icon: "nodes" },
-  { id: "tasks", label: "CLI", icon: "terminal" },
-  { id: "bots", label: "Bots", icon: "bot" },
-  { id: "workflows", label: "Workflows", icon: "workflows" },
-  { id: "knowledge", label: "Knowledge", icon: "knowledge" },
-];
 
 /** The one bar of every page. Hidden, it leaves a thin edge: the mouse on it shows the bar for
  * as long as it stays there, a click brings it back. */
-export function LeftBar({ bar, asks }: { bar: ReturnType<typeof useBar>; asks: Ask[] }) {
+export function LeftBar({ bar, asks, onSettings }: { bar: ReturnType<typeof useBar>; asks: Ask[]; onSettings: () => void }) {
   const nav = useNav();
   const [peek, setPeek] = useState(false);
   const hidden = bar.state === "hidden";
   const look = hidden ? bar.shown : bar.state;
   const waits = new Set(asks.map((a) => SECTION_OF[a.kind]));
-  // a moment, because Settings opens beside the bar with a gap between them
+  // a moment, so that a mouse that slips off doesn't close it
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const stay = () => clearTimeout(leaving.current);
   const leave = () => { stay(); leaving.current = setTimeout(() => setPeek(false), 300); };
@@ -48,7 +41,10 @@ export function LeftBar({ bar, asks }: { bar: ReturnType<typeof useBar>; asks: A
         </div>
         <div className="bar-foot">
           <Spider />
-          <SettingsMenu />
+          <button type="button" className="bar-item" title={look === "icons" ? "Settings" : undefined} aria-current={isSettings(nav.section) ? "page" : undefined} onClick={onSettings}>
+            <Icon name="settings" size={20} />
+            <span className="bar-name">Settings</span>
+          </button>
         </div>
         {look === "open" && !hidden && <Edge width={bar.width} onResize={bar.resize} />}
       </nav>

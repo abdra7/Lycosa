@@ -16,7 +16,7 @@ export function AppearanceScreen() {
               { value: "dark", label: "Dark", icon: "moon" },
             ]}
           />
-          <p className="small muted">The button at the top right does the same. The app remembers it on this computer.</p>
+          <p className="small muted">The account menu at the top right does the same. The app remembers it on this computer.</p>
         </div>
       </Card>
     </div>

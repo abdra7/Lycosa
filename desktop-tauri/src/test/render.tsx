@@ -25,5 +25,5 @@ export async function openPage(page: string) {
   const user = userEvent.setup();
   if (!IN_SETTINGS.includes(page)) return user.click(await screen.findByRole("button", { name: page }));
   await user.click(await screen.findByRole("button", { name: "Settings" }));
-  await user.click(within(screen.getByRole("menu", { name: "Settings" })).getByRole("menuitem", { name: page }));
+  await user.click(within(screen.getByRole("navigation", { name: "Settings" })).getByRole("button", { name: page }));
 }

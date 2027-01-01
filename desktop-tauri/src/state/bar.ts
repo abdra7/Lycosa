@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { withCtrl } from "./kept";
+
 export type BarState = "open" | "icons" | "hidden";
 interface Bar { state: BarState; /** What comes back after hiding. */ shown: "open" | "icons"; width: number }
 
@@ -36,8 +38,7 @@ export function useBar() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      // by the place of the key too, so an Arabic keyboard works
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.repeat || (e.key !== "\\" && e.code !== "Backslash")) return;
+      if (!withCtrl(e, "\\", "Backslash")) return;
       e.preventDefault();
       toggle();
     };

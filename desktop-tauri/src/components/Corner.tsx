@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "./icons";
 import { IconButton } from "./ui";
 
-const EDGE = 44; // above the status bar
+const EDGE = 18;
 
 /** The cards at the bottom right, on every page. They never lie over a box to write in. */
 export function Corner({ children }: { children: ReactNode }) {

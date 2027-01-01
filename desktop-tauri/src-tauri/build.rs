@@ -4,6 +4,9 @@
 /// open by default.
 const COMMANDS: &[&str] = &[
     "set_window_theme",
+    "window_action",
+    "window_frame",
+    "notify_waiting",
     "app_info",
     "session_state",
     "session_restore",

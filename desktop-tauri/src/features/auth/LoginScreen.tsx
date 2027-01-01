@@ -1,25 +1,23 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { friendly } from "../../api/errors";
 import { BrandHero } from "../../components/brand";
-import { Banner, Button, Card, LinearProgress, TextField, useOutsideClick } from "../../components/ui";
+import { Banner, Button, Card, TextField, useOutsideClick } from "../../components/ui";
 import { Icon } from "../../components/icons";
-import { transport } from "../../ipc/transport";
 import { activeProfile, useSession } from "../../state/session";
 import { useStandalone } from "../../state/standalone";
 import { AddControllerDialog } from "../setup/ConnectionForm";
 
 /** Sign-in for the active profile (token missing, expired or revoked). */
-export function LoginScreen() {
+export function LoginScreen({ fault = null }: { /** Why the app couldn't sign in by itself. */ fault?: string | null }) {
   const session = useSession();
-  const restoreSession = session.restore;
   const { status: local } = useStandalone();
   const profile = activeProfile(session.status);
   const ready = session.status.phase === "ready" ? session.status : null;
   const profiles = ready?.session.profiles ?? [];
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(fault);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
   const [switching, setSwitching] = useState(false);
@@ -39,16 +37,6 @@ export function LoginScreen() {
 
   const isLocal = profile?.kind === "local";
   const localRunning = local?.phase === "running";
-  const localStarting = local?.phase === "starting";
-
-  // The app starts its local controller in the background at launch, so a
-  // saved local session looks unreachable for its first seconds. Once the
-  // controller is up, restore that session instead of asking again.
-  const retryWhenUp = isLocal && localRunning && !!ready?.unreachable && !!profile?.signedIn;
-  useEffect(() => {
-    if (retryWhenUp) void restoreSession();
-  }, [retryWhenUp, restoreSession]);
-
   return (
     <div className="auth-page">
       <div className="auth-card" style={{ maxWidth: 400 }}>
@@ -98,23 +86,10 @@ export function LoginScreen() {
             )}
             {isLocal && (
               <div className="stack-8">
-                {localStarting && (
-                  <>
-                    <LinearProgress />
-                    <p className="small">{local?.stage ?? "Starting the local controller…"}</p>
-                  </>
-                )}
-                {local?.phase === "error" && <Banner kind="error">{local.message}</Banner>}
-                {localRunning ? (
+                {localRunning && (
                   <Button icon="computer" busy={busy} onClick={() => void run(session.signInLocal)}>
                     Sign in to this computer
                   </Button>
-                ) : (
-                  !localStarting && (
-                    <Button icon="play" busy={busy} onClick={() => void run(() => transport().invoke("standalone_enable"))}>
-                      Start the local controller
-                    </Button>
-                  )
                 )}
                 <p className="small muted">Or sign in with another account:</p>
               </div>

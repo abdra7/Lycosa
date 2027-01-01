@@ -14,6 +14,7 @@ pub mod oauth;
 pub mod smoke;
 pub mod supervisor;
 pub mod updates;
+pub mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -67,6 +68,7 @@ pub fn run() {
     let exiting = Arc::new(AtomicBool::new(false));
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
@@ -144,6 +146,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             appearance::set_window_theme,
+            window::window_action,
+            window::window_frame,
+            window::notify_waiting,
             commands::app_info,
             commands::session_state,
             commands::session_restore,

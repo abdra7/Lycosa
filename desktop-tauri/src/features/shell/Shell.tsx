@@ -1,21 +1,21 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { isApiError } from "../../api/errors";
-import { eventSummary, principalName, type LycosaEvent } from "../../api/types";
-import { Icon } from "../../components/icons";
+import { eventSummary, type LycosaEvent } from "../../api/types";
 import { Corner } from "../../components/Corner";
 import { PageFault } from "../../components/PageFault";
-import { IconButton, StatusDot, useConfirm, useOutsideClick } from "../../components/ui";
 import { useLiveEvents } from "../../state/events";
-import { useBar, type BarState } from "../../state/bar";
-import { useNav } from "../../state/nav";
-import { activeProfile, usePrincipal, useSession } from "../../state/session";
+import { useBar } from "../../state/bar";
+import { useKept, withCtrl } from "../../state/kept";
+import { useNav, type Section } from "../../state/nav";
+import { useSession } from "../../state/session";
 import { useStandalone } from "../../state/standalone";
 import { useTheme } from "../../state/theme";
 import { useToast } from "../../state/toast";
 import { AskCards } from "../asks/AskCards";
 import { ASKS, useAsks } from "../asks/useAsks";
+import { useNotice } from "../asks/useNotice";
 import { AdminScreen } from "../admin/AdminScreen";
 import { BotsScreen } from "../bots/BotsScreen";
 import { groupChanged } from "../bots/groups/useGroup";
@@ -26,16 +26,22 @@ import { NodeDetail } from "../nodes/NodeDetail";
 import { NodesScreen } from "../nodes/NodesScreen";
 import { AboutScreen } from "../settings/AboutScreen";
 import { AppearanceScreen } from "../settings/AppearanceScreen";
-import { AddControllerDialog } from "../setup/ConnectionForm";
+import { isSettings } from "../settings/pages";
+import { SettingsList } from "../settings/SettingsList";
 import { TasksScreen } from "../tasks/TasksScreen";
 import { UpdateCard } from "../update/UpdateCard";
 import { UsageScreen } from "../usage/UsageScreen";
 import { RunView } from "../workflows/RunView";
 import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
 import { LeftBar } from "./LeftBar";
+import { Palette, type Deed } from "./Palette";
+import { RightCards } from "./RightCards";
+import { TopBar } from "./TopBar";
+import "../../styles/settings.css";
+import "../../styles/shell.css";
 
-/** Authenticated shell: nav rail, profile switcher, identity and sign-out,
- * plus the live event strip fed by the /events WebSocket (ADR-016). */
+/** The frame around every page: the top bar, the left bar, the list of Settings and the cards at
+ * the right, fed by the /events WebSocket (ADR-016). */
 export function Shell() {
   const nav = useNav();
   const toast = useToast();
@@ -73,30 +79,70 @@ export function Shell() {
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const bar = useBar();
 
+  useNotice(asks);
+  const [searching, setSearching] = useState(false);
+  const cards = useCards();
+  const settings = useSettingsWay();
+  const theme = useTheme();
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (withCtrl(e, "k", "KeyK")) { e.preventDefault(); setSearching((on) => !on); }
+      if (withCtrl(e, "j", "KeyJ")) { e.preventDefault(); cards.toggle(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
+  const deeds: Deed[] = [
+    { id: "bar", icon: "view", label: bar.state === "hidden" ? "Show the left bar" : "Hide the left bar", keys: "Ctrl \\", run: bar.toggle },
+    { id: "cards", icon: "view", label: cards.shown ? "Hide the cards at the right" : "Show the cards at the right", keys: "Ctrl J", run: cards.toggle },
+    { id: "theme", icon: theme.mode === "dark" ? "sun" : "moon", label: theme.mode === "dark" ? "Light mode" : "Dark mode", run: theme.toggle },
+  ];
+
   return (
     <div className={`shell bar-${bar.state}`}>
-      <Header bar={bar.state} onBar={bar.set} waiting={asks.length} onWaiting={() => setHidden(new Set())} />
-      <LeftBar bar={bar} asks={asks} />
+      <TopBar bar={bar.state} onBar={bar.set} cards={cards.shown} onCards={cards.toggle} onSearch={() => setSearching(true)} connected={connected} waiting={asks.length} onWaiting={() => setHidden(new Set())} />
+      <LeftBar bar={bar} asks={asks} onSettings={settings.enter} />
+      {settings.inside && <div className="second-panel"><SettingsList onLeave={settings.leave} /></div>}
       <main className="main">
         <PageFault page={nav.view?.kind ?? nav.section} version={info?.version}>
           <Content />
         </PageFault>
       </main>
+      {cards.shown && <RightCards connected={connected} last={last} over={!cards.beside} onClose={cards.toggle} />}
       <Corner>
         <AskCards asks={asks} hidden={hidden} onHide={(id) => setHidden((old) => new Set([...old, id]))} />
         <UpdateCard />
       </Corner>
-      <footer className="statusbar">
-        <StatusDot color={connected ? "var(--success)" : "var(--text-2)"} />
-        <span>{connected ? "live" : "connecting…"}</span>
-        <span className="grow ellipsis" style={{ marginLeft: 12 }}>
-          {last ? eventSummary(last) : ""}
-        </span>
-        <LocalIndicator />
-        <span>v{info?.version ?? ""}</span>
-      </footer>
+      {searching && <Palette deeds={deeds} onClose={() => setSearching(false)} />}
     </div>
   );
+}
+
+/** From this width on, the cards at the right stand beside the page. Below it they lie over it,
+ * only when they are called, so that they never squeeze it. */
+const ROOM = "(min-width: 1440px)";
+function useCards() {
+  const [kept, keep] = useKept("lycosa_right_cards", true);
+  const [called, setCalled] = useState(false);
+  const [beside, setBeside] = useState(() => !!window.matchMedia?.(ROOM).matches);
+  useEffect(() => {
+    const room = window.matchMedia?.(ROOM);
+    if (!room) return;
+    const look = () => { setBeside(room.matches); setCalled(false); };
+    room.addEventListener("change", look);
+    return () => room.removeEventListener("change", look);
+  }, []);
+  return { beside, shown: beside ? kept : called, toggle: () => (beside ? keep(!kept) : setCalled(!called)) };
+}
+
+/** Into Settings where one was last, and out to the page before it. */
+function useSettingsWay() {
+  const nav = useNav();
+  const inside = isSettings(nav.section) && !nav.view;
+  const last = useRef<{ page: Section; setting: Section }>({ page: "nodes", setting: "appearance" });
+  useEffect(() => { last.current[isSettings(nav.section) ? "setting" : "page"] = nav.section; }, [nav.section]);
+  return { inside, enter: () => nav.go(last.current.setting), leave: () => nav.go(last.current.page) };
 }
 
 function Content() {
@@ -127,108 +173,6 @@ function Content() {
     case "about":
       return <AboutScreen />;
   }
-}
-
-function LocalIndicator() {
-  const { status } = useStandalone();
-  if (!status || status.phase === "unavailable" || status.phase === "off") return null;
-  const color = status.phase === "running" ? "var(--success)" : status.phase === "error" ? "var(--error)" : "var(--warning)";
-  return (
-    <span className="row" style={{ gap: 6, marginRight: 12 }} title="The controller on this computer">
-      <StatusDot color={color} />
-      this computer: {status.phase}
-    </span>
-  );
-}
-
-/** One button for the three states of the left bar, and what each click brings. */
-const NEXT_BAR: Record<BarState, { to: BarState; icon: string; label: string }> = {
-  icons: { to: "open", icon: "expand", label: "Show the names in the left bar" },
-  open: { to: "hidden", icon: "collapse", label: "Hide the left bar" },
-  hidden: { to: "icons", icon: "view", label: "Show the left bar" },
-};
-
-/** `waiting`: how many agents wait for the user. A click brings their cards back. */
-function Header({ bar, onBar, waiting, onWaiting }: { bar: BarState; onBar: (state: BarState) => void; waiting: number; onWaiting: () => void }) {
-  const session = useSession();
-  const principal = usePrincipal();
-  const theme = useTheme();
-  const profile = activeProfile(session.status);
-  const profiles = session.status.phase === "ready" ? session.status.session.profiles : [];
-  const keychain = session.status.phase === "ready" ? session.status.session.keychainPersistent : true;
-  const [menu, setMenu] = useState(false);
-  const [adding, setAdding] = useState(false);
-  const ref = useOutsideClick<HTMLDivElement>(() => setMenu(false));
-  const { confirm, element } = useConfirm();
-
-  const remove = async () => {
-    setMenu(false);
-    if (!profile) return;
-    const ok = await confirm({
-      title: `Remove ${profile.name}?`,
-      message:
-        "The saved connection and its sign-in are removed from this app. The controller and its data are not touched.",
-      confirmLabel: "Remove",
-      danger: true,
-    });
-    if (ok) await session.removeProfile(profile.id);
-  };
-
-  return (
-    <header className="shell-header" aria-label="Application header">
-      <IconButton icon={NEXT_BAR[bar].icon} label={NEXT_BAR[bar].label} onClick={() => onBar(NEXT_BAR[bar].to)} />
-      <span className="spacer" />
-      {waiting > 0 && <button type="button" className="chip waiting-chip" title="Show their cards again" onClick={onWaiting}><Icon name="bell" size={16} />{waiting} wait{waiting === 1 ? "s" : ""} for you</button>}
-      {!keychain && (
-        <span className="chip small" title="No OS keychain is available, so sign-ins last until the app closes.">
-          <Icon name="lock" size={14} /> sign-in not saved
-        </span>
-      )}
-      {profiles.length > 1 && (
-        <select
-          className="select"
-          style={{ width: "auto", maxWidth: 260 }}
-          aria-label="Controller"
-          value={profile?.id ?? ""}
-          onChange={(e) => void session.switchProfile(e.target.value)}
-        >
-          {profiles.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-      )}
-      <div style={{ position: "relative" }} ref={ref}>
-        <button className="chip" style={{ cursor: "pointer", maxWidth: 280 }} onClick={() => setMenu((v) => !v)} aria-haspopup="menu" title="Account and controllers">
-          <Icon name="person" size={16} />
-          <span className="ellipsis">
-            {principalName(principal)} · {principal.role}
-          </span>
-        </button>
-        {menu && (
-          <div className="menu" role="menu">
-            <button role="menuitem" onClick={() => (setMenu(false), setAdding(true))}>
-              <Icon name="link" size={16} /> Add controller…
-            </button>
-            {profile && (
-              <button role="menuitem" onClick={() => void remove()}>
-                <Icon name="delete" size={16} /> Remove “{profile.name}”…
-              </button>
-            )}
-          </div>
-        )}
-      </div>
-      <IconButton
-        icon={theme.mode === "dark" ? "sun" : "moon"}
-        label={theme.mode === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-        onClick={theme.toggle}
-      />
-      <IconButton icon="logout" label="Sign out" onClick={() => void session.logout()} />
-      {adding && <AddControllerDialog onClose={() => setAdding(false)} />}
-      {element}
-    </header>
-  );
 }
 
 /** A 401 anywhere means the session ended (expired or revoked token):

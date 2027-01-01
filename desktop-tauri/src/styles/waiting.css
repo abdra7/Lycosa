@@ -1,0 +1,86 @@
+/* The waiting screen: a web that weaves itself, and a bar below it.
+   Tokens come from app.css, so light and dark both work untouched. */
+
+.waiting-page {
+  --web: #7ba3ea;
+  position: relative;
+  height: 100%;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 26px;
+  overflow: auto;
+  background: var(--canvas);
+}
+:root[data-theme="dark"] .waiting-page { --web: var(--primary); }
+
+/* the same points at the corners as in the app */
+.waiting-page::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(var(--canvas-dots) 1.1px, transparent 1.2px) 0 0 / 9px 9px;
+  mask-image: radial-gradient(420px 560px at -6% 96%, #000, transparent 62%), radial-gradient(520px 620px at 106% 98%, #000, transparent 60%);
+  pointer-events: none;
+}
+
+.waiting-web {
+  position: relative;
+  width: min(380px, 70vw, 56vh);
+  aspect-ratio: 1;
+  overflow: visible;
+}
+
+.waiting-below { position: relative; display: grid; gap: 10px; width: min(340px, 80vw); min-height: 128px; align-content: start; justify-items: center; text-align: center; }
+.waiting-below .bar { width: 100%; height: 6px; }
+.waiting-below .bar > div { background: var(--web); border-radius: 3px; }
+
+/* threads shoot out from the centre, then the rings weave in;
+   the whole web dissolves and reweaves on a loop */
+.waiting-thread,
+.waiting-ring {
+  fill: none;
+  stroke: var(--web);
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+  animation: waiting-weave 4.6s var(--ease) infinite;
+}
+
+@keyframes waiting-weave {
+  0% { stroke-dashoffset: 100; opacity: 0; }
+  8% { opacity: 0.65; }
+  34% { stroke-dashoffset: 0; opacity: 0.65; }
+  78% { stroke-dashoffset: 0; opacity: 0.65; }
+  92%, 100% { stroke-dashoffset: 0; opacity: 0; }
+}
+
+/* the eight outer nodes light up as the web completes */
+.waiting-node {
+  fill: var(--bg);
+  stroke: var(--web);
+  stroke-width: 1.6;
+  opacity: 0;
+  transform-origin: center;
+  transform-box: fill-box;
+  animation: waiting-node 4.6s var(--ease) infinite;
+}
+
+@keyframes waiting-node {
+  0%, 30% { opacity: 0; transform: scale(0.4); }
+  42% { opacity: 1; transform: scale(1.4); fill: var(--web); }
+  58%, 80% { opacity: 0.9; transform: scale(1); fill: var(--bg); }
+  92%, 100% { opacity: 0; transform: scale(0.6); }
+}
+
+/* nothing goes on, or the system asks for less motion: the finished web, still */
+.still .waiting-thread,
+.still .waiting-ring { stroke-dashoffset: 0; opacity: 0.65; animation: none; }
+.still .waiting-node { opacity: 0.9; animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .waiting-thread,
+  .waiting-ring { stroke-dashoffset: 0; opacity: 0.65; animation: none; }
+  .waiting-node { opacity: 0.9; animation: none; }
+}

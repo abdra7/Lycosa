@@ -43,15 +43,25 @@ export interface SessionApi {
   logout: () => Promise<void>;
   switchProfile: (id: string) => Promise<void>;
   removeProfile: (id: string) => Promise<void>;
+  /** The user signed out himself: the app doesn't sign him in again, also not at the next start. */
+  signedOut: boolean;
   /** One-click sign-in to this computer's controller. */
   signInLocal: () => Promise<void>;
 }
+
+const OUT = "lycosa_signed_out";
+const readOut = () => { try { return localStorage.getItem(OUT) === "1"; } catch { return false; } };
 
 const SessionContext = createContext<SessionApi | null>(null);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<SessionStatus>({ phase: "loading" });
+  const [signedOut, keepOut] = useState(readOut);
   const queries = useQueryClient();
+  const setSignedOut = useCallback((out: boolean) => {
+    keepOut(out);
+    try { if (out) localStorage.setItem(OUT, "1"); else localStorage.removeItem(OUT); } catch { /* only for this time then */ }
+  }, []);
 
   const restore = useCallback(async () => {
     try {
@@ -77,14 +87,16 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     async (principal: Principal) => {
       const session = await transport().invoke<SessionSnapshot>("session_state");
       queries.clear();
+      setSignedOut(false);
       setStatus({ phase: "ready", session, principal, unreachable: false });
     },
-    [queries],
+    [queries, setSignedOut],
   );
 
   const api = useMemo<SessionApi>(
     () => ({
       status,
+      signedOut,
       restore,
       addProfileAndLogin: async ({ name, baseUrl, email, password }) => {
         const principal = await transport().invoke<Principal>("session_add_profile", { name, baseUrl, email, password });
@@ -96,6 +108,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       },
       logout: async () => {
         await transport().invoke("session_logout");
+        setSignedOut(true);
         queries.clear();
         await restore();
       },
@@ -115,7 +128,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         await signedIn(principal);
       },
     }),
-    [status, restore, signedIn, queries],
+    [status, signedOut, setSignedOut, restore, signedIn, queries],
   );
 
   return <SessionContext.Provider value={api}>{children}</SessionContext.Provider>;

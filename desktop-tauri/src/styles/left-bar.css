@@ -1,8 +1,8 @@
 /* The left bar: a floating panel, 14 from the edges (mockup 05) */
-.left-bar { position: relative; z-index: 45; grid-row: 2; min-height: 0; margin: 14px 0 14px 14px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 18px; background: var(--glass); backdrop-filter: blur(14px); box-shadow: var(--float); }
+.left-bar { position: relative; z-index: 45; grid-area: 2 / 1; min-height: 0; margin: 14px 0 14px 14px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 18px; background: var(--glass); backdrop-filter: blur(14px); box-shadow: var(--float); }
 .left-bar.icons { width: 56px; }
 .left-bar.open { width: var(--own-width); }
-.left-bar.over { position: fixed; left: 0; top: 52px; bottom: 28px; background: var(--popup); animation: fade var(--fast) var(--ease); }
+.left-bar.over { position: fixed; left: 0; top: 46px; bottom: 0; background: var(--popup); animation: fade var(--fast) var(--ease); }
 /* in a low window the pages scroll; the spider and Settings stay in reach */
 .bar-sections { flex: 1; min-height: 0; overflow: hidden auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 4px; padding: 10px 7px 4px; }
 .bar-foot { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 4px 7px 10px; }
@@ -26,7 +26,7 @@
 /* hidden: a thin edge, and the spider looks in from the side */
 .bar-edge { position: fixed; z-index: 44; left: 0; top: 40%; width: 14px; height: 110px; padding: 0; border: 0; background: none; cursor: pointer; }
 .bar-edge::after { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 5px; border-radius: 0 6px 6px 0; background: color-mix(in srgb, var(--primary) 60%, var(--text-2)); }
-.spider-button.peeks { position: fixed; z-index: 44; left: -16px; bottom: 74px; transform: rotate(8deg); }
+.spider-button.peeks { position: fixed; z-index: 44; left: -16px; bottom: 52px; transform: rotate(8deg); }
 .spider-button.peeks .bar-name { display: none; }
 /* room for it, so that it covers no words */
 .shell.bar-hidden .main { margin-left: 32px; }
