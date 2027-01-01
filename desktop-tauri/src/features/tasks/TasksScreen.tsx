@@ -15,6 +15,7 @@ import { MessageBox } from "../../components/message/MessageBox";
 import { OwnMessage } from "../../components/message/OwnMessage";
 import { AttachButton, useReady } from "../../components/message/Pictures";
 import { useReplace } from "../../components/message/stash";
+import { useUnsent } from "../../components/message/unsent";
 import { useWait, WaitingList } from "../../components/message/WaitingList";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
 import { useEnd } from "../../components/useEnd";
@@ -150,7 +151,7 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   onSelect: () => void; onSettings: () => void; onDelete: () => void; onNew: () => void; onNode: (node: string | null) => Promise<void>;
 }) {
   const queries = useQueryClient();
-  const [draft, setDraft] = useState(EMPTY);
+  const [draft, setDraft] = useUnsent(session.id);
   const [submitted, setSubmitted] = useState<{ prompt: Message; previousTaskIds: string[] } | null>(null);
   const [nodeBusy, setNodeBusy] = useState(false);
   const mutationKey = ["cli", scope, "send", session.id];

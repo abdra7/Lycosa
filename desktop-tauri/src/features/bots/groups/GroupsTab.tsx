@@ -1,5 +1,5 @@
 import type { UseQueryResult } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { EMPTY, type Message } from "../../../api/attachments";
 import type { Bot } from "../../../api/bots";
@@ -8,6 +8,7 @@ import { friendly } from "../../../api/errors";
 import { Icon } from "../../../components/icons";
 import { unless } from "../../../components/message/draft";
 import { useReplace } from "../../../components/message/stash";
+import { useUnsent } from "../../../components/message/unsent";
 import { useWait } from "../../../components/message/WaitingList";
 import { Button, Spinner } from "../../../components/ui";
 import { AddBotDialog } from "./GroupDialog";
@@ -15,7 +16,7 @@ import { GroupComposer } from "./GroupComposer";
 import { GroupHead } from "./GroupHead";
 import { GroupSide } from "./GroupSide";
 import { Transcript } from "./Transcript";
-import { drafts, useGroup } from "./useGroup";
+import { useGroup } from "./useGroup";
 
 /** The open group, or the way to the first one. */
 export function GroupsTab({ groups, bots, open, onOpen, onNewGroup, onNewBot, onTemplates, onSettings }: {
@@ -44,10 +45,9 @@ export function GroupsTab({ groups, bots, open, onOpen, onNewGroup, onNewBot, on
 
 function GroupChat({ id, groups, bots, onOpen, onNewGroup, onSettings }: { id: string; groups: Group[]; bots: Bot[]; onOpen: (id: string) => void; onNewGroup: () => void; onSettings: () => void }) {
   const { page, acting, act, older } = useGroup(id);
-  const [draft, setDraft] = useState(drafts.get(id) ?? EMPTY);
+  const [draft, setDraft] = useUnsent(id);
   const [adding, setAdding] = useState(false);
   const [side, setSide] = useState(false); // on a narrow window it is a drawer
-  useEffect(() => { drafts.set(id, draft); }, [id, draft]);
   const edit = useReplace(draft, setDraft);
   const wait = useWait({ group_id: id }, page.refetch, (message) => setDraft((now) => unless(now, message)));
   if (!page.data) return page.isError ? <div className="banner error" role="alert"><span className="grow">Could not open this group: {friendly(page.error)}</span><Button variant="text" onClick={() => void page.refetch()}>Retry</Button></div> : <Spinner />;

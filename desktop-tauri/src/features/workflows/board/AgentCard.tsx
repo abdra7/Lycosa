@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
 import { agentProblem, agentWorkflowApi, modelLabel, type AgentRun, type AgentState, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { EMPTY } from "../../../api/attachments";
@@ -10,6 +10,7 @@ import { MessageBox } from "../../../components/message/MessageBox";
 import { AttachButton, useReady } from "../../../components/message/Pictures";
 import { LimitBar } from "../../commands/Memory";
 import { useCommands } from "../../commands/useCommands";
+import { useUnsent } from "../../../components/message/unsent";
 import { useWait } from "../../../components/message/WaitingList";
 import { Spinner } from "../../../components/ui";
 import { blockNews, BLOCKS, blockSummary } from "./blocks";
@@ -90,7 +91,7 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
   refresh: () => Promise<void>;
 }) {
   const { agent, box, state, run, onAgain } = props;
-  const [draft, setDraft] = useState(EMPTY);
+  const [draft, setDraft] = useUnsent(agent.id);
   const { ask, pending } = useAsk(agent, refresh);
   const busy = pending || sessionIsRunning(agent);
   const tokens = agent.tokens;

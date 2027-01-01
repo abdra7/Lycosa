@@ -8,11 +8,10 @@ import type { GroupPage } from "../api/botGroups";
 import { DEFAULT_CLI_SETTINGS, type CliSession } from "../api/cli";
 import type { Waiting } from "../api/waiting";
 import { forgetStash } from "../components/message/stash";
-import { drafts } from "../features/bots/groups/useGroup";
 import { apiError, signedIn, type FakeTransport } from "./fakeTransport";
 import { renderApp } from "./render";
 
-beforeEach(() => { forgetStash(); drafts.clear(); });
+beforeEach(() => { forgetStash(); });
 
 const NOW = "2027-01-01T03:00:00Z";
 const TOOLS = { ...DEFAULT_CLI_SETTINGS, llm_account_id: "a1", model: "m", agent: { mode: "agent" as const, node_id: "n1", workspace: "C:\\lab", cloud_consent: true } };

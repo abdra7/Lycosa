@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import example from "../../../backend/tests/fixtures/bot_group.json";
 import type { Bot } from "../api/bots";
@@ -9,7 +9,7 @@ import { DEFAULT_CLI_SETTINGS } from "../api/cli";
 import { directionOf, pieces, suggested, withName } from "../features/bots/groups/mentions";
 import { typing } from "../components/message/typing";
 import { contrast, readable } from "../features/bots/groups/nameColor";
-import { drafts, joined } from "../features/bots/groups/useGroup";
+import { joined } from "../features/bots/groups/useGroup";
 import { didLine, feedOf, shortTime } from "../features/bots/groups/words";
 import { apiError, signedIn, type FakeTransport } from "./fakeTransport";
 import { renderApp } from "./render";
@@ -45,7 +45,6 @@ async function open(fake: FakeTransport) {
   await user.click(await screen.findByRole("tab", { name: /Group Chat/ }));
   return user;
 }
-beforeEach(() => drafts.clear());
 const url = `/api/v1/bots/groups/${EXAMPLE.group.id}`;
 const box = () => screen.findByRole("combobox", { name: /Message to/ });
 

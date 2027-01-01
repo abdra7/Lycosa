@@ -14,6 +14,7 @@ import { MessageBox } from "../../components/message/MessageBox";
 import { OwnMessage, type Added } from "../../components/message/OwnMessage";
 import { AttachButton, useReady } from "../../components/message/Pictures";
 import { useReplace } from "../../components/message/stash";
+import { useUnsent } from "../../components/message/unsent";
 import { useWait, WaitingList } from "../../components/message/WaitingList";
 import { Button, IconButton, Spinner, useConfirm } from "../../components/ui";
 import { useEnd } from "../../components/useEnd";
@@ -26,7 +27,7 @@ import { RunHere } from "../tasks/RunHere";
 import { TaskAnswer } from "../tasks/TaskAnswer";
 import { asSession, botIcon } from "./look";
 import { NEW } from "./text";
-import type { Sending } from "./useSending";
+import { boxOf, type Sending } from "./useSending";
 
 /** The conversation, and the earlier ones beside it. */
 export function BotChatTab({ bot, chats, chat, open, loading, sending, starting, onStart, onOpen, refresh }: {
@@ -71,12 +72,12 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const stop = chat && stopOf(chat, sent !== null);
   const { log, end } = useEnd();
   useEffect(end, [end, open, sent]);
-  const draft = sending.drafts[open] ?? EMPTY;
-  const edit = useReplace(draft, (message) => sending.draft(open, message));
-  const wait = useWait({ session_id: session.id }, refresh, (message) => sending.draft(open, unless(draft, message)));
+  const [draft, setDraft] = useUnsent(boxOf(bot.id, open));
+  const edit = useReplace(draft, setDraft);
+  const wait = useWait({ session_id: session.id }, refresh, (message) => setDraft((now) => unless(now, message)));
   const submit = (message: Message, now: boolean) => {
     if (!busy) return void sending.send(bot, open, message);
-    sending.draft(open, EMPTY);
+    setDraft(EMPTY);
     void wait(message, now);
   };
   const commands = useCommands({ session, save: (changes) => botApi.update(bot.id, changes), refresh, ofBot: true, place: { onNew: () => onOpen(NEW), clear: !!chat } });
@@ -122,7 +123,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
         </div>
         {bot.stopped ? (
           <div className="bots-off" role="status"><p className="grow">This bot is off. It takes no messages until you start it.</p><Button icon="play" busy={starting} onClick={onStart}>Start</Button></div>
-        ) : <Composer key={open} menu={commands.menu} place={chat?.id ?? bot.id} name={bot.name} value={draft} onChange={(message) => sending.draft(open, message)} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
+        ) : <Composer key={open} menu={commands.menu} place={chat?.id ?? bot.id} name={bot.name} value={draft} onChange={setDraft} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
       </section>
       {element}
       {commands.windows}

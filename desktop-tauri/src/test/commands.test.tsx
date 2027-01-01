@@ -9,11 +9,10 @@ import type { GroupPage } from "../api/botGroups";
 import { DEFAULT_CLI_SETTINGS, type CliSession, type CliSettings } from "../api/cli";
 import { fit, fitting, isCommand, typing } from "../components/message/typing";
 import { forgetStash } from "../components/message/stash";
-import { drafts } from "../features/bots/groups/useGroup";
 import { signedIn, type FakeTransport } from "./fakeTransport";
 import { renderApp } from "./render";
 
-beforeEach(() => { forgetStash(); drafts.clear(); });
+beforeEach(() => { forgetStash(); });
 
 const NOW = "2027-01-01T03:00:00Z";
 const account = (id: string, provider_name: string, changes: object = {}) => ({ id, provider: id, provider_name, label: provider_name, is_local: false, usable: true, status: "active", auth_method: "api_key", ...changes });

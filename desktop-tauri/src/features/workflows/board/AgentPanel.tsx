@@ -17,6 +17,7 @@ import { MessageBox } from "../../../components/message/MessageBox";
 import { OwnMessage } from "../../../components/message/OwnMessage";
 import { AttachButton, useReady } from "../../../components/message/Pictures";
 import { useReplace } from "../../../components/message/stash";
+import { useUnsent } from "../../../components/message/unsent";
 import { useWait, WaitingList } from "../../../components/message/WaitingList";
 import { useEnd } from "../../../components/useEnd";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
@@ -116,7 +117,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   agent: WorkflowAgent; agents: WorkflowAgent[]; run: AgentRun | null; computer: string | null; modelOn: string | null; events: Events; acting: boolean; act: Act;
   onSelect: (id: string) => void; onAddNext: () => void; onAgain: () => void; onConnect: (from: string, to: string, side?: Side) => void; onDisconnect: (from: string, to: string) => void; onModel: () => void; refresh: () => Promise<void>;
 }) {
-  const [draft, setDraft] = useState(EMPTY);
+  const [draft, setDraft] = useUnsent(agent.id);
   const { ask, pending, sent } = useAsk(agent, refresh);
   const busy = pending || sessionIsRunning(agent);
   const decided = useDecidedApprovals(events.data);
