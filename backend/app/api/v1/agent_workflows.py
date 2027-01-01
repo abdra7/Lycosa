@@ -4,6 +4,7 @@ run too: triggers.py."""
 
 import asyncio
 import uuid
+from collections.abc import Sequence
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
@@ -40,6 +41,7 @@ from app.models import (
 )
 from app.models.agent_session import AgentSession
 from app.models.user import ROLE_ADMIN
+from app.schemas.attachments import PastedText
 from app.schemas.blocks import TRIGGERS, BlockOut, HttpBlock, IfBlock
 from app.schemas.cli import (
     AgentRunOut,
@@ -52,8 +54,9 @@ from app.schemas.cli import (
     PositionsPut,
     RunStart,
 )
-from app.services import agent_workflow, workflow_blocks
+from app.services import agent_workflow, attachments, workflow_blocks
 from app.services.agent_workflow import Link, StepFailed, TryLater
+from app.services.attachments import Pasted
 from app.services.audit import audit
 from app.services.workflow_blocks import BlockFailed
 
@@ -165,6 +168,7 @@ async def _ask(
     again: bool,
     without: set[Link],
     alone: bool,
+    pasted: Sequence[Pasted] = (),
 ) -> str | None:
     """One card's part of a run; an agent gets the same prompt its own input box
     sends. `again`: its model had too many requests the last time. `without`: the
@@ -175,13 +179,14 @@ async def _ask(
             raise StepFailed("This agent was deleted.")
         block = await db.get(WorkflowBlock, session_id) is not None
     if block:
-        return await _do_block(principal, session_id, prompt, without)
+        whole = attachments.in_place(prompt, pasted)
+        return await _do_block(principal, session_id, whole, without)
     async with get_runtime_sessionmaker()() as db:
         chat = CliSettings.model_validate(session.settings).agent.mode == "chat"
         try:
             if not chat:
                 _, agent = await start_agent_prompt(
-                    db, principal, session_id, prompt, again, without, alone
+                    db, principal, session_id, prompt, again, without, alone, pasted=pasted
                 )
                 agent_id = agent.id
             elif again:
@@ -190,7 +195,7 @@ async def _ask(
             raise StepFailed(str(exc.detail)) from None
     if chat:
         try:
-            task = await dispatch_prompt(principal, session_id, prompt, without)
+            task = await dispatch_prompt(principal, session_id, prompt, without, pasted=pasted)
         except HTTPException as exc:
             raise StepFailed(str(exc.detail)) from None
         if task.status != TaskStatus.SUCCEEDED:
@@ -302,7 +307,7 @@ async def start_run(
     """Run the workflow: every agent gets the input, its own job and the
     answers of the agents connected to it. Returns at once."""
     workflow = await _workflow(db, workspace_id, principal)
-    run = await launch(db, principal, workflow, body.input, body.start_at)
+    run = await launch(db, principal, workflow, body.input, body.start_at, given=body.attachments)
     return AgentRunOut.model_validate(run)
 
 
@@ -313,8 +318,10 @@ async def launch(
     text: str,
     start_at: uuid.UUID | None,
     started_by: str | None = None,
+    given: Sequence[PastedText] = (),
 ) -> AgentWorkflowRun:
-    """`started_by`: the schedule or webhook that starts it, not the user."""
+    """`started_by`: the schedule or webhook that starts it, not the user. `given`: pasted
+    texts of its input (ADR-088)."""
     workspace_id = workflow.id
     # a write lock, so two clicks can't start two runs
     await db.execute(
@@ -359,6 +366,7 @@ async def launch(
         resource_id=str(workspace_id),
         detail={"name": workflow.name} | ({"started_by": started_by} if started_by else {}),
     )
+    pasted = await attachments.keep(db, principal, workspace_id, given)
     return await agent_workflow.start(
         db,
         workspace_id,
@@ -368,10 +376,17 @@ async def launch(
         agent_workflow.plan(agents, start_at),
         {a.id: await _place(db, a) for a in agents},
         lambda card, again, without: _ask(
-            principal, card, text, again, without | unused, alone=started_by is not None
+            principal,
+            card,
+            text,
+            again,
+            without | unused,
+            alone=started_by is not None,
+            pasted=pasted,
         ),
         _look,
         started_by,
+        **attachments.infos(pasted),
     )
 
 

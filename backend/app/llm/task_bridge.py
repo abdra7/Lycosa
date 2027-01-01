@@ -10,13 +10,28 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.llm import gateway, routing
+from app.llm import gateway, routing, spent
 from app.llm.accounts import AccountError, Actor, require_account
 from app.llm.errors import LLMError, retry_hint
 from app.llm.types import FinishReason, LLMRequest, Message
 from app.models.task import TaskType
 from app.models.user import ROLE_OPERATOR
 from app.schemas.task import TaskCreate
+
+MAX_THINKING_CHARS = 40_000
+
+
+def thought(text: str | None, latency_ms: int | None) -> dict[str, Any]:
+    """The thinking that a provider gave with its answer, for the user to read: `seconds` is
+    the time of the whole answer, because no provider says how long it thought."""
+    if not text or not text.strip():
+        return {}
+    text = text.strip()
+    if len(text) > MAX_THINKING_CHARS:
+        text = text[:MAX_THINKING_CHARS] + " … (shortened)"
+    return {
+        "thinking": {"text": text, "seconds": None if latency_ms is None else latency_ms // 1000}
+    }
 
 
 async def complete_task(
@@ -99,6 +114,14 @@ async def complete_task(
         "usage": response.usage.counts(),
         "estimated_cost": result.estimated_cost,
         "cost_source": result.cost_source,
+        "spent": spent.of_answer(
+            used.provider,
+            result.target.model,
+            response.usage,
+            result.estimated_cost,
+            result.cost_source,
+        ),
+        **thought(response.reasoning, result.latency_ms),
         "routing": {
             "provider": used.provider,
             "account_id": str(used.id),

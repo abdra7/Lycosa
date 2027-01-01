@@ -137,11 +137,13 @@ async def start(
     work: Work,
     look: Look,
     started_by: str | None = None,
+    attachments: list[dict[str, Any]] | None = None,
 ) -> AgentWorkflowRun:
     names = {a.id: a.name for a in agents}
     run = AgentWorkflowRun(
         workspace_id=workspace_id,
         input=run_input,
+        attachments=attachments,
         status="running",
         steps={str(a): {"name": names[a], "status": "waiting"} for a in needs},
         started_by=started_by,

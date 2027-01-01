@@ -13,6 +13,7 @@ from pydantic import (
 
 from app.llm.types import Effort, TokenTotals
 from app.models.task import TaskType
+from app.schemas.attachments import MAX_MESSAGE_CHARS, AttachmentInfo, WithAttachments
 from app.schemas.blocks import Block, BlockOut, Side
 from app.schemas.task import LLM_ROUTE_PATTERN, NonBlankText, TaskCreate, TaskOut
 
@@ -190,9 +191,17 @@ class SessionOut(BaseModel):
     created_at: datetime
 
 
-class SessionPrompt(BaseModel):
+class SessionPrompt(WithAttachments):
     model_config = ConfigDict(extra="forbid")
-    prompt: NonBlankText = Field(max_length=10000)
+    prompt: NonBlankText = Field(max_length=MAX_MESSAGE_CHARS)
+
+    def written(self) -> str:
+        return self.prompt
+
+
+class CommandIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command: NonBlankText = Field(max_length=20_000)
 
 
 class CopyFile(BaseModel):
@@ -219,11 +228,14 @@ class CopyMerged(BaseModel):
     files: int
 
 
-class RunStart(BaseModel):
+class RunStart(WithAttachments):
     model_config = ConfigDict(extra="forbid")
-    input: NonBlankText = Field(max_length=10000)
+    input: NonBlankText = Field(max_length=MAX_MESSAGE_CHARS)
     # only this agent and the ones after it
     start_at: uuid.UUID | None = None
+
+    def written(self) -> str:
+        return self.input
 
 
 class RunStep(BaseModel):
@@ -243,6 +255,7 @@ class AgentRunOut(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     input: str
+    attachments: list[AttachmentInfo] | None = None
     status: Literal["running", "succeeded", "failed", "stopped"]
     steps: dict[uuid.UUID, RunStep]
     error: str | None

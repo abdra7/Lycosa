@@ -63,7 +63,8 @@ from app.schemas.bot_groups import (
     PlanOut,
 )
 from app.schemas.cli import CliAgentSettings, CliSettings, SessionCreate, WorkspaceCreate
-from app.services import bot_groups, group_turns
+from app.services import attachments, bot_groups, group_turns
+from app.services.attachments import Pasted
 from app.services.audit import audit
 from app.services.bot_groups import ACTIVE, Answer, GroupTurn, TurnFailed
 from app.services.orchestrator import stop_task
@@ -357,6 +358,7 @@ async def delete_group(group_id: uuid.UUID, db: DbDep, principal: OperatorDep) -
     await _idle(db, group_id)
     chats = select(BotGroupMember.session_id).where(BotGroupMember.group_id == group_id)
     await _drop_chats(db, list(await db.scalars(chats)))
+    await attachments.forget(db, [group_id])
     await db.execute(delete(BotGroupMessage).where(BotGroupMessage.group_id == group_id))
     await db.execute(delete(BotGroupRun).where(BotGroupRun.group_id == group_id))
     await db.delete(group)
@@ -378,7 +380,8 @@ async def send_message(
     members = bot_groups.as_members(rows)
     text = body.text.strip()
     choice = group_turns.who_answers(text, members, group.routing_mode)
-    message = await bot_groups.add_message(db, group_id, "user", text)
+    pasted = await attachments.keep(db, principal, group_id, body.attachments)
+    message = await bot_groups.add_message(db, group_id, "user", text, **attachments.infos(pasted))
     number = message.message_id
     for note in _why_silent(choice, rows, group):
         await bot_groups.add_message(db, group_id, "note", note)
@@ -386,7 +389,7 @@ async def send_message(
         await _audit(db, principal, group_id, "run.start")
 
         async def ask(run_id: uuid.UUID, bot_id: uuid.UUID, why: group_turns.Why) -> Answer:
-            return await _ask(principal, GroupTurn(run_id, group_id, bot_id, why), text)
+            return await _ask(principal, GroupTurn(run_id, group_id, bot_id, why), text, pasted)
 
         await bot_groups.start(db, group, message, rows, choice.turns, ask)
     else:
@@ -418,7 +421,9 @@ def _why_silent(
     return notes
 
 
-async def _ask(principal: Principal, turn: GroupTurn, prompt: str) -> Answer:
+async def _ask(
+    principal: Principal, turn: GroupTurn, prompt: str, pasted: Sequence[Pasted]
+) -> Answer:
     """One bot's turn, from its prompt to its last answer, through as many questions to the
     user as it has."""
     async with get_runtime_sessionmaker()() as db:
@@ -433,13 +438,15 @@ async def _ask(principal: Principal, turn: GroupTurn, prompt: str) -> Answer:
                 known = await _agent_of(db, session_id)
                 begins = known.next_seq if known is not None else 1
                 await db.commit()
-                _, agent = await start_agent_prompt(db, principal, session_id, prompt, group=turn)
+                _, agent = await start_agent_prompt(
+                    db, principal, session_id, prompt, group=turn, pasted=pasted
+                )
                 agent_id = agent.id
         except HTTPException as exc:
             raise TurnFailed(str(exc.detail)) from None
     if not tools:
         try:
-            task = await dispatch_prompt(principal, session_id, prompt, group=turn)
+            task = await dispatch_prompt(principal, session_id, prompt, group=turn, pasted=pasted)
         except HTTPException as exc:
             raise TurnFailed(str(exc.detail)) from None
         if task.status != TaskStatus.SUCCEEDED:

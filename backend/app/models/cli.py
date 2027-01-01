@@ -73,6 +73,8 @@ class AgentWorkflowRun(UUIDPkMixin, TimestampMixin, Base):
         ForeignKey("cli_workspaces.id", ondelete="CASCADE"), index=True
     )
     input: Mapped[str] = mapped_column(Text())
+    # names and sizes of its pasted texts (ADR-088, migration 0027)
+    attachments: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONVariant)
     status: Mapped[str] = mapped_column(String(16))  # running | succeeded | failed | stopped
     # {session id: {name, status, error?, retry_at?, started_at?, finished_at?}}; a step
     # is waiting | running | succeeded | failed | skipped | stopped. An If block's has

@@ -46,13 +46,15 @@ async def test_pull_model_posts_name() -> None:
 async def test_generate_with_usage_reports_ollamas_own_counts() -> None:
     respx.post(f"{OLLAMA}/api/generate").mock(
         return_value=Response(
-            200, json={"response": "hi", "prompt_eval_count": 26, "eval_count": 9}
+            200,
+            json={"response": "hi", "thinking": "A greeting.", "prompt_eval_count": 26}
+            | {"eval_count": 9},
         )
     )
     adapter = OllamaAdapter(OLLAMA)
-    output, usage = await adapter.generate_with_usage("llama3:8b", "say hello")
+    output, usage, thought = await adapter.generate_with_usage("llama3:8b", "say hello")
     await adapter.aclose()
-    assert output == "hi"
+    assert (output, thought) == ("hi", "A greeting.")
     assert usage == {"prompt_tokens": 26, "completion_tokens": 9, "total_tokens": 35}
 
 
@@ -62,7 +64,7 @@ async def test_missing_counts_are_left_out_not_guessed() -> None:
         return_value=Response(200, json={"response": "hi", "eval_count": 4})
     )
     adapter = OllamaAdapter(OLLAMA)
-    _, usage = await adapter.generate_with_usage("llama3:8b", "say hello")
+    _, usage, _ = await adapter.generate_with_usage("llama3:8b", "say hello")
     await adapter.aclose()
     assert usage == {"completion_tokens": 4}
 

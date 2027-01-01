@@ -2,6 +2,7 @@
 (required for Alembic autogenerate and metadata.create_all in tests)."""
 
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
+from app.models.attachment import Attachment
 from app.models.audit import AuditLog
 from app.models.bot import Bot
 from app.models.bot_group import BotGroup, BotGroupMember, BotGroupMessage, BotGroupRun
@@ -35,6 +36,7 @@ __all__ = [
     "Agent",
     "AgentCapability",
     "ApiKey",
+    "Attachment",
     "AuditLog",
     "AgentWorkflowRun",
     "Bot",

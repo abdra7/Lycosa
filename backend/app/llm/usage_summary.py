@@ -80,15 +80,33 @@ def name_of(provider: str) -> str:
 
 
 def _cost(row: Any) -> tuple[CostKind, float | None]:
-    """Where the cost of these requests comes from, and the cost in US dollars."""
-    if row.cost_source == "provider":
-        return "reported", float(row.estimated_cost)
-    if row.cost_source == "configured":
-        return "own", float(row.estimated_cost) if row.currency == "USD" else None
-    billing = _billing(row.provider)
-    if billing == Billing.LOCAL and not _ON_OLLAMAS_SERVERS.search(row.model):
+    return where_from(
+        row.provider,
+        row.model,
+        source=row.cost_source,
+        currency=row.currency,
+        billed=float(row.estimated_cost),
+        listed=float(row.list_cost) if row.priced else None,
+    )
+
+
+def where_from(
+    provider: str,
+    model: str,
+    *,
+    source: str | None,
+    currency: str | None,
+    billed: float | None,
+    listed: float | None,
+) -> tuple[CostKind, float | None]:
+    """Where the cost of a request comes from, and the cost in US dollars."""
+    if source == "provider":
+        return "reported", billed
+    if source == "configured":
+        return "own", billed if currency == "USD" else None
+    billing = _billing(provider)
+    if billing == Billing.LOCAL and not _ON_OLLAMAS_SERVERS.search(model):
         return "local", None
-    listed = float(row.list_cost) if row.priced else None
     if billing in _PLANS:
         return "plan", listed
     return ("unknown", None) if listed is None else ("list", listed)

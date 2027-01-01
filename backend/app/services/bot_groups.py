@@ -34,7 +34,7 @@ from app.models import (
     User,
 )
 from app.models.agent_session import AgentEvent, AgentSession
-from app.services import group_turns
+from app.services import attachments, group_turns
 from app.services.audit import audit
 from app.services.chat_history import marked
 
@@ -183,6 +183,18 @@ def as_line(said: dict[str, Any]) -> str:
     return line
 
 
+def _beginnings(pasted: Sequence[attachments.Pasted], room: int) -> list[dict[str, str]]:
+    """The pasted texts of an earlier message, shortened like a long message."""
+    each = max(0, room // len(pasted))
+    return [
+        {
+            "name": p.name,
+            "text": p.text if len(p.text) <= each else p.text[:each] + " … (shortened)",
+        }
+        for p in pasted
+    ]
+
+
 @dataclass
 class GroupTurn:
     """One bot's turn, for the two places where a prompt begins (cli.py)."""
@@ -217,6 +229,8 @@ class GroupTurn:
                 or_(BotGroupMessage.bot_id.is_(None), BotGroupMessage.bot_id != self.bot_id),
             )
         newest = await db.scalars(wanted.order_by(BotGroupMessage.message_id.desc()).limit(200))
+        newest = list(newest)
+        known = await attachments.of(db, ({"attachments": row.attachments} for row in newest))
         self._given = group.next_seq - 1
         lines: list[str] = []
         left = TOGETHER_CHARS
@@ -236,13 +250,15 @@ class GroupTurn:
                     text = text[:ANSWER_CHARS] + " … (shortened)"
                 who = {"from": "user"} if row.kind == "user" else {"from": "bot", "name": row.name}
                 said = {**({"from": "you"} if mine else who), "text": text}
+                if pasted := attachments.named_in({"attachments": row.attachments}, known):
+                    said["pasted"] = _beginnings(pasted, ANSWER_CHARS - len(text))
                 if row.action is not None:
                     said["proposed_workflow"] = row.action["name"]
                 self.heard_folder = self.heard_folder or row.from_folder
             if row.action is not None:
                 said["about_the_plan"] = PLAN_STATES[str(row.action_state)]
             line = as_line(said)
-            left -= len(said["text"])
+            left -= len(said["text"]) + sum(len(p["text"]) for p in said.get("pasted", ()))
             if left < 0:
                 break
             lines.append(line)

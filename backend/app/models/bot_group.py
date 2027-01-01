@@ -63,6 +63,8 @@ class BotGroupMessage(Base):
     icon: Mapped[str | None] = mapped_column(String(40))
     color: Mapped[str | None] = mapped_column(String(7))
     text: Mapped[str] = mapped_column(Text())
+    # the user's: names and sizes of its pasted texts (ADR-088, migration 0027)
+    attachments: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONVariant)
     run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid)
     # content of a folder can be in it
     from_folder: Mapped[bool] = mapped_column(Boolean, default=False)
