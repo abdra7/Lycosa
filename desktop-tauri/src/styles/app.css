@@ -474,12 +474,20 @@ details.expander > .expander-body { padding: 12px 14px; }
 /* the cards at the bottom right (components/Corner) */
 .corner { position: fixed; right: 18px; z-index: 30; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; width: min(420px, calc(100vw - 36px)); pointer-events: none; }
 .corner > * { width: 100%; pointer-events: auto; }
-.corner-card { display: grid; gap: 9px; padding: 11px 13px 13px; border: 1px solid var(--border); border-left: 3px solid var(--warning); border-radius: 12px; background: var(--popup); box-shadow: 0 8px 30px rgba(0, 0, 0, .25); font-size: 13.5px; animation: corner-in var(--base) var(--ease); }
-.corner-card > header { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.corner-card > header .icon-btn { width: 28px; height: 28px; }
-.corner-icon { display: inline-flex; color: var(--warning-text); }
-.corner-card.late { border-left-color: var(--border); }
-.corner-card.late .corner-icon { color: var(--text-2); }
+.corner-card { position: relative; display: grid; gap: 11px; padding: 14px 15px 15px; border: 1px solid color-mix(in srgb, var(--warning) 60%, var(--line)); border-radius: 18px; background: var(--popup); box-shadow: var(--float); font-size: 13.5px; animation: corner-in var(--base) var(--ease); }
+.corner-card > header { display: flex; align-items: center; gap: 11px; min-width: 0; }
+.corner-card > header p { margin: 0; }
+.corner-card > header .grow { min-width: 0; }
+.corner-card > header .icon-btn { width: 28px; height: 28px; align-self: flex-start; }
+.corner-icon { flex: none; width: 36px; height: 36px; display: inline-flex; align-items: center; justify-content: center; border-radius: 11px; background: color-mix(in srgb, var(--warning) 20%, var(--bg)); color: var(--warning-text); }
+.corner-card:is(.late, .news) { border-color: var(--line); }
+.corner-card.late .corner-icon { background: var(--chosen); color: var(--text-2); }
+.corner-card.news .corner-icon { background: var(--chosen); color: var(--link); }
+.corner-card .btn kbd { margin-left: 8px; border: 0; background: none; color: inherit; opacity: .72; font-size: 12px; padding: 0; }
+/* the next one lies under it */
+.corner-stack { position: relative; padding-bottom: 32px; }
+.corner-stack::before { content: ""; position: absolute; left: 14px; right: 14px; bottom: 24px; height: 40px; border: 1px solid var(--line); border-radius: 0 0 16px 16px; background: var(--glass); }
+.corner-next { position: absolute; right: 6px; bottom: 0; margin: 0; max-width: calc(100% - 12px); }
 .corner-what { min-width: 0; max-height: 210px; overflow: auto; cursor: pointer; border-radius: 6px; }
 .corner-what > * + * { margin-top: 6px; }
 .corner-what > p:first-child > svg { display: none; }
@@ -490,8 +498,6 @@ details.expander > .expander-body { padding: 12px 14px; }
 .corner-actions .icon-btn { width: 28px; height: 28px; }
 .corner-actions .btn { max-width: 100%; overflow-wrap: anywhere; text-align: start; }
 /* more of them wait behind the first */
-.corner-stack { padding-bottom: 12px; }
-.corner-stack .corner-card { box-shadow: 0 7px 0 -4px var(--popup), 0 8px 0 -4px var(--border), 0 14px 0 -8px var(--popup), 0 15px 0 -8px var(--border), 0 18px 30px rgba(0, 0, 0, .25); }
 @keyframes corner-in { from { opacity: 0; transform: translateX(24px); } }
 .waiting-chip { cursor: pointer; color: var(--warning-text); border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }
 

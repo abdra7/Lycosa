@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
@@ -17,7 +17,7 @@ import { askId, ASKS, useNow } from "./useAsks";
 
 type Payload = Record<string, unknown>;
 const argsOf = (p: Payload) => (p["arguments"] ?? {}) as Payload;
-const KINDS = { session: "session in", bot: "bot", agent: "workflow", group: "group", voice: "voice assistant" };
+const KINDS = { session: "session", bot: "bot", agent: "workflow", group: "group chat", voice: "voice assistant" };
 const iconOf = (kind: Ask["kind"]) => (kind === "voice" ? "microphone" : CHAT_KINDS[kind].icon);
 
 /** Whether all that a yes covers can be read in a small card. A picture never can. */
@@ -74,20 +74,28 @@ function AskCard({ ask, shown, place, setAt, onHide }: { ask: Ask; shown: Ask[];
   const question = ask.event.kind === "question";
   const whole = question || fits(p);
   const always = (p["suggestions"] as string[] | undefined) ?? [];
-  const who = <><b>{ask.who}</b> · {KINDS[ask.kind]}{ask.place && ` ${ask.place}`}</>;
+  const who = <><b>{ask.who}</b> {question ? "asks you" : "needs your yes"}</>;
+  const about = [ask.place, KINDS[ask.kind], late ? "ended" : left === null ? null : `${Math.ceil(left / 60_000)} min left`].filter(Boolean).join(" · ");
+  // only while the focus is in the card: in a box to write these keys mean something else
+  const onKey = (e: KeyboardEvent) => {
+    if (late || question || busy) return;
+    if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && whole) { e.preventDefault(); e.stopPropagation(); void decide("approve"); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); void decide("reject"); }
+  };
+  const next = shown[place + 1];
   const steps = shown.length > 1 && <span className="corner-steps"><span className="small muted">{place + 1} of {shown.length}</span>
     <IconButton icon="back" label="The question before" disabled={place === 0} onClick={() => setAt(askId(shown[place - 1]!))} />
     <IconButton icon="next" label="The next question" disabled={place === shown.length - 1} onClick={() => setAt(askId(shown[place + 1]!))} /></span>;
-  return <div className={shown.length > 1 ? "corner-stack" : undefined} role="region" aria-label="Waiting for you">
+  return <div className={shown.length > 1 ? "corner-stack" : undefined} role="region" aria-label="Waiting for you" onKeyDown={onKey}>
     {/* said once for each, and not again with every minute that passes */}
     <p className="unseen" aria-live="polite">{late ? null : `${ask.who} waits for you: ${question ? String(p["question"]) : CHANGES[String(p["tool"])] ?? toolName(p["tool"])}`}</p>
-    <CornerCard icon={iconOf(ask.kind)} who={who} late={late} left={late ? "ended" : left === null ? undefined : `${Math.ceil(left / 60_000)} min left`} onClose={() => onHide(id)}
+    <CornerCard icon={iconOf(ask.kind)} who={who} about={about} late={late} onClose={() => onHide(id)}
       actions={<>
         {late ? <Button variant="outlined" onClick={open}>Open the chat</Button>
           : question ? <Button onClick={open}>Answer</Button>
           : <>
-            {whole ? <Button disabled={busy} onClick={() => void decide("approve")}>Yes</Button> : <Button icon="view" onClick={open}>Look at it first</Button>}
-            <Button variant="outlined" disabled={busy} onClick={() => void decide("reject")}>No</Button>
+            {whole ? <Button disabled={busy} onClick={() => void decide("approve")}>Yes<kbd aria-hidden="true">Ctrl ↵</kbd></Button> : <Button icon="view" onClick={open}>Look at it first</Button>}
+            <Button variant="outlined" disabled={busy} onClick={() => void decide("reject")}>No<kbd aria-hidden="true">Esc</kbd></Button>
             {whole && always.length > 0 && <Button variant="outlined" disabled={busy} onClick={() => void decide("approve", { remember: true })}>Always for {always.map(ruleName).join(", ")}</Button>}
           </>}
         {steps}
@@ -100,5 +108,6 @@ function AskCard({ ask, shown, place, setAt, onHide }: { ask: Ask; shown: Ask[];
       </div>
       {!late && !question && <p className="small muted">{[ask.folder && !whole && `in ${displayPath(ask.folder)}${ask.computer ? ` on ${ask.computer}` : ""}.`, always.length === 0 && whyNot(ask)].filter(Boolean).join(" ")}</p>}
     </CornerCard>
+    {next && <p className="corner-next small muted ellipsis">{shown.length - place - 1} more waiting · <bdi>{next.who}</bdi></p>}
   </div>;
 }

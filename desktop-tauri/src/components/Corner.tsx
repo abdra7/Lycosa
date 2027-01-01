@@ -28,12 +28,12 @@ export function Corner({ children }: { children: ReactNode }) {
 }
 
 /** One of them: who it is about, and what it says. The X only hides it. */
-export function CornerCard({ icon, who, left, late, children, actions, onClose, closeLabel = "Hide this card" }: {
-  icon: string; who: ReactNode; /** How much time is left. */ left?: string; /** Nothing can be done here any more. */ late?: boolean;
+export function CornerCard({ icon, who, about, late, news, children, actions, onClose, closeLabel = "Hide this card" }: {
+  icon: string; who: ReactNode; /** Below it: where it is from, and how much time is left. */ about?: ReactNode; /** Nothing can be done here any more. */ late?: boolean; /** It tells something, and nobody waits. */ news?: boolean;
   children: ReactNode; actions: ReactNode; onClose: () => void; closeLabel?: string;
 }) {
-  return <section className={`corner-card${late ? " late" : ""}`}>
-    <header><span className="corner-icon"><Icon name={icon} size={17} /></span><span className="grow ellipsis own-direction">{who}</span>{left && <span className="small muted">{left}</span>}<IconButton icon="close" label={closeLabel} onClick={onClose} /></header>
+  return <section className={`corner-card${late ? " late" : news ? " news" : ""}`}>
+    <header><span className="corner-icon"><Icon name={icon} size={19} /></span><div className="grow"><p className="ellipsis own-direction">{who}</p>{about && <p className="small muted ellipsis own-direction">{about}</p>}</div><IconButton icon="close" label={closeLabel} onClick={onClose} /></header>
     {children}
     <div className="row corner-actions">{actions}</div>
   </section>;
