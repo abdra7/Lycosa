@@ -26,8 +26,9 @@ keys are lost** and you have to enter them again.
 ## Update
 
 1. Back up.
-2. Install the new version over the old one, or pull and build the new images. The
-   database changes run at the next start.
+2. Desktop: press *Update now* on the card of the new version ([updates](GUIDE.md#updates)), or
+   install it over the old one. Docker: pull and build the new images. The database changes run
+   at the next start.
 3. Update `lycosa-agent` on the other computers when you like. An older agent keeps
    working with a newer controller, and the other way round; new features need both.
 
@@ -55,7 +56,8 @@ added, with what is in them. Use it only when there is no copy.
   but nobody has used it there day to day. Windows is where it is used for real.
 - **NVIDIA, AMD and Apple graphics:** the detection is tested with recorded data, not
   on such machines.
-- **The installers are not signed**, so Windows warns about an unknown publisher.
+- **The installers have no certificate of Windows or Apple**, so Windows warns about an unknown
+  publisher. The signature that an update from inside the app needs is another one: Lycosa's own.
 - **The audit log grows without end.** There is no setting to remove old entries.
 - **Changing how a collection is searched** (its embedding) means adding its documents
   again.

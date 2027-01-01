@@ -63,6 +63,12 @@ You choose a mode for each session or workflow agent.
 - "Asks" shows you the exact action. Your *yes* is signed for that action only: the
   same tool with other arguments, another folder or a second run needs a new one.
   A question stays open for 10 minutes; after that, a yes no longer counts.
+- **Every question finds you.** It stands in its chat, and on a card at the bottom right of every
+  other page, with who asks, what exactly, and how long it is open. What doesn't fit on the card
+  (a long command, several files, a place in a picture) has no *Yes* there: you look at it first.
+  The X only hides a card; the bell at the top brings it back.
+- **What you write to an agent at work is no permission.** It reads your message between two steps,
+  and the next action asks as before.
 - **A command only reads** when Lycosa knows it and each of its options, and every file it
   names is in the folder. An option that isn't on that list, a link that leads out of the
   folder, and a repository whose settings make Git start a program: all these ask, and Plan

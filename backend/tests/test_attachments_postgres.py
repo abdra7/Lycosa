@@ -1,4 +1,5 @@
-"""The migration of the pasted texts (ADR-088) on a real PostgreSQL."""
+"""The migrations of Sprint 25 on a real PostgreSQL: pasted texts (0027), waiting messages (0028),
+pictures (0029), what a model remembers (0030)."""
 
 import uuid
 
@@ -13,12 +14,13 @@ from app.models.attachment import Attachment
 from tests.postgres_helpers import new_database, postgres_server  # noqa: F401
 from tests.test_bot_groups_postgres import migrate  # noqa: F401
 
+TABLES = ("attachments", "waiting_messages", "cli_sessions", "cli_workspaces")
 LONG = "سطر من السجل 08:14 ERROR\n" * 8_000  # 200,000 characters, and more bytes
 
 
 async def test_up_down_and_up_with_a_message(postgres_server, migrate):  # noqa: F811
-    """From 0.10.3 to 0.10.5 (all 0026) to 0027 and back: what was said stays, and an older
-    message has no pasted texts."""
+    """From 0.10.3 to 0.10.5 (all 0026) to the newest and back: what was said stays, and an
+    older message has no pasted texts."""
     url = await new_database(postgres_server)
     await migrate(url, "upgrade", "0026")
     engine = create_async_engine(url)
@@ -54,7 +56,9 @@ async def test_up_down_and_up_with_a_message(postgres_server, migrate):  # noqa:
 
     def differences(sync):
         context = MigrationContext.configure(sync, opts={"compare_type": True})
-        return [d for d in compare_metadata(context, Base.metadata) if "attachments" in repr(d)]
+        return [
+            d for d in compare_metadata(context, Base.metadata) if any(t in repr(d) for t in TABLES)
+        ]
 
     # the table and the columns of the migration are the ones of the models
     async with engine.connect() as connection:

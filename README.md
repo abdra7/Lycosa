@@ -39,7 +39,7 @@
 </div>
 
 > [!NOTE]
-> **Lycosa is under active development.** New in v0.10.5: **several bots in one chat**, where every action asks you first, and a bot can plan a workflow for your yes. Ideas, bug reports and pull requests are welcome.
+> **Lycosa is under active development.** New in v0.11.0: **write while an agent works**, pictures in a message, commands after `/`, questions that find you on every page, and **updates from inside the app**. Ideas, bug reports and pull requests are welcome.
 
 ---
 
@@ -417,7 +417,7 @@ Take the installer from the **[latest release](https://github.com/abdra7/Lycosa/
 > [!TIP]
 > The installers are not signed yet. **Windows**: choose *More info → Run anyway*. **macOS**: right-click the app and choose *Open*.
 
-To update, install the new version over the old one. Your data stays.
+From v0.11.0 on, Lycosa says when a new version is there and installs it after your click. An older one is updated by installing the new version over it. Your data stays.
 
 ### Option 2: A server with Docker
 

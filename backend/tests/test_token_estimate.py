@@ -9,7 +9,6 @@ import respx
 from sqlalchemy import select
 
 from app.agent_runtime import runtime
-from app.api.v1.cli import _tokens
 from app.llm import gateway, routing, usage
 from app.llm import token_estimate as estimate
 from app.llm.accounts import Actor
@@ -26,6 +25,7 @@ from app.llm.types import (
 )
 from app.models import LLMUsage, Task, TaskStatus
 from app.models.agent_session import AgentSession
+from app.services.memory import tokens
 from tests.conftest import ADMIN_EMAIL, bearer, login, make_node
 from tests.llm_helpers import make_account, openai_completion
 
@@ -275,8 +275,8 @@ def turn(status=TaskStatus.SUCCEEDED, model="m", **counts) -> Task:
 def test_a_sessions_total_says_what_is_missing_from_it():
     counted = turn(prompt_tokens=10, completion_tokens=5, total_tokens=15)
     guessed = turn(prompt_tokens=4, completion_tokens=2, total_tokens=6, estimated=True)
-    assert _tokens([], None) is None
-    assert _tokens([counted], None).model_dump() == {
+    assert tokens([], None) is None
+    assert tokens([counted], None).model_dump() == {
         "prompt": 10,
         "completion": 5,
         "total": 15,
@@ -285,13 +285,13 @@ def test_a_sessions_total_says_what_is_missing_from_it():
     }
     # a failed turn, and one no model answered, are not missing counts
     others = [turn(TaskStatus.FAILED), turn(model=None), Task(status=TaskStatus.RUNNING)]
-    whole = _tokens([counted, guessed, turn(), *others], None)
+    whole = tokens([counted, guessed, turn(), *others], None)
     assert (whole.total, whole.estimated, whole.uncounted_turns) == (21, True, 1)
 
 
 def test_a_session_adds_its_plain_turns_and_its_agents():
     agent = AgentSession(state={"usage": {"prompt": 100, "completion": 20, "total": 120}})
-    whole = _tokens([turn(prompt_tokens=1, completion_tokens=1, total_tokens=2)], agent)
+    whole = tokens([turn(prompt_tokens=1, completion_tokens=1, total_tokens=2)], agent)
     assert (whole.prompt, whole.completion, whole.total) == (101, 21, 122)
 
 

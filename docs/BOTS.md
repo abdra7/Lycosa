@@ -86,6 +86,8 @@ read the same messages and answer one after the other. A group is yours alone, l
 *Yes, and don't ask again* doesn't count and isn't offered; a saved *no* does. Reading in the folder
 stays without a question. In the bot's own chats nothing changes.
 
+While a group answers you can write the next message; it waits until all of them are done.
+
 *Stop* ends all of it: the bot at work, an open question, and the bots that would come next. After
 a restart of Lycosa an unfinished answer ends too, and never goes on by itself.
 
