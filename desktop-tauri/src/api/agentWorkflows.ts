@@ -3,6 +3,7 @@
 // chat, tools and approvals, plus a job, a color, a place and connections. A
 // card can also be a block, which does something else than ask a model (ADR-062).
 
+import { asBody, type AttachmentInfo, type Message } from "./attachments";
 import type { ApiCall } from "../ipc/transport";
 import { localTime } from "./format";
 import { sessionIsRunning, type CliSession, type CliSettings, type CliWorkspace } from "./cli";
@@ -62,6 +63,8 @@ export interface AgentRun {
   id: string;
   workspace_id: string;
   input: string;
+  /** The texts that were pasted into it. */
+  attachments?: AttachmentInfo[];
   status: "running" | "succeeded" | "failed" | "stopped";
   /** By agent id. */
   steps: Record<string, RunStep>;
@@ -73,6 +76,9 @@ export interface AgentRun {
 }
 
 export interface BoardState { agents: WorkflowAgent[]; run: AgentRun | null }
+
+/** What became of each agent when one model and mode were copied to all. */
+export interface ModelForAll { changed: string[]; queued: string[]; needs_setup: { id: string; why: string }[] }
 
 export interface CopyFile { path: string; change: string; added: number; removed: number; diff: string }
 /** What an agent changed in its own copy of the project and isn't merged yet. */
@@ -87,7 +93,7 @@ export interface AgentCopy {
   uncommitted: number;
 }
 
-export type AgentFields = Pick<WorkflowAgent, "name" | "settings" | "node_id" | "purpose" | "color" | "depends_on" | "position"> & { branches: Record<string, Side>; block: BlockConfig };
+export type AgentFields = Pick<WorkflowAgent, "name" | "settings" | "node_id" | "purpose" | "color" | "depends_on" | "position" | "token_limit"> & { branches: Record<string, Side>; block: BlockConfig };
 
 const enc = encodeURIComponent;
 const request = <T>(method: ApiCall["method"], path: string, body?: unknown, extra: Partial<ApiCall> = {}) =>
@@ -103,7 +109,11 @@ export const agentWorkflowApi = {
   board: (id: string) => request<BoardState>("GET", `/workspaces/${enc(id)}/board`),
   /** null gives a card's place back to the automatic layout. */
   setPositions: (id: string, positions: Record<string, Point | null>) => request<null>("PUT", `/workspaces/${enc(id)}/positions`, { positions }),
-  useModelForAll: (id: string, agentId: string) => request<{ changed: string[]; kept: string[] }>("POST", `/workspaces/${enc(id)}/model`, { agent_id: agentId }),
+  /** This agent's model and mode for all others. */
+  useModelForAll: (id: string, agentId: string, consent: boolean) => request<ModelForAll>("POST", `/workspaces/${enc(id)}/model`, { agent_id: agentId, cloud_consent: consent }),
+  /** All models forget what was said; an agent at work is left as it is. */
+  clearAll: (id: string) => request<{ cleared: string[]; working: string[] }>("POST", `/workspaces/${enc(id)}/clear`),
+  setLimit: (id: string, limit: number | null) => request<CliWorkspace>("PATCH", `/workspaces/${enc(id)}`, { token_limit: limit }),
   addAgent: (id: string, agent: Partial<AgentFields> & { name: string; settings: CliSettings }) =>
     request<WorkflowAgent>("POST", `/workspaces/${enc(id)}/sessions`, agent),
   updateAgent: (id: string, changes: Partial<AgentFields>) => request<WorkflowAgent>("PATCH", `/sessions/${enc(id)}`, changes),
@@ -111,14 +121,14 @@ export const agentWorkflowApi = {
   newWebhookAddress: (id: string) => request<BlockState>("POST", `/sessions/${enc(id)}/webhook`),
   removeAgent: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}`),
   /** A chat answer can take minutes; a tool-mode prompt returns at once. */
-  ask: (id: string, prompt: string) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, { prompt }, { timeoutMs: 11 * 60_000 }),
-  askWithTools: (id: string, prompt: string) => request<WorkflowAgent>("POST", `/sessions/${enc(id)}/agent/messages`, { prompt }),
+  ask: (id: string, message: Message) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, asBody("prompt", message), { timeoutMs: 11 * 60_000 }),
+  askWithTools: (id: string, message: Message) => request<WorkflowAgent>("POST", `/sessions/${enc(id)}/agent/messages`, asBody("prompt", message)),
   copy: (id: string) => request<AgentCopy>("GET", `/sessions/${enc(id)}/copy`, undefined, { timeoutMs: 3 * 60_000 }),
   mergeCopy: (id: string) => request<{ merged: boolean; into: string; files: number }>("POST", `/sessions/${enc(id)}/copy/merge`, undefined, { timeoutMs: 3 * 60_000 }),
   discardCopy: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}/copy`, undefined, { timeoutMs: 3 * 60_000 }),
   runs: (id: string) => request<AgentRun[]>("GET", `/workspaces/${enc(id)}/runs`),
-  run: (id: string, input: string, startAt: string | null) =>
-    request<AgentRun>("POST", `/workspaces/${enc(id)}/runs`, startAt ? { input, start_at: startAt } : { input }),
+  run: (id: string, input: Message, startAt: string | null) =>
+    request<AgentRun>("POST", `/workspaces/${enc(id)}/runs`, { ...asBody("input", input), ...(startAt ? { start_at: startAt } : {}) }),
   stopRun: (id: string) => request<AgentRun>("POST", `/runs/${enc(id)}/stop`),
 };
 

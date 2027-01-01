@@ -2,6 +2,7 @@ import { useCallback, useRef } from "react";
 import { useIsMutating, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { agentWorkflowApi, type AgentFields, type BoardState, type Point, type WorkflowAgent } from "../../../api/agentWorkflows";
+import type { Message } from "../../../api/attachments";
 import { usesTools } from "../../../api/cli";
 import { friendly, isUnreachable } from "../../../api/errors";
 import { useToast } from "../../../state/toast";
@@ -59,10 +60,10 @@ export function useAsk(agent: WorkflowAgent, refresh: () => Promise<void>) {
   const toast = useToast();
   const mutationKey = [root, "ask", agent.id];
   const pending = useIsMutating({ mutationKey }) > 0;
-  const sent = useMutationState({ filters: { mutationKey, status: "pending" }, select: (m) => m.state.variables as string }).at(-1) ?? null;
+  const sent = useMutationState({ filters: { mutationKey, status: "pending" }, select: (m) => m.state.variables as Message }).at(-1) ?? null;
   const ask = useMutation({
     mutationKey,
-    mutationFn: async (prompt: string) => {
+    mutationFn: async (prompt: Message) => {
       if (!usesTools(agent)) return void (await agentWorkflowApi.ask(agent.id, prompt));
       await agentWorkflowApi.askWithTools(agent.id, prompt);
       await queries.invalidateQueries({ queryKey: ["agent", "events", agent.agent?.session_id] });

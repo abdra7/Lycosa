@@ -183,3 +183,14 @@ def test_the_agent_comes_with_its_browser_part(tmp_path: Path) -> None:
     assert stage.project_dependencies(pyproject, "browser") == ["a>=1", "playwright>=1.60"]
     # the version that the tests passed with, and nothing newer by itself
     assert "\nplaywright==" in stage.CONSTRAINTS.read_text(encoding="utf-8")
+
+
+def test_githubs_checks_use_the_versions_that_are_shipped() -> None:
+    """Else they pass with packages that no installer has."""
+    root = stage.DESKTOP.parent
+    checks = (root / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    shipped = f"-c ../{stage.CONSTRAINTS.relative_to(root).as_posix()}"
+    installs = [line for line in checks.splitlines() if "pip install -e" in line]
+    newest = [line for line in installs if "matrix.extras" in line]  # may fail
+    assert len(installs) == 3 and len(newest) == 1
+    assert all(line.endswith(shipped) for line in installs if line not in newest)

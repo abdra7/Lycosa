@@ -1,0 +1,39 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+
+import { Icon } from "./icons";
+import { IconButton } from "./ui";
+
+const EDGE = 44; // above the status bar
+
+/** The cards at the bottom right, on every page. They never lie over a box to write in. */
+export function Corner({ children }: { children: ReactNode }) {
+  const place = useRef<HTMLDivElement>(null);
+  const [bottom, setBottom] = useState(EDGE);
+  useLayoutEffect(() => {
+    const measure = () => {
+      const here = place.current?.getBoundingClientRect();
+      if (!here?.width) return;
+      const boxes = [...document.querySelectorAll("main :is(.wf-composer, .group-box, .cli-composer)")].map((b) => b.getBoundingClientRect())
+        // one that the cards would touch, and that stands at the bottom of the window
+        .filter((b) => b.width && b.right > here.left && b.left < here.right && b.bottom > window.innerHeight - 160);
+      setBottom(Math.min(window.innerHeight / 2, Math.max(EDGE, ...boxes.map((b) => window.innerHeight - b.top + 10))));
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    const again = setInterval(measure, 1_000); // a box grows with its text, and another page has another one
+    return () => { window.removeEventListener("resize", measure); clearInterval(again); };
+  }, []);
+  return <div ref={place} className="corner" style={{ bottom }}>{children}</div>;
+}
+
+/** One of them: who it is about, and what it says. The X only hides it. */
+export function CornerCard({ icon, who, left, late, children, actions, onClose, closeLabel = "Hide this card" }: {
+  icon: string; who: ReactNode; /** How much time is left. */ left?: string; /** Nothing can be done here any more. */ late?: boolean;
+  children: ReactNode; actions: ReactNode; onClose: () => void; closeLabel?: string;
+}) {
+  return <section className={`corner-card${late ? " late" : ""}`}>
+    <header><span className="corner-icon"><Icon name={icon} size={17} /></span><span className="grow ellipsis own-direction">{who}</span>{left && <span className="small muted">{left}</span>}<IconButton icon="close" label={closeLabel} onClick={onClose} /></header>
+    {children}
+    <div className="row corner-actions">{actions}</div>
+  </section>;
+}

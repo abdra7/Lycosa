@@ -16,11 +16,11 @@ there too, which only the group writes to (ADR-087): bot_groups.py.
 import asyncio
 import logging
 import uuid
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -33,9 +33,7 @@ from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
 from app.llm import local_model
 from app.llm.accounts import AccountError, Actor, require_account
-from app.llm.adapters.base import as_count
 from app.llm.routing import LOCAL_ONLY, is_local_target
-from app.llm.types import TokenTotals, Usage
 from app.models import (
     AgentWorkflowRun,
     Bot,
@@ -47,14 +45,20 @@ from app.models import (
     Task,
     TaskExecution,
     TaskStatus,
+    WaitingMessage,
     WorkflowBlock,
 )
 from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
+from app.schemas.attachments import AttachmentOut, Given, Picture, PictureReader
 from app.schemas.blocks import TRIGGERS, Block
 from app.schemas.cli import (
     AgentStatusOut,
+    ClearOut,
     CliSettings,
+    CommandIn,
+    MemoryOut,
+    NextModelOut,
     SessionCreate,
     SessionOut,
     SessionPatch,
@@ -65,20 +69,32 @@ from app.schemas.cli import (
     WorkspacePatch,
 )
 from app.schemas.task import TaskCreate, TaskOut
-from app.services import chat_history, node_models, workflow_blocks
+from app.schemas.waiting import WaitingOut
+from app.services import (
+    attachments,
+    chat_history,
+    chat_search,
+    memory,
+    message_pictures,
+    node_models,
+    picture_readers,
+    waiting,
+    workflow_blocks,
+)
 from app.services.agent_workflow import Link
+from app.services.attachments import Pasted
 from app.services.audit import audit
 from app.services.bot_groups import GroupTurn, TurnFailed
 from app.services.knowledge.router import RetrievalResult, UnknownCollectionError, retrieve
 from app.services.orchestrator import stop_task, submit_task, unknown_collection_message
+from app.services.work import AGENT_BUSY as _AGENT_BUSY
 
 router = APIRouter(prefix="/cli", tags=["cli"])
 logger = logging.getLogger(__name__)
 OperatorDep = Annotated[Principal, Depends(require_roles(ROLE_ADMIN, ROLE_OPERATOR))]
 _UNFINISHED = (TaskStatus.QUEUED, TaskStatus.ASSIGNED, TaskStatus.RUNNING)
-_AGENT_BUSY = ("running", "awaiting_approval")
 # how an agent looks and what it is connected to: a running turn doesn't notice
-_BOARD_FIELDS = {"purpose", "color", "depends_on", "branches", "position", "block"}
+_BOARD_FIELDS = {"purpose", "color", "depends_on", "branches", "position", "block", "token_limit"}
 _ANSWER_CHARS, _ANSWERS_CHARS = 8_000, 24_000  # of one agent, of all together
 
 
@@ -116,7 +132,8 @@ async def _locked_session(
     )
     if result.rowcount == 0:
         raise HTTPException(404, "Session not found")
-    session = await db.get(CliSession, session_id)
+    # read anew: after a rollback the row that is held has only what the UPDATE wrote
+    session = await db.get(CliSession, session_id, populate_existing=True)
     assert session is not None
     return session
 
@@ -257,6 +274,7 @@ async def _role(db: AsyncSession, session: CliSession) -> tuple[str | None, str 
 
 async def _forget_tasks(db: AsyncSession, session_ids: list[uuid.UUID]) -> None:
     """Delete what was said in a bot's chats. What it used stays counted."""
+    await waiting.forget(db, session_ids)
     ids = select(Task.id).where(Task.cli_session_id.in_(session_ids))
     await db.execute(
         delete(TaskExecution)
@@ -454,30 +472,10 @@ def _agent_out(agent: AgentSession | None) -> AgentStatusOut | None:
         status=agent.status,
         asks=agent_runtime.asks_for(agent),
         last_error=agent.last_error,
+        events=agent.next_seq,
         tokens=(agent.state or {}).get("usage"),
         worktree=(agent.state or {}).get("worktree"),
     )
-
-
-def _tokens(tasks: list[Task], agent: AgentSession | None) -> TokenTotals | None:
-    """The whole session's tokens. A turn whose provider gave no count is
-    counted as such, so that a partial sum never looks complete."""
-    totals = TokenTotals.model_validate((agent.state or {}).get("usage") or {} if agent else {})
-    for task in tasks:
-        result = task.result or {}
-        if task.status != TaskStatus.SUCCEEDED or not result.get("model"):
-            continue  # no model answered
-        counts = result.get("usage")
-        counts = counts if isinstance(counts, dict) else {}
-        known = Usage(
-            prompt_tokens=as_count(counts.get("prompt_tokens")),
-            completion_tokens=as_count(counts.get("completion_tokens")),
-            total_tokens=as_count(counts.get("total_tokens")),
-            estimated=counts.get("estimated") is True,
-        )
-        if not totals.add(known):
-            totals.uncounted_turns += 1
-    return totals if totals.total or totals.uncounted_turns else None
 
 
 def _session_out(
@@ -485,7 +483,12 @@ def _session_out(
     tasks: list[Task],
     agent: AgentSession | None = None,
     block: WorkflowBlock | None = None,
+    waits: Sequence[WaitingMessage] = (),
+    place: CliWorkspace | None = None,
 ) -> SessionOut:
+    """`place`: its workflow, whose limit it may have."""
+    used = memory.used(session, tasks, agent)
+    after = session.next_model
     return SessionOut(
         id=session.id,
         workspace_id=session.workspace_id,
@@ -495,15 +498,38 @@ def _session_out(
         settings=CliSettings.model_validate(session.settings),
         tasks=[TaskOut.model_validate(t) for t in tasks],
         agent=_agent_out(agent),
-        tokens=_tokens(tasks, agent),
+        tokens=memory.tokens(tasks, agent),
         purpose=session.purpose,
         color=session.color,
         depends_on=[uuid.UUID(d) for d in session.depends_on or []],
         branches=session.branches or {},
         position=session.position,
         block=workflow_blocks.out(block) if block is not None else None,
+        waiting=[WaitingOut.model_validate(w) for w in waits],
+        token_limit=session.token_limit,
+        memory=MemoryOut(
+            used=used.total,
+            estimated=used.estimated,
+            limit=memory.limit_of(session, place),
+            since=memory.cleared_at(session),
+        ),
+        clears=[ClearOut.model_validate(c) for c in session.clears or []],
+        next_model=after
+        and NextModelOut(model=after["settings"]["model"], mode=after["agent"]["mode"]),
         created_at=session.created_at,
     )
+
+
+async def _whole_out(
+    db: AsyncSession,
+    session: CliSession,
+    agent: AgentSession | None,
+    block: WorkflowBlock | None = None,
+) -> SessionOut:
+    """One session with all that belongs to it."""
+    waits = (await waiting.of(db, [session.id])).get(session.id, ())
+    place = await db.get(CliWorkspace, session.workspace_id)
+    return _session_out(session, await _tasks(db, session.id), agent, block, waits, place)
 
 
 async def _tasks(db: AsyncSession, session_id: uuid.UUID) -> list[Task]:
@@ -583,12 +609,15 @@ async def _workflow(
 
 
 @router.patch("/workspaces/{workspace_id}", response_model=WorkspaceOut)
-async def rename_workflow(
+async def change_workflow(
     workspace_id: uuid.UUID, body: WorkspacePatch, db: DbDep, principal: OperatorDep
 ) -> WorkspaceOut:
     workspace = await _workflow(db, workspace_id, principal)
-    workspace.name = body.name
-    workspace.normalized_name = _normalized(body.name, workspace.kind)
+    if body.name is not None:
+        workspace.name = body.name
+        workspace.normalized_name = _normalized(body.name, workspace.kind)
+    if "token_limit" in body.model_fields_set:
+        workspace.token_limit = body.token_limit or None
     try:
         await db.flush()
     except IntegrityError:
@@ -618,6 +647,7 @@ async def delete_workflow(workspace_id: uuid.UUID, db: DbDep, principal: Operato
         await _ensure_idle(db, session_id)
     for session_id in ids:
         await _delete_agent(db, session_id)
+    await waiting.forget(db, [*ids, workspace_id])
     await db.execute(update(Task).where(Task.cli_session_id.in_(ids)).values(cli_session_id=None))
     await db.execute(delete(WorkflowBlock).where(WorkflowBlock.session_id.in_(ids)))
     await db.execute(delete(CliSession).where(CliSession.workspace_id == workspace_id))
@@ -638,7 +668,7 @@ async def delete_workflow(workspace_id: uuid.UUID, db: DbDep, principal: Operato
 async def list_sessions(
     workspace_id: uuid.UUID, db: DbDep, principal: OperatorDep
 ) -> list[SessionOut]:
-    await _workspace(db, workspace_id, principal)
+    workspace = await _workspace(db, workspace_id, principal)
     sessions = list(
         (
             await db.scalars(
@@ -668,7 +698,13 @@ async def list_sessions(
             select(WorkflowBlock).where(WorkflowBlock.session_id.in_(grouped))
         )
     }
-    return [_session_out(s, grouped[s.id], agents.get(s.id), blocks.get(s.id)) for s in sessions]
+    waits = await waiting.of(db, list(grouped))
+    return [
+        _session_out(
+            s, grouped[s.id], agents.get(s.id), blocks.get(s.id), waits.get(s.id, ()), workspace
+        )
+        for s in sessions
+    ]
 
 
 @router.post(
@@ -687,7 +723,7 @@ async def create_session(
     await db.refresh(session)
     if agent is not None:
         await db.refresh(agent)
-    return _session_out(session, [], agent, block)
+    return _session_out(session, [], agent, block, place=workspace)
 
 
 async def add_session(
@@ -755,12 +791,15 @@ async def patch_session(
         session.purpose = body.purpose or None
     if "color" in fields:
         session.color = body.color
+    if "token_limit" in fields:
+        session.token_limit = body.token_limit
     node_id = body.node_id if "node_id" in body.model_fields_set else session.node_id
     settings = body.settings or CliSettings.model_validate(session.settings)
     if {"node_id", "settings"} & body.model_fields_set:
         await _validate_target(db, node_id, settings)
         await _validate_agent(db, principal, node_id, settings)
         await _leave_copy(db, session_id, settings)
+        session.next_model = None  # this is the newer choice
     session.node_id = node_id
     session.settings = settings.model_dump(mode="json")
     if body.name is not None:
@@ -782,7 +821,56 @@ async def patch_session(
         )
     await db.commit()
     block = await db.get(WorkflowBlock, session_id)
-    return _session_out(session, await _tasks(db, session_id), agent, block)
+    return await _whole_out(db, session, agent, block)
+
+
+@router.post("/sessions/{session_id}/clear", response_model=SessionOut)
+async def clear_session(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> SessionOut:
+    """Its model forgets what was said. The user still sees all of it (ADR-092)."""
+    session = await _locked_session(db, session_id, principal)
+    await _not_a_block(db, session_id)
+    await _only_its_group_writes(db, session_id)
+    await _ensure_idle(db, session_id)
+    await _clear(db, principal, session)
+    await db.commit()
+    await db.refresh(session)
+    return await _whole_out(db, session, await _agent_of(db, session_id))
+
+
+async def _clear(db: AsyncSession, principal: Principal, session: CliSession) -> None:
+    memory.clear(session, await _agent_of(db, session.id), "user")
+    await audit(
+        db,
+        action="cli.session.clear",
+        **principal.audit_actor(),
+        resource_type="cli_session",
+        resource_id=str(session.id),
+    )
+
+
+async def _clear_if_full(db: AsyncSession, principal: Principal, session_id: uuid.UUID) -> None:
+    """After a plain answer. An agent does it at the end of its own turn."""
+    try:
+        await _locked_session(db, session_id, principal)
+        await _ensure_idle(db, session_id)
+    except HTTPException:  # deleted, or the next one began: that one looks before it starts
+        await db.rollback()
+        return
+    await memory.clear_if_full(db, session_id)
+    await db.commit()
+
+
+async def take_next_model(db: AsyncSession, principal: Principal, session: CliSession) -> None:
+    """The model and mode that waited until its work was done (ADR-092). The user allowed it
+    for this agent when he chose it."""
+    after = session.next_model
+    if after is None:
+        return
+    settings = {**session.settings, **after["settings"]}
+    settings["agent"] = {**settings.get("agent", {}), **after["agent"]}
+    session.settings, session.node_id = settings, after["node_id"] and uuid.UUID(after["node_id"])
+    session.next_model = None
+    await _sync_agent(db, principal, session, CliSettings.model_validate(settings))
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -798,6 +886,7 @@ async def delete_session(session_id: uuid.UUID, db: DbDep, principal: OperatorDe
         update(Task).where(Task.cli_session_id == session_id).values(cli_session_id=None)
     )
     await _delete_agent(db, session_id)
+    await waiting.forget(db, [session_id])
     # the agents after it are connected to the ones before it
     others = await db.scalars(
         select(CliSession).where(
@@ -922,6 +1011,8 @@ def _with_role(
         parts.append(f"You are {bot or session.name}. Your job: {purpose}")
     elif bot:
         parts.append(f"You are {bot}.")
+    if parts:
+        parts.append(chat_history.DIAGRAMS)
     if answers:
         parts.append(chat_history.marked("answers", answers))
     return "\n\n".join([*parts, prompt])
@@ -944,12 +1035,15 @@ async def _stays_home(db: AsyncSession, node_id: uuid.UUID | None, settings: Cli
     return not any(model is not None and model.remote for model in chosen)
 
 
-async def _with_history(db: AsyncSession, session: CliSession, prompt: str) -> str:
+async def _with_history(
+    db: AsyncSession, session: CliSession, prompt: str, pasted: Sequence[Pasted]
+) -> str:
     """A plain prompt with what was said before, to an agent too (F-06). What an
     agent said can hold content of its folder: a cloud model gets it only with the
     consent that the agent itself needs for one."""
-    said = chat_history.of_tasks(await _tasks(db, session.id))
-    by_agent = await chat_history.of_agent(db, await _agent_of(db, session.id))
+    said = await chat_history.of_tasks(db, memory.since(session, await _tasks(db, session.id)))
+    agent = await _agent_of(db, session.id)
+    by_agent = await chat_history.of_agent(db, agent, memory.first_event(session))
     note = None
     if by_agent:
         settings = CliSettings.model_validate(session.settings)
@@ -958,7 +1052,76 @@ async def _with_history(db: AsyncSession, session: CliSession, prompt: str) -> s
             said += by_agent
         else:
             note = chat_history.NOT_SENT
-    return chat_history.as_prompt(chat_history.newest(said), prompt, note)
+    return chat_history.as_prompt(chat_history.newest(said), prompt, note, pasted)
+
+
+@router.get("/search", response_model=list[chat_search.Found])
+async def search_chats(
+    q: Annotated[str, Query(min_length=2, max_length=200)], db: DbDep, principal: OperatorDep
+) -> list[chat_search.Found]:
+    """The newest messages in the user's own chats that have all these words."""
+    if not q.strip():
+        return []
+    owner = (principal.type, principal.id)
+    return await chat_search.find(db, _owned_workspaces(principal), owner, q)
+
+
+@router.get("/attachments/{attachment_id}", response_model=AttachmentOut)
+async def read_attachment(
+    attachment_id: uuid.UUID, db: DbDep, principal: OperatorDep
+) -> AttachmentOut:
+    """A pasted text or a picture of one of the user's own messages."""
+    found = await attachments.find(db, attachment_id, principal)
+    if found is None:
+        raise HTTPException(404, "This isn't kept any more")
+    out = AttachmentOut.model_validate(found)
+    if found.media_type is not None:
+        out.data = message_pictures.get(found.place_id, found.id)
+        if out.data is None:
+            raise HTTPException(404, "This picture isn't kept any more")
+    return out
+
+
+@router.get("/picture-readers/{place_id}", response_model=list[PictureReader])
+async def read_picture_readers(
+    place_id: uuid.UUID, db: DbDep, principal: OperatorDep
+) -> list[PictureReader]:
+    """Who would get a picture that is sent here: in a chat, a group of bots or a workflow, or
+    in a bot's new chat, which isn't there before its first message."""
+    actor = Actor.from_principal(principal)
+    owned = _owned_workspaces(principal)
+    bot = await db.scalar(
+        select(Bot).where(Bot.workspace_id == place_id, Bot.workspace_id.in_(owned))
+    )
+    if bot is not None:
+        return [PictureReader.model_validate(await picture_readers.of_bot(db, actor, bot))]
+    mine = CliSession.workspace_id.in_(owned)
+    blocks = select(WorkflowBlock.session_id)
+    sessions = await db.scalars(
+        select(CliSession)
+        .outerjoin(BotGroupMember, BotGroupMember.session_id == CliSession.id)
+        .where(
+            mine,
+            CliSession.id.not_in(blocks),
+            CliSession.archived.is_(False),
+            (CliSession.id == place_id)
+            | (CliSession.workspace_id == place_id)
+            | (BotGroupMember.group_id == place_id),
+        )
+        .order_by(BotGroupMember.place, CliSession.created_at, CliSession.id)
+    )
+    readers = [await picture_readers.of_session(db, actor, s) for s in sessions.all()]
+    return [PictureReader.model_validate(r) for r in readers]
+
+
+async def _seen(
+    db: AsyncSession, principal: Principal, session: CliSession, given: Sequence[Given]
+) -> None:
+    """A picture is never left out without a word: what can't be seen isn't sent."""
+    if any(isinstance(g, Picture) for g in given):
+        reader = await picture_readers.of_session(db, Actor.from_principal(principal), session)
+        if reader.sees is False:
+            raise HTTPException(409, picture_readers.CANT)
 
 
 @router.post(
@@ -970,7 +1133,9 @@ async def run_session(
     session_id: uuid.UUID, body: SessionPrompt, db: DbDep, principal: OperatorDep
 ) -> TaskOut:
     await db.commit()  # the sign-in was read with it; it isn't needed any more (F-24)
-    return TaskOut.model_validate(await dispatch_prompt(principal, session_id, body.prompt))
+    return TaskOut.model_validate(
+        await dispatch_prompt(principal, session_id, body.prompt, given=body.attachments)
+    )
 
 
 @router.post("/sessions/{session_id}/tasks/stop", response_model=SessionOut)
@@ -981,17 +1146,15 @@ async def stop_answer(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) 
     await _locked_session(db, session_id, principal)
     writing = select(Task.id).where(Task.cli_session_id == session_id, Task.status.in_(_UNFINISHED))
     task_ids = list(await db.scalars(writing))
+    await waiting.hold(db, session_id)
     await db.commit()
     for task_id in task_ids:
         await stop_task(db, task_id, principal.id if principal.type == "user" else None)
     session = await db.get(CliSession, session_id, populate_existing=True)
     if session is None:
         raise HTTPException(404, "Session not found")
-    return _session_out(
-        session,
-        await _tasks(db, session_id),
-        await _agent_of(db, session_id),
-        await db.get(WorkflowBlock, session_id),
+    return await _whole_out(
+        db, session, await _agent_of(db, session_id), await db.get(WorkflowBlock, session_id)
     )
 
 
@@ -1001,9 +1164,13 @@ async def dispatch_prompt(
     prompt: str,
     without: Collection[Link] = (),
     group: GroupTurn | None = None,
+    given: Sequence[Given] = (),
+    pasted: Sequence[Pasted] = (),
+    waited: uuid.UUID | None = None,
 ) -> Task:
     """Run one chat-mode prompt to its end, whether or not the caller stays. `group`: it is
-    this bot's turn in a group."""
+    this bot's turn in a group. `given`: pasted texts that came with it; `pasted`: those
+    that a workflow or a group keeps already. `waited`: the waiting message that it is."""
 
     async def _run() -> Task:
         async with get_runtime_sessionmaker()() as db:
@@ -1015,25 +1182,31 @@ async def dispatch_prompt(
                 await _only_its_group_writes(db, session_id)
             await _ensure_idle(db, session_id)
             await _follow_bot(db, session)
+            await take_next_model(db, principal, session)
+            await memory.clear_if_full(db, session_id)
             settings = CliSettings.model_validate(session.settings)
             if settings.agent.mode != "chat":
                 raise HTTPException(
                     409, f"This session is in {settings.agent.mode} mode; prompts go to its agent."
                 )
             await _validate_target(db, session.node_id, settings)
+            await _seen(db, principal, session, given)
             task_body = TaskCreate(
                 prompt=prompt.strip(), node_id=session.node_id, **settings.task_fields()
             )
             role = await _role(db, session)
+            texts = [*pasted, *await attachments.keep(db, principal, session_id, given)]
             if group is None:
-                said = await _with_history(db, session, task_body.prompt)
+                said = await _with_history(db, session, task_body.prompt, texts)
                 answers = await _others_answers(db, session, without)
             else:  # its history is the shared transcript, not this chat
                 heard = await _heard(db, group, session, settings)
-                said = f"{heard}\n\nThe user's message, which you answer now:\n\n{task_body.prompt}"
+                asked = chat_history.with_pasted(task_body.prompt, texts)
+                said = f"{heard}\n\nThe user's message, which you answer now:\n\n{asked}"
                 answers = None
                 await _begin(db, group)
-            return await submit_task(
+            await _out_of_the_queue(db, waited)
+            answered = await submit_task(
                 db,
                 task_body,
                 created_by_user_id=principal.id if principal.type == "user" else None,
@@ -1042,7 +1215,10 @@ async def dispatch_prompt(
                 execution_prompt=_with_role(session, role, answers, said),
                 implicit_knowledge=False,  # only the knowledge the settings name
                 documents=group.documents if group is not None else None,
+                attachments=attachments.infos(texts),
             )
+            await _clear_if_full(db, principal, session_id)
+            return answered
 
     # The task and its session link survive a disconnected/reloaded desktop.
     dispatch = asyncio.create_task(_run())
@@ -1067,6 +1243,12 @@ async def _heard(
         )
     except TurnFailed as exc:
         raise HTTPException(409, str(exc)) from None
+
+
+async def _out_of_the_queue(db: AsyncSession, waited: uuid.UUID | None) -> None:
+    """In the transaction that saves the turn: sent once, and never lost (ADR-089)."""
+    if waited is not None and not await waiting.gone(db, waited):
+        raise HTTPException(409, "This message was sent already, or taken out.")
 
 
 async def _begin(db: AsyncSession, group: GroupTurn) -> None:
@@ -1111,8 +1293,53 @@ async def prompt_agent(
     session_id: uuid.UUID, body: SessionPrompt, db: DbDep, principal: OperatorDep
 ) -> SessionOut:
     """A prompt in a tool-mode session: runs through the agent loop."""
-    session, agent = await start_agent_prompt(db, principal, session_id, body.prompt)
-    return _session_out(session, await _tasks(db, session_id), agent)
+    session, agent = await start_agent_prompt(
+        db, principal, session_id, body.prompt, given=body.attachments
+    )
+    return await _whole_out(db, session, agent)
+
+
+@router.post(
+    "/sessions/{session_id}/agent/commands",
+    response_model=SessionOut,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def run_command(
+    session_id: uuid.UUID, body: CommandIn, db: DbDep, principal: OperatorDep
+) -> SessionOut:
+    """Run a command that stands in an answer, after the user said yes to it (ADR-088). Its
+    output comes into the timeline."""
+    session, _, agent = await _agent_at_rest(db, principal, session_id)
+    try:
+        await agent_runtime.run_for_user(db, agent, Actor.from_principal(principal), body.command)
+    except agent_runtime.RuntimeError_ as exc:
+        raise HTTPException(exc.status, str(exc)) from None
+    await db.refresh(agent)
+    return await _whole_out(db, session, agent)
+
+
+async def _agent_at_rest(
+    db: AsyncSession, principal: Principal, session_id: uuid.UUID, in_group: bool = False
+) -> tuple[CliSession, CliSettings, AgentSession]:
+    """The session's agent, locked, after all checks that come before it does something."""
+    if principal.type != "user":
+        raise HTTPException(403, "Agent modes need a user session")
+    session = await _locked_session(db, session_id, principal)
+    if session.archived:
+        raise HTTPException(409, "Restore this session before sending a prompt.")
+    if not in_group:
+        await _only_its_group_writes(db, session_id)
+    await _follow_bot(db, session)
+    await _ensure_idle(db, session_id)
+    await take_next_model(db, principal, session)
+    settings = CliSettings.model_validate(session.settings)
+    if settings.agent.mode == "chat":
+        raise HTTPException(409, "This session is in chat mode; choose a tool mode first.")
+    # the account, consent and folder may have changed since the settings were saved
+    await _validate_agent(db, principal, session.node_id, settings)
+    agent = await _sync_agent(db, principal, session, settings)
+    assert agent is not None
+    return session, settings, agent
 
 
 async def start_agent_prompt(
@@ -1124,33 +1351,25 @@ async def start_agent_prompt(
     without: Collection[Link] = (),
     alone: bool = False,
     group: GroupTurn | None = None,
+    given: Sequence[Given] = (),
+    pasted: Sequence[Pasted] = (),
+    waited: uuid.UUID | None = None,
 ) -> tuple[CliSession, AgentSession]:
     """`again`: the model had too many requests; go on with that turn if it is
     still the last one. `alone`: nobody is there to answer a question. `group`: it is
-    this bot's turn in a group."""
-    if principal.type != "user":
-        raise HTTPException(403, "Agent modes need a user session")
-    session = await _locked_session(db, session_id, principal)
-    if session.archived:
-        raise HTTPException(409, "Restore this session before sending a prompt.")
-    if group is None:
-        await _only_its_group_writes(db, session_id)
-    await _follow_bot(db, session)
-    settings = CliSettings.model_validate(session.settings)
-    if settings.agent.mode == "chat":
-        raise HTTPException(409, "This session is in chat mode; choose a tool mode first.")
-    await _ensure_idle(db, session_id)
-    # the account, consent and folder may have changed since the settings were saved
-    await _validate_agent(db, principal, session.node_id, settings)
-    agent = await _sync_agent(db, principal, session, settings)
-    assert agent is not None
+    this bot's turn in a group. `given`, `pasted`, `waited`: see `dispatch_prompt`."""
+    session, settings, agent = await _agent_at_rest(db, principal, session_id, group is not None)
     if again and agent.status == "failed" and agent.state.get("retry"):
         await agent_runtime.continue_turn(db, agent, Actor.from_principal(principal))
         await db.refresh(agent)
         return session, agent
+    if await memory.clear_if_full(db, session_id):
+        await db.flush()
+    await _seen(db, principal, session, given)
     prompt = prompt.strip()
     knowledge = await _agent_knowledge(db, principal, settings, prompt)
-    said = chat_history.of_tasks(await _tasks(db, session_id))
+    said = await chat_history.of_tasks(db, memory.since(session, await _tasks(db, session_id)))
+    texts = [*pasted, *await attachments.keep(db, principal, session_id, given)]
     try:
         note = None
         if settings.agent.worktree:
@@ -1164,6 +1383,7 @@ async def start_agent_prompt(
         if group is not None:
             heard = await _heard(db, group, session, settings)
             await _begin(db, group)
+        await _out_of_the_queue(db, waited)
         await agent_runtime.start_turn(
             db,
             agent,
@@ -1175,6 +1395,7 @@ async def start_agent_prompt(
             said=said,
             alone=alone,
             heard=heard,
+            pasted=texts,
         )
     except agent_runtime.RuntimeError_ as exc:
         raise HTTPException(exc.status, str(exc)) from None

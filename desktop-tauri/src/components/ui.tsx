@@ -344,9 +344,9 @@ export function OutputBlock({ text, isError }: { text: string; isError?: boolean
   );
 }
 
-export function Segmented<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; icon?: string }[] }) {
+export function Segmented<T extends string>({ value, onChange, options, label }: { label?: string; value: T; onChange: (v: T) => void; options: { value: T; label: string; icon?: string }[] }) {
   return (
-    <div className="segmented" role="group">
+    <div className="segmented" role="group" aria-label={label}>
       {options.map((o) => (
         <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>
           {o.icon && <Icon name={o.icon} size={16} />}
@@ -383,4 +383,12 @@ export function useOutsideClick<T extends HTMLElement>(onOutside: () => void) {
     return () => document.removeEventListener("mousedown", handler);
   }, [onOutside]);
   return ref;
+}
+
+/** How much of something is there, in a bar and in words. Without an end (`of`) only the words. */
+export function Meter({ label, at, of, near, title, children }: { label: string; at: number; of: number | null; /** Almost full, and that matters. */ near?: boolean; title?: string; children: ReactNode }) {
+  return <div className="limit" title={title}>
+    {of && <div className="limit-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={of} aria-valuenow={Math.min(at, of)}><i className={near ? "near" : undefined} style={{ width: `${Math.min(100, (100 * at) / of)}%` }} /></div>}
+    <span>{children}</span>
+  </div>;
 }

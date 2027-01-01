@@ -13,8 +13,6 @@ const COMMANDS: &[&str] = &[
     "session_switch",
     "session_remove_profile",
     "api_request",
-    "api_stream",
-    "api_stream_cancel",
     "knowledge_upload",
     "events_start",
     "events_stop",
@@ -36,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "standalone_set_browser",
     "pick_folder",
     "save_picture",
+    "save_diagram",
     "standalone_status",
     "standalone_enable",
     "standalone_disable",
@@ -48,6 +47,12 @@ const COMMANDS: &[&str] = &[
     "standalone_sign_in",
     "standalone_open_data_dir",
     "standalone_backup_now",
+    "update_status",
+    "update_look",
+    "update_get",
+    "update_stop",
+    "update_work",
+    "update_install",
 ];
 
 fn main() {

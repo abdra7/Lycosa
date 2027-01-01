@@ -5,7 +5,7 @@ from typing import Any
 
 import httpx
 
-from lycosa_agent.netcheck import direct_mounts
+from lycosa_agent.netcheck import http_options
 from lycosa_agent.runtimes.chat import RuntimeRequest, RuntimeResponse
 
 
@@ -22,6 +22,10 @@ def token_usage(prompt: Any, completion: Any) -> dict[str, int]:
     return counts
 
 
+def as_text(value: Any) -> str | None:
+    return value if isinstance(value, str) and value.strip() else None
+
+
 _SHOW_AT_ONCE = 4
 _SHOW_SECONDS = 5
 
@@ -36,9 +40,8 @@ class OllamaAdapter:
     def __init__(self, base_url: str = "http://localhost:11434", timeout: float = 300) -> None:
         base_url = base_url.rstrip("/")
         self.url = base_url
-        # never through the system proxy when Ollama runs on this computer
         self.client = httpx.AsyncClient(
-            base_url=base_url, timeout=timeout, mounts=direct_mounts(base_url)
+            base_url=base_url, timeout=timeout, **http_options(base_url)
         )
 
     async def list_models(self) -> list[str]:
@@ -109,15 +112,17 @@ class OllamaAdapter:
 
     async def generate_with_usage(
         self, model: str, prompt: str, options: dict[str, Any] | None = None
-    ) -> tuple[str, dict[str, int]]:
-        """The reply and Ollama's own token counts (empty when it reports none)."""
+    ) -> tuple[str, dict[str, int], str | None]:
+        """The reply, Ollama's own token counts (empty when it reports none), and what the
+        model thought, if it says it."""
         response = await self.client.post(
             "/api/generate",
             json={"model": model, "prompt": prompt, "stream": False, "options": options or {}},
         )
         response.raise_for_status()
         data = response.json()
-        return data["response"], token_usage(data.get("prompt_eval_count"), data.get("eval_count"))
+        usage = token_usage(data.get("prompt_eval_count"), data.get("eval_count"))
+        return data["response"], usage, as_text(data.get("thinking"))
 
     async def aclose(self) -> None:
         await self.client.aclose()

@@ -110,11 +110,7 @@ Download the desktop app for your OS from the
 | macOS 11+ (Intel) | `Lycosa-macos-x64-<version>.dmg` |
 | Linux (x86_64, glibc 2.35+) | `Lycosa-linux-amd64-<version>.deb` or `Lycosa-linux-x86_64-<version>.AppImage` |
 
-**Updating an existing installation:** download the latest installer from
-the release's **Assets**, close Lycosa, and install it over the previous
-version. Your workspaces and app data are retained. Installations do not
-update automatically when new source code is pushed to GitHub. For a remote
-controller, update its backend too; CLI sessions require backend 0.5.1 or newer.
+Later versions come [from inside the app](#updates).
 
 Open it and choose **Run Lycosa on this computer**. The first start takes
 about half a minute (it creates the database), then you are signed in as the
@@ -129,6 +125,30 @@ network-controller switch. See [desktop-tauri/README.md](../desktop-tauri/README
 The installers are not code-signed: on Windows choose *More info → Run anyway*;
 on macOS right-click the app and choose *Open* (or run
 `xattr -dr com.apple.quarantine /Applications/Lycosa.app`).
+
+### Updates
+
+From 0.11.0 on, Lycosa looks at its [releases on GitHub](https://github.com/abdra7/Lycosa/releases)
+when it starts and every six hours. A new version shows a card at the bottom right with what is new.
+
+- **Update now** gets it, checks its signature, closes Lycosa, installs the new version and starts
+  it. A file without the signature of Lycosa's releases is thrown away.
+- **Nothing that works is stopped.** While agents, workflows, groups, documents or model downloads
+  are at work, the card says so and offers *When they are done*.
+- **Later** hides the card until the next start.
+- **You can't go back to an older version afterwards,** because it can't open the newer data.
+  Lycosa backs its database up before a new version changes it; see
+  [back up, update, go back](OPERATIONS.md).
+- ***Settings → About*** has *Check for updates*, and two switches: look by itself (on), and get the
+  new version by itself (off). Installing always asks.
+
+Without internet nothing is said. What leaves your computer is the question for the newest version,
+which shows GitHub your internet address and nothing about you or your work.
+
+**By hand**, once from a version before 0.11.0, and always with the `.deb`: close Lycosa and install
+the new version over the old one. Your data stays. On macOS the update from inside the app is built
+but nobody has tried it yet. A controller on a server and `lycosa-agent` on other computers are
+updated there.
 
 ### Server install: Docker controller + desktop app
 
@@ -410,6 +430,62 @@ ends a turn mid-step, and a plain answer while it is being written; a controller
 minutes (ADR-052). Cloud models need your explicit consent before workspace
 content is sent to the provider.
 
+## Messages and answers
+
+The same in every chat: *CLI* sessions, bots, groups of bots, and the agents of a workflow.
+
+- **Enter** sends, **Shift + Enter** makes a new line.
+- **While an answer is being written** you can go on. *Enter* puts your message into the queue: it is
+  sent when the answer is done. *Ctrl + Enter* tells an agent at work now: it reads your message
+  between two of its steps. What waits stands below the chat and can be changed or taken out. After
+  *Stop* it waits until you press *Send now*.
+- **Ctrl + S puts your draft aside** and empties the box. *Stash* at the top of the box holds up to 20
+  drafts with their pasted texts and pictures, for all chats. *Ctrl + S* in an empty box brings the
+  last one back. They stay on this computer.
+- **Pictures** (PNG, JPEG, WebP, GIF): paste them, drop them on the box, or take the clip. Click one
+  to draw on it, with an arrow, a circle or a box. One message can have 8 pictures, 4 MB each
+  and 20 MB together; a larger one is made smaller. They go to the model's provider, like your text.
+  A model that is known not to see pictures gets no message with one: choose another model, or take
+  the picture out.
+- **Commands:** type `/` in the box. `/model` changes the model, `/new` starts a chat, `/clear` lets
+  the model forget this one, `/search` looks for words in all your chats, `/routine` starts one of
+  your workflows, `/attach` adds a picture. Below them stands what the provider has: `/effort` for how
+  much the model thinks, and `/usage` of a Claude plan. `/` and a word is never sent
+  to a model; with a space before it, it is text.
+- **A long pasted text becomes a small file** in the line where you paste it, from about 4,000
+  characters on. Put the mouse on it for its size, click it to read or copy it, and write your
+  question around it. The model gets the whole text and knows where it belongs. One message can have
+  200,000 characters, its pasted texts included, and 20 pasted texts. What is longer isn't cut: the
+  box says so, and nothing is sent. Whether a model can read that much is up to the model.
+- **Your own messages** show bold text, lists, quotes and code, and keep your line breaks. The copy
+  button gives the text as you wrote it, with the pasted texts in their places.
+- **Code** shows its language and its colors, with buttons to wrap long lines and to copy. A block
+  for the shell of your computer also has **Run**: see
+  [commands out of an answer](AGENT_PERMISSIONS.md#commands-out-of-an-answer).
+- **Diagrams** that a model writes as Mermaid are drawn. Open one large to zoom and move it, copy its
+  text, or save it as PNG or SVG. With a mistake in it you see its text. Nothing in a diagram can
+  open a website or load a picture.
+- **Thinking:** when the provider sends what its model thought before the answer, it stands above
+  the answer, closed. Some providers send a summary, some nothing. It isn't sent back to the model.
+- **Below an answer** stand the model, its tokens and what it cost: in your plan, billed by the
+  provider, at your own price, at the public price, or no bill because it ran on your own computer.
+  When Lycosa doesn't know the cost, it says so. See [usage and costs](#usage-and-costs).
+
+### What a model remembers
+
+A model gets the chat so far with every message, which costs tokens and fills its memory.
+
+- **Clear** (`/clear`) lets it start new. Nothing is deleted: you still see all of the chat, with a
+  line where the model began again, and the model, mode, folder and files stay.
+- **For a workflow:** *Clear memories…* on the *Workflows* page clears its agents, all or the ones
+  you choose. An agent at work is left out.
+- **A limit** clears it by itself: 100k, 250k, 500k, 1M or your own number of tokens, in and out
+  since the last clear. It happens only between two turns, never in the middle of one. An agent can
+  have another limit than its workflow. Where a program doesn't count its tokens, Lycosa estimates
+  them and shows `≈`.
+- **One model for all agents:** the menu of an agent copies its model and mode to the others of its
+  workflow. Each keeps its own computer and folder. One at work changes with its next turn.
+
 ## Hardware and best models
 
 Each computer's **Hardware** card (in its node page) lists every CPU, GPU and
@@ -493,6 +569,14 @@ and the [Agent capability/MCP guide](../agent/CAPABILITIES.md).
   a local Docker engine and preinstalled model, following its deployment guide.
 
 ## Roadmap
+
+**Sprint 25 — chat, workflow control, approvals everywhere, updates** (v0.11.0):
+
+- ✅ Write while it works: a queue, a word in between, and a stash for drafts. Pictures, diagrams,
+  long pasted texts and commands after `/`. See [Messages and answers](#messages-and-answers).
+- ✅ Clear what a model remembers, with a limit, for a chat or a whole workflow.
+- ✅ Every question of an agent on a card, on every page.
+- ✅ New versions from inside the app, signed. See [Updates](#updates).
 
 **Sprint 24 — several bots in one chat** (v0.10.5):
 

@@ -130,6 +130,23 @@ async def test_empty_document_fails_without_500(client: AsyncClient, users: dict
     assert "no extractable text" in document["error"]
 
 
+async def test_a_document_that_is_too_large_is_refused(
+    client: AsyncClient, users: dict, monkeypatch
+) -> None:
+    from app.api.v1 import knowledge
+
+    monkeypatch.setattr(knowledge, "MAX_UPLOAD_BYTES", 1024 * 1024)
+    token = await login(client, OPERATOR_EMAIL)
+    collection = await create_collection(client, token)
+    response = await client.post(
+        f"/api/v1/knowledge/collections/{collection['id']}/documents",
+        files={"file": ("big.txt", b"x" * (1024 * 1024 + 1), "text/plain")},
+        headers=bearer(token),
+    )
+    assert response.status_code == 413
+    assert "1 MB" in response.json()["error"]["message"]
+
+
 async def test_documents_listed(client: AsyncClient, users: dict, qdrant) -> None:
     token = await login(client, OPERATOR_EMAIL)
     collection = await create_collection(client, token)

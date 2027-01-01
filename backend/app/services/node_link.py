@@ -29,6 +29,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.core.agenturl import InvalidAgentUrl, normalize_agent_url
 from app.core.config import get_settings
 from app.core.events import get_event_bus
+from app.core.proxy import http_options
 from app.models.node import Node, NodeStatus
 from app.services.audit import audit
 from app.version import APP_VERSION
@@ -104,8 +105,7 @@ async def request(
     connect = get_settings().node_connect_timeout_seconds
     async with httpx.AsyncClient(
         timeout=httpx.Timeout(answer_seconds, connect=connect),
-        # agents are on the local network, never behind the system proxy
-        mounts={"http://": None, "https://": None},
+        **http_options(),  # agents are on the local network, never behind the proxy
     ) as client:
         for attempt in (1, 2):
             try:

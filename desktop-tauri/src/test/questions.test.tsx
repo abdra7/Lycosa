@@ -43,7 +43,7 @@ it("shows the question with its answers, and sends the one that was pressed", as
   expect(card).toHaveTextContent("Which prices go into the list?");
   expect(card).toHaveTextContent("12 rows");
   expect(within(card).queryByRole("button", { name: /Approve|Yes/ })).toBeNull();
-  expect(screen.getByRole("textbox", { name: "Command for Prices" })).toHaveAttribute("placeholder", "Waiting for your answer…");
+  expect(screen.getByRole("combobox", { name: "Command for Prices" })).toHaveAttribute("placeholder", "Waiting for your answer…");
   expect(screen.getByText(/waiting for your answer/)).toBeInTheDocument();
   await user.click(within(card).getByRole("button", { name: /^Drinks and cakes/ }));
   await waitFor(() => expect(fake.apiCall("POST", SENT).map((c) => c.body)).toEqual([{ answer: "Drinks and cakes" }]));
@@ -101,7 +101,7 @@ it("a finished list is one line", async () => {
 
 it("without a list there is nothing", async () => {
   await open(() => [event(1, "plan", { steps: STEPS }), event(2, "user", { text: "next" }), event(3, "plan", { steps: [] })], () => session("idle"));
-  await screen.findByText("› next");
+  await screen.findByText("next");
   expect(screen.queryByRole("region", { name: "Tasks of the agent" })).toBeNull();
 });
 

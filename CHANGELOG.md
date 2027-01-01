@@ -6,6 +6,61 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2027-01-01
+
+**Write while an agent works, send pictures, use commands, and update Lycosa from inside.** The
+update adds tables for pasted texts, pictures, waiting messages and what a model remembers; all your
+data stays. An older Lycosa can't open the data after it. (Sprint 25)
+
+### Added
+
+- **Updates in the app.** Lycosa says when a new version is there, gets it after your click, checks
+  its signature and installs it. When agents work it waits for them. Versions before 0.11.0 don't
+  have this, so install 0.11.0 once by hand. See [updates](docs/GUIDE.md#updates).
+- **Write while it works,** in every chat: *Enter* sends your message when the answer is done,
+  *Ctrl + Enter* tells an agent at work now. What waits can be changed or taken out.
+- **Stash:** *Ctrl + S* puts a draft aside, for every chat.
+- **Pictures in a message:** paste, drop or choose them, and draw on them before you send. With a
+  model that can't see pictures Lycosa says so first.
+- **Commands after `/`:** `/model`, `/new`, `/clear`, `/search`, `/routine`, `/attach`, and what the
+  provider has (`/effort`, `/usage`).
+- **Search in all your chats** with `/search`.
+- **Clear what a model remembers,** in a chat, for one agent or for a whole workflow. You still see
+  all of it. A limit in tokens can do it by itself.
+- **The mode of a new agent** is chosen when you make it, and **one agent's model and mode can be
+  copied to all others** of its workflow.
+- **Every question finds you:** what waits for your yes stands on a card at the bottom right, on
+  every page, with *Yes* and *No*. The bell at the top says how many wait.
+- **Long pasted texts** become a small file at the place where you paste them, in every chat. A
+  message can have 200,000 characters with them, before 10,000. Too long is said, and never cut.
+- **Diagrams** in an answer are drawn (Mermaid), with a large view and saving as PNG or SVG.
+- **Run** on a code block for your computer's shell, always with a question first.
+- **Thinking and cost at the answer:** what the model thought, when its provider sends it, and its
+  tokens and cost.
+- **Code in colors,** with its language and a button that wraps long lines.
+
+### Changed
+
+- **Your own messages are formatted** like answers, and can be copied as you wrote them.
+- **The box of the *CLI* page has more than one line.**
+- A chat stays at its end when a diagram or code makes it longer, and no longer jumps there while you
+  read further up.
+
+### Removed
+
+- The old *Chat* page, which no button opened any more. The controller's `/llm/chat` stays.
+
+### Fixed
+
+- **A page with a fault no longer leaves the whole window white.** It says so, and the other pages
+  still work.
+- **A list of addresses without a proxy (`NO_PROXY`) with `[::1]` in it stopped Lycosa** from
+  reaching a computer, a model program or *Knowledge*. It is read now with and without the brackets.
+- **Behind a proxy of Windows or macOS, *Knowledge* on this computer was looked for at the proxy.**
+  Lycosa's own parts are always asked directly.
+- When the proxy's address can't be read, `lycosa-agent` says so instead of ending with a long
+  error text.
+
 ## [0.10.5] - 2026-12-31
 
 **Several bots in one chat.** Your bots read the same messages and answer one after the other, and
@@ -1291,7 +1346,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.10.5...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/abdra7/Lycosa/compare/v0.10.5...v0.11.0
 [0.10.5]: https://github.com/abdra7/Lycosa/compare/v0.10.2...v0.10.5
 [0.10.2]: https://github.com/abdra7/Lycosa/compare/v0.10.1...v0.10.2
 [0.10.1]: https://github.com/abdra7/Lycosa/compare/v0.10.0...v0.10.1

@@ -89,6 +89,7 @@
       "icon": null,
       "color": null,
       "text": "Read our notes",
+      "attachments": [],
       "did": null,
       "steps": null,
       "plan": null,
@@ -102,6 +103,7 @@
       "icon": "search",
       "color": "#2ba8a0",
       "text": "I read the notes.",
+      "attachments": [],
       "did": {
         "files_read": 3
       },
@@ -149,6 +151,7 @@
       "icon": null,
       "color": null,
       "text": "Write a report",
+      "attachments": [],
       "did": null,
       "steps": null,
       "plan": null,
@@ -206,5 +209,6 @@
       },
       "created_at": "2026-12-31T06:12:00Z"
     }
-  }
+  },
+  "waiting": []
 }

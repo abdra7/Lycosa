@@ -4,15 +4,11 @@
 //! anything outside the API. Redirects are never followed (ADR-031's rule for
 //! credential-bearing requests, applied to all of them).
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use futures_util::StreamExt;
 use reqwest::{Client, Method};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
-use tokio::sync::Notify;
 
 use crate::error::{AppError, AppResult};
 
@@ -21,9 +17,10 @@ use super::profiles::is_loopback;
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Model pulls (16 min) are the longest call the app makes.
 pub const MAX_TIMEOUT: Duration = Duration::from_secs(20 * 60);
-const MAX_BODY: usize = 8 * 1024 * 1024;
+// a message can have 20 MB of pictures, a third more in base64
+const MAX_BODY: usize = 32 * 1024 * 1024;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiCall {
     pub method: String,
@@ -181,160 +178,6 @@ pub async fn send(
     decode(status, &bytes)
 }
 
-/// One server-sent event of `/llm/chat` (ADR-031 normalized chunks).
-#[derive(Debug, Clone, Serialize, PartialEq)]
-pub struct SseEvent {
-    pub event: String,
-    pub data: Value,
-}
-
-/// Incremental SSE parser, the Dart client's rules: `event:` names the
-/// event, `data:` lines accumulate, a blank line dispatches, `:` lines are
-/// comments.
-#[derive(Default)]
-pub struct SseParser {
-    buffer: String,
-    event: Option<String>,
-    data: Vec<String>,
-}
-
-impl SseParser {
-    pub fn push(&mut self, chunk: &str) -> Vec<SseEvent> {
-        self.buffer.push_str(chunk);
-        let mut out = Vec::new();
-        while let Some(pos) = self.buffer.find('\n') {
-            let mut line: String = self.buffer.drain(..=pos).collect();
-            line.pop();
-            if line.ends_with('\r') {
-                line.pop();
-            }
-            if line.is_empty() {
-                if !self.data.is_empty() {
-                    let joined = self.data.join("\n");
-                    let data = serde_json::from_str(&joined).unwrap_or(Value::Null);
-                    out.push(SseEvent {
-                        event: self.event.take().unwrap_or_else(|| "message".into()),
-                        data: if data.is_object() {
-                            data
-                        } else {
-                            Value::Object(Default::default())
-                        },
-                    });
-                }
-                self.event = None;
-                self.data.clear();
-                continue;
-            }
-            if line.starts_with(':') {
-                continue;
-            }
-            let (name, value) = match line.find(':') {
-                Some(i) => (
-                    &line[..i],
-                    line[i + 1..].strip_prefix(' ').unwrap_or(&line[i + 1..]),
-                ),
-                None => (line.as_str(), ""),
-            };
-            match name {
-                "event" => self.event = Some(value.to_string()),
-                "data" => self.data.push(value.to_string()),
-                _ => {}
-            }
-        }
-        out
-    }
-}
-
-/// Cancel handles of running streams, by the webview's stream id.
-#[derive(Default)]
-pub struct Streams(Mutex<HashMap<String, Arc<Notify>>>);
-
-impl Streams {
-    pub fn register(&self, id: &str) -> Arc<Notify> {
-        let notify = Arc::new(Notify::new());
-        self.0
-            .lock()
-            .unwrap()
-            .insert(id.to_string(), notify.clone());
-        notify
-    }
-    pub fn cancel(&self, id: &str) {
-        if let Some(notify) = self.0.lock().unwrap().remove(id) {
-            notify.notify_one();
-        }
-    }
-    pub fn finish(&self, id: &str) {
-        self.0.lock().unwrap().remove(id);
-    }
-}
-
-/// POST a streaming request and hand each event to `emit` until the stream
-/// ends, breaks, or `cancel` fires. The first byte must arrive within two
-/// minutes; after that the model may take as long as it needs.
-pub async fn stream(
-    client: &Client,
-    base_url: &str,
-    token: &str,
-    call: &ApiCall,
-    cancel: Arc<Notify>,
-    mut emit: impl FnMut(SseEvent),
-) -> AppResult<()> {
-    validate_path(&call.path)?;
-    let method = parse_method(&call.method)?;
-    check_transport(base_url, call.secret)?;
-    let mut request = client
-        .request(method, format!("{base_url}{}", call.path))
-        .bearer_auth(token)
-        .header("Accept", "text/event-stream");
-    if let Some(body) = &call.body {
-        request = request.json(body);
-    }
-    let response = tokio::select! {
-        r = tokio::time::timeout(Duration::from_secs(120), request.send()) => match r {
-            Ok(Ok(response)) => response,
-            Ok(Err(e)) => return Err(unreachable(base_url, &e)),
-            Err(_) => return Err(AppError::Unreachable { base_url: base_url.into(), message: "the request timed out".into() }),
-        },
-        _ = cancel.notified() => return Ok(()),
-    };
-    let status = response.status().as_u16();
-    if status >= 300 {
-        let bytes = response.bytes().await.unwrap_or_default();
-        decode(status, &bytes)?;
-        return Ok(());
-    }
-    let mut body = response.bytes_stream();
-    let mut parser = SseParser::default();
-    let mut pending = Vec::new();
-    loop {
-        tokio::select! {
-            chunk = body.next() => match chunk {
-                Some(Ok(bytes)) => {
-                    pending.extend_from_slice(&bytes);
-                    // only hand complete UTF-8 to the parser
-                    let valid = match std::str::from_utf8(&pending) {
-                        Ok(_) => pending.len(),
-                        Err(e) => e.valid_up_to(),
-                    };
-                    let text = String::from_utf8_lossy(&pending[..valid]).into_owned();
-                    pending.drain(..valid);
-                    for event in parser.push(&text) {
-                        emit(event);
-                    }
-                }
-                Some(Err(e)) => return Err(unreachable(base_url, &e)),
-                None => {
-                    for event in parser.push("\n\n") {
-                        emit(event);
-                    }
-                    return Ok(());
-                }
-            },
-            _ = cancel.notified() => return Ok(()),
-        }
-    }
-}
-
 /// Multipart upload of one file to a knowledge collection. Ingestion is
 /// synchronous on the controller, so this waits up to five minutes.
 pub async fn upload(
@@ -451,35 +294,5 @@ mod tests {
             decode(307, b"").unwrap_err(),
             AppError::Insecure { .. }
         ));
-    }
-
-    #[test]
-    fn sse_events_are_parsed_across_chunks() {
-        let mut parser = SseParser::default();
-        assert!(parser.push("event: start\ndata: {\"metadata\":").is_empty());
-        let events = parser.push(
-            " {\"model\":\"m\"}}\n\n: keepalive\n\nevent: text\r\ndata: {\"text\":\"hi\"}\r\n\r\n",
-        );
-        assert_eq!(
-            events,
-            vec![
-                SseEvent {
-                    event: "start".into(),
-                    data: json!({"metadata": {"model": "m"}})
-                },
-                SseEvent {
-                    event: "text".into(),
-                    data: json!({"text": "hi"})
-                },
-            ]
-        );
-        let events = parser.push("data: [1]\n\n");
-        assert_eq!(
-            events,
-            vec![SseEvent {
-                event: "message".into(),
-                data: json!({})
-            }]
-        );
     }
 }

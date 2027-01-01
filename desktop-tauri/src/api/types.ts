@@ -359,6 +359,23 @@ export interface LlmAccount {
   credential_fix?: CredentialFix | null;
 }
 
+/** Something that waits for the user's yes or answer, wherever it works (ADR-093). */
+export interface Ask {
+  /** Of the agent, for the answer. */
+  session_id: string;
+  kind: "session" | "bot" | "agent" | "group";
+  place_id: string;
+  chat_id: string | null;
+  who: string;
+  /** Its workflow, group or workspace; empty for a bot's own chat. */
+  place: string;
+  folder: string;
+  computer: string | null;
+  event: AgentEvent;
+  /** After it a yes counts as no. A question has no end. */
+  expires_at: string | null;
+}
+
 export type CredentialStatus = "ok" | "invalid" | "missing" | "untested" | "not_needed";
 export type CredentialFix = "update_key" | "sign_in_again";
 
@@ -456,11 +473,6 @@ export interface LlmAnswer {
   estimated_cost?: number | null;
 }
 
-export interface ChatMessage {
-  role: "user" | "assistant";
-  content: string;
-}
-
 export interface OpenRouterSignIn {
   authorization_url: string;
   flow: string;
@@ -542,7 +554,7 @@ export interface AgentEvent {
 export interface AgentNodeWorkspaces {
   workspaces: string[];
   tools: { id: string; risk: string }[];
-  commands: { available?: boolean; reason?: string };
+  commands: { available?: boolean; reason?: string; shell?: string };
   /** Null or missing: an agent from before the browser (ADR-075). */
   browser?: { available: boolean; reason?: string; browser?: string; browsers?: { id: string; name: string }[]; visible?: boolean; sites?: string[] } | null;
 }

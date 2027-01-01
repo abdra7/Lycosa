@@ -1,10 +1,14 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
+import { EMPTY, type Message } from "../../../api/attachments";
 import type { Bot } from "../../../api/bots";
 import { groupApi, groupWorks, type Group } from "../../../api/botGroups";
 import { friendly } from "../../../api/errors";
 import { Icon } from "../../../components/icons";
+import { unless } from "../../../components/message/draft";
+import { useReplace } from "../../../components/message/stash";
+import { useWait } from "../../../components/message/WaitingList";
 import { Button, Spinner } from "../../../components/ui";
 import { AddBotDialog } from "./GroupDialog";
 import { GroupComposer } from "./GroupComposer";
@@ -40,25 +44,28 @@ export function GroupsTab({ groups, bots, open, onOpen, onNewGroup, onNewBot, on
 
 function GroupChat({ id, groups, bots, onOpen, onNewGroup, onSettings }: { id: string; groups: Group[]; bots: Bot[]; onOpen: (id: string) => void; onNewGroup: () => void; onSettings: () => void }) {
   const { page, acting, act, older } = useGroup(id);
-  const [draft, setDraft] = useState(drafts.get(id) ?? "");
+  const [draft, setDraft] = useState(drafts.get(id) ?? EMPTY);
   const [adding, setAdding] = useState(false);
   const [side, setSide] = useState(false); // on a narrow window it is a drawer
   useEffect(() => { drafts.set(id, draft); }, [id, draft]);
+  const edit = useReplace(draft, setDraft);
+  const wait = useWait({ group_id: id }, page.refetch, (message) => setDraft((now) => unless(now, message)));
   if (!page.data) return page.isError ? <div className="banner error" role="alert"><span className="grow">Could not open this group: {friendly(page.error)}</span><Button variant="text" onClick={() => void page.refetch()}>Retry</Button></div> : <Spinner />;
   const { group } = page.data;
   const works = groupWorks(group);
   const stop = () => void act(() => groupApi.stop(id));
-  const send = async (text: string) => {
-    setDraft("");
+  const send = async (message: Message, now: boolean) => {
+    setDraft(EMPTY);
+    if (works) return void wait(message, now);
     // it comes back when it was refused, unless something new was typed meanwhile
-    if (!(await act(() => groupApi.say(id, text)))) setDraft((now) => now || text);
+    if (!(await act(() => groupApi.say(id, message)))) setDraft((now) => unless(now, message));
   };
   return (
     <section className="group" aria-label={group.name}>
       <GroupHead group={group} groups={groups} works={works} acting={acting} onOpen={onOpen} onNewGroup={onNewGroup} onStop={stop} onInvite={() => setAdding(true)} onSide={() => setSide(!side)} side={side} />
       <div className="group-main">
-        <Transcript page={page.data} works={works} acting={acting} act={act} onOlder={older} />
-        <GroupComposer group={group} question={page.data.question} works={works} value={draft} onChange={setDraft} onSend={(text) => void send(text)} onStop={stop} onSettings={onSettings} />
+        <Transcript page={page.data} works={works} acting={acting} act={act} onOlder={older} refresh={page.refetch} onEdit={edit} />
+        <GroupComposer group={group} question={page.data.question} works={works} value={draft} onChange={setDraft} onSend={(message, now) => void send(message, now)} onStop={stop} onSettings={onSettings} />
       </div>
       <GroupSide page={page.data} open={side} onClose={() => setSide(false)} onAdd={() => setAdding(true)} />
       {adding && <AddBotDialog group={group} bots={bots} onClose={() => setAdding(false)} onAdd={async (participants) => { if (await act(() => groupApi.update(id, { participants }))) setAdding(false); }} />}

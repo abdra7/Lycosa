@@ -4,15 +4,19 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
+# as the controller's own (app/llm/types.py): a message can have 200,000 characters of
+# the user, and what Lycosa says about them
+MAX_TEXT_CHARS = 400_000
+
 
 class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant"]
-    content: str = Field(max_length=200000)
+    content: str = Field(max_length=MAX_TEXT_CHARS)
 
 
 class TextPart(BaseModel):
     type: Literal["text"]
-    text: str = Field(max_length=200000)
+    text: str = Field(max_length=MAX_TEXT_CHARS)
 
 
 class ImagePart(BaseModel):
@@ -28,7 +32,10 @@ Part = Annotated[TextPart | ImagePart, Field(discriminator="type")]
 class SeeingMessage(ChatMessage):
     """A message that can hold pictures between its text, for Claude Code (ADR-080)."""
 
-    content: Annotated[str, Field(max_length=200000)] | Annotated[list[Part], Field(max_length=64)]
+    content: (
+        Annotated[str, Field(max_length=MAX_TEXT_CHARS)]
+        | Annotated[list[Part], Field(max_length=64)]
+    )
 
 
 class RuntimeRequest(BaseModel):

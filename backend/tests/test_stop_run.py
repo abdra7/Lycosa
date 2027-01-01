@@ -33,7 +33,7 @@ async def test_an_agent_that_is_being_started_does_not_outlive_the_stop(
         mock.post(OPENAI_CHAT)
         await board.add("a", purpose="work", settings={**board.settings, "agent": agent})
 
-        async def slow(*args):
+        async def slow(*args, **_):
             starting.set()
             await go_on.wait()
             return await start(*args)

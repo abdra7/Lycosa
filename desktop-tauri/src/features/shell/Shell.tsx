@@ -4,6 +4,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isApiError } from "../../api/errors";
 import { eventSummary, principalName, type LycosaEvent } from "../../api/types";
 import { Icon } from "../../components/icons";
+import { Corner } from "../../components/Corner";
+import { PageFault } from "../../components/PageFault";
 import { IconButton, StatusDot, useConfirm, useOutsideClick } from "../../components/ui";
 import { useLiveEvents } from "../../state/events";
 import { useNav, type Section } from "../../state/nav";
@@ -11,10 +13,11 @@ import { activeProfile, usePrincipal, useSession } from "../../state/session";
 import { useStandalone } from "../../state/standalone";
 import { useTheme } from "../../state/theme";
 import { useToast } from "../../state/toast";
+import { AskCards } from "../asks/AskCards";
+import { ASKS, useAsks } from "../asks/useAsks";
 import { AdminScreen } from "../admin/AdminScreen";
 import { BotsScreen } from "../bots/BotsScreen";
 import { groupChanged } from "../bots/groups/useGroup";
-import { ChatScreen } from "../chat/ChatScreen";
 import { KnowledgeScreen } from "../knowledge/KnowledgeScreen";
 import { ProvidersScreen } from "../llm/ProvidersScreen";
 import { LocalControllerScreen } from "../local/LocalControllerScreen";
@@ -25,12 +28,11 @@ import { AppearanceScreen } from "../settings/AppearanceScreen";
 import { SettingsMenu } from "../settings/SettingsMenu";
 import { AddControllerDialog } from "../setup/ConnectionForm";
 import { TasksScreen } from "../tasks/TasksScreen";
+import { UpdateCard } from "../update/UpdateCard";
 import { UsageScreen } from "../usage/UsageScreen";
 import { RunView } from "../workflows/RunView";
 import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
 
-// Chat (the screen is still there) has no icon: Bot took its place (ADR-070),
-// and a CLI session in Chat mode does the same
 const SECTIONS: { id: Section; label: string; icon: string }[] = [
   { id: "nodes", label: "Nodes", icon: "nodes" },
   { id: "tasks", label: "CLI", icon: "terminal" },
@@ -48,9 +50,20 @@ export function Shell() {
   const { info } = useStandalone();
   useSessionExpiry();
 
+  useEffect(() => { // Ctrl + S puts a draft aside (MessageBox); the window never saves its page
+    const stop = (e: KeyboardEvent) => { if (e.code === "KeyS" && (e.ctrlKey || e.metaKey)) e.preventDefault(); };
+    // a file that misses a box would open in the window, in place of Lycosa
+    const miss = (e: DragEvent) => { if (!e.defaultPrevented && e.dataTransfer?.types.includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "none"; } };
+    window.addEventListener("keydown", stop);
+    window.addEventListener("dragover", miss);
+    window.addEventListener("drop", miss);
+    return () => { window.removeEventListener("keydown", stop); window.removeEventListener("dragover", miss); window.removeEventListener("drop", miss); };
+  }, []);
+
   const [last, setLast] = useState<LycosaEvent | null>(null);
   const { connected } = useLiveEvents((event) => {
-    // it says nothing to a person: only that an open group has news
+    // these say nothing to a person: only that there is news for this page
+    if (event.type === "asks.changed") return void queries.invalidateQueries({ queryKey: ASKS });
     if (event.type === "bot_group.changed") return groupChanged(queries, event.data["group_id"]);
     setLast(event);
     // push beats polling: refresh the node list right away. A heartbeat brings new
@@ -63,9 +76,12 @@ export function Shell() {
     if (event.type === "alert.created") toast.show(eventSummary(event), "error");
   });
 
+  const asks = useAsks();
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+
   return (
     <div className="shell">
-      <Header />
+      <Header waiting={asks.length} onWaiting={() => setHidden(new Set())} />
       <nav className="nav" aria-label="Sections">
         {SECTIONS.map((s) => (
           <button
@@ -83,8 +99,14 @@ export function Shell() {
         <SettingsMenu />
       </nav>
       <main className="main">
-        <Content />
+        <PageFault page={nav.view?.kind ?? nav.section} version={info?.version}>
+          <Content />
+        </PageFault>
       </main>
+      <Corner>
+        <AskCards asks={asks} hidden={hidden} onHide={(id) => setHidden((old) => new Set([...old, id]))} />
+        <UpdateCard />
+      </Corner>
       <footer className="statusbar">
         <StatusDot color={connected ? "var(--success)" : "var(--text-2)"} />
         <span>{connected ? "live" : "connecting…"}</span>
@@ -107,8 +129,6 @@ function Content() {
       return <NodesScreen />;
     case "tasks":
       return <TasksScreen />;
-    case "chat":
-      return <ChatScreen />;
     case "bots":
       return <BotsScreen />;
     case "workflows":
@@ -142,7 +162,8 @@ function LocalIndicator() {
   );
 }
 
-function Header() {
+/** `waiting`: how many agents wait for the user. A click brings their cards back. */
+function Header({ waiting, onWaiting }: { waiting: number; onWaiting: () => void }) {
   const session = useSession();
   const principal = usePrincipal();
   const theme = useTheme();
@@ -170,6 +191,7 @@ function Header() {
   return (
     <header className="shell-header" aria-label="Application header">
       <span className="spacer" />
+      {waiting > 0 && <button type="button" className="chip waiting-chip" title="Show their cards again" onClick={onWaiting}><Icon name="bell" size={16} />{waiting} wait{waiting === 1 ? "s" : ""} for you</button>}
       {!keychain && (
         <span className="chip small" title="No OS keychain is available, so sign-ins last until the app closes.">
           <Icon name="lock" size={14} /> sign-in not saved

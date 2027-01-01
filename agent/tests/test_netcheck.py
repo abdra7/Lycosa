@@ -4,6 +4,7 @@ Real sockets, so the reasons come from what this operating system reports.
 """
 
 import contextlib
+import os
 import socket
 import ssl
 import threading
@@ -272,6 +273,102 @@ async def test_a_failure_behind_a_proxy_mentions_it(system_proxy):
 def test_the_proxys_exceptions_are_respected(system_proxy):
     assert netcheck.proxy_for("http://excepted.lan:8000") is None
     assert netcheck.proxy_for("http://controller.lan:8000") == system_proxy
+
+
+@pytest.fixture(params=["localhost,[::1]", "localhost,::1", "fd00::5,[fd00::6]"])
+def exceptions(request, monkeypatch):
+    """NO_PROXY as people write it. httpx refuses one with brackets ("Invalid port"),
+    and then a client for any address."""
+    for name in list(os.environ):
+        if name.lower().endswith("_proxy"):
+            monkeypatch.delenv(name)
+    monkeypatch.setenv("NO_PROXY", request.param)
+    return request.param
+
+
+async def every_client(address: str) -> None:
+    """Each client of the agent asks `address`, where a model program answers too."""
+    from lycosa_agent.probes.env import HostEnv
+    from lycosa_agent.runtimes.identify import identify
+    from lycosa_agent.runtimes.ollama import OllamaAdapter
+    from lycosa_agent.runtimes.openai_compat import OpenAICompatibleAdapter
+    from lycosa_agent.web_search import _plain
+    from lycosa_agent.workspace.mcp_client import HttpLink
+
+    controller = ControllerClient(address, GOOD_KEY)
+    assert (await controller.identify()).version == "0.7.0"
+    await controller.aclose()
+    ollama = OllamaAdapter(address)
+    assert await ollama.list_models() == ["m:1b"]
+    await ollama.aclose()
+    other = OpenAICompatibleAdapter(f"{address}/v1")
+    assert await other.list_models() == ["m:1b"]
+    await other.client.aclose()
+    assert await identify(address) is not None
+    assert HostEnv().http_json(f"{address}/healthz")["status"] == "ok"
+    assert _plain(f"{address}/healthz", {}).is_success
+    link = HttpLink(f"{address}/healthz", {})
+    assert link._client.get(f"{address}/healthz").is_success
+    link.close()
+
+
+def model_program(at: str) -> dict:
+    return {
+        f"{at}/healthz": (200, {"status": "ok", "version": "0.7.0"}),
+        f"{at}/api/tags": (200, {"models": [{"name": "m:1b"}]}),
+        f"{at}/v1/models": (200, {"data": [{"id": "m:1b", "owned_by": "vllm"}]}),
+    }
+
+
+async def test_every_client_works_with_any_list_of_exceptions(exceptions):
+    with FakeController() as here:
+        here.answers = model_program("")
+        await every_client(here.url)
+
+
+async def test_the_proxy_is_used_with_any_list_of_exceptions(exceptions, monkeypatch):
+    elsewhere = "http://computer.lan:8000"  # only the proxy knows it
+    with FakeController() as proxy:
+        proxy.answers = model_program(elsewhere)
+        monkeypatch.setenv("HTTP_PROXY", proxy.url)
+        await every_client(elsewhere)
+
+
+def test_an_exception_counts_with_and_without_brackets(exceptions, monkeypatch):
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.lan:3128")
+    excepted = "fd00" in exceptions
+    for address in ("http://[fd00::5]:8000", "http://[fd00::6]:8000"):
+        assert (netcheck.proxy_for(address) is None) is excepted
+    assert netcheck.proxy_for("http://[::1]:8000") is None
+    assert netcheck.proxy_for("http://[fd00::7]:8000") == "proxy.lan:3128"
+
+
+@pytest.mark.parametrize("address", ["http://me:pa55word@proxy.lan:80x", "ftp://proxy.lan"])
+def test_a_proxy_address_that_cannot_be_read_is_said(exceptions, monkeypatch, address):
+    monkeypatch.setenv("HTTP_PROXY", address)
+    ControllerClient("http://127.0.0.1:8000", GOOD_KEY)  # needs no proxy
+    with pytest.raises(Problem) as caught:
+        ControllerClient("http://controller.lan:8000", GOOD_KEY)
+    assert caught.value.code == "proxy" and "proxy" in caught.value.message
+    assert "pa55word" not in caught.value.text()
+
+
+async def test_a_certificate_of_ones_own_counts_without_a_proxy(monkeypatch, tmp_path):
+    authority = trustme.CA()
+    authority.cert_pem.write_to_path(tmp_path / "ca.pem")
+    monkeypatch.setenv("SSL_CERT_FILE", str(tmp_path / "ca.pem"))
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    authority.issue_cert("127.0.0.1").configure_cert(context)
+    body = b'{"status": "ok", "version": "0.7.0"}'
+
+    def answer(conn):
+        conn.recv(4000)
+        conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s" % (len(body), body))
+
+    with raw_server(answer, context) as port:
+        client = ControllerClient(f"https://127.0.0.1:{port}", GOOD_KEY)
+        assert (await client.identify()).version == "0.7.0"
+        await client.aclose()
 
 
 # --- clocks and addresses ----------------------------------------------------------

@@ -1,18 +1,21 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import type { Message } from "../../../api/attachments";
 import type { GroupMessage, GroupPage } from "../../../api/botGroups";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
 import { localTime } from "../../../api/format";
 import { Answer, type Person } from "../../../components/Answer";
 import { Icon } from "../../../components/icons";
+import { OwnMessage } from "../../../components/message/OwnMessage";
+import { WaitingList } from "../../../components/message/WaitingList";
 import { Button, Spinner } from "../../../components/ui";
+import { useEnd } from "../../../components/useEnd";
 import { useAnswers } from "../../tasks/AgentAsks";
-import { AgentEventRow, useDecidedApprovals, useUndoneCheckpoints } from "../../tasks/AgentTimeline";
+import { AgentEventRow, Around, useDecidedApprovals, useUndoneCheckpoints, withThoughts } from "../../tasks/AgentTimeline";
 import { colorStyle } from "../../workflows/board/color";
 import { botIcon } from "../look";
-import { pieces } from "./mentions";
 import { nameStyle } from "./nameColor";
 import { PlanCard } from "./PlanCard";
 import { QuestionCard } from "./QuestionCard";
@@ -21,24 +24,15 @@ import { didLine, shortTime } from "./words";
 type Act = (what: () => Promise<unknown>) => Promise<boolean>;
 
 /** The shared chat: what the user and the bots said, and the question that is open. */
-export function Transcript({ page, works, acting, act, onOlder }: { page: GroupPage; works: boolean; acting: boolean; act: Act; onOlder: () => Promise<void> }) {
+export function Transcript({ page, works, acting, act, onOlder, refresh, onEdit }: { page: GroupPage; works: boolean; acting: boolean; act: Act; onOlder: () => Promise<void>; refresh: () => unknown; onEdit: (message: Message) => void }) {
   const { group, messages, question, older } = page;
-  const log = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
-  // stay at the end while the user is there; who reads further up isn't pulled away
-  const atEnd = useRef(true);
+  const { log, end } = useEnd();
   const last = messages[messages.length - 1];
   const working = question ? null : group.members.find((m) => m.state === "working") ?? null;
   useLayoutEffect(() => {
-    if (log.current && (atEnd.current || last?.kind === "user")) log.current.scrollTop = log.current.scrollHeight;
-  }, [last?.message_id, last?.kind, question?.event.seq, working?.bot_id]);
-  const inside = useRef<HTMLDivElement>(null);
-  useEffect(() => { // a card that grows, such as a "No" with a reason, stays in view
-    if (!inside.current || typeof ResizeObserver === "undefined") return;
-    const watch = new ResizeObserver(() => { if (log.current && atEnd.current) log.current.scrollTop = log.current.scrollHeight; });
-    watch.observe(inside.current);
-    return () => watch.disconnect();
-  }, []);
+    if (last?.kind === "user") end();
+  }, [end, last?.message_id, last?.kind]);
   const asker = question && group.members.find((m) => m.bot_id === question.bot_id);
   // the same list as long as the bots are the same, so that no answer is drawn again
   const looks = JSON.stringify(group.members.map((m) => [m.bot_id, m.name, m.color]));
@@ -52,8 +46,8 @@ export function Transcript({ page, works, acting, act, onOlder }: { page: GroupP
     requestAnimationFrame(() => { if (log.current) log.current.scrollTop += log.current.scrollHeight - height; });
   };
   return (
-    <div className="group-log" ref={log} role="log" aria-label={`Chat of ${group.name}`} aria-live="polite" tabIndex={0} onScroll={(e) => { const el = e.currentTarget; atEnd.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
-      <div className="group-lines" ref={inside}>
+    <div className="group-log" ref={log} role="log" aria-label={`Chat of ${group.name}`} aria-live="polite" tabIndex={0}>
+      <div className="group-lines">
       {older && <Button variant="text" className="group-older" busy={loading} onClick={() => void before()}>Show earlier messages</Button>}
       {!messages.length && <p className="group-hello muted">All bots here read what you write. Name one with @ to ask only that one.</p>}
       {messages.map((m) => <Line key={m.message_id} group={group.id} message={m} people={people} works={works} act={act} acting={acting} />)}
@@ -64,6 +58,7 @@ export function Transcript({ page, works, acting, act, onOlder }: { page: GroupP
         </Row>
       )}
       {working && <div className="group-line" style={colorStyle(working.color)}><span className="wf-avatar"><Icon name={botIcon(working)} size={18} /></span><p className="wf-working"><Spinner small /> <bdi>{working.name}</bdi> is working…</p></div>}
+      <WaitingList list={page.waiting} who="the group" refresh={refresh} onEdit={onEdit} className="wf-you" />
       </div>
     </div>
   );
@@ -90,7 +85,7 @@ function Line({ group, message: m, people, works, acting, act }: { group: string
         <span className="wf-avatar group-you"><Icon name="person" size={18} /></span>
         <div className="grow">
           <p className="group-who"><strong>You</strong> <time dateTime={m.created_at} title={localTime(m.created_at)}>{shortTime(m.created_at)}</time></p>
-          <p className="group-text">{pieces(m.text, people).map((p, i) => (p.bot ? <bdi key={i} className="group-name" style={people.find((b) => b.bot_id === p.bot)!.style}>{p.text}</bdi> : p.text))}</p>
+          <OwnMessage className="group-text" text={m.text} pasted={m.attachments} people={people} />
         </div>
       </div>
     );
@@ -115,14 +110,16 @@ function Steps({ steps, name, works, acting, act }: { steps: NonNullable<GroupMe
   const answers = useAnswers(events.data);
   if (events.isPending) return <Spinner small />;
   if (events.isError) return <p className="small muted">These steps aren't kept any more: {friendly(events.error)}</p>;
-  const mine = events.data.filter((e) => e.seq > steps.after && e.seq <= steps.until && e.kind !== "user");
+  const mine = withThoughts(events.data).filter((e) => e.seq > steps.after && e.seq <= steps.until && e.kind !== "user");
   const said = mine.filter((e) => e.kind === "assistant");
+  const last = said[said.length - 1]; // the answer itself stands in the chat already
   return (
     <div className="group-steps" role="group" aria-label={`What ${name} did`}>
-      {mine.filter((e) => e !== said[said.length - 1]).map((e) => (
+      {mine.filter((e) => e !== last).map((e) => (
         <AgentEventRow key={e.seq} event={e} session={id} name={name} decided={decided.has(String(e.payload["approval_id"]))} waiting={false} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
           onDecide={() => {}} onAnswer={() => {}} onUndo={works ? undefined : (checkpoint) => void act(async () => { await api.rollbackAgentChange(id, checkpoint); await events.refetch(); })} />
       ))}
+      {last && <Around payload={last.payload} />}
     </div>
   );
 }

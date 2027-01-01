@@ -13,7 +13,7 @@ from lycosa_agent.browser import Browsers, find_browser, installed_browsers
 from lycosa_agent.config import AgentSettings
 from tests.test_browser import browsers as _browsers
 from tests.test_browser import net as _net
-from tests.test_browser import ref, use
+from tests.test_browser import real, ref, use
 from tests.test_browser_point import point, question, said, script, show, style
 
 net, browsers = _net, _browsers  # pytest fixtures
@@ -91,6 +91,7 @@ def watched(browsers):
     return browsers
 
 
+@real
 def test_the_agents_mouse_goes_to_where_it_clicks(net, watched):
     body = f"<button style='{style(200, 100)}' onclick='say(1)'>Go</button>"
     picture = show(net, watched, body)
@@ -101,6 +102,7 @@ def test_the_agents_mouse_goes_to_where_it_clicks(net, watched):
     assert script(watched, WHERE) == [250, 120]
 
 
+@real
 def test_it_is_in_no_picture_no_text_and_under_no_click(net, watched):
     name = watched._sessions["a"].name = "Prospector"
     canvas = f"<canvas style='{style(0, 0, 1280, 720)}'></canvas>"
@@ -113,11 +115,13 @@ def test_it_is_in_no_picture_no_text_and_under_no_click(net, watched):
     assert alone == with_mouse
 
 
+@real
 def test_a_hidden_window_has_no_mouse(net, browsers):
     show(net, browsers, "x")
     assert script(browsers, WHERE) is None
 
 
+@real
 def test_the_name_of_the_agent_comes_with_the_call(net, watched):
     given = {"url": "http://test.lycosa.invalid/", "site": "test.lycosa.invalid"}
     watched.act("a", "browser_open", {**given, "what": given["url"]}, "Prospector\n" + "x" * 99)
@@ -186,6 +190,7 @@ def test_a_name_is_looked_up_once_and_one_that_leads_home_never_stays(monkeypatc
 
 
 @pytest.mark.parametrize("edge", [True, False])
+@real
 def test_in_edge_the_mouse_leaves_a_picture_after_the_click(net, browsers, monkeypatch, edge):
     dot = "data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=="
     picture = show(net, browsers, f"<img src='{dot}' style='{style(200, 100)}' onclick='say(1)'>")
@@ -197,6 +202,7 @@ def test_in_edge_the_mouse_leaves_a_picture_after_the_click(net, browsers, monke
     assert script(browsers, "!!document.querySelector('img:hover')") is not edge
 
 
+@real
 def test_in_edge_an_open_menu_stays_open(net, browsers, monkeypatch):
     rule = "<style>#m p {display:none} #m:hover p {display:block}</style>"
     menu = f"<div id=m style='{style(200, 100)}'><button>Menu</button><p>Item</p></div>"

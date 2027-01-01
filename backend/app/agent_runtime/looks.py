@@ -17,6 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.llm.pictures import BLIND_PAGE
 from app.llm.types import ImagePart, Message, Role, TextPart
 
 TOOL = "browser_look"
@@ -25,13 +26,9 @@ TOOLS = (TOOL, "browser_scroll", "browser_point")
 MAX_KEPT = 32  # agents that wait for their user keep theirs; the oldest goes first
 MAX_BYTES = 8 * 1024 * 1024
 GONE = "(You don't have this picture any more. browser_look takes a new one.)"
-BLIND = (
-    "(You didn't get this picture: this model can't see pictures. Use browser_read, and don't "
-    "describe what you didn't see.)"
-)
 FOR_USER = (
-    "This model can't see pictures: its provider refused one. The agent goes on with the text "
-    "of the page. To let it see, choose a model that takes pictures."
+    "This model can't see pictures: its provider refused one. It goes on with the text "
+    "alone. To let it see, choose a model that takes pictures."
 )
 _NOT_WHOLE = "The picture didn't arrive whole. Use browser_look again."
 
@@ -136,18 +133,4 @@ def _shown(message: Message, look: Look | None, blind: bool) -> Message:
     if look is not None and look.call_id == message.tool_call_id:
         look.shown = True
         return message.model_copy(update={"content": [TextPart(text=text), look.image]})
-    return message.model_copy(update={"content": f"{text}\n{BLIND if blind else GONE}"})
-
-
-def without(messages: list[Message]) -> list[Message]:
-    """The same request for a model whose provider refused the picture."""
-    return [_told(m) if m.images() else m for m in messages]
-
-
-def _told(message: Message) -> Message:
-    parts = [message.content] if isinstance(message.content, str) else message.content
-    text = "".join(
-        p if isinstance(p, str) else p.text if isinstance(p, TextPart) else f"\n{BLIND}"
-        for p in parts
-    )
-    return message.model_copy(update={"content": text})
+    return message.model_copy(update={"content": f"{text}\n{BLIND_PAGE if blind else GONE}"})

@@ -9,8 +9,8 @@ from lycosa_agent.netcheck import (
     ControllerInfo,
     api_error,
     clock_ahead,
-    direct_mounts,
     fresh_connections,
+    http_options,
     read_identity,
     wrong_key_type,
 )
@@ -25,8 +25,8 @@ class ControllerClient:
         self._client = httpx.AsyncClient(
             base_url=self.url,
             timeout=httpx.Timeout(15, connect=8),
-            mounts=direct_mounts(self.url),
             limits=fresh_connections(),
+            **http_options(self.url),
         )
 
     async def identify(self) -> ControllerInfo:

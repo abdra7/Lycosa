@@ -58,6 +58,12 @@ MAX_OUTPUT_CHARS = 2_000_000
 STDOUT_LINE_LIMIT = 16 * 1024 * 1024
 STDERR_KEEP_BYTES = 4096
 STATUS_TIMEOUT_SECONDS = 20.0
+# the commands of Claude Code that Lycosa offers under "/" (ADR-091). Each was tried with the
+# switches above: it does something, asks no model and uses nothing of the plan. One that this
+# Claude Code doesn't name itself isn't offered
+COMMANDS = ("usage",)
+MAX_COMMAND_CHARS = 8000
+_MAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 # Told to think hard, a model can take minutes. A little under the controller's
 # own limit for such a call, so that this side ends it and says why.
 THINKS_LONG = ("high", "xhigh", "max")
@@ -319,6 +325,36 @@ class ClaudeCodeRuntime:
 
     async def _initialize(self) -> dict[str, Any]:
         """Claude Code's description of itself. No prompt is sent."""
+        question = {
+            "type": "control_request",
+            "request_id": "models",
+            "request": {"subtype": "initialize"},
+        }
+        outer = (await self._until("control_response", question)).get("response")
+        inner = outer.get("response") if isinstance(outer, dict) else None
+        return inner if isinstance(inner, dict) else {}
+
+    async def commands(self) -> list[dict[str, str]]:
+        """Those of `COMMANDS` that this Claude Code has."""
+        found = []
+        for item in (await self._initialize()).get("commands") or []:
+            if isinstance(item, dict) and item.get("name") in COMMANDS:
+                about = item.get("description")
+                about = about[:200] if isinstance(about, str) else ""
+                found.append({"name": item["name"], "description": about})
+        return found
+
+    async def command(self, name: str) -> str | None:
+        """What one of them says. None: this Claude Code doesn't have it."""
+        if name not in [c["name"] for c in await self.commands()]:
+            return None
+        said = {"type": "user", "message": {"role": "user", "content": f"/{name}"}}
+        async with self._slots:
+            answer = (await self._until("result", said)).get("result")
+        return _MAIL.sub("…", answer)[:MAX_COMMAND_CHARS] if isinstance(answer, str) else None
+
+    async def _until(self, kind: str, message: dict[str, Any]) -> dict[str, Any]:
+        """Say one thing to a new Claude Code, and get its first event of this kind."""
         try:
             process = await asyncio.create_subprocess_exec(
                 *self._command(),
@@ -338,24 +374,17 @@ class ClaudeCodeRuntime:
         except (OSError, ClaudeRuntimeError):
             return {}
         assert process.stdin is not None and process.stdout is not None
-        question = {
-            "type": "control_request",
-            "request_id": "models",
-            "request": {"subtype": "initialize"},
-        }
         try:
             async with asyncio.timeout(STATUS_TIMEOUT_SECONDS):
-                process.stdin.write((json.dumps(question) + "\n").encode())
+                process.stdin.write((json.dumps(message) + "\n").encode())
                 await process.stdin.drain()
                 while line := await process.stdout.readline():
                     try:
                         event = json.loads(line)
                     except ValueError:
                         continue
-                    if isinstance(event, dict) and event.get("type") == "control_response":
-                        outer = event.get("response")
-                        inner = outer.get("response") if isinstance(outer, dict) else None
-                        return inner if isinstance(inner, dict) else {}
+                    if isinstance(event, dict) and event.get("type") == kind:
+                        return event
         except (TimeoutError, OSError, ValueError):
             pass
         finally:

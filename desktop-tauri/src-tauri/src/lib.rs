@@ -13,6 +13,7 @@ pub mod netinfo;
 pub mod oauth;
 pub mod smoke;
 pub mod supervisor;
+pub mod updates;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -22,11 +23,12 @@ use tauri::{Emitter, Manager, RunEvent};
 
 use commands::AppState;
 use controller::events::EventsHub;
-use controller::http::{http_client, Streams};
+use controller::http::http_client;
 use controller::profiles::{KeyringTokens, ProfileStore};
 use controller::renew::Renewals;
 use oauth::Receivers;
 use supervisor::{Phase, Supervisor};
+use updates::Updates;
 
 /// A development override for the bundled runtime (debug builds only), so
 /// `tauri dev` can use a runtime staged anywhere.
@@ -50,6 +52,7 @@ pub fn run() {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let context = tauri::generate_context!();
     let version = context.package_info().version.to_string();
+    let key = updates::key(context.config());
 
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--smoke-test") {
@@ -65,6 +68,7 @@ pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(move |app| {
             let paths = app.path();
             let runtime = match runtime_override() {
@@ -114,11 +118,24 @@ pub fn run() {
                 });
             }
 
+            let updates = Updates::new(
+                paths.app_cache_dir()?.join("update"),
+                !updates::changes_itself(tauri::utils::platform::bundle_type(), &key),
+            );
+            let mut update = updates.subscribe();
+            let handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                while update.changed().await.is_ok() {
+                    let snapshot = update.borrow_and_update().clone();
+                    let _ = handle.emit(updates::CHANNEL, snapshot);
+                }
+            });
+
             app.manage(AppState {
+                updates,
                 profiles,
                 http: http_client(),
                 events: EventsHub::default(),
-                streams: Streams::default(),
                 oauth: Receivers::default(),
                 supervisor,
                 renewals: Renewals::default(),
@@ -136,8 +153,6 @@ pub fn run() {
             commands::session_switch,
             commands::session_remove_profile,
             commands::api_request,
-            commands::api_stream,
-            commands::api_stream_cancel,
             commands::knowledge_upload,
             commands::events_start,
             commands::events_stop,
@@ -159,6 +174,7 @@ pub fn run() {
             commands::standalone_set_browser,
             commands::pick_folder,
             commands::save_picture,
+            commands::save_diagram,
             commands::standalone_status,
             commands::standalone_enable,
             commands::standalone_disable,
@@ -171,6 +187,12 @@ pub fn run() {
             commands::standalone_sign_in,
             commands::standalone_open_data_dir,
             commands::standalone_backup_now,
+            commands::update_status,
+            commands::update_look,
+            commands::update_get,
+            commands::update_stop,
+            commands::update_work,
+            commands::update_install,
         ])
         .build(context)
         .expect("failed to build the Lycosa desktop app");

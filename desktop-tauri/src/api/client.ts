@@ -3,16 +3,16 @@
 // the active profile's URL and token. Slow calls (model installs, task
 // and workflow runs) set their own, longer timeout.
 
-import { transport, type ApiCall, type SseEvent } from "../ipc/transport";
+import { transport, type ApiCall } from "../ipc/transport";
 import type {
   AgentBackgroundCommand,
   AgentEvent,
   AgentNodeWorkspaces,
   AgentRule,
   AgentSession,
+  Ask,
   ApiKeyInfo,
   AuditLogEntry,
-  ChatMessage,
   ClaudeNode,
   CollectionInfo,
   DocumentInfo,
@@ -251,6 +251,8 @@ export const api = {
   getAgentSession: (id: string) => get<AgentSession>(`/api/v1/agent/sessions/${enc(id)}`),
   /** For commands (ADR-049): remember = "Yes, and don't ask again"; feedback
    * goes to the agent with a rejection. */
+  /** All that waits for this user, in one request. */
+  agentAsks: () => get<Ask[]>("/api/v1/agent/asks"),
   decideAgentApproval: (id: string, approvalId: string, decision: "approve" | "reject", extra: { remember?: boolean; feedback?: string } = {}) =>
     post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/approvals/${enc(approvalId)}`, { decision, ...extra }),
   /** The user's answer to an agent's question (ADR-078). It allows nothing. */
@@ -279,30 +281,6 @@ export const api = {
     post<OpenRouterSignIn>("/api/v1/llm/oauth/openrouter/start", compact({ callback_url: callbackUrl })),
   completeOpenRouterSignIn: (flow: string, code: string, label: string, scope = "personal") =>
     post<LlmAccount>("/api/v1/llm/oauth/openrouter/complete", { flow, code, label, scope }, { timeoutMs: MINUTE, secret: true }),
-
-  /** A streamed chat: normalized server-sent events ending with done or error. */
-  chatStream: (
-    t: { messages: ChatMessage[]; accountId?: string | null; model?: string | null; purpose?: string | null; system?: string | null },
-    streamId: string,
-    onEvent: (event: SseEvent) => void,
-  ) =>
-    transport().stream(
-      {
-        method: "POST",
-        path: "/api/v1/llm/chat",
-        body: compact({
-          messages: t.messages,
-          account_id: t.accountId,
-          model: t.model,
-          purpose: t.purpose,
-          system: t.system,
-          stream: true,
-        }),
-      },
-      streamId,
-      onEvent,
-    ),
-  cancelStream: (streamId: string) => transport().invoke<void>("api_stream_cancel", { streamId }),
 };
 
 export type Api = typeof api;

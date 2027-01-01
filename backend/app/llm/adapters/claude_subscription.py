@@ -12,6 +12,7 @@ import re
 import time
 from collections.abc import AsyncIterator
 from typing import Any
+from urllib.parse import quote
 
 from app.llm.adapters.base import LLMAdapter, as_count, collect, health_from_error
 from app.llm.errors import (
@@ -34,6 +35,7 @@ from app.llm.types import (
     LLMRequest,
     LLMResponse,
     ModelInfo,
+    ProviderCommand,
     Role,
     StreamEvent,
     StreamEventType,
@@ -270,6 +272,27 @@ class ClaudeSubscriptionAdapter(LLMAdapter):
                 name = model_name(version) + _extra_cost(version, plan)
                 models.append(self._model(version, name, levels))
         return models
+
+    async def commands(self, conn: Connection) -> list[ProviderCommand]:
+        try:
+            answer = await request_json(conn, "GET", "/claude/commands", headers=self.headers(conn))
+        except LLMError as exc:
+            if exc.status == 404:  # an agent from before ADR-091
+                return []
+            raise _from_agent_status(exc, self.provider) from None
+        found = answer.get("commands") if isinstance(answer, dict) else None
+        return [ProviderCommand.model_validate(c) for c in found or []]
+
+    async def run_command(self, conn: Connection, name: str) -> str:
+        path = f"/claude/commands/{quote(name, safe='')}"
+        try:
+            answer = await request_json(conn, "POST", path, headers=self.headers(conn))
+        except LLMError as exc:
+            raise _from_agent_status(exc, self.provider) from None
+        text = answer.get("text") if isinstance(answer, dict) else None
+        if not isinstance(text, str):
+            raise MalformedResponseError(provider=self.provider)
+        return text
 
     def _model(self, name: str, display_name: str, levels: list[Effort]) -> ModelInfo:
         return ModelInfo(

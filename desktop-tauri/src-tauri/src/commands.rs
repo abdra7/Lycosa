@@ -7,13 +7,13 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
-use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::controller::events::{EventsHub, Outgoing, Sink};
-use crate::controller::http::{self, ApiCall, SseEvent, Streams};
+use crate::controller::http::{self, ApiCall};
 use crate::controller::profiles::{
     normalize_base_url, Profile, ProfileKind, ProfileStore, ProfileView,
 };
@@ -25,7 +25,8 @@ use crate::links;
 use crate::oauth::{self, Receivers};
 use crate::supervisor::config::{Browser, WebSearch};
 use crate::supervisor::logs::LogLine;
-use crate::supervisor::{ServiceName, Status, Supervisor};
+use crate::supervisor::{Phase, ServiceName, Status, Supervisor};
+use crate::updates::{UpdateStatus, Updates};
 
 pub const EVENTS_CHANNEL: &str = "lycosa://events";
 pub const STANDALONE_CHANNEL: &str = "lycosa://standalone";
@@ -37,10 +38,10 @@ pub struct AppState {
     pub profiles: ProfileStore,
     pub http: reqwest::Client,
     pub events: EventsHub,
-    pub streams: Streams,
     pub oauth: Receivers,
     pub supervisor: Supervisor,
     pub renewals: Renewals,
+    pub updates: Updates,
 }
 
 #[derive(Serialize)]
@@ -281,35 +282,6 @@ async fn send(
 pub async fn api_request(state: State<'_, AppState>, call: ApiCall) -> AppResult<Value> {
     let (profile, token) = active_session(&state)?;
     send(&state, &profile, &token, &call).await
-}
-
-#[tauri::command]
-pub async fn api_stream(
-    state: State<'_, AppState>,
-    call: ApiCall,
-    stream_id: String,
-    on_event: Channel<SseEvent>,
-) -> AppResult<()> {
-    let (profile, token) = active_session(&state)?;
-    let cancel = state.streams.register(&stream_id);
-    let start = |token: String| {
-        let (http, url, call, cancel) = (&state.http, &profile.base_url, &call, cancel.clone());
-        let emit = |event| {
-            let _ = on_event.send(event);
-        };
-        async move { http::stream(http, url, &token, call, cancel, emit).await }
-    };
-    let mut result = start(token.clone()).await;
-    if let Some(fresh) = renewed(&state, &profile, &token, &result).await {
-        result = start(fresh).await;
-    }
-    state.streams.finish(&stream_id);
-    result
-}
-
-#[tauri::command]
-pub fn api_stream_cancel(state: State<'_, AppState>, stream_id: String) {
-    state.streams.cancel(&stream_id);
 }
 
 /// The document types the knowledge base reads (the picker's filter; "All
@@ -695,15 +667,33 @@ pub async fn pick_folder(window: WebviewWindow) -> AppResult<Option<String>> {
 /// PNG and its line; the OS dialog gives the path. False when the user closed the dialog.
 #[tauri::command]
 pub async fn save_picture(window: WebviewWindow, line: String, base64: String) -> AppResult<bool> {
-    let data = picture_data(&base64)?;
-    let name = picture_name(&line);
+    save_where_chosen(window, picture_data(&base64)?, picture_name(&line), "png").await
+}
+
+/// The same for a diagram that a model wrote and the page drew (ADR-088).
+#[tauri::command]
+pub async fn save_diagram(window: WebviewWindow, kind: String, base64: String) -> AppResult<bool> {
+    let (data, ending) = match kind.as_str() {
+        "png" => (picture_data(&base64)?, "png"),
+        "svg" => (drawing_data(&base64)?, "svg"),
+        _ => return Err(AppError::invalid("a diagram is saved as PNG or SVG")),
+    };
+    save_where_chosen(window, data, dated("Diagram", ending), ending).await
+}
+
+async fn save_where_chosen(
+    window: WebviewWindow,
+    data: Vec<u8>,
+    name: String,
+    ending: &'static str,
+) -> AppResult<bool> {
     let picked = tauri::async_runtime::spawn_blocking(move || {
         window
             .dialog()
             .file()
             .set_parent(&window)
             .set_file_name(name)
-            .add_filter("Picture", &["png"])
+            .add_filter("Picture", &[ending])
             .blocking_save_file()
     })
     .await
@@ -719,16 +709,30 @@ pub async fn save_picture(window: WebviewWindow, line: String, base64: String) -
 
 const MAX_PICTURE_BYTES: usize = 8 * 1024 * 1024;
 
-fn picture_data(base64: &str) -> AppResult<Vec<u8>> {
+fn decoded(base64: &str) -> AppResult<Vec<u8>> {
     use base64::Engine;
     if base64.len() > MAX_PICTURE_BYTES * 4 / 3 + 4 {
         return Err(AppError::invalid("this picture is too large"));
     }
-    let data = base64::engine::general_purpose::STANDARD
+    base64::engine::general_purpose::STANDARD
         .decode(base64)
-        .map_err(|_| AppError::invalid("this isn't a picture"))?;
+        .map_err(|_| AppError::invalid("this isn't a picture"))
+}
+
+fn picture_data(base64: &str) -> AppResult<Vec<u8>> {
+    let data = decoded(base64)?;
     if !data.starts_with(b"\x89PNG\r\n\x1a\n") {
         return Err(AppError::invalid("this isn't a picture"));
+    }
+    Ok(data)
+}
+
+/// An SVG can hold scripts, and a browser that opens the file would run them.
+fn drawing_data(base64: &str) -> AppResult<Vec<u8>> {
+    let data = decoded(base64)?;
+    let text = std::str::from_utf8(&data).map_err(|_| AppError::invalid("this isn't a drawing"))?;
+    if !text.starts_with("<svg") || text.to_ascii_lowercase().contains("<script") {
+        return Err(AppError::invalid("this isn't a drawing"));
     }
     Ok(data)
 }
@@ -744,13 +748,32 @@ fn picture_name(line: &str) -> String {
         .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))
         .take(80)
         .collect();
+    dated(if site.is_empty() { "page" } else { &site }, "png")
+}
+
+fn dated(name: &str, ending: &str) -> String {
     let now = chrono::Local::now().format("%Y-%m-%d %H.%M.%S");
-    format!("{} {now}.png", if site.is_empty() { "page" } else { &site })
+    format!("{name} {now}.{ending}")
 }
 
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+
+    #[test]
+    fn a_diagram_is_saved_only_as_a_drawing_without_scripts() {
+        use base64::Engine;
+        let as_sent = |t: &str| base64::engine::general_purpose::STANDARD.encode(t);
+        assert!(drawing_data(&as_sent("<svg viewBox=\"0 0 1 1\"><path/></svg>")).is_ok());
+        for wrong in [
+            "",
+            "<html></html>",
+            "<svg><SCRIPT>1</SCRIPT></svg>",
+            "MZ\u{90}",
+        ] {
+            assert!(drawing_data(&as_sent(wrong)).is_err(), "{wrong}");
+        }
+    }
 
     #[test]
     fn only_a_png_is_saved_and_its_name_holds_no_path() {
@@ -836,6 +859,68 @@ pub async fn standalone_backup_now(state: State<'_, AppState>) -> AppResult<Stri
         .map_err(AppError::supervisor)
 }
 
+#[tauri::command]
+pub fn update_status(state: State<'_, AppState>) -> UpdateStatus {
+    state.updates.status()
+}
+
+#[tauri::command]
+pub async fn update_look(app: AppHandle, state: State<'_, AppState>) -> AppResult<UpdateStatus> {
+    state.updates.look(app.updater_builder()).await
+}
+
+#[tauri::command]
+pub async fn update_get(state: State<'_, AppState>) -> AppResult<UpdateStatus> {
+    state.updates.get().await
+}
+
+#[tauri::command]
+pub fn update_stop(state: State<'_, AppState>) {
+    state.updates.stop();
+}
+
+/// How much works on this computer now, which an update would stop: the numbers of its own
+/// controller, whichever one the page shows. None: it can't be known.
+#[tauri::command]
+pub async fn update_work(state: State<'_, AppState>) -> AppResult<Option<Value>> {
+    if matches!(
+        state.supervisor.status().phase,
+        Phase::Off | Phase::Unavailable
+    ) {
+        return Ok(Some(Value::Object(Default::default())));
+    }
+    let (views, _) = state.profiles.views();
+    let local = views.iter().find(|p| p.kind == ProfileKind::Local);
+    let signed_in = local.and_then(|p| state.profiles.get(&p.id).zip(state.profiles.token(&p.id)));
+    let Some((profile, token)) = signed_in else {
+        return Ok(None);
+    };
+    let call = ApiCall {
+        method: "GET".into(),
+        path: "/api/v1/work".into(),
+        timeout_ms: Some(5_000),
+        ..Default::default()
+    };
+    Ok(send(&state, &profile, &token, &call).await.ok())
+}
+
+/// The services end first, as when the app is closed: the installer replaces their files.
+#[tauri::command]
+pub async fn update_install(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let supervisor = state.supervisor.clone();
+    let ran = !matches!(supervisor.status().phase, Phase::Off | Phase::Unavailable);
+    if let Err(error) = state.updates.install(supervisor.stop()).await {
+        if ran {
+            tauri::async_runtime::spawn(async move {
+                let _ = supervisor.start().await;
+            });
+        }
+        return Err(error);
+    }
+    app.request_restart();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -892,10 +977,10 @@ mod tests {
             profiles,
             http: http::http_client(),
             events: EventsHub::default(),
-            streams: Streams::default(),
             oauth: Receivers::default(),
             supervisor,
             renewals: Renewals::default(),
+            updates: Updates::new(Default::default(), true),
         }
     }
 

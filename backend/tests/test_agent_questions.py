@@ -348,16 +348,16 @@ def test_a_long_task_keeps_its_list_when_old_messages_are_gone():
             session,
             runtime.Message(role="tool", tool_call_id=call.id, name="read_file", content="x"),
         )
-    sent, _ = runtime._sent(session, [])
+    sent, _ = runtime._shortened(session, [])
     assert "a long task" in sent[0].text() and "[working] Write the new prices" in sent[0].text()
-    assert runtime._sent(session, [])[0][0].text() == sent[0].text()  # the same at every step
+    assert runtime._shortened(session, [])[0][0].text() == sent[0].text()  # the same at every step
     # as long as the model's own call is there, nothing is said twice
     plan = runtime.ToolCall(id="p", name="update_plan", arguments={"steps": STEPS})
     runtime._append(session, runtime.Message(role="assistant", tool_calls=[plan]))
     runtime._append(
         session, runtime.Message(role="tool", tool_call_id="p", name="update_plan", content="ok")
     )
-    assert "[working]" not in runtime._sent(session, [])[0][0].text()
+    assert "[working]" not in runtime._shortened(session, [])[0][0].text()
 
 
 @pytest.mark.parametrize(("steps", "stays"), [(STEPS, True), (STEPS[:1], False)])

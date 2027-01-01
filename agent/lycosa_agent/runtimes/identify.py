@@ -7,7 +7,7 @@ The signs were read in each program's own source or documentation (2026-12-24).
 
 import httpx
 
-from lycosa_agent.netcheck import direct_mounts
+from lycosa_agent.netcheck import http_options
 from lycosa_agent.runtimes.openai_compat import ServerError, as_json, entries, fetch
 
 IDENTIFY_SECONDS = 3
@@ -41,7 +41,7 @@ class _Address:
 async def identify(origin: str, *, key: str = "", path: str = "/v1") -> tuple[str, bool] | None:
     """(program, whether it asks for a key) or None when no model program
     answers there. Raises httpx.ConnectError when nothing listens."""
-    async with httpx.AsyncClient(mounts=direct_mounts(origin)) as client:
+    async with httpx.AsyncClient(**http_options(origin)) as client:
         ask = _Address(client, origin, key)
         listed = await ask.get(f"{path}/models")
         locked = listed is not None and listed.status_code in (401, 403)

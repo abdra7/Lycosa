@@ -137,6 +137,12 @@ def known_model(target: Target) -> ModelInfo | None:
     return discovery.cached_model(target.account.id, target.model)
 
 
+def sees(target: Target) -> bool | None:
+    """Whether the model takes pictures; None when nobody said it."""
+    adapter = catalog.get(target.account.provider)
+    return adapter.capabilities(known_model(target)).vision
+
+
 async def _note(db: AsyncSession, target: Target, error: LLMError | None) -> None:
     """A computer's own model has no account, and so no credential to judge."""
     if isinstance(target.account, NodeModel):

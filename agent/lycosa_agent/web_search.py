@@ -36,6 +36,7 @@ import httpcore
 import httpx
 
 from lycosa_agent import __version__
+from lycosa_agent.netcheck import http_options
 from lycosa_agent.workspace.mcp_client import HttpLink, McpError
 
 EXA = "https://mcp.exa.ai/mcp"
@@ -199,7 +200,9 @@ class _McpEngine:
 def _plain(url: str, params: dict[str, str]) -> httpx.Response:
     """One request without cookies, as Lycosa."""
     try:
-        with httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=SEARCH_SECONDS / 2) as web:
+        with httpx.Client(
+            headers={"User-Agent": USER_AGENT}, timeout=SEARCH_SECONDS / 2, **http_options(url)
+        ) as web:
             return web.get(url, params=params)
     except httpx.TimeoutException:
         raise EngineFailed("didn't answer in time") from None

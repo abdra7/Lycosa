@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import type { AgentEvent } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
+import { useInView } from "../../state/inView";
 
 interface Option { answer: string; detail?: string }
 interface Step { text: string; status: "open" | "working" | "done" }
@@ -20,8 +21,9 @@ export function Question({ p, answer, open, disabled, onAnswer }: { p: Record<st
   const id = String(p["question_id"]);
   const options = (p["options"] as Option[] | undefined) ?? [];
   const asks = open && answer === undefined;
+  const here = useInView(asks ? id : null);
   const title = asks ? "The agent asks you" : "The agent asked you";
-  return <div className={`cli-ask ${asks ? "open" : ""}`} role="group" aria-label={title}>
+  return <div ref={here} className={`cli-ask ${asks ? "open" : ""}`} role="group" aria-label={title}>
     <p className="cli-ask-title small"><Icon name="info" size={14} /> {title}</p>
     <p className="cli-ask-question">{String(p["question"])}</p>
     {asks && <>

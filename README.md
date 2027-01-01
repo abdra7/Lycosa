@@ -39,7 +39,7 @@
 </div>
 
 > [!NOTE]
-> **Lycosa is under active development.** New in v0.10.5: **several bots in one chat**, where every action asks you first, and a bot can plan a workflow for your yes. Ideas, bug reports and pull requests are welcome.
+> **Lycosa is under active development.** New in v0.11.0: **write while an agent works**, pictures in a message, commands after `/`, questions that find you on every page, and **updates from inside the app**. Ideas, bug reports and pull requests are welcome.
 
 ---
 
@@ -190,6 +190,7 @@ A session is a chat that can also work. Choose a model, a folder and how much it
 - 📄 **Reads Word, Excel, PowerPoint and PDF files** in its folder, on Windows scanned PDFs too, and names the file it used.
 - 💬 **Asks you when it needs a choice**, and shows its task list during longer work.
 - 🧰 **Your own MCP servers**: each call asks first, like a command.
+- 📎 **Long pasted texts as small files**, [diagrams, code in colors, and what each answer cost](docs/GUIDE.md#messages-and-answers), in every chat.
 
 See [what an agent may do](docs/AGENT_PERMISSIONS.md) and [which models work](docs/SUPPORTED_MODELS.md).
 
@@ -416,7 +417,7 @@ Take the installer from the **[latest release](https://github.com/abdra7/Lycosa/
 > [!TIP]
 > The installers are not signed yet. **Windows**: choose *More info → Run anyway*. **macOS**: right-click the app and choose *Open*.
 
-To update, install the new version over the old one. Your data stays.
+From v0.11.0 on, Lycosa says when a new version is there and installs it after your click. An older one is updated by installing the new version over it. Your data stays.
 
 ### Option 2: A server with Docker
 

@@ -6,7 +6,8 @@ import example from "../../../backend/tests/fixtures/bot_group.json";
 import type { Bot } from "../api/bots";
 import type { Group, GroupMessage, GroupPage, GroupPlan } from "../api/botGroups";
 import { DEFAULT_CLI_SETTINGS } from "../api/cli";
-import { directionOf, pieces, suggested, typing, withName } from "../features/bots/groups/mentions";
+import { directionOf, pieces, suggested, withName } from "../features/bots/groups/mentions";
+import { typing } from "../components/message/typing";
 import { contrast, readable } from "../features/bots/groups/nameColor";
 import { drafts, joined } from "../features/bots/groups/useGroup";
 import { didLine, feedOf, shortTime } from "../features/bots/groups/words";
@@ -153,6 +154,16 @@ describe("the box", () => {
     expect(input).toHaveValue("@Document Q&A ");
   });
 
+  it("sends a long pasted text as a file, and an @ behind it still finds its bot", async () => {
+    const fake = withGroup(IDLE).route("POST /api/v1/bots/groups/:id/messages", IDLE);
+    const user = await open(fake);
+    await user.click(await box());
+    const log = "line\n".repeat(900);
+    await user.paste(log);
+    await user.keyboard(" @res{Enter}read it{Enter}");
+    await waitFor(() => expect(fake.apiCall("POST", `${url}/messages`)[0]!.body).toEqual({ text: "[pasted-text-1.txt] @Research Bot read it", attachments: [{ name: "pasted-text-1.txt", text: log }] }));
+  });
+
   it("gives back what was typed when the controller refuses it", async () => {
     const fake = withGroup(IDLE).route("POST /api/v1/bots/groups/:id/messages", () => { throw apiError(409, "The bots are still answering."); });
     const user = await open(fake);
@@ -167,7 +178,7 @@ describe("the box", () => {
     const user = await open(fake);
     const input = await box();
     await user.type(input, "/");
-    expect(screen.getAllByRole("option").map((o) => o.querySelector("strong")!.textContent)).toEqual(["/summary", "/settings"]);
+    expect(screen.getAllByRole("option").map((o) => o.querySelector("strong")!.textContent)).toEqual(["/summary", "/settings", "/search", "/routine", "/attach"]);
     await user.keyboard("sum{Enter}");
     expect(fake.apiCall("POST", `${url}/messages`)[0]!.body).toEqual({ text: "@General Chat Bot Sum up what was said in this chat." });
     await user.type(input, "/settings{Enter}");
@@ -329,10 +340,9 @@ describe("names in a text", () => {
     expect(directionOf("", bots)).toBe("auto");
   });
   it("knows what is being typed", () => {
-    expect(typing("Ask @res", 8)).toEqual({ kind: "@", from: 4, search: "res" });
+    expect(typing("Ask @res", 8)).toEqual({ kind: "@", from: 4, search: "res", rest: null });
     expect(typing("me@res", 6)).toBeNull();
-    expect(typing("/st", 3)).toEqual({ kind: "/", from: 0, search: "st" });
-    expect(typing("a /st", 5)).toBeNull();
+    expect(typing("/st", 3)).toEqual({ kind: "/", from: 0, search: "st", rest: null });
     expect(suggested("bot", bots).map((b) => b.bot_id)).toEqual(["2"]);
     expect(withName("Ask @re now", 4, 7, "Research")).toEqual({ text: "Ask @Research now", cursor: 14 });
   });

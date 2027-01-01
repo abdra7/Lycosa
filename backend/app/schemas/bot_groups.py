@@ -13,9 +13,11 @@ from pydantic import (
     model_validator,
 )
 
+from app.schemas.attachments import MAX_MESSAGE_CHARS, AttachmentInfos, WithAttachments
 from app.schemas.blocks import Rhythm
 from app.schemas.cli import Name, Purpose
 from app.schemas.task import NonBlankText
+from app.schemas.waiting import WaitingOut
 from app.services.group_turns import RoutingMode, Why
 
 MIN_BOTS, MAX_BOTS = 2, 8
@@ -73,9 +75,12 @@ class GroupPatch(BaseModel):
         return self
 
 
-class GroupMessageIn(BaseModel):
+class GroupMessageIn(WithAttachments):
     model_config = ConfigDict(extra="forbid")
-    text: NonBlankText = Field(max_length=10_000)
+    text: NonBlankText = Field(max_length=MAX_MESSAGE_CHARS)
+
+    def written(self) -> str:
+        return self.text
 
 
 class PlanStep(BaseModel):
@@ -168,6 +173,7 @@ class GroupMessageOut(BaseModel):
     icon: str | None
     color: str | None
     text: str
+    attachments: AttachmentInfos = Field(default_factory=list)
     # what the bot did for it, in numbers: files_read, documents, files_changed, …
     did: dict[str, int] | None
     steps: StepsOut | None
@@ -208,3 +214,4 @@ class GroupPage(BaseModel):
     # a message which a client has already
     plans: dict[int, PlanOut]
     question: GroupQuestion | None
+    waiting: list[WaitingOut] = Field(default_factory=list)

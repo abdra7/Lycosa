@@ -828,11 +828,11 @@ async def test_stop_between_two_turns_lets_no_turn_slip_through(lab, models, com
     held, go_on = asyncio.Event(), asyncio.Event()
     ask = routes._ask
 
-    async def late(principal, turn, prompt):
+    async def late(principal, turn, prompt, pasted):
         if turn.bot_id == uuid.UUID(lab.bots["Files"]):
             held.set()
             await go_on.wait()
-        return await asyncio.shield(asyncio.ensure_future(ask(principal, turn, prompt)))
+        return await asyncio.shield(asyncio.ensure_future(ask(principal, turn, prompt, pasted)))
 
     monkeypatch.setattr(routes, "_ask", late)
     await lab.send(group, "Hello", finish=False)

@@ -2,6 +2,7 @@
 
 import httpx
 
+from lycosa_agent.netcheck import http_options
 from lycosa_agent.runtimes.chat import ProviderError, RuntimeRequest, RuntimeResponse
 
 
@@ -23,12 +24,15 @@ class AnthropicAdapter:
         }
         if system:
             payload["system"] = system
+        url = "https://api.anthropic.com/v1/messages"
         result = None
         # The HTTP client (including its request headers) is never retained.
         try:
-            async with httpx.AsyncClient(timeout=120, follow_redirects=False) as client:
+            async with httpx.AsyncClient(
+                timeout=120, follow_redirects=False, **http_options(url)
+            ) as client:
                 response = await client.post(
-                    "https://api.anthropic.com/v1/messages",
+                    url,
                     headers={"x-api-key": credential, "anthropic-version": "2023-06-01"},
                     json=payload,
                 )

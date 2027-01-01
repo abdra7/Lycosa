@@ -63,6 +63,8 @@ class ExecuteResponse(BaseModel):
     error: str | None = None
     # token counts the runtime reported (prompt/completion/total); empty if none
     usage: dict[str, int] = Field(default_factory=dict)
+    # what the model thought before it, when its program says it
+    reasoning: str | None = None
 
 
 class ClaudeCompleteRequest(BaseModel):
@@ -266,6 +268,22 @@ def create_app(
         """The models and effort levels that Claude Code offers here."""
         return await claude_for(x_lycosa_owner).models()
 
+    @app.get("/claude/commands", dependencies=[Depends(check_token)])
+    async def claude_commands(
+        x_lycosa_owner: Annotated[str | None, Header()] = None,
+    ) -> dict[str, Any]:
+        """Claude Code's own commands that Lycosa offers here."""
+        return {"commands": await claude_for(x_lycosa_owner).commands()}
+
+    @app.post("/claude/commands/{name}", dependencies=[Depends(check_token)])
+    async def claude_command(
+        name: str, x_lycosa_owner: Annotated[str | None, Header()] = None
+    ) -> dict[str, Any]:
+        said = await claude_for(x_lycosa_owner).command(name)
+        if said is None:
+            raise HTTPException(404, "Claude Code on this computer doesn't have this command")
+        return {"text": said}
+
     @app.post("/claude/complete", dependencies=[Depends(check_token)])
     async def claude_complete(
         body: ClaudeCompleteRequest,
@@ -464,6 +482,7 @@ def create_app(
         app.state.running_tasks += 1
         cloud = body.provider != "ollama"
         program = "The model program"
+        reasoning: str | None = None
         try:
             runner: Any = registry[body.provider]
             if not cloud:
@@ -483,7 +502,7 @@ def create_app(
                     result.usage.get("output_tokens", result.usage.get("completion_tokens")),
                 )
             elif hasattr(runner, "generate_with_usage"):
-                output, usage = await runner.generate_with_usage(
+                output, usage, reasoning = await runner.generate_with_usage(
                     body.model, body.prompt, body.options
                 )
             else:
@@ -499,6 +518,6 @@ def create_app(
         finally:
             app.state.running_tasks -= 1
             x_provider_credential = None
-        return ExecuteResponse(status="succeeded", output=output, usage=usage)
+        return ExecuteResponse(status="succeeded", output=output, usage=usage, reasoning=reasoning)
 
     return app

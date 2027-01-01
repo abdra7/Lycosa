@@ -24,6 +24,7 @@ export async function openProviderPage(url: string): Promise<boolean> {
 export const LYCOSA_PAGES = {
   home: "https://github.com/abdra7/Lycosa/",
   guide: "https://github.com/abdra7/Lycosa/blob/main/docs/GUIDE.md",
+  releases: "https://github.com/abdra7/Lycosa/releases/latest",
   changes: "https://github.com/abdra7/Lycosa/blob/main/CHANGELOG.md",
   license: "https://github.com/abdra7/Lycosa/blob/main/LICENSE",
   notices: "https://github.com/abdra7/Lycosa/blob/main/THIRD_PARTY_NOTICES.md",

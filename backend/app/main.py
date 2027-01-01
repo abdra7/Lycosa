@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request, Response
 
 from app.agent_runtime import runtime as agent_runtime
-from app.api.v1 import events
+from app.api.v1 import events, waiting
 from app.api.v1.router import api_v1_router
 from app.api.v1.triggers import run_due_schedules
 from app.core.config import get_settings
@@ -136,6 +136,16 @@ async def _lease_loop() -> None:
             logger.exception("lease tick failed; will retry next interval")
 
 
+async def _waiting_loop() -> None:
+    """Background loop: send what waited until an agent was done (ADR-089)."""
+    while True:
+        await asyncio.sleep(1)
+        try:
+            await waiting.look()
+        except Exception:
+            logger.exception("looking at the waiting messages failed; will retry")
+
+
 async def _schedule_loop() -> None:
     """Background loop: start the workflows whose schedule is due (ADR-062), by
     the leader only."""
@@ -198,6 +208,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(_reachability_loop()),
         asyncio.create_task(_lease_loop()),
         asyncio.create_task(_schedule_loop()),
+        asyncio.create_task(_waiting_loop()),
         asyncio.create_task(_ingest_lease_loop()),
         asyncio.create_task(_reindex_knowledge()),
     ]

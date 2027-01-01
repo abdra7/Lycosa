@@ -4,17 +4,17 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { DEFAULT_CLI_SETTINGS, type CliSession, type CliSettings } from "../../api/cli";
 import { credentialProblemOf, friendly } from "../../api/errors";
-import { displayPath } from "../../api/format";
-import { useAccountModels, useCollections, useLlmAccounts, useNodeModels, useNodes } from "../../api/queries";
-import { accountIsActive, accountIsNodeRun, startModel, type AgentMode, type Effort, type NodeInfo } from "../../api/types";
+import { useAccountModels, useCollections, useLlmAccounts, useNodeModels } from "../../api/queries";
+import { accountIsActive, accountIsNodeRun, startModel, type AgentMode, type Effort } from "../../api/types";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
 import { anyNodeModelOptions, nodeModelOptions, optionOf } from "../nodes/modelOptions";
 import { AGENT_MODES } from "./AgentTimeline";
 import { SeesPictures } from "./SeesPictures";
+import { ToolPlaceFields, useToolPlace } from "./ToolPlace";
 import { PROVIDER_LABELS } from "./providerLabels";
 
-const LOCAL_ROUTES = ["private", "offline"];
+export const LOCAL_ROUTES = ["private", "offline"];
 
 export const EFFORT_LABELS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra", max: "Max" };
 
@@ -42,13 +42,8 @@ export function SessionSettings({ session, bot = false, onClose, onSave }: {
   // folder its owner allowed, and consent before a cloud model reads files
   const [agent, setAgent] = useState(session.settings.agent ?? DEFAULT_CLI_SETTINGS.agent);
   const toolMode = agent.mode !== "chat";
-  const nodes = useNodes();
-  const online = (nodes.data ?? []).filter((n) => n.status === "online");
-  const refused = (n: NodeInfo) => !!n.tools_refused;
-  const agentNode = agent.node_id ?? online.find((n) => !refused(n))?.id ?? online[0]?.id ?? null;
-  const folders = useQuery({ queryKey: ["agent", "workspaces", agentNode], queryFn: () => api.agentNodeWorkspaces(agentNode!), enabled: toolMode && !!agentNode, retry: false });
-  const allowed = folders.data?.workspaces ?? [];
-  const folder = agent.workspace && allowed.includes(agent.workspace) ? agent.workspace : allowed[0] ?? null;
+  const place = useToolPlace(agent, toolMode);
+  const { nodes, online, node: agentNode, folder } = place;
   const cloud = account ? !account.is_local : route !== "node" && !LOCAL_ROUTES.includes(route);
   // like Chat: an account's models in a list, the first preselected
   const collections = useCollections();
@@ -143,10 +138,8 @@ export function SessionSettings({ session, bot = false, onClose, onSave }: {
       <SelectField label="Mode" value={agent.mode} onChange={(mode) => setAgent((previous) => ({ ...previous, mode: mode as AgentMode }))} disabled={save.isPending} options={AGENT_MODES.map((m) => ({ value: m.value, label: `${m.label}: ${m.help}` }))} />
       {toolMode && <div className="stack-12 cli-agent-settings">
         {account && accountIsNodeRun(account) && <p className="small muted">Your Claude plan works through JSON tool calls: Lycosa checks each one, asks you where the mode requires it, and runs it on the computer below. Claude Code's own tools stay off. Each step is one Claude Code run on your plan (at most 12 per prompt).</p>}
-        <SelectField label="Computer (runs the tools)" value={agentNode ?? ""} onChange={(id) => setAgent((previous) => ({ ...previous, node_id: id || null, workspace: null }))} disabled={save.isPending} options={online.length ? online.map((n) => ({ value: n.id, label: refused(n) ? `${n.name} (not encrypted yet: only its models)` : n.name, disabled: refused(n) })) : [{ value: "", label: nodes.isPending ? "Loading computers…" : "No computer is online" }]} />
-        {agentNode && (folders.isPending ? <Spinner small /> : folders.isError ? <p className="error-text small">{friendly(folders.error)}</p> : allowed.length ? <SelectField label="Workspace folder" value={folder ?? ""} onChange={(workspace) => setAgent((previous) => ({ ...previous, workspace }))} disabled={save.isPending} options={allowed.map((w) => ({ value: w, label: displayPath(w) }))} /> : <p className="small muted">No folder is allowed on this computer yet. Add one under Settings → This computer → Local node → Agent workspace folders.</p>)}
-        {cloud && <label className="row small"><input type="checkbox" checked={agent.cloud_consent} onChange={(e) => setAgent((previous) => ({ ...previous, cloud_consent: e.target.checked }))} />This model runs in the cloud. Files the agent reads, and pictures of web pages it opens, may be sent to the provider.</label>}
-        {leaves && <label className="row small"><input type="checkbox" checked={agent.cloud_consent} onChange={(e) => setAgent((previous) => ({ ...previous, cloud_consent: e.target.checked }))} />This model can answer on somebody else's servers. Files the agent reads, and pictures of web pages it opens, may be sent there.</label>}
+        <ToolPlaceFields place={place} agent={agent} onChange={setAgent} disabled={save.isPending}
+          consent={cloud ? "This model runs in the cloud. Files the agent reads, and pictures of web pages it opens, may be sent to the provider." : leaves ? "This model can answer on somebody else's servers. Files the agent reads, and pictures of web pages it opens, may be sent there." : null} />
       </div>}
       <SelectField label="Provider" value={settings.provider} onChange={(provider) => setSettings((previous) => ({ ...previous, provider, model: null }))} disabled={route !== "node" || save.isPending} options={providers.map((p) => ({ value: p, label: PROVIDER_LABELS[p] ?? p }))} />
       {onNode && <SelectField label={ownModel ? "Computer (runs the model)" : "Computer"} value={nodeId ?? ""} onChange={(id) => setNodeId(id || null)} disabled={save.isPending} options={nodeOptions} />}

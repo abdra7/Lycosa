@@ -10,9 +10,9 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from lycosa_agent.netcheck import direct_mounts, fresh_connections
+from lycosa_agent.netcheck import fresh_connections, http_options
 from lycosa_agent.runtimes.chat import RuntimeRequest, RuntimeResponse
-from lycosa_agent.runtimes.ollama import token_usage
+from lycosa_agent.runtimes.ollama import as_text, token_usage
 
 ASK_SECONDS = 5
 MAX_REPLY_BYTES = 4 * 1024 * 1024
@@ -192,7 +192,7 @@ class OpenAICompatibleAdapter:
         self.key = key
         self.remote = remote  # nothing it runs counts as local
         self.client = httpx.AsyncClient(
-            timeout=timeout, mounts=direct_mounts(self.url), limits=fresh_connections()
+            timeout=timeout, limits=fresh_connections(), **http_options(self.url)
         )
 
     async def _get(self, url: str) -> Any:
@@ -296,7 +296,7 @@ class OpenAICompatibleAdapter:
     async def pull_model(self, model: str) -> None:
         raise ServerError("cant_install", f"Lycosa doesn't install models in {self.label}.")
 
-    async def _chat(self, body: dict[str, Any]) -> tuple[str, dict[str, int]]:
+    async def _chat(self, body: dict[str, Any]) -> tuple[str, dict[str, int], str | None]:
         headers = {"Authorization": f"Bearer {self.key}"} if self.key else {}
         try:
             response = await self.client.post(
@@ -313,17 +313,20 @@ class OpenAICompatibleAdapter:
         self._check(response)
         try:
             data = response.json()
-            text = data["choices"][0]["message"].get("content")
+            message = data["choices"][0]["message"]
+            text = message.get("content")
         except (json.JSONDecodeError, KeyError, IndexError, TypeError, AttributeError):
             raise ServerError(
                 "runtime_error", f"{self.label} sent an answer Lycosa can't read."
             ) from None
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
-        return text or "", token_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        counts = token_usage(usage.get("prompt_tokens"), usage.get("completion_tokens"))
+        thought = as_text(message.get("reasoning_content")) or as_text(message.get("reasoning"))
+        return text or "", counts, thought
 
     async def generate_with_usage(
         self, model: str, prompt: str, options: dict[str, Any] | None = None
-    ) -> tuple[str, dict[str, int]]:
+    ) -> tuple[str, dict[str, int], str | None]:
         body: dict[str, Any] = {"model": model, "messages": [{"role": "user", "content": prompt}]}
         # Lycosa's options carry Ollama's names; these mean the same here
         same = {"temperature": "temperature", "top_p": "top_p", "seed": "seed", "stop": "stop"}
@@ -339,7 +342,7 @@ class OpenAICompatibleAdapter:
     async def complete(
         self, request: RuntimeRequest, credential: str | None = None
     ) -> RuntimeResponse:
-        output, usage = await self._chat(
+        output, usage, _ = await self._chat(
             {
                 "model": request.model,
                 "messages": [m.model_dump() for m in request.messages],

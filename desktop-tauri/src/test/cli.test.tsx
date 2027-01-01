@@ -82,14 +82,14 @@ describe("CLI sessions", () => {
     expect(screen.getByLabelText("Command for Session 1")).toHaveValue("Keep my instruction");
   });
 
-  it("supports independent concurrent sessions and disables edits only on the running card", async () => {
+  it("supports independent concurrent sessions and locks the settings only on the running card", async () => {
     const { fake } = setupCli([makeSession(), makeSession("s2", "Session 2")]);
     let finish!: (task: TaskInfo) => void;
     fake.route("POST /api/v1/cli/sessions/s1/tasks", () => new Promise<TaskInfo>((resolve) => { finish = resolve; }));
     renderApp(fake); await openCli(); const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Command for Session 1"), "Slow job");
     await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
-    expect(screen.getByLabelText("Command for Session 1")).toBeDisabled();
+    expect(screen.getByLabelText("Command for Session 1")).toBeEnabled(); // the next message can be written
     expect(screen.getByRole("button", { name: "Settings for Session 1" })).toBeDisabled();
     expect(screen.getByLabelText("Command for Session 2")).toBeEnabled();
     await user.type(screen.getByLabelText("Command for Session 2"), "Quick job");
@@ -147,7 +147,7 @@ describe("CLI sessions", () => {
     renderApp(fake); await openCli(); const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Command for Session 1"), "Long job"); await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("the task may still be running");
-    expect(screen.getByText("› Long job")).toBeInTheDocument();
+    expect(screen.getByText("Long job")).toBeInTheDocument();
   });
 
   it("reconciles a timed-out submission with its newly polled task, even after an identical earlier instruction", async () => {
@@ -157,11 +157,11 @@ describe("CLI sessions", () => {
     const { client } = renderApp(fake); await openCli(); const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Command for Session 1"), "Repeat"); await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("the task may still be running");
-    expect(screen.getAllByText("› Repeat")).toHaveLength(2);
+    expect(screen.getAllByText("Repeat")).toHaveLength(2);
     fake.route("GET /api/v1/cli/workspaces/:id/sessions", [{ ...initial, tasks: [...initial.tasks, answer("recovered", "Repeat")] }]);
     await act(async () => { await client.invalidateQueries({ queryKey: ["cli"] }); });
     await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
-    expect(screen.getAllByText("› Repeat")).toHaveLength(2);
+    expect(screen.getAllByText("Repeat")).toHaveLength(2);
     expect(screen.getAllByText("Answer: Repeat")).toHaveLength(2);
   });
 
@@ -454,10 +454,10 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
       .route("POST /api/v1/agent/sessions/:id/stop", { id: "ag1", status: "stopped" });
     renderApp(fake); await openCli(); const user = userEvent.setup();
     expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
-    expect(screen.getByText("› make a.txt")).toBeInTheDocument();
+    expect(screen.getByText("make a.txt")).toBeInTheDocument();
     expect(screen.getByText(/no native tool calling/)).toBeInTheDocument();
     expect(screen.getByText("a.txt")).toBeInTheDocument();
-    expect(screen.getByLabelText("Command for Session 1")).toBeDisabled();
+    expect(screen.getByLabelText("Command for Session 1")).toBeEnabled();
     expect(screen.getByRole("button", { name: "Settings for Session 1" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/approvals/ap1")[0]!.body).toEqual({ decision: "approve" }));

@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import { useNav } from "../../state/nav";
+import { useArrival, useNav } from "../../state/nav";
 import { BotPage } from "./BotPage";
 import { BotsHome, type BotsTab } from "./BotsHome";
 import "../../styles/cli.css";
@@ -15,9 +15,10 @@ export function BotsScreen() {
   const [all, setAll] = useState(false);
   const [tab, setTab] = useState<BotsTab>("bots");
   const [group, setGroup] = useState<string | null>(null);
+  useArrival("group", (chat) => { setTab("groups"); setGroup(chat.place_id); });
   return (
     <div className="bots">
-      {nav.view?.kind === "bot" ? <BotPage key={nav.view.botId} botId={nav.view.botId} first={nav.view.tab ?? "chat"} /> : <BotsHome all={all} onAll={setAll} tab={tab} onTab={setTab} group={group} onGroup={setGroup} />}
+      {nav.view?.kind === "bot" ? <BotPage key={`${nav.view.botId} ${nav.view.chatId ?? ""}`} botId={nav.view.botId} first={nav.view.tab ?? "chat"} chatId={nav.view.chatId} /> : <BotsHome all={all} onAll={setAll} tab={tab} onTab={setTab} group={group} onGroup={setGroup} />}
     </div>
   );
 }

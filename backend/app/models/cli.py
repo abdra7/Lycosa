@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, JSONVariant, TimestampMixin, UUIDPkMixin
@@ -20,6 +20,8 @@ class CliWorkspace(UUIDPkMixin, TimestampMixin, Base):
     name: Mapped[str] = mapped_column(String(60))
     normalized_name: Mapped[str] = mapped_column(String(180))
     kind: Mapped[str] = mapped_column(String(16), default="cli", server_default="cli")
+    # of each agent of a workflow, since its last clear; NULL: none (ADR-092)
+    token_limit: Mapped[int | None] = mapped_column(Integer)
 
 
 class CliSession(UUIDPkMixin, TimestampMixin, Base):
@@ -44,6 +46,14 @@ class CliSession(UUIDPkMixin, TimestampMixin, Base):
     branches: Mapped[dict[str, str]] = mapped_column(JSONVariant, default=dict, server_default="{}")
     # {x, y} where the user put its card; NULL leaves the place to the page
     position: Mapped[dict[str, Any] | None] = mapped_column(JSONVariant)
+    # NULL: as the workflow says; 0: none (ADR-092, migration 0030)
+    token_limit: Mapped[int | None] = mapped_column(Integer)
+    # when its model began to remember anew, the last one last: services/memory.py
+    clears: Mapped[list[dict[str, Any]]] = mapped_column(
+        JSONVariant, default=list, server_default="[]"
+    )
+    # {settings, node_id} that it takes when its work is done: its model, mode and consent
+    next_model: Mapped[dict[str, Any] | None] = mapped_column(JSONVariant)
 
 
 class WorkflowBlock(TimestampMixin, Base):
@@ -73,6 +83,8 @@ class AgentWorkflowRun(UUIDPkMixin, TimestampMixin, Base):
         ForeignKey("cli_workspaces.id", ondelete="CASCADE"), index=True
     )
     input: Mapped[str] = mapped_column(Text())
+    # names and sizes of its pasted texts (ADR-088, migration 0027)
+    attachments: Mapped[list[dict[str, Any]] | None] = mapped_column(JSONVariant)
     status: Mapped[str] = mapped_column(String(16))  # running | succeeded | failed | stopped
     # {session id: {name, status, error?, retry_at?, started_at?, finished_at?}}; a step
     # is waiting | running | succeeded | failed | skipped | stopped. An If block's has

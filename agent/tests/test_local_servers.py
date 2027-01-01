@@ -98,6 +98,7 @@ async def test_a_known_program_is_found_and_used_without_any_setting(program):
                 "output": f"{program}: hi",
                 "error": None,
                 "usage": {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15},
+                "reasoning": None,
             }
         assert server.chats[0]["model"] == name and server.chats[0]["stream"] is False
         assert {sent for _, _, sent in server.requests} == {None}  # nobody was sent a key
@@ -444,6 +445,20 @@ async def test_a_program_without_counts_reports_none():
         body = {"model": server.private["/v1/models"]["data"][0]["id"], "prompt": "hi"}
         async with agent(models) as client:
             assert (await client.post("/execute", json=body)).json()["usage"] == {}
+        await models.aclose()
+
+
+async def test_what_a_model_thought_comes_with_its_answer():
+    with FakeModelServer("vllm") as server:
+        models = searching(server.origin)
+        await models.refresh()
+        body = {"model": server.private["/v1/models"]["data"][0]["id"], "prompt": "hi"}
+        async with agent(models) as client:
+            assert (await client.post("/execute", json=body)).json()["reasoning"] is None
+            said = {"content": "4", "reasoning_content": "2 and 2"}
+            server.chat = (200, {"choices": [{"message": said}]})
+            answer = (await client.post("/execute", json=body)).json()
+            assert (answer["output"], answer["reasoning"]) == ("4", "2 and 2")
         await models.aclose()
 
 
