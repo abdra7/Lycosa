@@ -8,7 +8,7 @@ import { asPng } from "./message/picture";
 import { Button, IconButton } from "./ui";
 
 /** One picture over the whole window, with the ones before and after it. */
-export function PictureView({ name, src, base64, at, count, onStep, over, actions, onClose }: {
+export function PictureView({ name, src, base64, at, count, onStep, over, actions, still, onClose }: {
   name: string;
   src: string | null;
   /** To copy and save it. */
@@ -19,6 +19,8 @@ export function PictureView({ name, src, base64, at, count, onStep, over, action
   /** Lies on the picture. */
   over?: ReactNode;
   actions?: ReactNode;
+  /** The window was dark already, and it stays so: coming from nothing it would flash. */
+  still?: boolean;
   onClose: () => void;
 }) {
   const toast = useToast();
@@ -49,7 +51,7 @@ export function PictureView({ name, src, base64, at, count, onStep, over, action
     }
   };
   // over the whole window: a chat card would cut it off
-  return createPortal(<div className="overlay picture-view" role="dialog" aria-modal="true" aria-label={name} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+  return createPortal(<div className={`overlay picture-view${still ? " still" : ""}`} role="dialog" aria-modal="true" aria-label={name} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
     <div className="picture-view-bar">
       <span className="grow own-direction">{name}{count > 1 && <span className="muted"> · {at + 1} of {count}</span>}</span>
       {actions}

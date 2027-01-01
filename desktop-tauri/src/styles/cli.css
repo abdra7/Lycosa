@@ -144,6 +144,7 @@
 .page-picture img { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: cover; object-position: top; }
 .page-picture-wait { display: block; aspect-ratio: 16 / 9; border: 1px solid var(--border); border-radius: 8px; }
 .picture-view { flex-direction: column; justify-content: flex-start; gap: 12px; background: rgba(10, 14, 22, 0.88); color: #f1f4f9; }
+.picture-view.still { animation: none; }
 .picture-view-bar { display: flex; align-items: center; gap: 10px; width: 100%; flex-wrap: wrap; }
 .picture-view-bar .muted { color: #b9c3d3; }
 .picture-view .btn:not(.btn-filled), .picture-view .icon-btn { color: #f1f4f9; border-color: #64748b; background: rgba(30, 41, 59, 0.85); }

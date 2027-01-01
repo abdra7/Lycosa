@@ -201,6 +201,25 @@ describe("names and kinds", () => {
   });
 });
 
+describe("the window of a picture", () => {
+  it("stays dark when drawing begins and ends, and comes softly only the first time", async () => {
+    const { user, choose } = await openCli();
+    await choose(file("screen.png"));
+    const small = await screen.findByRole("button", { name: "Open screen.png" });
+    await user.click(small);
+    expect(screen.getByRole("dialog", { name: "screen.png" })).not.toHaveClass("still");
+    for (const end of ["Cancel", "Done"]) {
+      await user.click(screen.getByRole("button", { name: "Draw on it" }));
+      expect(screen.getByRole("dialog", { name: "Draw on screen.png" })).toHaveClass("still");
+      await user.click(screen.getByRole("button", { name: end }));
+      expect(await screen.findByRole("dialog", { name: "screen.png" })).toHaveClass("still");
+    }
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Open screen.png" }));
+    expect(screen.getByRole("dialog", { name: "screen.png" })).not.toHaveClass("still");
+  });
+});
+
 describe("a page with a fault", () => {
   it("says so in its place, and the menu and the other pages go on", async () => {
     const quiet = vi.spyOn(console, "error").mockImplementation(() => {});

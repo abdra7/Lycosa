@@ -74,10 +74,11 @@ export function useDropped(field: RefObject<HTMLTextAreaElement | null>, value: 
 export function DraftPictures({ value, onChange, onClose }: { value: Message; onChange: (message: Message) => void; onClose: () => void }) {
   const [open, setOpen] = useState<number | null>(null);
   const [draw, setDraw] = useState(false);
+  const [drew, setDrew] = useState(false); // the large view comes back from drawing
   const pictures = picturesOf(value);
   if (!pictures.length) return null;
   const put = (old: Picture, next: Picture | null) => onChange({ ...value, pasted: value.pasted.flatMap((p) => (p !== old ? [p] : next ? [next] : [])) });
-  const close = () => { setOpen(null); setDraw(false); onClose(); };
+  const close = () => { setOpen(null); setDraw(false); setDrew(false); onClose(); };
   const shown = open === null ? null : pictures[open];
   return <div className="thumbs">
     {pictures.map((p, i) => <span key={p.name} className="thumb">
@@ -86,7 +87,7 @@ export function DraftPictures({ value, onChange, onClose }: { value: Message; on
     </span>)}
     {shown && (draw
       ? <PictureEditor picture={shown} onCancel={() => setDraw(false)} onDone={(next) => { put(shown, next); setDraw(false); }} />
-      : <PictureView name={shown.name} src={srcOf(shown.data)} at={open!} count={pictures.length} onStep={setOpen} onClose={close} actions={<IconButton icon="pen" label="Draw on it" onClick={() => setDraw(true)} />} />)}
+      : <PictureView name={shown.name} src={srcOf(shown.data)} at={open!} count={pictures.length} onStep={setOpen} still={drew} onClose={close} actions={<IconButton icon="pen" label="Draw on it" onClick={() => { setDraw(true); setDrew(true); }} />} />)}
   </div>;
 }
 

@@ -17,7 +17,8 @@ const TOOLS: { tool: Mark["tool"]; label: string; icon: string }[] = [
 ];
 const COLORS: [color: string, name: string][] = [["#ef4444", "Red"], ["#f59e0b", "Orange"], ["#22c55e", "Green"], ["#3b82f6", "Blue"], ["#ffffff", "White"], ["#111827", "Black"]];
 
-/** Draw on a picture before it is sent, with the mouse, a finger or a pen. */
+/** Draw on a picture before it is sent, with the mouse, a finger or a pen. It comes in place of
+ * the large view, and goes back to it. */
 export function PictureEditor({ picture, onDone, onCancel }: { picture: Picture; onDone: (picture: Picture) => void; onCancel: () => void }) {
   const toast = useToast();
   const [tool, setTool] = useState<Mark["tool"]>("draw");
@@ -75,7 +76,7 @@ export function PictureEditor({ picture, onDone, onCancel }: { picture: Picture;
     if (e.code === "KeyZ" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); undo(); }
   };
   const before = picture.drawn?.on ?? picture.data;
-  return createPortal(<div className="overlay picture-view" role="dialog" aria-modal="true" aria-label={`Draw on ${picture.name}`} onKeyDown={key}>
+  return createPortal(<div className="overlay picture-view still" role="dialog" aria-modal="true" aria-label={`Draw on ${picture.name}`} onKeyDown={key}>
     <div className="draw-tools" role="toolbar" aria-label="Drawing">
       {TOOLS.map((t, i) => <button key={t.tool} ref={i ? undefined : first} type="button" className="draw-tool" aria-pressed={tool === t.tool} onClick={() => setTool(t.tool)}><Icon name={t.icon} size={19} /><span>{t.label}</span></button>)}
       <span className="draw-line" />
