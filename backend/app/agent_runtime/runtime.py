@@ -1613,33 +1613,7 @@ async def _process(
         if session.state.get("group"):
             extra.pop("suggestions", None)  # nothing to offer: it asks each time
         if needs_approval and approval is None:
-            record = AgentApproval(
-                session_id=session.id,
-                call_id=call.id,
-                tool=call.name,
-                args_sha256=args_sha256(call.arguments),
-                arguments=call.arguments,
-                risk=risk,
-                status="pending",
-                expires_at=datetime.now(UTC) + APPROVAL_TTL,
-            )
-            db.add(record)
-            await db.flush()
-            _set_state(session, pending=calls[index:])
-            session.status = "awaiting_approval"
-            await emit(
-                db,
-                session,
-                "approval_requested",
-                approval_id=str(record.id),
-                call_id=call.id,
-                tool=call.name,
-                arguments=call.arguments,
-                risk=risk,
-                **extra,
-            )
-            await db.commit()
-            asks.changed()
+            await request_approval(db, session, call, risk, calls[index:], **extra)
             return False
         if approval is not None and approval.status != "approved":
             feedback = (session.state.get("feedback") or {}).get(call.id)
@@ -1651,6 +1625,44 @@ async def _process(
         await _execute(db, session, actor, call, risk)
     _set_state(session, pending=[])
     return True
+
+
+async def request_approval(
+    db: AsyncSession,
+    session: AgentSession,
+    call: ToolCall,
+    risk: str,
+    pending: list[dict[str, Any]],
+    **extra: Any,
+) -> None:
+    """Wait for the user's yes to this call, the first of `pending`."""
+    record = AgentApproval(
+        session_id=session.id,
+        call_id=call.id,
+        tool=call.name,
+        args_sha256=args_sha256(call.arguments),
+        arguments=call.arguments,
+        risk=risk,
+        status="pending",
+        expires_at=datetime.now(UTC) + APPROVAL_TTL,
+    )
+    db.add(record)
+    await db.flush()
+    _set_state(session, pending=pending)
+    session.status = "awaiting_approval"
+    await emit(
+        db,
+        session,
+        "approval_requested",
+        approval_id=str(record.id),
+        call_id=call.id,
+        tool=call.name,
+        arguments=call.arguments,
+        risk=risk,
+        **extra,
+    )
+    await db.commit()
+    asks.changed()
 
 
 def _voice_asks(session: AgentSession, call: ToolCall, risk: str, asks: bool) -> bool:

@@ -63,3 +63,24 @@
   .usage-tiles > div + div { border-left: 0; }
 }
 @media (max-width: 720px) { .usage { padding: 16px; } }
+
+/* rows of settings in a card (mockup 04) */
+.set-group { display: grid; gap: 12px; }
+.set-group > h2 { font-size: 16px; }
+.set-card { border: 1px solid var(--line); border-radius: 16px; background: var(--glass); padding: 2px 20px; }
+.set-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 20px; padding: 15px 0; }
+.set-row + .set-row { border-top: 1px solid var(--line); }
+.set-what { flex: 1 1 260px; min-width: 0; }
+.set-what p { margin: 2px 0 0; }
+.set-name { display: block; margin: 0; font-weight: 600; font-size: 14px; }
+.set-choice { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; max-width: 100%; }
+.set-row.wide { display: grid; gap: 10px; }
+.set-row.wide .set-choice { justify-content: stretch; }
+.set-row.wide .set-choice > * { flex: 1; }
+.set-select { width: auto; max-width: 320px; min-width: 150px; }
+input.switch { appearance: none; flex: none; position: relative; width: 42px; height: 24px; margin: 0; border-radius: 999px; background: color-mix(in srgb, var(--text-2) 45%, transparent); cursor: pointer; transition: background var(--fast) var(--ease); }
+input.switch::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform var(--fast) var(--ease); }
+input.switch:checked { background: var(--primary); }
+input.switch:checked::after { transform: translateX(18px); background: var(--on-primary); }
+input.switch:disabled { opacity: .5; cursor: default; }
+input.switch:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }

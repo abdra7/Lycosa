@@ -6,6 +6,7 @@ export interface SettingsPage { id: Section; label: string; help: string; icon: 
 
 export const SETTINGS: { group: string; pages: SettingsPage[] }[] = [
   { group: "You", pages: [{ id: "appearance", label: "Appearance", help: "Dark or light", icon: "palette" }] },
+  { group: "Agents", pages: [{ id: "voice", label: "Voice assistant", help: "Talk to Prince, and what it may do on this computer", icon: "microphone" }] },
   { group: "Workspace", pages: [
     { id: "providers", label: "Providers", help: "Model providers, plans and API keys", icon: "providers" },
     { id: "usage", label: "Usage", help: "Tokens and costs of your models", icon: "usage" },

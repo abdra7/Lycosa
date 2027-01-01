@@ -2,18 +2,17 @@ import { useState } from "react";
 import { useIsMutating, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { EMPTY } from "../../api/attachments";
-import { agentIsBusy, cliApi, DEFAULT_CLI_SETTINGS, type CliSession } from "../../api/cli";
+import { agentIsBusy, cliApi, type CliSession } from "../../api/cli";
 import { friendly } from "../../api/errors";
-import { useLlmRouting } from "../../api/queries";
-import { routeFor } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { MenuButton } from "../../components/menu";
 import { useWriteUnsent } from "../../components/message/unsent";
 import { Button, Spinner } from "../../components/ui";
-import { useArrival } from "../../state/nav";
+import { NEW_SESSION, useArrival } from "../../state/nav";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
 import { useToast } from "../../state/toast";
 import { TopTitle } from "../shell/slots";
+import { newSession } from "./newSession";
 import { PhantomDialog } from "./PhantomDialog";
 import { SessionCard } from "./SessionCard";
 import { sendKey, SessionChat } from "./SessionChat";
@@ -45,7 +44,6 @@ function Cli({ scope }: { scope: string }) {
   const write = useWriteUnsent();
   const workspacesKey = ["cli", scope, "workspaces"];
   const workspaces = useQuery({ queryKey: workspacesKey, queryFn: cliApi.workspaces });
-  const routing = useLlmRouting();
   const [workspaceId, setWorkspaceId] = useLast(`lycosa-cli-workspace:${scope}`);
   const [openId, setOpenId] = useLast(`lycosa-cli-session:${scope}`);
   const workspace = workspaces.data?.find((w) => w.id === workspaceId) ?? workspaces.data?.[0];
@@ -56,7 +54,11 @@ function Cli({ scope }: { scope: string }) {
   const open = all.find((s) => s.id === openId) ?? newestFirst(all.filter((s) => !s.archived))[0];
   const sending = useMutationState({ filters: { mutationKey: ["cli", scope, "send"], status: "pending" }, select: (m) => m.options.mutationKey?.[3] });
   const openSending = useIsMutating({ mutationKey: sendKey(scope, open?.id ?? "") }) > 0;
-  useArrival("session", (chat) => { setWorkspaceId(chat.place_id); if (chat.session_id) setOpenId(chat.session_id); });
+  useArrival("session", (chat) => {
+    if (chat.place_id === NEW_SESSION) return setModal("session");
+    setWorkspaceId(chat.place_id);
+    if (chat.session_id) setOpenId(chat.session_id);
+  });
 
   const close = () => setModal(null);
   const refresh = () => queries.invalidateQueries({ queryKey: sessionsKey });
@@ -95,9 +97,7 @@ function Cli({ scope }: { scope: string }) {
 
     {modal === "workspace" && <NameDialog kind="Workspace" onClose={close} onSave={async (name) => { const w = await cliApi.createWorkspace(name); await queries.invalidateQueries({ queryKey: workspacesKey }); setWorkspaceId(w.id); close(); }} />}
     {modal === "session" && workspace && <NameDialog kind="Session" onClose={close} onSave={async (name) => {
-      const current = routing.isSuccess ? routing.data : (await routing.refetch({ throwOnError: true })).data;
-      const hasDefault = [routeFor(current, "default", "personal"), routeFor(current, "default", "deployment")].some((r) => r && r.chain.length > 0);
-      const s = await cliApi.createSession(workspace.id, name, { ...DEFAULT_CLI_SETTINGS, route: hasDefault ? "default" : null });
+      const s = await newSession(queries, workspace.id, name);
       await refresh(); setOpenId(s.id); close();
     }} />}
     {(modal === "archive" || modal === "restore") && <ArchiveDialog sessions={all.filter((s) => s.archived === (modal === "restore"))} archived={modal === "restore"} scope={scope} onClose={close} onSave={archiveMany(modal === "archive")} />}

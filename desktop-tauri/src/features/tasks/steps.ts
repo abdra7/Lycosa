@@ -40,6 +40,12 @@ const KINDS = {
   page: { icon: "globe", now: "Opening a web page", did: (n) => `opened ${a(n, "web page")}` },
   browser: { icon: "globe", now: "Using the browser", did: (n) => `used the browser${times(n)}` },
   tool: { icon: "wrench", now: "Using a tool", did: (n) => `used ${a(n, "tool")}` },
+  program: { icon: "computer", now: "Opening a program", did: (n) => `opened ${a(n, "program")}` },
+  window: { icon: "computer", now: "Using a window", did: (n) => `used ${a(n, "window")}` },
+  sound: { icon: "sound", now: "Changing the sound", did: () => "changed the sound" },
+  screen: { icon: "view", now: "Looking at the screen", did: (n) => `looked at the screen${times(n)}` },
+  hand: { icon: "cursor", now: "Clicking and typing", did: (n) => `clicked or typed${times(n)}` },
+  lycosa: { icon: "sparkle", now: "Working in Lycosa", did: () => "worked in Lycosa" },
   knowledge: { icon: "knowledge", now: "Looking in Knowledge", did: (n) => `used ${a(n, "document")}` },
   note: { icon: "info", now: "", did: () => "", sum: null },
 } satisfies Record<string, Kind>;
@@ -50,8 +56,13 @@ const TOOLS: Record<string, KindName> = {
   read_file: "read", read_document: "read", list_directory: "look", search_files: "find", search_content: "find", git_status: "git", git_diff: "git",
   create_file: "create", edit_file: "edit", edit_files: "edit", move_file: "move", copy_file: "copy", delete_file: "remove", delete_directory: "remove", create_directory: "folder",
   run_command: "command", read_command_output: "output", stop_command: "output",
+  open_program: "program", open_website: "page", list_windows: "window", use_window: "window", set_sound: "sound", media_key: "sound", look_at_screen: "screen",
+  click_screen: "hand", type_text: "hand", press_keys: "hand", scroll_screen: "hand",
+  open_in_lycosa: "lycosa", create_in_lycosa: "lycosa", write_to: "lycosa", add_to_knowledge: "lycosa", prepare_bot: "lycosa", propose_workflow: "lycosa", end_talk: "lycosa",
   mcp__lycosa_web__web_search: "web", mcp__lycosa_web__web_fetch: "page", browser_open: "page",
 };
+/** What a tool does now, in two or three words. */
+export const doingNow = (tool: string) => kindOf(ofTool(tool)).now;
 const ofTool = (tool: unknown): KindName => TOOLS[String(tool)] ?? (String(tool).startsWith("browser_") ? "browser" : "tool");
 
 const at = (e: AgentEvent) => Date.parse(e.created_at) / 1000;
@@ -62,7 +73,7 @@ const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1
 interface Deed { kind: KindName; state: State; events: AgentEvent[]; seconds: number | null; /** Files, commands, pages: what is counted. */ things: string[]; why?: string }
 
 /** Nothing to see: what is shown elsewhere, or only says that the turn is over. */
-const SILENT = ["finish", "plan", "answer", "proposal"];
+const SILENT = ["finish", "plan", "answer", "proposal", "talk", "talk_over"];
 const ALONE = ["user", "assistant", "question", "error", "stopped", "downgraded"];
 const needsEyes = (e: AgentEvent) => e.kind === "worktree" && (e.payload["action"] === "not_saved" || (Array.isArray(e.payload["conflicts"]) && e.payload["conflicts"].length > 0));
 

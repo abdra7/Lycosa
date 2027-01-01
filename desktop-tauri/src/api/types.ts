@@ -363,7 +363,7 @@ export interface LlmAccount {
 export interface Ask {
   /** Of the agent, for the answer. */
   session_id: string;
-  kind: "session" | "bot" | "agent" | "group";
+  kind: "session" | "bot" | "agent" | "group" | "voice";
   place_id: string;
   chat_id: string | null;
   who: string;

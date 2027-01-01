@@ -8,7 +8,7 @@ import { PageFault } from "../../components/PageFault";
 import { useLiveEvents } from "../../state/events";
 import { useBar } from "../../state/bar";
 import { useKept, withCtrl } from "../../state/kept";
-import { useNav, type Section } from "../../state/nav";
+import { NEW_SESSION, useNav, type Section } from "../../state/nav";
 import { useSession } from "../../state/session";
 import { useStandalone } from "../../state/standalone";
 import { useTheme } from "../../state/theme";
@@ -30,6 +30,10 @@ import { SettingsList } from "../settings/SettingsList";
 import { TasksScreen } from "../tasks/TasksScreen";
 import { UpdateCard } from "../update/UpdateCard";
 import { UsageScreen } from "../usage/UsageScreen";
+import { Notice } from "../voice/Notice";
+import { VoiceProvider } from "../voice/useVoice";
+import { VoiceScreen } from "../voice/VoiceScreen";
+import { WordsPanel } from "../voice/WordsPanel";
 import { RunView } from "../workflows/RunView";
 import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
 import { LeftBar } from "./LeftBar";
@@ -92,15 +96,19 @@ export function Shell() {
   const settings = useSettingsWay();
   const theme = useTheme();
 
+  const session = () => nav.open({ kind: "session", place_id: NEW_SESSION, session_id: null });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (withCtrl(e, "k", "KeyK")) { e.preventDefault(); setSearching((on) => !on); }
       if (withCtrl(e, "j", "KeyJ")) { e.preventDefault(); cards.toggle(); }
+      // not behind a window that waits for an answer
+      if (withCtrl(e, "n", "KeyN")) { e.preventDefault(); if (!document.querySelector("[aria-modal=true]")) session(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   });
   const deeds: Deed[] = [
+    { id: "session", icon: "terminal", label: "New session in the CLI", keys: "Ctrl N", run: session },
     { id: "bar", icon: "view", label: bar.state === "hidden" ? "Show the left bar" : "Hide the left bar", keys: "Ctrl \\", run: bar.toggle },
     { id: "cards", icon: "grid", label: cards.shown ? "Hide the cards at the right" : "Show the cards at the right", keys: "Ctrl J", run: cards.toggle },
     ...(hasPanel ? [{ id: "list", icon: "list", label: list.shown ? "Hide the list" : "Show the list", run: list.toggle }] : []),
@@ -108,7 +116,7 @@ export function Shell() {
   ];
 
   return (
-    <SlotsProvider value={slots}><div className={`shell bar-${bar.state}`}>
+    <SlotsProvider value={slots}><VoiceProvider asks={asks}><div className={`shell bar-${bar.state}`}>
       <TopBar bar={bar.state} onBar={bar.set} panel={hasPanel ? list.shown : null} onPanel={list.toggle} title={setTitle} cards={cards.shown} onCards={cards.toggle} onSearch={() => setSearching(true)} connected={connected} waiting={asks.length} onWaiting={() => setHidden(new Set())} />
       <LeftBar bar={bar} asks={asks} onSettings={settings.enter} />
       {settings.inside && <div className="second-panel settings"><SettingsList onLeave={settings.leave} /></div>}
@@ -123,8 +131,10 @@ export function Shell() {
         <AskCards asks={asks} hidden={hidden} onHide={(id) => setHidden((old) => new Set([...old, id]))} />
         <UpdateCard />
       </Corner>
+      <WordsPanel bar={bar} />
+      <Notice />
       {searching && <Palette deeds={deeds} onClose={() => setSearching(false)} />}
-    </div></SlotsProvider>
+    </div></VoiceProvider></SlotsProvider>
   );
 }
 
@@ -172,6 +182,8 @@ function Content() {
       return <WorkflowsScreen />;
     case "knowledge":
       return <KnowledgeScreen />;
+    case "voice":
+      return <VoiceScreen />;
     case "providers":
       return <ProvidersScreen />;
     case "admin":

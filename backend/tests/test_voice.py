@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import uuid
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -392,6 +393,57 @@ async def test_what_the_app_does_is_checked_and_handed_over(talk):
     assert plan["app"]["arguments"]["schedule"]["at"] == "09:00"
 
 
+async def test_files_of_the_folder_go_into_the_knowledge_base(talk, db_session, monkeypatch):
+    from app.models import KnowledgeCollection
+    from app.services.knowledge import ingestion
+
+    db_session.add(KnowledgeCollection(name="my-notes", embedding_backend="hash", embedding_dim=8))
+    await db_session.commit()
+    got = []
+
+    async def ingest(_db, collection, name, _kind, data):
+        got.append((collection.name, name, data))
+        return SimpleNamespace(error=None)
+
+    monkeypatch.setattr(ingestion, "ingest_document", ingest)
+    parts = {
+        None: {"content": "first ", "next": {"offset": 6}},
+        6: {"content": "second"},
+    }
+
+    def files(request):
+        sent = json.loads(request.content)
+        path, at = sent["arguments"]["path"], sent["arguments"].get("offset")
+        if sent["tool"] == "read_document" and path.endswith(".pdf"):
+            value = {"path": path, "base64": base64.b64encode(b"%PDF").decode()}
+            return httpx.Response(200, json=tool_result("x", sent["tool"], result=value))
+        if sent["tool"] == "read_document":
+            no = {"status": "failed", "error_code": "not_a_document", "error": "no"}
+            return httpx.Response(200, json=tool_result("x", sent["tool"], **no))
+        return httpx.Response(200, json=tool_result("x", sent["tool"], result=parts[at]))
+
+    talk.execute.mock(side_effect=files)
+    await talk.begin()
+    missing = (await talk.call("add_to_knowledge", collection="Recipes", files=["a.pdf"]))["answer"]
+    assert missing["status"] == "failed" and "my-notes" in missing["error"]
+    done = await talk.call("add_to_knowledge", collection="My notes", files=["a.pdf", "b/c.txt"])
+    assert done["answer"]["result"] == {"collection": "my-notes", "added": ["a.pdf", "c.txt"]}
+    assert got == [("my-notes", "a.pdf", b"%PDF"), ("my-notes", "c.txt", b"first second")]
+    # without files the app opens its window to choose them
+    assert (await talk.call("add_to_knowledge", collection="My notes"))["app"]
+
+
+async def test_before_every_change_asks_before_something_is_made_in_lycosa(talk):
+    made = {"what": "session", "name": "Ideas"}
+    await talk.begin()
+    assert (await talk.call("create_in_lycosa", **made))["app"]["arguments"] == made
+    await talk.begin(asks="every")
+    assert (await talk.call("create_in_lycosa", **made))["answer"]["status"] == "needs_yes"
+    assert (await talk.call("user_answered", heard="no"))["answer"]["status"] == "denied"
+    assert (await talk.call("create_in_lycosa", **made))["answer"]["status"] == "needs_yes"
+    assert (await talk.call("user_answered", heard="yes"))["app"]["arguments"] == made
+
+
 async def test_the_last_change_is_taken_back(talk):
     await talk.begin()
     undone = talk.mock.post(f"{AGENT}/tools/rollback").mock(
@@ -488,3 +540,25 @@ def test_a_tool_is_told_in_what_the_line_takes():
         },
     }
     assert "parameters" not in second
+
+
+async def test_a_prepared_workflow_becomes_what_the_user_saw(client, setup, db_session):  # noqa: F811
+    plan = {
+        "name": "News",
+        "text": "The news of today",
+        "steps": [{"name": "Collect", "job": "Find it"}, {"name": "Write", "job": "Ten lines"}],
+        "schedule": {"every_minutes": None, "at": "09:00", "days": [0, 6]},
+    }
+    made = await client.post(
+        "/api/v1/cli/workspaces/from-plan",
+        headers=setup.headers,
+        json={"plan": plan, "settings": {"llm_account_id": str(setup.account.id), "model": "qwen"}},
+    )
+    assert made.status_code == 201, made.text
+    board = await client.get(
+        f"/api/v1/cli/workspaces/{made.json()['id']}/board", headers=setup.headers
+    )
+    cards = board.json()["agents"]
+    assert [c["name"] for c in cards] == ["Schedule", "Collect", "Write"]
+    assert cards[2]["depends_on"] == [cards[1]["id"]] and cards[1]["purpose"] == "Find it"
+    assert cards[1]["settings"]["model"] == "qwen" and board.json()["run"] is None

@@ -20,14 +20,14 @@ describe("Settings", () => {
     expect(within(bar).getAllByRole("button").map((b) => b.textContent)).toEqual(["Nodes", "CLI", "Bots", "Workflows", "Knowledge", "Voice", "Settings"]);
     expect(screen.queryByRole("navigation", { name: "Settings" })).toBeNull();
     await user.click(await settings());
-    await waitFor(() => expect(rows()).toEqual(["Appearance", "Providers", "Usage", "This computer", "Admin", "About"]));
+    await waitFor(() => expect(rows()).toEqual(["Appearance", "Voice assistant", "Providers", "Usage", "This computer", "Admin", "About"]));
     expect(await screen.findByRole("heading", { name: "Appearance" })).toBeInTheDocument();
   });
 
   it("offers This computer only where the app can run a controller", async () => {
     renderApp(signedIn().on("app_info", { version: "0.10.1", os: "linux", standaloneAvailable: false }));
     await userEvent.setup().click(await settings());
-    expect(rows()).toEqual(["Appearance", "Providers", "Usage", "Admin", "About"]);
+    expect(rows()).toEqual(["Appearance", "Voice assistant", "Providers", "Usage", "Admin", "About"]);
   });
 
   it("stays marked, goes back to the page before, and comes again where one was", async () => {

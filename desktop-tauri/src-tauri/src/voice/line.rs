@@ -24,7 +24,7 @@ use crate::error::AppResult;
 const NOBODY: Duration = Duration::from_secs(5 * 60);
 const SETUP_WITHIN: Duration = Duration::from_secs(20);
 /// The app answers for what it does itself.
-const APP_WITHIN: Duration = Duration::from_secs(30);
+const APP_WITHIN: Duration = Duration::from_secs(3 * 60);
 /// An action can be a long command.
 const ACTION_WITHIN: Duration = Duration::from_secs(11 * 60);
 /// A yes is often written down a moment after the model reacted to it.

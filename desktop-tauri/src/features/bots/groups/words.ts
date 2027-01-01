@@ -56,7 +56,7 @@ export function feedOf({ messages, question, group }: GroupPage, most = 12): Dee
 export const lastPart = (path: string) => displayPath(path).split(/[\\/]/).filter(Boolean).pop() ?? path;
 
 /** A plan in one line: when it starts, how many steps, and what they may do in the folder. */
-export function planLine(plan: GroupPlan, schedule: Rhythm | null): string {
+export function planLine(plan: Pick<GroupPlan, "steps"> & { folder?: string | null }, schedule: Rhythm | null): string {
   const day = schedule?.at && schedule.days.length === 1 ? DAYS.find((d) => d.value === schedule.days[0]) : undefined;
   const when = !schedule ? "Only when you start it" : day ? `Every ${day.name} at ${schedule.at}` : rhythmText(schedule);
   const may = plan.steps.some((x) => x.folder === "change") ? "may change files in the folder" : "may read the folder";

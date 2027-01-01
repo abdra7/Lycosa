@@ -407,7 +407,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
       { seq: 4, kind: "rollback", payload: { checkpoint_id: "b".repeat(32), outcome: { restored: ["x.txt"], removed: [], conflicts: [] } }, created_at: at(4) },
     ]);
     renderApp(fake); await openCli();
-    expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
+    expect(await screen.findByText("Create this file?")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(screen.getByText("store.css")).toBeInTheDocument();
     expect(screen.getByText((_, el) => el?.tagName === "PRE" && el.textContent === "body {\n  margin: 0;\n}")).toBeInTheDocument();
@@ -490,7 +490,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     ]).route("POST /api/v1/agent/sessions/:id/approvals/:approval", { id: "ag1", status: "running" })
       .route("POST /api/v1/agent/sessions/:id/stop", { id: "ag1", status: "stopped" });
     renderApp(fake); await openCli(); const user = userEvent.setup();
-    expect(await screen.findByText("Approve create_file?")).toBeInTheDocument();
+    expect(await screen.findByText("Create this file?")).toBeInTheDocument();
     expect(screen.getByText("make a.txt")).toBeInTheDocument();
     expect(screen.getByText(/no native tool calling/)).toBeInTheDocument();
     expect(screen.getByText("a.txt")).toBeInTheDocument();

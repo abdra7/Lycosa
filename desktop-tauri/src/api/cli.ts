@@ -128,7 +128,7 @@ export const runAccountCommand = (id: string, name: string) => send<{ text: stri
 export const taskIsRunning = (task: TaskInfo) => ["queued", "assigned", "running"].includes(task.status);
 /** In a composer, while the agent waits for its user. */
 export const waitsFor = (session: Pick<CliSession, "agent">) => session.agent?.asks === "question" ? "Waiting for your answer…" : "Waiting for your approval…";
-export const agentIsBusy = (session: CliSession) => !!session.agent && ["running", "awaiting_approval"].includes(session.agent.status);
+export const agentIsBusy = (session: Pick<CliSession, "agent">) => !!session.agent && ["running", "awaiting_approval"].includes(session.agent.status);
 export const sessionIsRunning = (session: CliSession) => session.tasks.some(taskIsRunning) || agentIsBusy(session);
 export const usesTools = (session: CliSession) => (session.settings.agent?.mode ?? "chat") !== "chat";
 /** What Stop does now, or null while nothing works. `sent`: a prompt is on its

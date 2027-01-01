@@ -12,11 +12,13 @@ import { CHAT_KINDS, useNav } from "../../state/nav";
 import { useToast } from "../../state/toast";
 import { Asked, callText, CHANGES, toolName } from "../tasks/AgentTimeline";
 import { fieldsOf, ruleName } from "../tasks/browserWords";
+import { useVoice } from "../voice/useVoice";
 import { askId, ASKS, useNow } from "./useAsks";
 
 type Payload = Record<string, unknown>;
 const argsOf = (p: Payload) => (p["arguments"] ?? {}) as Payload;
-const KINDS = { session: "session in", bot: "bot", agent: "workflow", group: "group" };
+const KINDS = { session: "session in", bot: "bot", agent: "workflow", group: "group", voice: "voice assistant" };
+const iconOf = (kind: Ask["kind"]) => (kind === "voice" ? "microphone" : CHAT_KINDS[kind].icon);
 
 /** Whether all that a yes covers can be read in a small card. A picture never can. */
 export function fits(p: Payload): boolean {
@@ -54,7 +56,8 @@ function AskCard({ ask, shown, place, setAt, onHide }: { ask: Ask; shown: Ask[];
   const now = useNow(!!ask.expires_at);
   const id = askId(ask);
   const p = ask.event.payload;
-  const open = () => nav.open({ kind: ask.kind, place_id: ask.place_id, session_id: ask.chat_id });
+  const voice = useVoice();
+  const open = () => (ask.kind === "voice" ? voice.show(true) : nav.open({ kind: ask.kind, place_id: ask.place_id, session_id: ask.chat_id }));
   const decide = async (decision: "approve" | "reject", extra?: { remember: boolean }) => {
     setBusy(true);
     try {
@@ -78,7 +81,7 @@ function AskCard({ ask, shown, place, setAt, onHide }: { ask: Ask; shown: Ask[];
   return <div className={shown.length > 1 ? "corner-stack" : undefined} role="region" aria-label="Waiting for you">
     {/* said once for each, and not again with every minute that passes */}
     <p className="unseen" aria-live="polite">{late ? null : `${ask.who} waits for you: ${question ? String(p["question"]) : CHANGES[String(p["tool"])] ?? toolName(p["tool"])}`}</p>
-    <CornerCard icon={CHAT_KINDS[ask.kind].icon} who={who} late={late} left={late ? "ended" : left === null ? undefined : `${Math.ceil(left / 60_000)} min left`} onClose={() => onHide(id)}
+    <CornerCard icon={iconOf(ask.kind)} who={who} late={late} left={late ? "ended" : left === null ? undefined : `${Math.ceil(left / 60_000)} min left`} onClose={() => onHide(id)}
       actions={<>
         {late ? <Button variant="outlined" onClick={open}>Open the chat</Button>
           : question ? <Button onClick={open}>Answer</Button>

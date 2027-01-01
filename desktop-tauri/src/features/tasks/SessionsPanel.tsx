@@ -53,7 +53,7 @@ export function SessionsPanel({ workspace, sessions, open, onOpen, onNew, deeds,
       ]} />
     </div>
     <PanelSearch label="Search sessions" value={words} onChange={setWords} onEnter={() => { if (all[0]) { onOpen(all[0].id); setWords(""); chosen(); } }} />
-    <Button icon="add" className="panel-new" disabled={!workspace} onClick={onNew}>New session</Button>
+    <Button icon="add" className="panel-new" disabled={!workspace} title="New session (Ctrl + N)" onClick={onNew}>New session</Button>
     <nav className="panel-list" aria-label="Sessions">
       {groups.filter(([, list]) => list.length).map(([title, list]) => <PanelGroup key={title} title={title}>{list.map(row)}</PanelGroup>)}
       {archived.length > 0 && <section aria-label="Archived">

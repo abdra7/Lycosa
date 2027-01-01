@@ -80,12 +80,11 @@ describe("the left bar", () => {
     expect(there().getByRole("button", { name: "Nodes" })).not.toHaveAccessibleDescription("Waits for you");
   });
 
-  it("has the spider between the pages and Settings, and it starts at a click", async () => {
+  it("has the spider between the pages and Settings; without a voice model a click opens its settings", async () => {
     renderApp(signedIn());
     const spider = await screen.findByRole("button", { name: "Prince, the voice assistant" });
     expect(spider.querySelector(".spider")).toHaveAttribute("data-motion", "idle");
-    fireEvent.click(spider);
-    expect(spider.querySelector(".spider")).toHaveAttribute("data-motion", "react");
+    await waitFor(() => { fireEvent.click(spider); expect(screen.getByRole("heading", { name: "Voice assistant" })).toBeInTheDocument(); });
     await openPage("Appearance");
     expect(await screen.findByRole("heading", { name: "Appearance" })).toBeInTheDocument();
   });

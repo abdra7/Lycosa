@@ -161,6 +161,13 @@ export const CHANGES: Record<string, string> = {
   delete_directory: "Delete this folder?",
 };
 
+/** On the computer itself and in Lycosa, for the voice assistant. */
+const DEEDS: Record<string, string> = {
+  open_program: "Open this program?", open_website: "Open this address in your browser?", use_window: "Do this with a window?", set_sound: "Change the sound?",
+  media_key: "Press this media key?", click_screen: "Click this on your screen?", type_text: "Type this in the window in front?", press_keys: "Press these keys?",
+  scroll_screen: "Scroll there?", create_in_lycosa: "Create this in Lycosa?", add_to_knowledge: "Add this to Knowledge?",
+};
+
 /** What a file tool wants to do, with all that it would write. */
 function FileChange({ p, folder }: { p: Record<string, unknown>; folder: string }) {
   const { path, overwrite, ...rest } = (p["arguments"] ?? {}) as Record<string, unknown>;
@@ -187,8 +194,9 @@ export function Asked({ p, folder, computer }: { p: Record<string, unknown>; fol
     <pre className="cli-command">$ {String(args["command"] ?? "")}</pre>
     <p className="small muted">in {folder ? displayPath(folder) : ""}{folder && p["cwd"] && p["cwd"] !== "." ? `, ${String(p["cwd"])}` : folder ? "" : String(p["cwd"] ?? ".")}{computer ? ` on ${computer}` : ""} · {shellName(p["shell"])}. Runs with your account's permissions. Not sandboxed. Can't be undone.</p>
   </>;
+  const title = DEEDS[tool] ?? CHANGES[tool];
   if (!isBrowser(p)) return <>
-    <p><Icon name="shield" size={14} /> <strong>Approve {toolName(tool)}?</strong> ({String(p["risk"])})</p>
+    <p><Icon name="shield" size={14} /> <strong>{title ?? `Approve ${toolName(tool)}?`}</strong>{!title && ` (${String(p["risk"])})`}</p>
     <Arguments args={args} />
   </>;
   const site = <strong>{String(args["site"] ?? p["site"] ?? "")}</strong>;

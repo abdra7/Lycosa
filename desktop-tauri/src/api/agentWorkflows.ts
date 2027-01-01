@@ -102,6 +102,9 @@ const request = <T>(method: ApiCall["method"], path: string, body?: unknown, ext
 export const agentWorkflowApi = {
   list: () => request<CliWorkspace[]>("GET", "/workspaces", undefined, { query: [["kind", "workflow"]] }),
   create: (name: string) => request<CliWorkspace>("POST", "/workspaces", { name, kind: "workflow" }),
+  /** The whole workflow of a plan that the user looked at; `run` starts it once. */
+  fromPlan: (made: { plan: object; settings: CliSettings; node_id: string | null; folder_node_id: string | null; folder: string | null; cloud_consent: boolean; run: boolean }) =>
+    request<CliWorkspace>("POST", "/workspaces/from-plan", made, { timeoutMs: 60_000 }),
   rename: (id: string, name: string) => request<CliWorkspace>("PATCH", `/workspaces/${enc(id)}`, { name }),
   remove: (id: string) => request<null>("DELETE", `/workspaces/${enc(id)}`),
   /** The agents and the latest run in one request: the controller answers 120

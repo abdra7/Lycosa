@@ -7,12 +7,14 @@ mod locked;
 mod shortcut;
 mod sound;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_plugin_notification::NotificationExt;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::commands::post_secret;
@@ -68,6 +70,7 @@ pub fn voice_start(app: AppHandle, voice: State<'_, Voice>, start: VoiceStart) -
     let mouth = sound::speak(start.loudspeaker.as_deref()).map_err(AppError::internal)?;
     let (wish, wishes) = unbounded_channel();
     *voice.held() = Some(wish);
+    let looked = AtomicBool::new(false);
     let (to_page, for_posts, microphone) = (app.clone(), app, start.microphone);
     let talk = Talk {
         wanted: start.wanted,
@@ -77,6 +80,11 @@ pub fn voice_start(app: AppHandle, voice: State<'_, Voice>, start: VoiceStart) -
             Box::pin(async move { post_secret(&app, path, body, timeout).await })
         }),
         tell: Arc::new(move |told: Told| {
+            if matches!(&told, Told::Acts { tool } if tool == "look_at_screen")
+                && !looked.swap(true, Ordering::Relaxed)
+            {
+                say_that_it_looks(&to_page);
+            }
             let _ = to_page.emit(CHANNEL, told);
         }),
         wishes,
@@ -86,6 +94,24 @@ pub fn voice_start(app: AppHandle, voice: State<'_, Voice>, start: VoiceStart) -
     };
     tauri::async_runtime::spawn(line::run(talk));
     Ok(())
+}
+
+/// Behind another program nobody sees the spider: once in each talk the system says that the
+/// assistant looks at the screen.
+fn say_that_it_looks(app: &AppHandle) {
+    let window = app.get_webview_window("main");
+    if window.is_some_and(|w| w.is_focused().unwrap_or(false)) {
+        return;
+    }
+    let shown = app
+        .notification()
+        .builder()
+        .title("Prince looks at your screen")
+        .body("It does so for what you asked. End the talk to stop it.")
+        .show();
+    if let Err(error) = shown {
+        log::warn!("no notification about a look at the screen: {error}");
+    }
 }
 
 #[tauri::command]

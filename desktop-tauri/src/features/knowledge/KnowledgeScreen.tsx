@@ -11,6 +11,7 @@ import { MenuButton, type MenuItem } from "../../components/menu";
 import { PageHeader, Tabs } from "../../components/page";
 import { PanelGroup, PanelHead, PanelRow, PanelSearch } from "../../components/panel";
 import { Button, Chip, Dialog, IconButton, Spinner, TextField, useConfirm } from "../../components/ui";
+import { useArrival } from "../../state/nav";
 import { useToast } from "../../state/toast";
 import { fitsWords } from "../settings/pages";
 import { SecondPanel, SideCards, useChosen } from "../shell/slots";
@@ -34,6 +35,7 @@ export function KnowledgeScreen() {
   const shown = all.filter((c) => fitsWords(find, c.name, c.description ?? ""));
   const chosenNow = useChosen();
   const choose = (id: string) => { setChosen(id); chosenNow(); };
+  useArrival("collection", (goal) => setChosen(goal.place_id));
 
   const remove = async ({ id, name }: CollectionInfo) => {
     const ok = await confirm({

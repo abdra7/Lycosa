@@ -108,7 +108,7 @@ export interface Row { at: number; key: string; who: "you" | "agent" | "note"; /
 /** A chat's agent as rows, for the page to put its plain answers between. `own` and `said` draw
  * what the user and the agent said, each page in its way. */
 export function useAgentTalk({ session, name, events, disabled, act, own, said }: {
-  session: CliSession; name: string; events: AgentEvent[] | undefined; disabled: boolean;
+  session: Pick<CliSession, "agent">; name: string; events: AgentEvent[] | undefined; disabled: boolean;
   act: (what: () => Promise<unknown>) => unknown;
   own: (event: AgentEvent) => ReactNode;
   said: (event: AgentEvent) => ReactNode;

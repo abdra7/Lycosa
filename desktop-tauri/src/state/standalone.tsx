@@ -40,6 +40,8 @@ export interface StandaloneStatus {
   webSearch?: { engines: string; searxngUrl: string | null } | null;
   /** A browser for agents on this computer (ADR-075); null is off. */
   browser?: { sites: string; visible: boolean; app?: string } | null;
+  /** The voice assistant may use programs, sound, screen and mouse here (ADR-096). */
+  computerControl?: boolean;
   dataDir: string;
   runtime: { target: string; python: string; postgres: string; qdrant: string; backend: string } | null;
   adminEmail: string;

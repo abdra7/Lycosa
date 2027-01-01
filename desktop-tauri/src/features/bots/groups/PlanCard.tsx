@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { Rhythm } from "../../../api/agentWorkflows";
 import { groupApi, type GroupPlan } from "../../../api/botGroups";
@@ -64,7 +64,7 @@ export function PlanCard({ group, plan, disabled, act }: { group: string; plan: 
   );
 }
 
-function ScheduleDialog({ value, onClose, onDone }: { value: Rhythm | null; onClose: () => void; onDone: (value: Rhythm | null) => void }) {
+export function ScheduleDialog({ value, onClose, onDone }: { value: Rhythm | null; onClose: () => void; onDone: (value: Rhythm | null) => void }) {
   const [on, setOn] = useState(value !== null);
   const [when, setWhen] = useState<Rhythm>(value ?? NINE);
   const problem = on ? rhythmProblem(when) : null;
@@ -86,18 +86,26 @@ function ScheduleDialog({ value, onClose, onDone }: { value: Rhythm | null; onCl
 function PlanDialog({ plan, schedule, onClose }: { plan: GroupPlan; schedule: Rhythm | null; onClose: () => void }) {
   return (
     <Dialog title={<span className="own-direction">{plan.name}</span>} width={600} onClose={onClose} actions={<Button variant="text" onClick={onClose}>Close</Button>}>
-      <div className="stack-12 group-plan-all">
-        <p className="muted">{planLine(plan, schedule)}</p>
-        <section><h3>What the steps are asked to do</h3><p className="group-text">{plan.text}</p></section>
-        <section>
-          <h3>Steps, one after the other</h3>
-          <ol>{plan.steps.map((step, i) => <li key={i}><strong className="own-direction">{step.name}</strong><p className="group-text">{step.job}</p><p className="small muted">{MAY[step.folder]}</p></li>)}</ol>
-        </section>
+      <PlanDetails plan={plan} schedule={schedule}>
         {plan.model && <p className="small muted">Every step uses the model {plan.model}.</p>}
         {plan.folder && <p className="small muted">The folder {lastPart(plan.folder)} is {displayPath(plan.folder)}.{plan.leaves_to ? ` What the steps read there goes to ${plan.leaves_to}.` : ""}</p>}
-        {plan.steps.some((step) => step.folder === "change") && <p className="small muted">A run that starts by itself asks before each change too. When nobody answers, the question ends after 10 minutes and nothing is changed.</p>}
+        {plan.steps.some((step) => step.folder === "change") && <p className="small muted">{ALONE}</p>}
         <p className="small muted">{plan.state === "waiting" ? `Run Workflow creates it and starts it once${schedule ? ", and then it starts at these times by itself" : ""}.` : plan.state === "approved" ? "You can change or delete it on the Workflows page." : "It was discarded, so nothing was created."}</p>
-      </div>
+      </PlanDetails>
     </Dialog>
   );
+}
+export const ALONE = "A run that starts by itself asks before each change too. When nobody answers, the question ends after 10 minutes and nothing is changed.";
+
+/** What a planned workflow does, step by step. */
+export function PlanDetails({ plan, schedule, children }: { plan: Pick<GroupPlan, "text" | "steps">; schedule: Rhythm | null; children?: ReactNode }) {
+  return <div className="stack-12 group-plan-all">
+    <p className="muted">{planLine(plan, schedule)}</p>
+    <section><h3>What the steps are asked to do</h3><p className="group-text">{plan.text}</p></section>
+    <section>
+      <h3>Steps, one after the other</h3>
+      <ol>{plan.steps.map((step, i) => <li key={i}><strong className="own-direction">{step.name}</strong><p className="group-text">{step.job}</p><p className="small muted">{MAY[step.folder]}</p></li>)}</ol>
+    </section>
+    {children}
+  </div>;
 }

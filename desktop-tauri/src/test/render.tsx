@@ -33,7 +33,7 @@ export async function openNode(name: string) {
   await userEvent.setup().click(await within(list).findByRole("button", { name: new RegExp(`^${name}`) }));
 }
 
-const IN_SETTINGS = ["Usage", "Appearance", "About", "Providers", "Admin", "This computer"];
+const IN_SETTINGS = ["Voice assistant", "Usage", "Appearance", "About", "Providers", "Admin", "This computer"];
 
 /** Open a page through the menu, as a user does. */
 export async function openPage(page: string) {

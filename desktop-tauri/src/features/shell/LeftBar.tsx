@@ -16,7 +16,7 @@ export function LeftBar({ bar, asks, onSettings }: { bar: ReturnType<typeof useB
   const [peek, setPeek] = useState(false);
   const hidden = bar.state === "hidden";
   const look = hidden ? bar.shown : bar.state;
-  const waits = new Set(asks.map((a) => SECTION_OF[a.kind]));
+  const waits = new Set(asks.map((a) => a.kind !== "voice" && SECTION_OF[a.kind]));
   // a moment, so that a mouse that slips off doesn't close it
   const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
   const stay = () => clearTimeout(leaving.current);

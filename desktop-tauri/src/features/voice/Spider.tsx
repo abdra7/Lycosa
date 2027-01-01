@@ -1,5 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 
+import type { TalkState } from "../../api/voice";
+import { useVoice } from "./useVoice";
 import "../../styles/spider.css";
 
 /** The rows of the picture with all frames, for the dark theme; the light ones follow below. */
@@ -10,33 +12,41 @@ const MOTIONS = {
 } as const;
 const SLEEPS_AFTER = 5 * 60_000;
 
-/** Prince, the voice assistant: the owner's pixel spider. It looks around, starts at a click and
- * then thinks, and sleeps when nobody has done anything for a while. */
+/** What it does now, and what a click does. */
+const STATES: Record<TalkState, { motion: "idle" | "react"; says: string; click: string }> = {
+  ended: { motion: "idle", says: "", click: "Click to talk" },
+  connecting: { motion: "react", says: "connects", click: "Click to end" },
+  listening: { motion: "idle", says: "listens", click: "Click to end the talk" },
+  thinking: { motion: "react", says: "thinks", click: "Click to end the talk" },
+  speaking: { motion: "react", says: "speaks", click: "Click to interrupt" },
+  working: { motion: "react", says: "works", click: "Click to end the talk" },
+  asks: { motion: "idle", says: "waits for your yes", click: "Click to end the talk" },
+};
+
+/** Prince, the voice assistant: the owner's pixel spider. It listens while its dot is green, and
+ * sleeps when nobody has done anything for a while. */
 export function Spider({ className = "" }: { className?: string }) {
-  const [motion, setMotion] = useState<keyof typeof MOTIONS>("idle");
-  const { row, frames, seconds } = MOTIONS[motion];
+  const voice = useVoice();
+  const [asleep, setAsleep] = useState(false);
+  const { motion, says, click } = STATES[voice.state];
+  const { row, frames, seconds } = MOTIONS[asleep && !voice.on ? "sleep" : motion];
 
   useEffect(() => {
-    if (motion !== "react") return;
-    const calm = setTimeout(() => setMotion("idle"), MOTIONS.react.seconds * 1000);
-    return () => clearTimeout(calm);
-  }, [motion]);
-
-  useEffect(() => {
-    let asleep: ReturnType<typeof setTimeout>;
+    let sleep: ReturnType<typeof setTimeout>;
     const awake = () => {
-      clearTimeout(asleep);
-      asleep = setTimeout(() => setMotion("sleep"), SLEEPS_AFTER);
-      setMotion((now) => (now === "sleep" ? "idle" : now));
+      clearTimeout(sleep);
+      sleep = setTimeout(() => setAsleep(true), SLEEPS_AFTER);
+      setAsleep(false);
     };
     awake();
     const signs = ["pointermove", "pointerdown", "keydown"] as const;
     signs.forEach((sign) => window.addEventListener(sign, awake));
-    return () => { clearTimeout(asleep); signs.forEach((sign) => window.removeEventListener(sign, awake)); };
+    return () => { clearTimeout(sleep); signs.forEach((sign) => window.removeEventListener(sign, awake)); };
   }, []);
 
+  const label = `Prince, the voice assistant${says && `, ${says}`}`;
   return (
-    <button type="button" className={`spider-button ${className}`} title="Prince, the voice assistant" aria-label="Prince, the voice assistant" onClick={() => setMotion("react")}>
+    <button type="button" className={`spider-button ${className}`} data-talk={voice.state} title={`${label}. ${click} (Ctrl + Shift + Space)`} aria-label={label} aria-pressed={voice.on} onClick={voice.click}>
       <span
         className="spider"
         data-motion={motion}

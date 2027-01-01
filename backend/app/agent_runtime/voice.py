@@ -11,7 +11,9 @@ does nothing.
 """
 
 import asyncio
+import base64
 import json
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -25,18 +27,42 @@ from app.db.base import storable
 from app.db.session import get_runtime_sessionmaker
 from app.llm.accounts import Actor
 from app.llm.types import Message, Role, ToolCall, ToolSpec
+from app.models import KnowledgeCollection
 from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
 from app.services import asks
 
 NAME = "Prince"
-OPEN, BOT, END = "open_in_lycosa", "prepare_bot", "end_talk"
+OPEN, READ, BOT, END = "open_in_lycosa", "read_lycosa", "prepare_bot", "end_talk"
 ANSWERED, UNDO = "user_answered", "undo_last_change"
-# the app runs these itself: they fill in its own pages, where the user sees everything
-OF_THE_APP = (OPEN, BOT, own_tools.PROPOSE, END)
+MAKE, WRITE_TO, TO_KNOWLEDGE = "create_in_lycosa", "write_to", "add_to_knowledge"
+# the app runs these itself, on its own pages and with the user's own rights
+OF_THE_APP = (OPEN, READ, BOT, own_tools.PROPOSE, END, MAKE, WRITE_TO, TO_KNOWLEDGE)
+CHANGES_LYCOSA = (MAKE, TO_KNOWLEDGE)  # these ask when the user wants a question before each change
+MAX_TEXT_PARTS = 120
+MAX_FILES = 10  # into the knowledge base at once
+# every page of the app, by the name that the app knows it by (useDeeds.ts)
 PAGES = (
-    *("nodes", "cli", "bots", "workflows", "knowledge", "settings"),
-    *("this_computer", "providers", "usage", "voice_assistant"),
+    *("nodes", "cli", "bots", "workflows", "knowledge"),
+    *("voice_assistant", "providers", "usage", "this_computer", "appearance", "admin", "about"),
 )
+LYCOSA = """Lycosa's pages, all in the left bar, which Ctrl + \\ hides. Ctrl + K searches all of it:
+- nodes: the computers that run Lycosa, as a list or a graph. A computer's own page shows its \
+hardware, its load and its models. Here one adds a computer or finds one on the network.
+- cli: sessions, each a chat with its own model, folder and mode (Chat, Plan, Agent, Autonomous), \
+in workspaces. Ctrl + N makes one. Old sessions are archived and restored here.
+- bots: the tabs My Bots, Group Chat (several bots in one chat, which can plan a workflow) and \
+Templates. A bot has the tabs Chat, Overview and Settings: its name, instructions, model, \
+collection, tools and permissions.
+- workflows: the tabs Agents and Steps. A board of agents that work after each other, with blocks \
+If, HTTP, Schedule and Webhook, its runs, and the work of each agent.
+- knowledge: collections of documents that bots, agents and chats read. Each has the tabs \
+Documents and Try a question.
+- Settings, at the bottom of the bar, has these pages: voice_assistant (you: the tabs Voice and \
+On this computer, with the model, your voice, languages, microphone and when you ask); providers \
+(accounts of model providers, API keys, sign-ins and which model is the usual one); usage (tokens \
+and costs); this_computer (Services, Network, Local node with its folders, terminal commands, web \
+search and browser, Logs, Data with the backup); appearance (light or dark); admin (API keys of \
+Lycosa, the audit log); about (version, updates, license, links)."""
 ANSWER_CHARS = 8_000  # of one result: it is heard, not read
 BEFORE_CHARS, BEFORE_TURNS = 4_000, 16
 _TEXT = {"type": "string"}
@@ -52,18 +78,49 @@ def _spec(name: str, description: str, need: list[str], /, **properties: Any) ->
 OWN = (
     _spec(
         OPEN,
-        "Show the user a page of Lycosa. With a name, one thing on it: a bot, a session, a "
-        "workflow, a computer or a collection, as the user calls it.",
+        "Show the user a page of Lycosa. With a name, one thing on it, as the user calls it: a bot "
+        "or a group of bots on bots, a session on cli, a workflow, a computer on nodes, a "
+        "collection on knowledge. place is a tab or a heading there, such as Templates or Network. "
+        "When a name or a place doesn't fit, the answer says which ones there are.",
         ["page"],
         page={"type": "string", "enum": list(PAGES)},
         name={**_TEXT, "maxLength": 200},
+        place={**_TEXT, "maxLength": 100},
     ),
+    _spec(READ, "What the page of Lycosa that is open now shows, as text.", []),
     _spec(
         BOT,
         "Prepare a new bot with its job. The user sees the filled-in form and creates it.",
         ["name", "job"],
         name={**_TEXT, "minLength": 1, "maxLength": 60},
         job={**_TEXT, "minLength": 1, "maxLength": 8_000, "description": "What it does, and how"},
+    ),
+    _spec(
+        MAKE,
+        "Create a session of the CLI, a group of bots or a collection of the knowledge base, and "
+        "open it. A group needs the names of its bots.",
+        ["what", "name"],
+        what={"type": "string", "enum": ["session", "group", "collection"]},
+        name={**_TEXT, "minLength": 1, "maxLength": 60},
+        about={**_TEXT, "maxLength": 300, "description": "What a collection is for"},
+        bots={"type": "array", "items": {**_TEXT, "maxLength": 60}},
+    ),
+    _spec(
+        WRITE_TO,
+        "Write a message into a chat with a bot, a group of bots or a session of the CLI, in the "
+        "user's words, and get the answer. So their own models and tools do the work.",
+        ["what", "name", "text"],
+        what={"type": "string", "enum": ["bot", "group", "session"]},
+        name={**_TEXT, "minLength": 1, "maxLength": 60},
+        text={**_TEXT, "minLength": 1, "maxLength": 8_000},
+    ),
+    _spec(
+        TO_KNOWLEDGE,
+        "Add files to a collection of the knowledge base. With files: these, from the user's "
+        "folder. Without: the user gets a window to choose them.",
+        ["collection"],
+        collection={**_TEXT, "minLength": 1, "maxLength": 100},
+        files={"type": "array", "items": {**_TEXT, "maxLength": 1_000}},
     ),
     _spec(
         ANSWERED,
@@ -214,7 +271,7 @@ def system(
     languages: list[str],
     now: str,
 ) -> str:
-    parts = [SYSTEM]
+    parts = [SYSTEM, LYCOSA]
     if languages:
         parts.append(
             f"The user speaks {' or '.join(languages)}, and no other language: understand every "
@@ -295,7 +352,14 @@ async def act(
     if asked is not None:
         await _withdrawn(db, session)
     if call.name in OF_THE_APP:
-        return await _for_the_app(db, session, call)
+        call, wrong = _checked(call)
+        if wrong:
+            return _failed(wrong)
+        if call.name in CHANGES_LYCOSA and session.mode == "agent":
+            waits = [call.model_dump(mode="json")]
+            await runtime.request_approval(db, session, call, "write", waits)
+            return _needs_yes(call)
+        return await _in_lycosa(db, session, actor, call)
     if call.name == UNDO:
         return await _undo(db, session, actor)
     aimed, wrong = screen.aimed(session.state.get("screen"), call.name, call.arguments)
@@ -308,6 +372,10 @@ async def act(
 
 def _failed(why: str) -> dict[str, Any]:
     return {"status": "failed", "error": why}
+
+
+def _needs_yes(call: ToolCall) -> dict[str, Any]:
+    return {**NEEDS_YES, "action": {"tool": call.name, "arguments": call.arguments}}
 
 
 _NOT_ITS_OWN = ("description", "reason", "site", "what", "cwd")  # notes, and what Lycosa added
@@ -370,6 +438,12 @@ async def _answered(
     if approval.status == "expired":
         await _withdrawn(db, session)
         return _failed("The question waited too long. Nothing was done; ask again if it matters")
+    if asked.name in OF_THE_APP:
+        runtime._set_state(session, pending=[])
+        await db.commit()
+        if approval.status != "approved":
+            return {"status": "denied", "error": "The user rejected this action"}
+        return await _in_lycosa(db, session, actor, asked)
     return await _run(db, session, actor, asked, approval.id)
 
 
@@ -413,8 +487,7 @@ async def _do(
             waiting = [call.model_dump(mode="json")]
             if not await runtime._process(db, session, actor, by_id, waiting, decided):
                 if session.status == "awaiting_approval":
-                    action = {"tool": call.name, "arguments": call.arguments}
-                    return {**NEEDS_YES, "action": action}
+                    return _needs_yes(call)
                 return _failed("The user stopped it")
             return await _idle(db, session, _result(session, call))
         except RuntimeError_ as exc:
@@ -451,27 +524,112 @@ def _result(session: AgentSession, call: ToolCall) -> dict[str, Any]:
     return _failed("No answer came")
 
 
-async def _for_the_app(db: AsyncSession, session: AgentSession, call: ToolCall) -> dict[str, Any]:
-    """The app runs it, after the same check that an agent's own tools get."""
-    arguments, wrong = call.arguments, None
+def _checked(call: ToolCall) -> tuple[ToolCall, str | None]:
+    """The call with its values as the app takes them, and what is wrong with them."""
     if call.name == own_tools.PROPOSE:
-        arguments, wrong = own_tools.proposed(arguments)
-    else:
-        spec = next(s for s in OWN if s.name == call.name)
-        wrong = prompt_tools.schema_error(spec.parameters, arguments, "arguments")
-    if wrong:
-        return _failed(wrong)
+        arguments, wrong = own_tools.proposed(call.arguments)
+        return call.model_copy(update={"arguments": arguments}), wrong
+    spec = next(s for s in OWN if s.name == call.name)
+    return call, prompt_tools.schema_error(spec.parameters, call.arguments, "arguments")
+
+
+async def _in_lycosa(
+    db: AsyncSession, session: AgentSession, actor: Actor, call: ToolCall
+) -> dict[str, Any]:
+    """Something in Lycosa itself. The app does it, but for files of the user's folder."""
     await runtime.emit(
         db,
         session,
         "tool_call",
-        call_id=f"talk-{uuid.uuid4().hex[:12]}",
+        call_id=call.id,
         tool=call.name,
-        arguments=arguments,
+        arguments=call.arguments,
         risk="app",
     )
     await db.commit()
-    return {"app": {"name": call.name, "arguments": arguments}}
+    if call.name != TO_KNOWLEDGE or not call.arguments.get("files"):
+        return {"app": {"name": call.name, "arguments": call.arguments}}
+    answer = await _to_knowledge(db, session, call)
+    await runtime.emit(
+        db,
+        session,
+        "tool_result",
+        call_id=call.id,
+        tool=call.name,
+        status=answer["status"],
+        error=answer.get("error"),
+        affected_paths=[],
+    )
+    await runtime.audit(
+        db,
+        action="knowledge.upload",
+        actor_user_id=actor.user_id,
+        resource_type="agent_session",
+        resource_id=str(session.id),
+        detail={"collection": call.arguments["collection"], "files": call.arguments["files"]},
+    )
+    await db.commit()
+    return answer
+
+
+async def _to_knowledge(db: AsyncSession, session: AgentSession, call: ToolCall) -> dict[str, Any]:
+    """Files of the folder into a collection, read by the folder's own computer."""
+    from app.services.knowledge.ingestion import ingest_document  # its packages load slowly
+
+    wanted, files = str(call.arguments["collection"]), call.arguments["files"]
+    if len(files) > MAX_FILES:
+        return _failed(f"At most {MAX_FILES} files at once")
+    tools, why = await tools_of(db, session)
+    if "read_file" not in {t["id"] for t in tools}:
+        return _failed(why or "Files can't be read on this computer")
+    all_of_them = (await db.scalars(select(KnowledgeCollection))).all()
+    plain = {re.sub(r"[\W_]+", "", c.name.lower()): c for c in all_of_them}
+    collection = plain.get(re.sub(r"[\W_]+", "", wanted.lower()))
+    if collection is None:
+        names = ", ".join(c.name for c in all_of_them) or "none"
+        return _failed(f"There is no collection called {wanted}. There are: {names}")
+    added: list[str] = []
+    for path in files:
+        try:
+            data = await _whole_file(db, session, call.id, str(path))
+        except RuntimeError_ as exc:
+            done = f" Added before it: {', '.join(added)}" if added else ""
+            return _failed(f"{path}: {exc}.{done}")
+        name = str(path).replace("\\", "/").rsplit("/", 1)[-1]
+        await db.commit()  # the ingestion has its own connection to the database (F-24)
+        async with get_runtime_sessionmaker()() as own:
+            document = await ingest_document(own, collection, name, None, data)
+        if document.error:
+            return _failed(f"{name} was not read: {document.error}")
+        added.append(name)
+    return {"status": "succeeded", "result": {"collection": collection.name, "added": added}}
+
+
+async def _whole_file(db: AsyncSession, session: AgentSession, call_id: str, path: str) -> bytes:
+    """A file of the user's folder as it is; a text file comes in parts."""
+
+    async def ask(tool: str, **arguments: Any) -> dict[str, Any]:
+        number = f"{call_id}-{uuid.uuid4().hex[:8]}"
+        call = ToolCall(id=number, name=tool, arguments={"path": path, **arguments})
+        body = runtime._tool_body(session, call, call.arguments)
+        return await runtime._node_post(db, session.node_id, "/tools/execute", body)
+
+    got = await ask("read_document")
+    if got.get("status") == "succeeded":
+        return base64.b64decode(got["result"]["base64"])
+    if got.get("error_code") != "not_a_document":
+        raise RuntimeError_(409, str(got.get("error") or "it can't be read"))
+    text, at = "", {}
+    for _ in range(MAX_TEXT_PARTS):
+        got = await ask("read_file", **at)
+        value = got.get("result") or {}
+        if got.get("status") != "succeeded":
+            raise RuntimeError_(409, str(got.get("error") or "it can't be read"))
+        text += str(value.get("content") or "")
+        if not value.get("next"):
+            return text.encode()
+        at = value["next"]
+    raise RuntimeError_(409, "this text file is too long")
 
 
 async def _undo(db: AsyncSession, session: AgentSession, actor: Actor) -> dict[str, Any]:

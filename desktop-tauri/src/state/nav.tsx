@@ -6,7 +6,10 @@ import { createContext, useContext, useEffect, useMemo, useState, type ReactNode
 
 import type { ChatPlace } from "../api/cli";
 
-export type Section = "nodes" | "tasks" | "bots" | "workflows" | "knowledge" | "providers" | "admin" | "local" | "usage" | "appearance" | "about";
+export type Section = "nodes" | "tasks" | "bots" | "workflows" | "knowledge" | "voice" | "providers" | "admin" | "local" | "usage" | "appearance" | "about";
+
+/** What a page can be opened for: a chat, or a collection of documents. */
+export type Goal = Omit<ChatPlace, "kind"> & { kind: ChatPlace["kind"] | "collection" };
 
 export type View =
   | { kind: "node"; nodeId: string }
@@ -22,13 +25,16 @@ interface NavApi {
   /** The place before this one, and after it. Null: there is none. */
   before: (() => void) | null;
   after: (() => void) | null;
-  /** Go to a chat, wherever it is. Its page takes it with `useArrival`. */
-  open: (chat: ChatPlace) => void;
-  wanted: ChatPlace | null;
+  /** Go to a chat or a collection, wherever it is. Its page takes it with `useArrival`. */
+  open: (goal: Goal) => void;
+  wanted: Goal | null;
   arrived: () => void;
 }
 
-export const SECTION_OF: Record<ChatPlace["kind"], Section> = { session: "tasks", bot: "bots", group: "bots", agent: "workflows" };
+/** In the place of a workspace: the CLI opens its window for a new session. */
+export const NEW_SESSION = "new";
+
+export const SECTION_OF: Record<Goal["kind"], Section> = { session: "tasks", bot: "bots", group: "bots", agent: "workflows", collection: "knowledge" };
 
 /** How a chat is named and drawn in a list, wherever it is. */
 export const CHAT_KINDS: Record<ChatPlace["kind"], { label: string; icon: string }> = {
@@ -47,7 +53,7 @@ const moved = (way: Way, here: Place): Way => ({ here, past: [...way.past, way.h
 
 export function NavProvider({ children, initial = "nodes" }: { children: ReactNode; initial?: Section }) {
   const [way, setWay] = useState<Way>({ here: { section: initial, stack: [] }, past: [], future: [] });
-  const [wanted, setWanted] = useState<ChatPlace | null>(null);
+  const [wanted, setWanted] = useState<Goal | null>(null);
   const api = useMemo<NavApi>(() => {
     const { section, stack } = way.here;
     return {
@@ -75,8 +81,8 @@ export function useNav(): NavApi {
   return value;
 }
 
-/** A page that was opened for one of its chats shows that one. */
-export function useArrival(kind: ChatPlace["kind"], show: (chat: ChatPlace) => void) {
+/** A page that was opened for one of its chats or collections shows that one. */
+export function useArrival(kind: Goal["kind"], show: (goal: Goal) => void) {
   const { wanted, arrived } = useNav();
   useEffect(() => {
     if (wanted?.kind !== kind) return;
