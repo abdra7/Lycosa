@@ -1,7 +1,7 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 
 import { attachmentsOf, EMPTY, type Message } from "../../api/attachments";
-import type { Bot, BotChat } from "../../api/bots";
+import { botApi, type Bot, type BotChat } from "../../api/bots";
 import { agentIsBusy, cliApi, sessionIsRunning, stopOf, usesTools, waitsFor, type CliSession } from "../../api/cli";
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
@@ -18,6 +18,7 @@ import { useWait, WaitingList } from "../../components/message/WaitingList";
 import { Button, IconButton, Spinner, useConfirm } from "../../components/ui";
 import { useEnd } from "../../components/useEnd";
 import { useToast } from "../../state/toast";
+import { useCommands } from "../commands/useCommands";
 import { TaskList, useAnswers } from "../tasks/AgentAsks";
 import { AgentAnswer, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints, withThoughts } from "../tasks/AgentTimeline";
 import { RunHere } from "../tasks/RunHere";
@@ -76,6 +77,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
     sending.draft(open, EMPTY);
     void wait(message, now);
   };
+  const commands = useCommands({ session, save: (changes) => botApi.update(bot.id, changes), refresh, ofBot: true, place: { onNew: () => onOpen(NEW), clear: !!chat } });
   const remove = async () => {
     const sure = await confirm({ title: "Delete this chat?", message: `“${session.name}” and all that was said in it goes. This can't be undone.`, confirmLabel: "Delete chat", danger: true });
     if (sure) await act(async () => { await cliApi.deleteSession(session.id); onOpen(chats.find((c) => c.id !== session.id)?.id ?? NEW); });
@@ -118,20 +120,21 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
         </div>
         {bot.stopped ? (
           <div className="bots-off" role="status"><p className="grow">This bot is off. It takes no messages until you start it.</p><Button icon="play" busy={starting} onClick={onStart}>Start</Button></div>
-        ) : <Composer key={open} place={chat?.id} name={bot.name} value={draft} onChange={(message) => sending.draft(open, message)} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
+        ) : <Composer key={open} menu={commands.menu} place={chat?.id} name={bot.name} value={draft} onChange={(message) => sending.draft(open, message)} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
       </section>
       {element}
+      {commands.windows}
     </div>
   );
 }
 
 /** `locked`: a new chat is being made, and nothing can wait for it yet. */
-function Composer({ place, name, value, onChange, busy, locked, steers, hint, onSend }: { place?: string; name: string; value: Message; onChange: (message: Message) => void; busy: boolean; locked: boolean; steers: boolean; hint: string; onSend: (message: Message, now: boolean) => void }) {
+function Composer({ menu, place, name, value, onChange, busy, locked, steers, hint, onSend }: { menu: ComponentProps<typeof MessageBox>["menu"]; place?: string; name: string; value: Message; onChange: (message: Message) => void; busy: boolean; locked: boolean; steers: boolean; hint: string; onSend: (message: Message, now: boolean) => void }) {
   const message = useReady(place, value);
   const submit = (now: boolean) => { if (message && !locked) onSend(message, now); };
   return (
     <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
-      <MessageBox place={place} aria-label={`Message to ${name}`} rows={2} value={value} disabled={locked} placeholder={hint} autoFocus onChange={onChange} onSend={submit} />
+      <MessageBox place={place} menu={menu} aria-label={`Message to ${name}`} rows={2} value={value} disabled={locked} placeholder={hint} autoFocus onChange={onChange} onSend={submit} />
       <div className="row">
         <AttachButton value={value} onChange={onChange} disabled={locked} />
         <BoxHint busy={busy} steers={steers} />

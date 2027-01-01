@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { EMPTY, type Message } from "../../api/attachments";
@@ -18,7 +18,9 @@ import { useReplace } from "../../components/message/stash";
 import { useWait, WaitingList } from "../../components/message/WaitingList";
 import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from "../../components/ui";
 import { useEnd } from "../../components/useEnd";
+import { useArrival } from "../../state/nav";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
+import { useCommands } from "../commands/useCommands";
 import { TaskList, useAnswers } from "./AgentAsks";
 import { AGENT_MODES, AgentEventRow, BackgroundCommands, OwnPrompt, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints, withThoughts } from "./AgentTimeline";
 import { PhantomDialog } from "./PhantomDialog";
@@ -55,6 +57,7 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
   const [menu, setMenu] = useState<"workspace" | "actions" | null>(null);
   const menuRef = useOutsideClick<HTMLDivElement>(() => setMenu(null));
   const [modal, setModal] = useState<Modal>(null);
+  const [arrived, setArrived] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const visible = (sessions.data ?? []).filter((s) => s.archived === archived);
   const selected = visible.find((s) => s.id === selectedId) ?? visible[0];
@@ -63,6 +66,7 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
     setWorkspaceId(id); setSelectedId(null); setArchived(false); setMenu(null); setError(null);
     try { localStorage.setItem(`lycosa-cli-workspace:${scope}`, id); } catch { /* Selection is optional. */ }
   };
+  useArrival("session", (chat) => { chooseWorkspace(chat.place_id); setSelectedId(chat.session_id); setArchived(!!chat.archived); setArrived(chat.session_id); });
   const open = (next: Modal) => { setModal(next); setMenu(null); setError(null); };
   const refresh = () => queries.invalidateQueries({ queryKey: sessionsKey });
   const updateSession = async (s: CliSession, changes: Parameters<typeof cliApi.updateSession>[1]) => {
@@ -120,7 +124,7 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
       <div className="cli-viewbar"><span>{archived ? "Archived sessions · restore a session to continue" : "Your workspace, side by side · select a session by its title"}</span><Button variant="text" icon="add" disabled={!workspace} onClick={() => open("session")}>New session</Button></div>
       {(error || workspaces.isError || sessions.isError) && <div className="banner error cli-error" role="alert"><span className="grow">{error ?? `Could not load ${workspaces.isError ? "workspaces" : "sessions"}: ${friendly(workspaces.error ?? sessions.error)}`}</span><Button variant="text" onClick={() => { setError(null); void workspaces.refetch(); if (workspace) void sessions.refetch(); }}>Retry</Button></div>}
       {workspaces.isPending || (workspace && sessions.isPending) ? <div className="cli-empty"><Spinner /><p>Loading your workspace…</p></div> : !workspaces.isError && !workspace ? <div className="cli-empty"><Icon name="terminal" size={38} /><h2>A clear space for your next idea.</h2><p>Create a workspace, then open sessions side by side.</p><Button icon="folder" onClick={() => open("workspace")}>Add workspace</Button></div> : workspace && !sessions.isError && !visible.length ? <div className="cli-empty"><Icon name={archived ? "archive" : "terminal"} size={38} /><h2>{archived ? "No archived sessions" : "Start your first session"}</h2><p>{archived ? "Sessions you archive in this workspace will appear here." : "Each session keeps its own conversation and execution settings."}</p><Button onClick={() => archived ? setArchived(false) : open("session")}>{archived ? "Back to active sessions" : "New session"}</Button></div> : <div className="cli-grid" style={{ "--cli-columns": Math.min(visible.length || 1, visible.length === 4 ? 2 : 3) } as CSSProperties}>
-        {visible.map((s) => <SessionCard key={s.id} session={s} atWork={visible.filter(agentIsBusy).length} workspaceName={workspace?.name ?? ""} scope={scope} sessionsKey={sessionsKey} nodes={nodes.data ?? []} nodesError={nodes.isError} selected={s.id === selected?.id} onSelect={() => setSelectedId(s.id)} onSettings={() => open({ settings: s })} onDelete={() => open({ delete: s })} onNode={async (nodeId) => { try { await updateSession(s, { node_id: nodeId }); } catch (e) { setError(friendly(e)); } }} />)}
+        {visible.map((s) => <SessionCard key={s.id} session={s} atWork={visible.filter(agentIsBusy).length} workspaceName={workspace?.name ?? ""} scope={scope} sessionsKey={sessionsKey} nodes={nodes.data ?? []} nodesError={nodes.isError} selected={s.id === selected?.id} onSelect={() => setSelectedId(s.id)} onSettings={() => open({ settings: s })} arrived={s.id === arrived} onDelete={() => open({ delete: s })} onNew={() => open("session")} onNode={async (nodeId) => { try { await updateSession(s, { node_id: nodeId }); } catch (e) { setError(friendly(e)); } }} />)}
       </div>}
     </div>
     {modal === "workspace" && <NameDialog kind="Workspace" onClose={() => setModal(null)} onSave={async (name) => { const w = await cliApi.createWorkspace(name); await queries.invalidateQueries({ queryKey: workspacesKey }); chooseWorkspace(w.id); setModal(null); }} />}
@@ -138,9 +142,11 @@ function CliWorkspaceScreen({ scope }: { scope: string }) {
   </div>;
 }
 
-function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes, nodesError, selected, onSelect, onSettings, onDelete, onNode }: {
+function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes, nodesError, selected, arrived, onSelect, onSettings, onDelete, onNew, onNode }: {
   session: CliSession; atWork: number; workspaceName: string; scope: string; sessionsKey: (string | undefined)[]; nodes: NodeInfo[]; nodesError: boolean; selected: boolean;
-  onSelect: () => void; onSettings: () => void; onDelete: () => void; onNode: (node: string | null) => Promise<void>;
+  /** Somebody came here for this chat. */
+  arrived: boolean;
+  onSelect: () => void; onSettings: () => void; onDelete: () => void; onNew: () => void; onNode: (node: string | null) => Promise<void>;
 }) {
   const queries = useQueryClient();
   const [draft, setDraft] = useState(EMPTY);
@@ -205,13 +211,16 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   useEffect(end, [end, submitted]);
   const edit = useReplace(draft, setDraft);
   const wait = useWait({ session_id: session.id }, onTurn, (message) => setDraft((now) => unless(now, message)));
+  const commands = useCommands({ session, save: (changes) => cliApi.updateSession(session.id, changes), refresh: onTurn, place: { onNew, clear: true } });
+  const card = useRef<HTMLElement>(null);
+  useEffect(() => { if (arrived) card.current?.scrollIntoView?.({ block: "nearest" }); }, [arrived]);
   const prompt = useReady(session.id, draft);
   const submit = (now: boolean) => {
     if (!prompt || session.archived || nodeBusy) return;
     if (running) { setDraft(EMPTY); void wait(prompt, now); return; }
     setDraft(EMPTY); setSubmitted({ prompt, previousTaskIds: session.tasks.map((task) => task.id) }); onSelect(); send.mutate(prompt);
   };
-  return <section className={`cli-card ${selected ? "selected" : ""}`} aria-label={session.name}>
+  return <section ref={card} className={`cli-card ${selected ? "selected" : ""}`} aria-label={session.name}>
     <header className="cli-card-header">
       <div className="cli-card-title"><button className="cli-session-select" aria-pressed={selected} title={`Select ${session.name}`} onClick={onSelect}>{session.name}</button><span className="cli-token" title={tokens === null ? "The provider has not reported token usage" : "Reported token usage across this session"}>Tokens {tokens === null ? "—" : tokens.toLocaleString()}</span>{tools && <Chip small title={session.settings.agent.workspace ? displayPath(session.settings.agent.workspace) : undefined}>{modeLabel}{session.agent ? ` · ${session.agent.asks === "question" ? "waiting for your answer" : session.agent.status.replace("_", " ")}` : ""}</Chip>}</div>
       <div className="cli-card-actions"><div className="cli-node-picker"><span className="cli-node-label"><StatusDot color={node?.status === "online" ? "var(--success)" : session.node_id ? "var(--warning)" : "var(--text-2)"} />Node</span><select aria-label={`Node for ${session.name}`} title={viaLlm || controllerProvider ? "The selected route or provider determines execution. Change it in session settings." : "Run on this node, or let Lycosa choose"} value={session.node_id ?? ""} disabled={running || session.archived || viaLlm || controllerProvider || nodeBusy || nodesError} onChange={async (e) => { setNodeBusy(true); try { await onNode(e.target.value || null); } finally { setNodeBusy(false); } }}><option value="">{viaLlm ? "From route / account" : controllerProvider ? "Controller" : nodesError ? "Nodes unavailable" : "Auto-select"}</option>{session.node_id && !node && <option value={session.node_id}>Unavailable node</option>}{nodes.map((n) => <option key={n.id} value={n.id} disabled={n.status !== "online"}>{n.name}{n.status !== "online" ? ` (${n.status})` : ""}</option>)}</select></div>{stop && <IconButton icon="stop" label={`Stop ${session.name}`} disabled={agentWorking} onClick={() => void agentAct(stop)} />}<IconButton icon="settings" label={`Settings for ${session.name}`} disabled={running || session.archived} onClick={onSettings} /><IconButton icon="close" label={`Delete ${session.name}`} disabled={running} onClick={onDelete} /></div>
@@ -230,9 +239,10 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
       {send.isError && !discoveredTask && <p className="error-text" role="alert">{friendly(send.error)}{isUnreachable(send.error) ? " — the task may still be running. This session will refresh when the controller reconnects." : ""}</p>}
     </div>
     {session.archived ? <div className="cli-composer cli-archive-note"><Icon name="archive" size={14} />Archived · restore this session to continue.</div> : <form className="cli-composer" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
-      <div className="cli-input-wrap"><span aria-hidden="true">›</span><MessageBox place={session.id} aria-label={`Command for ${session.name}`} rows={1} placeholder={waiting ? waitsFor(session) : running ? "Write the next message…" : tools ? "Tell the agent what to do in the folder…" : "Ask a question or enter an instruction…"} value={draft} disabled={nodeBusy} onChange={setDraft} onSend={submit} /><AttachButton value={draft} onChange={setDraft} disabled={nodeBusy} size={15} /><button type="submit" aria-label={`Send to ${session.name}`} title={`Send to ${session.name}`} disabled={!prompt || nodeBusy}>{running && !prompt ? <Spinner small /> : <Icon name="send" size={15} />}</button></div>
+      <div className="cli-input-wrap"><span aria-hidden="true">›</span><MessageBox place={session.id} menu={commands.menu} aria-label={`Command for ${session.name}`} rows={1} placeholder={waiting ? waitsFor(session) : running ? "Write the next message…" : tools ? "Tell the agent what to do in the folder…" : "Ask a question or enter an instruction…"} value={draft} disabled={nodeBusy} onChange={setDraft} onSend={submit} /><AttachButton value={draft} onChange={setDraft} disabled={nodeBusy} size={15} /><button type="submit" aria-label={`Send to ${session.name}`} title={`Send to ${session.name}`} disabled={!prompt || nodeBusy}>{running && !prompt ? <Spinner small /> : <Icon name="send" size={15} />}</button></div>
       {running && hasContent(draft) && <BoxHint busy steers={tools} />}
     </form>}
+    {commands.windows}
   </section>;
 }
 

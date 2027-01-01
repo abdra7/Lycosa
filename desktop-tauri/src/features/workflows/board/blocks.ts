@@ -1,7 +1,7 @@
 // What the blocks of a workflow are called, and what they do in a few words
 // (ADR-062). The controller checks the same things before it saves one.
 
-import type { BlockConfig, BlockState, BlockType, IfTest, Rhythm } from "../../../api/agentWorkflows";
+import type { BlockConfig, BlockState, BlockType, IfTest, Rhythm, WorkflowAgent } from "../../../api/agentWorkflows";
 import { localTime } from "../../../api/format";
 
 export const BLOCKS: Record<BlockType, { label: string; icon: string; help: string }> = {
@@ -91,3 +91,6 @@ export function blockNews(block: BlockState): string {
   if (last.status !== "succeeded") return `Failed: ${short(last.at)}`;
   return block.type === "if" ? `Last time: ${last.output === "yes" ? "Yes" : "No"}` : `Last answer: ${short(last.at)}`;
 }
+
+/** What the schedule or webhook at the start asks for: a run by hand begins with it. */
+export const triggerText = (cards: (WorkflowAgent | undefined)[]) => cards.flatMap((c) => (c?.block && "text" in c.block.config ? [c.block.config.text] : []))[0] ?? "";

@@ -381,6 +381,22 @@ details.expander > .expander-body { padding: 12px 14px; }
 .message-long.muted { color: var(--text-2); }
 .message-long svg { flex: none; }
 
+/* the list over a box while an @ or a / is typed (ChoiceMenu) */
+:is(.wf-composer, .cli-input-wrap, .wf-prompt, .group-box, .field):has(> .choices) { position: relative; }
+.choices { position: absolute; left: 0; right: 0; bottom: calc(100% + 7px); z-index: 8; max-height: min(330px, 50vh); overflow: auto; padding: 5px; border: 1px solid var(--border); border-radius: 12px; background: var(--popup); box-shadow: var(--shadow); font: 13.5px/1.4 "Segoe UI", system-ui, sans-serif; color: var(--text); text-align: start; }
+.wf-prompt > .choices { right: auto; width: 340px; }
+.choice { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 5px 10px; border-radius: 8px; cursor: pointer; }
+.choice > :is(svg, strong, .kbd) { flex: none; }
+.choice > strong { max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choice > svg { color: color-mix(in srgb, var(--agent, var(--text-2)) 72%, var(--text)); }
+.choice[aria-selected="true"] { background: var(--popup-hover); }
+.choice .kbd { margin-inline-start: auto; padding: 1px 6px; border: 1px solid var(--border); border-radius: 5px; font-size: 11px; color: var(--text-2); }
+.choice-head { margin: 0; padding: 6px 10px 3px; font-size: 12px; color: var(--text-2); }
+.choice-note { display: flex; align-items: center; gap: 7px; margin: 0; padding: 7px 10px; }
+.choice-note.too { color: var(--error-text); }
+.choice-note svg { flex: none; }
+.said { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
 /* pictures in a box, and in a message that was sent */
 .attach { flex: none; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 10px; padding: 7px 7px 9px 0; }

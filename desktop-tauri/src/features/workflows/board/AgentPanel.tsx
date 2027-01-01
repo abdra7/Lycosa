@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
-import { agentProblem, agentState, answersFrom, modelLabel, type AgentFields, type AgentRun, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { agentProblem, agentState, agentWorkflowApi, answersFrom, modelLabel, type AgentFields, type AgentRun, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { attachmentsOf, EMPTY } from "../../../api/attachments";
 import { agentIsBusy, sessionIsRunning, stopOf, usesTools, waitsFor } from "../../../api/cli";
 import { api } from "../../../api/client";
@@ -21,6 +21,7 @@ import { useWait, WaitingList } from "../../../components/message/WaitingList";
 import { useEnd } from "../../../components/useEnd";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
+import { useCommands } from "../../commands/useCommands";
 import { TaskList, useAnswers } from "../../tasks/AgentAsks";
 import { AGENT_MODES, AgentEventRow, BackgroundCommands, editsOf, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints, withThoughts } from "../../tasks/AgentTimeline";
 import { RunHere } from "../../tasks/RunHere";
@@ -136,6 +137,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   useEffect(end, [end, agent.id, sent]);
   const edit = useReplace(draft, setDraft);
   const wait = useWait({ session_id: agent.id }, refresh, (message) => setDraft((now) => unless(now, message)));
+  const commands = useCommands({ session: agent, save: (changes) => agentWorkflowApi.updateAgent(agent.id, changes), refresh, place: { clear: true } });
   const prompt = useReady(agent.id, draft);
   const submit = (now: boolean) => {
     if (!prompt) return;
@@ -163,7 +165,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
           {problem.again && <Button variant="outlined" icon="refresh" onClick={onAgain}>Run again from here</Button>}
         </div>}
         <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
-          <MessageBox place={agent.id} aria-label={`Message to ${agent.name}`} rows={2} value={draft} placeholder={waiting ? waitsFor(agent) : busy ? "Write the next message…" : "Ask the agent to continue, modify, or provide more details…"}
+          <MessageBox place={agent.id} menu={commands.menu} aria-label={`Message to ${agent.name}`} rows={2} value={draft} placeholder={waiting ? waitsFor(agent) : busy ? "Write the next message…" : "Ask the agent to continue, modify, or provide more details…"}
             onChange={setDraft} onSend={submit} />
           <div className="row">
             <AttachButton value={draft} onChange={setDraft} />
@@ -172,6 +174,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
           </div>
         </form>
       </section>
+      {commands.windows}
       <After {...{ agent, agents, run, onSelect, onConnect, onDisconnect, onAddNext }} />
       <Before {...{ agent, agents, run, onSelect, onConnect, onDisconnect }} />
       <section>

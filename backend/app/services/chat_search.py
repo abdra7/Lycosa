@@ -34,6 +34,7 @@ class Found(BaseModel):
     place: str  # its name
     session_id: uuid.UUID | None  # the chat in it; a group is one itself
     chat: str
+    archived: bool = False
     mine: bool  # the user wrote it, not a model
     text: str  # around the first word
     at: datetime
@@ -84,6 +85,7 @@ def _found(
         place=place.name,
         session_id=chat.id,
         chat=chat.name,
+        archived=chat.archived,
         mine=mine,
         text=_around(text, word),
         at=aware(at),

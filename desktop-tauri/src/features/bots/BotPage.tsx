@@ -21,12 +21,12 @@ export type BotTab = "chat" | "overview" | "settings";
 const TABS: { value: BotTab; label: string }[] = [{ value: "chat", label: "Chat" }, { value: "overview", label: "Overview" }, { value: "settings", label: "Settings" }];
 
 /** One bot: its chats, what it is and may do, and its settings. */
-export function BotPage({ botId, first }: { botId: string; first: BotTab }) {
+export function BotPage({ botId, first, chatId = null }: { botId: string; first: BotTab; /** The chat that is open at first; else the newest. */ chatId?: string | null }) {
   const nav = useNav();
   const queries = useQueryClient();
   const actions = useBotActions();
   const [tab, setTab] = useState<BotTab>(first);
-  const [chosen, setChosen] = useState<string | null>(null);
+  const [chosen, setChosen] = useState<string | null>(chatId);
   const sending = useSending(botId, setChosen);
   const asked = chosen === NEW ? null : chosen;
   const page = useQuery({

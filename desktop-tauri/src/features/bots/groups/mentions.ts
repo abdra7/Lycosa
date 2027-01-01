@@ -1,4 +1,5 @@
-// The @ in a message: finding names in a text, and the list while one is typed. The rule is
+// The @ in a message: finding names in a text. What is typed right now: components/message/
+// typing.ts. The rule is
 // the controller's (backend/app/services/group_turns.py): the longest name first, upper and
 // lower case the same, and never inside a word or a mail address.
 
@@ -34,17 +35,6 @@ export function directionOf(text: string, bots: readonly Named[]): "rtl" | "ltr"
   const words = pieces(text, bots).filter((p) => p.bot === null).map((p) => p.text).join(" ");
   const first = /\p{L}/u.exec(words)?.[0];
   return first ? (RIGHT.test(first) ? "rtl" : "ltr") : "auto";
-}
-
-/** What is being typed at the cursor: a name after an @, or an action after a / at the
- * very beginning. `from`: where it starts. */
-export function typing(text: string, cursor: number): { kind: "@" | "/"; from: number; search: string } | null {
-  const before = text.slice(0, cursor);
-  if (/^\/\S*$/.test(before)) return { kind: "/", from: 0, search: before.slice(1).toLowerCase() };
-  const at = before.lastIndexOf("@");
-  if (at < 0 || (at > 0 && /[A-Za-z0-9._%+-]/.test(before[at - 1]!))) return null;
-  const search = before.slice(at + 1);
-  return search.length <= 60 && !/[\n@]/.test(search) ? { kind: "@", from: at, search: search.toLowerCase() } : null;
 }
 
 /** The bots whose name begins with what was typed, or has a word that does. */

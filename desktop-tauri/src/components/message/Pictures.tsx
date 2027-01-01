@@ -11,6 +11,7 @@ import { useSeen } from "../useSeen";
 import { ready } from "./draft";
 import { ACCEPTED, asPicture, freeName, srcOf } from "./picture";
 import { PictureEditor } from "./PictureEditor";
+import { isCommand } from "./typing";
 
 const picturesOf = (draft: Message) => draft.pasted.filter(isPicture);
 
@@ -133,9 +134,9 @@ export function usePictureNote(place: string | undefined, draft: Message): { tex
 }
 const inWords = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 
-/** What a click on Send would send, or null: nothing is there, it is too long, or nobody sees
- * its picture. */
-export function useReady(place: string | undefined, draft: Message): Message | null {
-  const blocked = usePictureNote(place, draft)?.blocked;
+/** What a click on Send would send, or null: nothing is there, it is too long, nobody sees its
+ * picture, or it is a command. `commands`: this box has them. */
+export function useReady(place: string | undefined, draft: Message, commands = true): Message | null {
+  const blocked = usePictureNote(place, draft)?.blocked || (commands && isCommand(draft.text));
   return blocked ? null : ready(draft);
 }

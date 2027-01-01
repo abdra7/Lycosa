@@ -83,6 +83,8 @@ export const cliApi = {
     request<CliSession>("POST", `/workspaces/${enc(workspace)}/sessions`, { name, settings }),
   updateSession: (id: string, changes: Partial<Pick<CliSession, "name" | "archived" | "node_id" | "settings">>) =>
     request<CliSession>("PATCH", `/sessions/${enc(id)}`, changes),
+  /** Its model forgets what was said; the user still sees it. */
+  clear: (id: string) => request<CliSession>("POST", `/sessions/${enc(id)}/clear`),
   deleteSession: (id: string) => request<null>("DELETE", `/sessions/${enc(id)}`),
   send: (id: string, message: Message) => request<TaskInfo>("POST", `/sessions/${enc(id)}/tasks`, asBody("prompt", message), 11 * 60_000),
   /** Ends the plain answer that is being written. */
@@ -92,6 +94,19 @@ export const cliApi = {
   /** A command of an answer, after the user's yes. Its output comes into the timeline. */
   run: (id: string, command: string) => request<CliSession>("POST", `/sessions/${enc(id)}/agent/commands`, { command }),
 };
+
+/** A message in one of the user's chats that has the words he looked for (ADR-091). */
+export interface FoundMessage extends ChatPlace { chat: string; place: string; mine: boolean; text: string; at: string }
+/** Where a chat is: in the CLI, with a bot, of a workflow's agent, or of a group of bots. */
+export interface ChatPlace { kind: "session" | "bot" | "agent" | "group"; place_id: string; session_id: string | null; archived?: boolean }
+export const searchChats = (words: string) => send<FoundMessage[]>({ method: "GET", path: "/api/v1/cli/search", query: [["q", words]] });
+
+/** One of a provider's own commands, as the provider names it itself. */
+export interface ProviderCommand { name: string; description: string }
+const ofAccount = (id: string) => `/api/v1/llm/accounts/${enc(id)}/commands`;
+export const accountCommands = (id: string) => send<ProviderCommand[]>({ method: "GET", path: ofAccount(id), timeoutMs: 60_000 });
+/** The provider's own program does it. No model is asked. */
+export const runAccountCommand = (id: string, name: string) => send<{ text: string }>({ method: "POST", path: `${ofAccount(id)}/${enc(name)}`, timeoutMs: 60_000 });
 
 export const taskIsRunning = (task: TaskInfo) => ["queued", "assigned", "running"].includes(task.status);
 /** In a composer, while the agent waits for its user. */

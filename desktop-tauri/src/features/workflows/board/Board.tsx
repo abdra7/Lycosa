@@ -11,11 +11,13 @@ import { useLlmRouting, useNodes } from "../../../api/queries";
 import { routeFor } from "../../../api/types";
 import { Icon } from "../../../components/icons";
 import { Button, IconButton, Spinner, useConfirm, useOutsideClick } from "../../../components/ui";
+import { useArrival } from "../../../state/nav";
 import { useToast } from "../../../state/toast";
 import { SessionSettings } from "../../tasks/SessionSettings";
 import { openedKey, remember, remembered } from "../opened";
 import { AgentCard, BlockCard } from "./AgentCard";
 import { AgentPanel, type PanelTab } from "./AgentPanel";
+import { triggerText } from "./blocks";
 import { BlockPanel } from "./BlockPanel";
 import { Canvas } from "./Canvas";
 import { ColorPicker } from "./color";
@@ -24,9 +26,6 @@ import { FlowStrip } from "./FlowStrip";
 import { CARD_W, following, layout, sideOf } from "./layout";
 import { SOFTWARE_TEAM } from "./template";
 import { keys, useBoard } from "./useBoard";
-
-/** What the schedule or webhook at the start asks for: a run by hand begins with it. */
-const triggerText = (cards: (WorkflowAgent | undefined)[]) => cards.flatMap((c) => (c?.block && "text" in c.block.config ? [c.block.config.text] : []))[0] ?? "";
 
 type Modal =
   | { kind: "workflow" } | { kind: "rename" } | { kind: "runs" }
@@ -85,6 +84,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
 
   const choose = (id: string) => { setFlowId(id); remember(openedKey(scope), id); setSelectedId(null); setFolded(new Set()); setMenu(null); setMenuFor(null); };
   const select = (id: string | null, to: PanelTab = "chat") => { setSelectedId(id); setTab(to); setMenuFor(null); };
+  useArrival("agent", (chat) => { choose(chat.place_id); if (chat.session_id) select(chat.session_id); });
   const open = (next: Modal) => { setModal(next); setMenu(null); setMenuFor(null); };
   const attempt = async (fn: () => Promise<unknown>) => {
     try { await fn(); } catch (e) { toast.show(friendly(e), "error"); } finally { void refresh(); }

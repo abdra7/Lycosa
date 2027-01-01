@@ -1,13 +1,15 @@
-import { useLayoutEffect, useRef, useState, type ClipboardEvent, type ComponentProps, type KeyboardEvent, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ClipboardEvent, type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 
 import { EMPTY, inBrackets, isText, type Message, type PastedText } from "../../api/attachments";
 import { useToast } from "../../state/toast";
 import { Icon } from "../icons";
+import type { MenuApi, MenuKeys } from "./ChoiceMenu";
 import { asFile, beside, GAP, hasContent, nameIn, named, places, readBack, repaired, shown, sizeIn, tooLong, type Place } from "./draft";
 import { aboutFile, PastedDialog } from "./PastedFile";
 import { DraftPictures, useDropped, usePictureNote } from "./Pictures";
 import { MAX_STASHED, useReplace, useStash } from "./stash";
 import { StashTab } from "./StashTab";
+import { typing, type Typed } from "./typing";
 
 type Own = "value" | "onChange" | "onSelect" | "ref";
 
@@ -15,7 +17,7 @@ type Own = "value" | "onChange" | "onSelect" | "ref";
  * long pasted text becomes a file in it (ADR-088). Pictures stand above the text: pasted,
  * dropped or from the `AttachButton` beside it (ADR-090). Enter sends where `onSend` is given, and
  * Ctrl + Enter too, with `now`. Ctrl + S puts the draft aside, or brings the last one back. */
-export function MessageBox({ value, onChange, onSend, onCursor, box, place, onKeyDown, ...rest }: {
+export function MessageBox({ value, onChange, onSend, onCursor, box, place, menu, onKeyDown, ...rest }: {
   value: Message;
   onChange: (message: Message) => void;
   onSend?: (now: boolean) => void;
@@ -24,6 +26,8 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, place, onKe
   box?: RefObject<HTMLTextAreaElement | null>;
   /** The session, group or workflow that it writes to. */
   place?: string;
+  /** The list while an @ or a / is typed, made of a `ChoiceMenu`. */
+  menu?: (typed: Typed, api: MenuApi) => ReactNode;
 } & Omit<ComponentProps<"textarea">, Own>) {
   const own = useRef<HTMLTextAreaElement>(null);
   const field = box ?? own;
@@ -39,6 +43,19 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, place, onKe
   const replace = useReplace(value, onChange);
   const { attach, over } = useDropped(field, value, onChange);
   const note = usePictureNote(place, value);
+  const [cursor, setCursor] = useState(text.length);
+  const [closed, setClosed] = useState<string | null>(null); // the text at which Esc closed the menu
+  const keys = useRef<MenuKeys>(null);
+  const typed = menu && closed !== text ? typing(text, cursor) : null;
+  const put = (now: string, at: number) => {
+    onChange(readBack(now, pasted.current));
+    setCursor(at);
+    onCursor?.(at);
+    jump.current = at;
+    field.current?.focus();
+  };
+  const done = () => { if (typed) put(text.slice(0, typed.from) + text.slice(cursor), typed.from); };
+  const clip = () => field.current?.closest("form")?.querySelector<HTMLButtonElement>(".attach")?.click();
   const aside = async () => {
     const draft = { text: value.text, pasted: named(value) };
     if (!hasContent(draft)) { const last = stash.list[0]; if (last) onChange(stash.take(last.id)!.message); return; }
@@ -58,7 +75,9 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, place, onKe
     const whole = repaired(text, now, pasted.current);
     if (whole) jump.current = whole.cursor;
     onChange(readBack(whole?.text ?? now, pasted.current));
-    onCursor?.(whole?.cursor ?? field.current?.selectionStart ?? now.length);
+    const at = whole?.cursor ?? field.current?.selectionStart ?? now.length;
+    setCursor(at);
+    onCursor?.(at);
   };
   const select = () => {
     const el = field.current!;
@@ -66,6 +85,7 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, place, onKe
     const [start, end] = [beside(from, last.current, files), beside(to, last.current, files)];
     if (start !== from || end !== to) el.setSelectionRange(from === to ? start : Math.min(start, end), from === to ? start : Math.max(start, end), el.selectionDirection);
     last.current = el.selectionDirection === "backward" ? start : end;
+    setCursor(start);
     onCursor?.(start);
   };
   const paste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
@@ -81,6 +101,10 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, place, onKe
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     onKeyDown?.(e);
     if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+    if (typed && keys.current) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setClosed(text); return; }
+      if (keys.current.onKey(e)) { e.preventDefault(); return; }
+    }
     // the place of the key, not its letter: on an Arabic keyboard it writes another one
     if (e.code === "KeyS" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { e.preventDefault(); void aside(); return; }
     const el = e.currentTarget;
@@ -91,11 +115,11 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, place, onKe
     else if (e.key === "Enter" && !e.shiftKey && onSend) { e.preventDefault(); onSend(e.ctrlKey || e.metaKey); }
   };
   const problem = tooLong(value);
-  return <><div className="message-box">
+  return <>{typed && <Menu of={menu!} typed={typed} field={field} keys={keys} put={put} done={done} clip={clip} />}<div className="message-box">
     {over && <p className="message-drop"><Icon name="gallery" size={18} />Drop the picture here</p>}
     <DraftPictures value={value} onChange={onChange} onClose={() => field.current?.focus()} />
     <div className="message-field">
-      <textarea dir="auto" {...rest} ref={field} className={files.length ? "has-files" : undefined} value={text} aria-invalid={problem ? true : undefined}
+      <textarea dir="auto" {...(menu ? { role: "combobox", "aria-expanded": false, "aria-autocomplete": "list" as const } : {})} {...rest} ref={field} className={files.length ? "has-files" : undefined} value={text} aria-invalid={problem ? true : undefined}
         onChange={(e) => write(e.target.value)} onSelect={select} onPaste={paste} onKeyDown={key} />
       {files.length > 0 && <Over text={text} files={files} dir={rest.dir ?? "auto"} onOpen={setOpen} />}
     </div>
@@ -104,6 +128,8 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, place, onKe
     {open && <PastedDialog file={open} onClose={() => { setOpen(null); field.current?.focus(); }} />}
   </div><StashTab stash={stash} onTake={(message) => { replace(message); field.current?.focus(); }} /></>;
 }
+
+const Menu = ({ of, typed, ...api }: { of: (typed: Typed, api: MenuApi) => ReactNode; typed: Typed } & MenuApi) => <>{of(typed, api)}</>;
 
 /** The same text, letter for letter on the field's own, with the files drawn as files. */
 function Over({ text, files, dir, onOpen }: { text: string; files: Place[]; dir: string; onOpen: (file: PastedText) => void }) {
