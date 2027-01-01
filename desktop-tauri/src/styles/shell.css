@@ -79,6 +79,29 @@
 .empty-card > svg { color: var(--text-2); }
 .empty-card .btn { margin-top: 8px; }
 
+/* cards to pick from: bots, the agents of a workflow */
+.pick-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(226px, 1fr)); gap: 14px; }
+.pick-card { position: relative; min-width: 0; display: flex; flex-direction: column; min-height: 184px; padding: 15px 16px 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--glass); transition: border-color var(--fast) var(--ease); }
+.pick-card:hover { border-color: var(--text-2); }
+.pick-card.chosen { border-color: var(--link); box-shadow: 0 0 0 1px var(--link); }
+.pick-card > header { display: flex; align-items: flex-start; }
+.pick-card .wf-avatar { width: 40px; height: 40px; }
+.pick-card h3 { margin: 12px 0 4px; font-size: 14.5px; min-width: 0; }
+.pick-card h3 button { display: block; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; text-align: start; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.pick-card h3 button::after { content: ""; position: absolute; inset: 0; border-radius: 16px; }
+.pick-card h3 button:focus-visible { outline: none; }
+.pick-card h3 button:focus-visible::after { outline: 2px solid var(--link); outline-offset: 2px; }
+.pick-card > p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.pick-card footer { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: auto; padding-top: 12px; }
+.pick-card footer > * { max-width: 100%; }
+.pick-card > header > :is(.menu-button, .btn) { position: relative; z-index: 1; }
+.pick-card .menu-button .icon-btn { width: 30px; height: 30px; margin: -4px -6px 0 0; }
+.pick-card > header .btn { min-height: 28px; padding: 0 12px; margin-right: 10px; }
+.pick-card.new { align-items: center; justify-content: center; gap: 6px; border-style: dashed; background: none; color: var(--text-2); font-size: 13.5px; cursor: pointer; }
+.pick-card.new:hover { color: var(--text); }
+.wf-chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--chosen); color: color-mix(in srgb, var(--link) 72%, var(--text)); font-size: 12px; white-space: nowrap; }
+.wf-chip svg { flex: none; }
+
 /* the cards at the right */
 .right-cards { grid-area: 2 / 4; width: 296px; min-height: 0; overflow: auto; margin: 14px 16px 14px 0; display: flex; flex-direction: column; gap: 14px; }
 .right-cards.over { position: fixed; z-index: 40; right: 0; top: 46px; bottom: 0; overflow: visible; pointer-events: none; animation: fade var(--fast) var(--ease); }

@@ -83,8 +83,6 @@
 .wf-purpose { font-size: 12.5px; line-height: 1.4; height: 35px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .wf-meta { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-2); min-width: 0; height: 22px; white-space: nowrap; }
 .wf-meta .link-button { display: inline-flex; align-items: center; gap: 4px; }
-.wf-chip { display: inline-flex; align-items: center; gap: 5px; min-width: 0; height: 22px; padding: 0 9px; border-radius: 999px; background: var(--chosen); color: color-mix(in srgb, var(--link) 72%, var(--text)); font-size: 12px; white-space: nowrap; }
-.wf-chip svg { flex: none; }
 .wf-chip.short { flex: none; }
 .wf-card .limit { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
 .wf-card .limit-bar { flex: 1; }
@@ -183,8 +181,6 @@
 .wf-percent:hover { color: var(--text); }
 .wf-card-menu { right: auto; width: 236px; max-height: calc(100% - 16px); overflow: auto; cursor: default; z-index: 20; }
 
-.wf-up { display: inline-flex; transform: rotate(180deg); }
-
 /* choose a color */
 .wf-colors { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 8px; }
 .wf-swatch, .menu .wf-swatch { position: relative; width: 32px; height: 32px; flex: none; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--text) 22%, transparent); background: var(--agent); color: var(--agent-ink); cursor: pointer; }
@@ -204,20 +200,8 @@
 .wf-every { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .wf-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; align-items: center; }
 
-/* the agents as cards */
-.wf-agent-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(222px, 1fr)); gap: 14px; }
-.wf-agent-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-height: 176px; padding: 16px; border: 1px solid var(--line); border-radius: 16px; background: var(--glass); text-align: start; cursor: pointer; }
-.wf-agent-card:hover { border-color: var(--text-2); }
-.wf-agent-card[aria-pressed="true"] { border-color: var(--link); box-shadow: 0 0 0 1px var(--link); }
-.wf-agent-card strong { margin-top: 6px; font-size: 14.5px; overflow-wrap: anywhere; }
-.wf-agent-job { font-size: 13px; color: var(--text-2); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.wf-agent-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: auto; padding-top: 6px; max-width: 100%; }
-.wf-agent-chips > * { height: 22px; max-width: 100%; }
-.wf-agent-card.new { align-items: center; justify-content: center; border-style: dashed; background: none; color: var(--text-2); font-size: 13.5px; }
-.wf-agent-card.new:hover { color: var(--text); }
-/* beside them, and not over them */
+/* the agents as a page: beside the open one, and not under it */
 .wf-screen:has(> .wf-panel) .wf-agents { margin-right: 360px; }
-.tabs button[aria-pressed="true"] { border-color: transparent; background: var(--chosen); color: var(--text); font-weight: 600; }
 
 /* one agent, over the board at the right */
 .wf-panel { position: absolute; z-index: 3; top: 14px; right: 16px; bottom: 14px; width: 344px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 18px; background: var(--popup); box-shadow: var(--float); overflow: hidden; }

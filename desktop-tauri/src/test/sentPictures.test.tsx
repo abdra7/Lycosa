@@ -99,7 +99,7 @@ describe("a picture in the box", () => {
     renderApp(signedIn().route("GET /api/v1/bots", [bot]).route("GET /api/v1/bots/b1", { bot, chats: [] }).route("GET /api/v1/cli/picture-readers/b1", [{ name: "Support", sees: false, goes_to: null }]));
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: "Bots" }));
-    await user.click(await screen.findByText("Support"));
+    await user.click(within(await screen.findByRole("article", { name: "Support" })).getByRole("button", { name: "Support" }));
     const box = await screen.findByLabelText("Message to Support");
     await user.upload(box.closest("form")!.querySelector<HTMLInputElement>("input[type=file]")!, file("screen.png"));
     expect(await screen.findByText(/^This model can't see pictures/)).toBeInTheDocument();

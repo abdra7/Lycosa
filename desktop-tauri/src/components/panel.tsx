@@ -45,7 +45,7 @@ export function PanelRow({ label, about, dot, icon, end, current, title, descrip
     <button type="button" className="panel-row" aria-current={current ? "page" : undefined} aria-description={description} title={title} onClick={onClick}>
       {dot ? <StatusDot color={dot} /> : icon && <Icon name={icon} size={17} />}
       <span className="grow ellipsis"><bdi>{label}</bdi>{about && <>{" "}<span className="muted">· {about}</span></>}</span>
-      {end !== undefined && <span className="panel-end small muted">{end}</span>}
+      {end !== undefined && <>{" "}<span className="panel-end small muted">{end}</span></>}
     </button>
     {menu}
   </div>;

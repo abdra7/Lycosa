@@ -294,6 +294,7 @@ details.expander > .expander-body { padding: 12px 14px; }
 .page { padding: 16px 20px; }
 .page-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .menu { position: absolute; right: 0; top: calc(100% + 4px); min-width: 220px; background: var(--popup); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; z-index: 40; }
+.turned { display: inline-flex; transform: rotate(180deg); }
 .menu.floating { position: fixed; z-index: 70; right: auto; max-width: min(300px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; }
 .menu.floating > div + div { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }
 .menu button:disabled { opacity: .45; cursor: default; }
@@ -359,7 +360,7 @@ details.expander > .expander-body { padding: 12px 14px; }
 .paste { display: inline-flex; align-items: baseline; gap: 4px; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; color: var(--link); direction: ltr; unicode-bidi: isolate; white-space: nowrap; cursor: pointer; border-radius: 4px; }
 .paste svg { align-self: center; flex: none; }
 .paste u, .message-file u { text-underline-offset: 3px; }
-.paste small { font-size: .85em; color: var(--text-2); }
+.paste small { font-size: max(12px, .85em); color: var(--text-2); }
 .paste-text { margin: 0; max-height: 60vh; overflow: auto; overflow-wrap: anywhere; }
 .message-box { flex: 1; min-width: 0; max-height: var(--box-height, 160px); overflow-y: auto; }
 .message-field { position: relative; display: grid; }

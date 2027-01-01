@@ -12,13 +12,12 @@ import "../../styles/bot-groups.css";
  * tab and the open group stay when a bot is opened and closed. */
 export function BotsScreen() {
   const nav = useNav();
-  const [all, setAll] = useState(false);
   const [tab, setTab] = useState<BotsTab>("bots");
   const [group, setGroup] = useState<string | null>(null);
   useArrival("group", (chat) => { setTab("groups"); setGroup(chat.place_id); });
   return (
     <div className="bots">
-      {nav.view?.kind === "bot" ? <BotPage key={`${nav.view.botId} ${nav.view.chatId ?? ""}`} botId={nav.view.botId} first={nav.view.tab ?? "chat"} chatId={nav.view.chatId} /> : <BotsHome all={all} onAll={setAll} tab={tab} onTab={setTab} group={group} onGroup={setGroup} />}
+      {nav.view?.kind === "bot" ? <BotPage key={`${nav.view.botId} ${nav.view.chatId ?? ""}`} botId={nav.view.botId} first={nav.view.tab ?? "chat"} chatId={nav.view.chatId} /> : <BotsHome tab={tab} onTab={setTab} group={group} onGroup={setGroup} />}
     </div>
   );
 }

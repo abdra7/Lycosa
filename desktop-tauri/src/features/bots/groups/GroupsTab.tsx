@@ -11,6 +11,7 @@ import { useReplace } from "../../../components/message/stash";
 import { useUnsent } from "../../../components/message/unsent";
 import { useWait } from "../../../components/message/WaitingList";
 import { Button, Spinner } from "../../../components/ui";
+import { Inspector } from "../../shell/slots";
 import { AddBotDialog } from "./GroupDialog";
 import { GroupComposer } from "./GroupComposer";
 import { GroupHead } from "./GroupHead";
@@ -29,12 +30,10 @@ export function GroupsTab({ groups, bots, open, onOpen, onNewGroup, onNewBot, on
   if (!open) {
     const few = (bots.data?.length ?? 0) < 2;
     return (
-      <div className="bots-empty">
-        <span className="wf-avatar big"><Icon name="chat" size={24} /></span>
-        <div className="grow">
-          <h3>You have no group chat yet</h3>
-          <p className="muted">In a group chat several of your bots read the same messages and answer one after the other, and nothing happens on your computer without your yes.{few ? " It needs at least two bots." : ""}</p>
-        </div>
+      <div className="card empty-card">
+        <Icon name="chat" size={36} />
+        <h3>You have no group chat yet</h3>
+        <p className="muted">In a group chat several of your bots read the same messages and answer one after the other, and nothing happens on your computer without your yes.{few ? " It needs at least two bots." : ""}</p>
         {few ? <div className="row wrap"><Button variant="outlined" icon="grid" onClick={onTemplates}>Templates</Button><Button icon="add" onClick={onNewBot}>New Bot</Button></div>
           : <Button icon="add" onClick={onNewGroup}>New Group Chat</Button>}
       </div>
@@ -67,7 +66,7 @@ function GroupChat({ id, groups, bots, onOpen, onNewGroup, onSettings }: { id: s
         <Transcript page={page.data} works={works} acting={acting} act={act} onOlder={older} refresh={page.refetch} onEdit={edit} />
         <GroupComposer group={group} question={page.data.question} works={works} value={draft} onChange={setDraft} onSend={(message, now) => void send(message, now)} onStop={stop} onSettings={onSettings} />
       </div>
-      <GroupSide page={page.data} open={side} onClose={() => setSide(false)} onAdd={() => setAdding(true)} />
+      <Inspector><GroupSide page={page.data} open={side} onClose={() => setSide(false)} onAdd={() => setAdding(true)} /></Inspector>
       {adding && <AddBotDialog group={group} bots={bots} onClose={() => setAdding(false)} onAdd={async (participants) => { if (await act(() => groupApi.update(id, { participants }))) setAdding(false); }} />}
     </section>
   );

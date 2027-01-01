@@ -1,14 +1,14 @@
-import { useRef, useState, type KeyboardEvent } from "react";
-
 import type { Group } from "../../../api/botGroups";
 import { Icon } from "../../../components/icons";
-import { Button, useOutsideClick } from "../../../components/ui";
+import { MenuButton } from "../../../components/menu";
+import { Button } from "../../../components/ui";
+import { TopTitle } from "../../shell/slots";
 import { StateChip } from "../../workflows/board/AgentCard";
 import { colorStyle } from "../../workflows/board/color";
 import { botIcon } from "../look";
 import { STATES } from "./words";
 
-/** The group's name, which opens the list of groups, and its bots with what they do now. */
+/** The group and its bots with what they do now. In the top bar its name opens the list of groups. */
 export function GroupHead({ group, groups, works, acting, side, onOpen, onNewGroup, onStop, onInvite, onSide }: {
   group: Group; groups: Group[]; works: boolean; acting: boolean; side: boolean;
   onOpen: (id: string) => void; onNewGroup: () => void; onStop: () => void; onInvite: () => void; onSide: () => void;
@@ -16,8 +16,12 @@ export function GroupHead({ group, groups, works, acting, side, onOpen, onNewGro
   const count = group.members.length;
   return (
     <header className="group-head">
+      <TopTitle><MenuButton className="title-pill" label={`Group chat: ${group.name}`} title="Your groups" groups={[
+        // the open group has its newest name; the list is asked less often
+        { title: "Your groups", items: [...groups.map((g) => ({ icon: "chat", label: g.id === group.id ? group.name : g.name, chosen: g.id === group.id, run: () => onOpen(g.id) })), { icon: "add", label: "New Group Chat", run: onNewGroup }] },
+      ]}><Icon name="chat" size={15} /><strong className="ellipsis"><bdi>{group.name}</bdi></strong><span className="muted">group chat</span><Icon name="chevron" size={13} /></MenuButton></TopTitle>
       <div className="group-title">
-        <Names group={group} groups={groups} onOpen={onOpen} onNewGroup={onNewGroup} />
+        <h2 className="ellipsis own-direction" title={group.name}>{group.name}</h2>
         <span className="muted group-count">{count === 1 ? "1 bot" : `${count} bots`} in this chat</span>
         <span className="spacer" />
         {works && <Button variant="outlined" icon="stop" disabled={acting} title="No other bot answers, and the one at work ends" onClick={onStop}>Stop</Button>}
@@ -32,36 +36,5 @@ export function GroupHead({ group, groups, works, acting, side, onOpen, onNewGro
         <li><Button variant="outlined" icon="add" onClick={onInvite}>Invite Bot</Button></li>
       </ul>
     </header>
-  );
-}
-
-function Names({ group, groups, onOpen, onNewGroup }: { group: Group; groups: Group[]; onOpen: (id: string) => void; onNewGroup: () => void }) {
-  const [open, setOpen] = useState(false);
-  const ref = useOutsideClick<HTMLDivElement>(() => setOpen(false));
-  const button = useRef<HTMLButtonElement>(null);
-  const onKey = (e: KeyboardEvent) => {
-    if (!open) return;
-    if (e.key === "Escape" || e.key === "Tab") {
-      setOpen(false);
-      if (e.key === "Escape") button.current?.focus();
-    }
-    const move = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (!move) return;
-    e.preventDefault();
-    const all = [...ref.current!.querySelectorAll<HTMLElement>('[role^="menuitem"]')];
-    all[(all.indexOf(document.activeElement as HTMLElement) + move + all.length) % all.length]?.focus();
-  };
-  // the open group has its newest name; the list is asked less often
-  const listed = groups.map((g) => (g.id === group.id ? group : g));
-  return (
-    <div className="group-names" ref={ref} onKeyDown={onKey}>
-      <h2><button type="button" ref={button} aria-haspopup="menu" aria-expanded={open} title="Your groups" onClick={() => setOpen(!open)}><span className="ellipsis own-direction">{group.name}</span><Icon name="chevron" size={16} /></button></h2>
-      {open && (
-        <div className="menu" role="menu" aria-label="Your groups">
-          {listed.map((g) => <button key={g.id} type="button" role="menuitemradio" aria-checked={g.id === group.id} autoFocus={g.id === group.id} onClick={() => { setOpen(false); onOpen(g.id); }}><span className="group-tick">{g.id === group.id && <Icon name="check" size={16} />}</span><span className="ellipsis own-direction">{g.name}</span></button>)}
-          <button type="button" role="menuitem" className="group-menu-new" onClick={() => { setOpen(false); onNewGroup(); }}><span className="group-tick"><Icon name="add" size={16} /></span>New Group Chat</button>
-        </div>
-      )}
-    </div>
   );
 }

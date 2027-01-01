@@ -50,9 +50,9 @@ const url = `/api/v1/bots/groups/${EXAMPLE.group.id}`;
 const box = () => screen.findByRole("combobox", { name: /Message to/ });
 
 describe("the tabs", () => {
-  it("shows New until there is a group, and says what one is, without an invented one", async () => {
+  it("says what a group is, without an invented one", async () => {
     const user = await open(withGroup(null));
-    expect(screen.getByRole("tab", { name: "Group Chat New" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Group Chat" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText(/several of your bots read the same messages/)).toBeInTheDocument();
     expect(screen.queryByText("Weekly report")).toBeNull();
     expect(screen.queryByRole("button", { name: "Group Settings" })).toBeNull();
@@ -69,7 +69,7 @@ describe("the tabs", () => {
   it("keeps the tab and the group when a bot is opened and closed", async () => {
     const page = { bot: BOTS[0], chats: [], chat: null };
     const user = await open(withGroup(IDLE).route("GET /api/v1/bots/:id", (_: unknown, [id]: string[]) => (id === "groups" ? [IDLE.group] : page)));
-    await user.click(await screen.findByRole("button", { name: /^Research Bot/ }));
+    await user.click(await within(await screen.findByRole("complementary", { name: "Collaborators and activity" })).findByRole("button", { name: /^Research Bot/ }));
     await user.click(await screen.findByRole("button", { name: "All bots" }));
     expect(await screen.findByRole("log", { name: "Chat of Weekly" })).toBeInTheDocument();
   });

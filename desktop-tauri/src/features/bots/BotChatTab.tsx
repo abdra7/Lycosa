@@ -5,7 +5,7 @@ import { botApi, type Bot, type BotChat } from "../../api/bots";
 import { cliApi, sessionIsRunning, stopOf, usesTools, waitsFor, type CliSession } from "../../api/cli";
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
-import { heartbeatAge, localTime } from "../../api/format";
+import { localTime } from "../../api/format";
 import { taskPrompt, type TaskInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { BoxHint } from "../../components/message/BoxHint";
@@ -30,7 +30,7 @@ import { asSession, botIcon } from "./look";
 import { NEW } from "./text";
 import { boxOf, type Sending } from "./useSending";
 
-/** The conversation, and the earlier ones beside it. */
+/** The open chat. Its other ones are in the list of the page (ChatsPanel). */
 export function BotChatTab({ bot, chats, chat, open, loading, sending, starting, onStart, onOpen, refresh }: {
   bot: Bot; chats: BotChat[]; chat: CliSession | null; open: string; loading: boolean; sending: Sending; starting: boolean;
   onStart: () => void; onOpen: (chat: string) => void; refresh: () => Promise<void>;
@@ -84,17 +84,6 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
 
   return (
     <div className="bots-chat">
-      <nav className="bots-chats" aria-label="Chats">
-        <Button variant="outlined" icon="add" onClick={() => onOpen(NEW)}>New chat</Button>
-        <ul>
-          {chats.map((c) => (
-            <li key={c.id}><button type="button" aria-current={c.id === open ? "true" : undefined} title={`${c.name} · ${localTime(c.used_at)}`} onClick={() => onOpen(c.id)}>
-              <span className="ellipsis own-direction">{c.name}</span>
-              <span className="small muted">{c.waiting ? "Waiting for you" : c.working ? "Working" : heartbeatAge(c.used_at)}</span>
-            </button></li>
-          ))}
-        </ul>
-      </nav>
       <section className="bots-talk" aria-label={open === NEW ? "New chat" : session.name}>
         <header>
           <h2 className="grow ellipsis own-direction" title={open === NEW ? undefined : session.name}>{open === NEW ? "New chat" : session.name}</h2>

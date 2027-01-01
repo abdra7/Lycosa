@@ -27,7 +27,7 @@ const controller = (): FakeTransport => signedIn()
 
 const PLACES: { place: string; open: (user: ReturnType<typeof userEvent.setup>) => Promise<unknown>; box: () => Promise<HTMLElement> }[] = [
   { place: "the CLI", open: () => openPage("CLI"), box: () => screen.findByLabelText("Command for Lab") },
-  { place: "a bot", open: async (user) => { await openPage("Bots"); await user.click(await screen.findByRole("button", { name: "Open Support" })); }, box: () => screen.findByLabelText("Message to Support") },
+  { place: "a bot", open: async (user) => { await openPage("Bots"); await user.click(await screen.findByRole("button", { name: "Support" })); }, box: () => screen.findByLabelText("Message to Support") },
   { place: "an agent of a workflow", open: () => openPage("Workflows"), box: () => screen.findByLabelText("Prompt for Planner") },
   { place: "a group of bots", open: async (user) => { await openPage("Bots"); await user.click(await screen.findByRole("tab", { name: /Group Chat/ })); }, box: () => screen.findByLabelText(/Message to Weekly/) },
 ];

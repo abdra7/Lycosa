@@ -232,9 +232,11 @@ describe("the board of agents", () => {
     await card("Lead");
     await user.click(within(screen.getByRole("toolbar", { name: "Workflow" })).getByRole("button", { name: "Agents" }));
     expect(await screen.findByRole("heading", { name: "Agents" })).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Needs you" }));
-    expect(screen.queryByRole("button", { name: /Split the work/ })).toBeNull();
-    await user.click(screen.getByRole("button", { name: /^Backend.*Needs approval/ }));
+    expect(await card("Lead")).toHaveTextContent("Split the work");
+    await user.click(screen.getByRole("tab", { name: "Needs you" }));
+    expect(screen.queryByRole("article", { name: "Lead" })).toBeNull();
+    expect(await card("Backend")).toHaveTextContent("Needs approval");
+    await user.click(within(await card("Backend")).getByRole("button", { name: "Backend" }));
     expect(await screen.findByRole("complementary", { name: "Agent: Backend" })).toBeInTheDocument();
   });
 
