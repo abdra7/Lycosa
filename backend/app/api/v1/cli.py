@@ -132,7 +132,8 @@ async def _locked_session(
     )
     if result.rowcount == 0:
         raise HTTPException(404, "Session not found")
-    session = await db.get(CliSession, session_id)
+    # read anew: after a rollback the row that is held has only what the UPDATE wrote
+    session = await db.get(CliSession, session_id, populate_existing=True)
     assert session is not None
     return session
 
@@ -1087,19 +1088,19 @@ async def read_picture_readers(
     """Who would get a picture that is sent here: in a chat, a group of bots or a workflow."""
     actor = Actor.from_principal(principal)
     mine = CliSession.workspace_id.in_(_owned_workspaces(principal))
-    in_group = select(BotGroupMember.session_id).where(BotGroupMember.group_id == place_id)
     blocks = select(WorkflowBlock.session_id)
     sessions = await db.scalars(
         select(CliSession)
+        .outerjoin(BotGroupMember, BotGroupMember.session_id == CliSession.id)
         .where(
             mine,
             CliSession.id.not_in(blocks),
             CliSession.archived.is_(False),
             (CliSession.id == place_id)
             | (CliSession.workspace_id == place_id)
-            | CliSession.id.in_(in_group),
+            | (BotGroupMember.group_id == place_id),
         )
-        .order_by(CliSession.created_at, CliSession.id)
+        .order_by(BotGroupMember.place, CliSession.created_at, CliSession.id)
     )
     readers = [await picture_readers.of_session(db, actor, s) for s in sessions.all()]
     return [PictureReader.model_validate(r) for r in readers]
