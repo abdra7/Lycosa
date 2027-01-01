@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { agentIsBusy, type CliSession } from "../../api/cli";
 import { credentialProblem } from "../../api/errors";
+import { displayPath } from "../../api/format";
 import type { AgentBackgroundCommand, AgentEvent } from "../../api/types";
 import { attachmentsOf } from "../../api/attachments";
 import { Answer } from "../../components/Answer";
@@ -11,6 +12,7 @@ import { CostLine, Thinking, type Spent, type Thought } from "../../components/A
 import { OwnMessage } from "../../components/message/OwnMessage";
 import { Icon } from "../../components/icons";
 import { Button } from "../../components/ui";
+import { useInView } from "../../state/inView";
 import { CredentialAction } from "../llm/UpdateKey";
 import { Question } from "./AgentAsks";
 import { PagePicture, PlacePicture, type Mouse, type Place } from "./Pictures";
@@ -126,16 +128,6 @@ function CommandResult({ p }: { p: Record<string, unknown> }) {
   </div>;
 }
 
-function CommandApproval({ p, open, disabled, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; onDecide: Decide }) {
-  const args = (p["arguments"] ?? {}) as Record<string, unknown>;
-  return <div className="cli-approval" role="group" aria-label="Approve command">
-    <p><Icon name="shield" size={14} /> <strong>Run this command?</strong>{args["run_in_background"] ? <span className="muted"> (in the background)</span> : null}</p>
-    <pre className="cli-command">$ {String(args["command"] ?? "")}</pre>
-    <p className="small muted">in {String(p["cwd"] ?? ".")} · {shellName(p["shell"])}. Runs with your account's permissions. Not sandboxed. Can't be undone.</p>
-    <Decision p={p} open={open} disabled={disabled} onDecide={onDecide} />
-  </div>;
-}
-
 /** Yes, yes for the next times too when that is allowed, or no with a reason. */
 export function Decision({ p, open, disabled, unseen, onDecide }: { p: Record<string, unknown>; open: boolean; disabled: boolean; /** what the question is about isn't on the page */ unseen?: boolean; onDecide: Decide }) {
   const [noting, setNoting] = useState(false);
@@ -155,25 +147,77 @@ export function Decision({ p, open, disabled, unseen, onDecide }: { p: Record<st
   </>;
 }
 
-/** What the agent wants to do in its browser: the website, the button or the
- * fields in the page's own words, and every text it wants to write (ADR-075). */
-function BrowserApproval({ p, session, open, disabled, onDecide }: { p: Record<string, unknown>; session?: string; open: boolean; disabled: boolean; onDecide: Decide }) {
+const isBrowser = (p: Record<string, unknown>) => p["risk"] === "browser" || p["risk"] === "point";
+
+/** What a change to files does, in words. The rest of a call is shown as it is: a yes is for
+ * exactly this action. */
+export const CHANGES: Record<string, string> = {
+  create_file: "Create this file?",
+  edit_file: "Change this file?",
+  edit_files: "Change these files?",
+  create_directory: "Make this folder?",
+  move_file: "Move this file?",
+  copy_file: "Copy this file?",
+  delete_file: "Delete this file?",
+  delete_directory: "Delete this folder?",
+};
+
+/** What a file tool wants to do, with all that it would write. */
+function FileChange({ p, folder }: { p: Record<string, unknown>; folder: string }) {
+  const { path, overwrite, ...rest } = (p["arguments"] ?? {}) as Record<string, unknown>;
+  const edits = editsOf(rest);
+  const paths = edits ? [...new Set(edits.map((e) => String(e["path"])))] : path === undefined ? [] : [String(path)];
+  return <>
+    <p><Icon name="shield" size={16} /> <strong>{overwrite ? "Write over this file?" : CHANGES[String(p["tool"])]}</strong></p>
+    {paths.length > 0 && <pre className="cli-command">{paths.map(displayPath).join("\n")}</pre>}
+    {Object.keys(rest).length > 0 && <Arguments args={rest} />}
+    <p className="small muted">in {displayPath(folder)}. Undo can take it back.</p>
+  </>;
+}
+
+/** All that one yes covers: the whole command; the website with the button or the fields in the
+ * page's own words, and every text that it wants to write (ADR-075); or each value of another
+ * tool. The chat and the small card (ADR-093) show the same. With the agent's `folder` a
+ * change to files is said in words. */
+export function Asked({ p, folder, computer }: { p: Record<string, unknown>; folder?: string; computer?: string | null }) {
   const args = (p["arguments"] ?? {}) as Record<string, unknown>;
+  const tool = String(p["tool"]);
+  if (folder && tool in CHANGES) return <FileChange p={p} folder={folder} />;
+  if (tool === "run_command") return <>
+    <p><Icon name="shield" size={14} /> <strong>Run this command?</strong>{args["run_in_background"] ? <span className="muted"> (in the background)</span> : null}</p>
+    <pre className="cli-command">$ {String(args["command"] ?? "")}</pre>
+    <p className="small muted">in {folder ? displayPath(folder) : ""}{folder && p["cwd"] && p["cwd"] !== "." ? `, ${String(p["cwd"])}` : folder ? "" : String(p["cwd"] ?? ".")}{computer ? ` on ${computer}` : ""} · {shellName(p["shell"])}. Runs with your account's permissions. Not sandboxed. Can't be undone.</p>
+  </>;
+  if (!isBrowser(p)) return <>
+    <p><Icon name="shield" size={14} /> <strong>Approve {toolName(tool)}?</strong> ({String(p["risk"])})</p>
+    <Arguments args={args} />
+  </>;
   const site = <strong>{String(args["site"] ?? p["site"] ?? "")}</strong>;
-  const what = inWords(String(args["what"] ?? ""));
   // in a group of bots nothing is offered to remember: there it asks each time anyway
   const always = Array.isArray(p["suggestions"]) && !p["suggestions"].length;
-  const tool = String(p["tool"]);
-  if (p["place"]) return <PlaceApproval p={p} site={site} session={session} open={open} disabled={disabled} onDecide={onDecide} />;
-  return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(tool)}`}>
+  return <>
     <p><Icon name="shield" size={14} /> <span>{tool === "browser_open" ? <>Open {site}?</> : tool === "browser_fill" ? <>Fill in these fields on {site}?</> : tool === "browser_download" ? <>Download a file from {site}?</> : <>Click this on {site}?</>}</span></p>
     {tool === "browser_open" ? <pre className="cli-command">{String(args["url"] ?? "")}</pre>
       : tool === "browser_fill" ? <dl className="cli-args small">{fieldsOf(args).map((f, i) => <div key={i}><dt>{f.name}</dt><dd><pre>{f.text || "(empty)"}</pre></dd></div>)}</dl>
-      : <pre className="cli-command">{what}</pre>}
+      : <pre className="cli-command">{inWords(String(args["what"] ?? ""))}</pre>}
     {tool === "browser_download" && <p className="small muted">It is saved in the agent's folder{args["path"] ? <> as <code>{String(args["path"])}</code></> : null}. Lycosa doesn't open it.</p>}
     {tool === "browser_fill" && <p className="small muted">The website can read a text as soon as it is in a field. The button to send it is a question of its own.</p>}
     {(tool === "browser_click" || tool === "browser_point") && <p className="small muted">Lycosa can't undo what a website does after a click.{always ? " It looks like something that sends, buys, signs up or deletes, so this always asks." : ""}</p>}
-    <Decision p={p} open={open} disabled={disabled} onDecide={onDecide} />
+  </>;
+}
+
+/** One question for a yes, in the chat. */
+function Approval({ p, session, open, disabled, onDecide }: { p: Record<string, unknown>; session?: string; open: boolean; disabled: boolean; onDecide: Decide }) {
+  const id = String(p["approval_id"]);
+  const here = useInView(open ? id : null);
+  if (isBrowser(p) && p["place"]) return <div ref={here}><PlaceApproval p={p} site={<strong>{String(((p["arguments"] ?? {}) as Record<string, unknown>)["site"] ?? p["site"] ?? "")}</strong>} session={session} open={open} disabled={disabled} onDecide={onDecide} /></div>;
+  const plain = p["tool"] !== "run_command" && !isBrowser(p);
+  return <div ref={here} className="cli-approval" role="group" aria-label={p["tool"] === "run_command" ? "Approve command" : `Approve ${toolName(p["tool"])}`}>
+    <Asked p={p} />
+    {!plain ? <Decision p={p} open={open} disabled={disabled} onDecide={onDecide} /> : open && <div className="row">
+      <Button disabled={disabled} onClick={() => onDecide(id, "approve")}>Approve</Button>
+      <Button variant="outlined" disabled={disabled} onClick={() => onDecide(id, "reject")}>Reject</Button>
+    </div>}
   </div>;
 }
 
@@ -222,7 +266,7 @@ export function toolName(tool: unknown): string {
 }
 
 /** What a call works with, in one line: its only value, or each with its name. */
-function callText(args: unknown): string {
+export function callText(args: unknown): string {
   const short = (value: unknown) => {
     const text = typeof value === "string" ? value : JSON.stringify(value);
     const line = text.split("\n", 1)[0]!.slice(0, 120);
@@ -286,16 +330,7 @@ export function AgentEventRow({ event: e, session, name = "Agent", decided, wait
       return session && p["picture_id"] ? <>{line}<PagePicture session={session} id={String(p["picture_id"])} line={String(p["picture"])} mouse={p["mouse"] as Mouse | undefined} name={name} /></> : line;
     }
     case "approval_requested":
-      if (p["tool"] === "run_command") return <CommandApproval p={p} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
-      if (p["risk"] === "browser" || p["risk"] === "point") return <BrowserApproval p={p} session={session} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
-      return <div className="cli-approval" role="group" aria-label={`Approve ${toolName(p["tool"])}`}>
-        <p><Icon name="shield" size={14} /> <strong>Approve {toolName(p["tool"])}?</strong> ({String(p["risk"])})</p>
-        <Arguments args={(p["arguments"] ?? {}) as Record<string, unknown>} />
-        {!decided && waiting && <div className="row">
-          <Button disabled={disabled} onClick={() => onDecide(String(p["approval_id"]), "approve")}>Approve</Button>
-          <Button variant="outlined" disabled={disabled} onClick={() => onDecide(String(p["approval_id"]), "reject")}>Reject</Button>
-        </div>}
-      </div>;
+      return <Approval p={p} session={session} open={!decided && waiting} disabled={disabled} onDecide={onDecide} />;
     case "question":
       return <Question p={p} answer={answers.get(String(p["question_id"]))} open={waiting} disabled={disabled} onAnswer={onAnswer} />;
     case "approval_decided": {

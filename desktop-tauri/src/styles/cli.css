@@ -136,7 +136,6 @@
 .cli-tasks li i { display: inline-flex; align-items: center; justify-content: center; height: 1.6em; }
 .cli-tasks li b { width: 11px; height: 11px; border: 1.5px solid var(--text-2); border-radius: 50%; }
 .cli-tasks li.working b { border-color: var(--link); background: linear-gradient(90deg, var(--link) 50%, transparent 50%); }
-.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* what the agent's model saw of a page (ADR-084), and the place of a click (ADR-082) */
 .page-picture { margin: 2px 0 8px 20px; max-width: 384px; }

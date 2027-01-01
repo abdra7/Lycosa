@@ -10,6 +10,7 @@ import type {
   AgentNodeWorkspaces,
   AgentRule,
   AgentSession,
+  Ask,
   ApiKeyInfo,
   AuditLogEntry,
   ClaudeNode,
@@ -250,6 +251,8 @@ export const api = {
   getAgentSession: (id: string) => get<AgentSession>(`/api/v1/agent/sessions/${enc(id)}`),
   /** For commands (ADR-049): remember = "Yes, and don't ask again"; feedback
    * goes to the agent with a rejection. */
+  /** All that waits for this user, in one request. */
+  agentAsks: () => get<Ask[]>("/api/v1/agent/asks"),
   decideAgentApproval: (id: string, approvalId: string, decision: "approve" | "reject", extra: { remember?: boolean; feedback?: string } = {}) =>
     post<AgentSession>(`/api/v1/agent/sessions/${enc(id)}/approvals/${enc(approvalId)}`, { decision, ...extra }),
   /** The user's answer to an agent's question (ADR-078). It allows nothing. */

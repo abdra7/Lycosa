@@ -4,6 +4,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { isApiError } from "../../api/errors";
 import { eventSummary, principalName, type LycosaEvent } from "../../api/types";
 import { Icon } from "../../components/icons";
+import { Corner } from "../../components/Corner";
 import { PageFault } from "../../components/PageFault";
 import { IconButton, StatusDot, useConfirm, useOutsideClick } from "../../components/ui";
 import { useLiveEvents } from "../../state/events";
@@ -12,6 +13,8 @@ import { activeProfile, usePrincipal, useSession } from "../../state/session";
 import { useStandalone } from "../../state/standalone";
 import { useTheme } from "../../state/theme";
 import { useToast } from "../../state/toast";
+import { AskCards } from "../asks/AskCards";
+import { ASKS, useAsks } from "../asks/useAsks";
 import { AdminScreen } from "../admin/AdminScreen";
 import { BotsScreen } from "../bots/BotsScreen";
 import { groupChanged } from "../bots/groups/useGroup";
@@ -58,7 +61,8 @@ export function Shell() {
 
   const [last, setLast] = useState<LycosaEvent | null>(null);
   const { connected } = useLiveEvents((event) => {
-    // it says nothing to a person: only that an open group has news
+    // these say nothing to a person: only that there is news for this page
+    if (event.type === "asks.changed") return void queries.invalidateQueries({ queryKey: ASKS });
     if (event.type === "bot_group.changed") return groupChanged(queries, event.data["group_id"]);
     setLast(event);
     // push beats polling: refresh the node list right away. A heartbeat brings new
@@ -71,9 +75,12 @@ export function Shell() {
     if (event.type === "alert.created") toast.show(eventSummary(event), "error");
   });
 
+  const asks = useAsks();
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
+
   return (
     <div className="shell">
-      <Header />
+      <Header waiting={asks.length} onWaiting={() => setHidden(new Set())} />
       <nav className="nav" aria-label="Sections">
         {SECTIONS.map((s) => (
           <button
@@ -95,6 +102,9 @@ export function Shell() {
           <Content />
         </PageFault>
       </main>
+      <Corner>
+        <AskCards asks={asks} hidden={hidden} onHide={(id) => setHidden((old) => new Set([...old, id]))} />
+      </Corner>
       <footer className="statusbar">
         <StatusDot color={connected ? "var(--success)" : "var(--text-2)"} />
         <span>{connected ? "live" : "connecting…"}</span>
@@ -150,7 +160,8 @@ function LocalIndicator() {
   );
 }
 
-function Header() {
+/** `waiting`: how many agents wait for the user. A click brings their cards back. */
+function Header({ waiting, onWaiting }: { waiting: number; onWaiting: () => void }) {
   const session = useSession();
   const principal = usePrincipal();
   const theme = useTheme();
@@ -178,6 +189,7 @@ function Header() {
   return (
     <header className="shell-header" aria-label="Application header">
       <span className="spacer" />
+      {waiting > 0 && <button type="button" className="chip waiting-chip" title="Show their cards again" onClick={onWaiting}><Icon name="bell" size={16} />{waiting} wait{waiting === 1 ? "s" : ""} for you</button>}
       {!keychain && (
         <span className="chip small" title="No OS keychain is available, so sign-ins last until the app closes.">
           <Icon name="lock" size={14} /> sign-in not saved
