@@ -131,6 +131,19 @@ fn the_app_asks_only_the_releases_of_its_own_repository() {
 }
 
 #[test]
+fn the_app_has_the_public_half_of_the_key_and_nothing_else() {
+    let config: Value = serde_json::from_str(CONFIG).unwrap();
+    let key = config["plugins"]["updater"]["pubkey"].as_str().unwrap();
+    let text = String::from_utf8(BASE64_STANDARD.decode(key).unwrap()).unwrap();
+    assert!(text.starts_with("untrusted comment: minisign public key"));
+    assert!(minisign::PublicKeyBox::from_string(&text)
+        .unwrap()
+        .into_public_key()
+        .is_ok());
+    assert_eq!(text.lines().count(), 2);
+}
+
+#[test]
 fn only_an_app_that_can_replace_itself_says_so() {
     for bundle in [BundleType::Nsis, BundleType::AppImage, BundleType::App] {
         assert!(changes_itself(Some(bundle.clone()), "key"));
