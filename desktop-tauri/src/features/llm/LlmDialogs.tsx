@@ -105,9 +105,9 @@ export function ModelsDialog({ account, onClose }: { account: LlmAccount; onClos
                   <div className="small muted">{[m.ref, m.context_window ? `${m.context_window} token context` : null].filter(Boolean).join(" · ")}</div>
                   <CapabilityChips capabilities={m.capabilities ?? {}} />
                 </div>
-                <Button variant="text" onClick={() => void makeDefault(m)}>
+                {m.capabilities?.["chat"] !== false && <Button variant="text" onClick={() => void makeDefault(m)}>
                   Set as default
-                </Button>
+                </Button>}
               </div>
             ))
           ))}

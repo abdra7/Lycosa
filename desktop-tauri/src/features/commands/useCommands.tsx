@@ -84,5 +84,7 @@ export function useCommands({ session, save, refresh, ofBot, inWorkflow, place =
     }} />}
     {said && <Dialog title={said.title} width={620} onClose={() => setSaid(null)} actions={<Button onClick={() => setSaid(null)} autoFocus>Close</Button>}><p className="said" dir="auto">{said.text}</p></Dialog>}
   </div>, document.body);
-  return { menu: (typed: Typed, api: MenuApi) => (typed.kind === "/" ? <CommandMenu typed={typed} api={api} place={whole} /> : null), windows };
+  /** For the ModelPicker; null where the chat can't change its model. */
+  const model = session && save ? { settings: session.settings, node_id: session.node_id, onModel: whole.onModel!, onEffort: whole.onEffort! } : null;
+  return { model, menu: (typed: Typed, api: MenuApi) => (typed.kind === "/" ? <CommandMenu typed={typed} api={api} place={whole} /> : null), windows };
 }

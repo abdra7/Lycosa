@@ -28,10 +28,6 @@
 .talk-box:focus-within { border-color: var(--link); }
 .talk-box > .message-box { flex: none; }
 .talk-tools { display: flex; align-items: center; gap: 8px; margin-left: -7px; }
-.talk-model { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 280px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font-size: 13px; cursor: pointer; }
-.talk-model svg { flex: none; color: var(--text-2); }
-.talk-model:hover:not(:disabled) { border-color: var(--text-2); }
-.talk-model:disabled { opacity: .55; cursor: default; }
 .talk-send { flex: none; display: flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 0; border-radius: 50%; background: var(--primary); color: var(--on-primary); cursor: pointer; transition: background var(--fast) var(--ease); }
 .talk-send:hover:not(:disabled) { background: var(--primary-hover); }
 .talk-send:disabled { background: var(--chosen); color: var(--text-2); cursor: default; }

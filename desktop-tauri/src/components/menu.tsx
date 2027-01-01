@@ -1,39 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { Icon } from "./icons";
 import { IconButton } from "./ui";
+import { useFloating } from "./useFloating";
 
 export interface MenuItem { icon: string; label: string; run: () => void; disabled?: boolean; danger?: boolean; /** The one that counts now. */ chosen?: boolean; /** Its icon upside down. */ turned?: boolean }
 /** Groups stand apart, with a name when they have one. */
 export type MenuGroup = MenuItem[] | { title: string; items: MenuItem[] };
-
-const GAP = 4;
 
 /** A button with a list under it, over everything: no panel cuts it off. Arrows, Home, End and
  * Escape work in it. */
 export function MenuButton({ label, icon = "more", busy, groups, children, className, title, disabled }: {
   label: string; icon?: string; busy?: boolean; groups: MenuGroup[]; /** The button's own look; without it, an icon. */ children?: ReactNode; className?: string; title?: string; disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
-  const place = useRef<HTMLSpanElement>(null);
-  const menu = useRef<HTMLDivElement>(null);
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null);
-  useLayoutEffect(() => {
-    if (!open || !place.current || !menu.current) return;
-    const button = place.current.getBoundingClientRect();
-    const { offsetWidth: w, offsetHeight: h } = menu.current;
-    const below = button.bottom + GAP + h <= window.innerHeight - 8;
-    setAt({ left: Math.max(8, Math.min(button.left, window.innerWidth - w - 8)), top: below ? button.bottom + GAP : Math.max(8, button.top - GAP - h) });
-  }, [open]);
-  useEffect(() => {
-    if (!open) return;
-    const close = () => setOpen(false);
-    const outside = (e: MouseEvent) => { const to = e.target as Node; if (!menu.current?.contains(to) && !place.current?.contains(to)) close(); };
-    document.addEventListener("mousedown", outside);
-    window.addEventListener("resize", close);
-    return () => { document.removeEventListener("mousedown", outside); window.removeEventListener("resize", close); };
-  }, [open]);
+  const { open, setOpen, place, panel: menu, style, toggle } = useFloating();
   const back = () => place.current?.querySelector("button")?.focus();
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape" || e.key === "Tab") { e.preventDefault(); e.stopPropagation(); setOpen(false); back(); return; }
@@ -44,11 +25,11 @@ export function MenuButton({ label, icon = "more", busy, groups, children, class
     e.preventDefault();
     items[(to + items.length) % items.length]!.focus();
   };
-  const shared = { "aria-haspopup": "menu" as const, "aria-expanded": open, title, disabled, onClick: () => { setAt(null); setOpen(!open); } };
+  const shared = { "aria-haspopup": "menu" as const, "aria-expanded": open, title, disabled, onClick: toggle };
   const first = groups.flatMap((g) => (Array.isArray(g) ? g : g.items)).find((i) => !i.disabled);
   return <span className={`menu-button ${className ?? ""}`} ref={place}>
     {children ? <button type="button" aria-label={label} {...shared}>{children}</button> : <IconButton icon={icon} label={label} busy={busy} {...shared} title={title ?? label} />}
-    {open && createPortal(<div ref={menu} className="menu floating" role="menu" aria-label={label} style={at ?? { opacity: 0 }} onKeyDown={onKey}>
+    {open && createPortal(<div ref={menu} className="menu floating" role="menu" aria-label={label} style={style} onKeyDown={onKey}>
       {groups.map((g, n) => {
         const { title: name, items } = Array.isArray(g) ? { title: null, items: g } : g;
         return <div key={n} role="group" aria-label={name ?? undefined}>

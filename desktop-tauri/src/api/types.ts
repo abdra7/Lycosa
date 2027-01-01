@@ -432,6 +432,10 @@ export interface LlmModel {
   effort_levels?: Effort[];
 }
 
+/** Those that can answer in a chat (F-66): an account lists the ones that only hear, speak or
+ * measure texts too. One whose provider doesn't say stays. */
+export const chatModels = (models: readonly LlmModel[]) => models.filter((m) => m.capabilities?.["chat"] !== false);
+
 /** The model that is used when nobody chose one. An account's first model can be
  * a paid one, so a free one comes first: a message must not cost money by
  * accident. */

@@ -280,11 +280,16 @@ details.expander > .expander-body { padding: 12px 14px; }
 .kv > dd { margin: 0; min-width: 0; word-break: break-word; }
 
 /* app layout */
-.auth-page { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg-2); overflow: auto; }
-.auth-card { width: 100%; max-width: 440px; }
-.hero { display: flex; flex-direction: column; align-items: center; gap: 6px; margin-bottom: 20px; text-align: center; }
-.hero img { width: 56px; height: 56px; }
-.hero .word { font-size: 24px; font-weight: 700; letter-spacing: -0.5px; }
+.auth-page { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 40px 24px; background: var(--canvas); overflow: auto; }
+.auth-card { width: min(410px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 30px 32px 26px; border: 1px solid var(--line); border-radius: 22px; background: var(--glass); box-shadow: var(--float); }
+.auth-card > :is(h1, p, .auth-about) { text-align: center; }
+.auth-card > h1 { font-size: 21px; }
+.auth-card .btn { justify-content: center; }
+.auth-card form > .btn { width: 100%; }
+.auth-mark { width: 66px; height: 66px; align-self: center; }
+.auth-about { margin-top: -10px; font-size: 13.5px; min-width: 0; }
+.auth-about .menu-button > button { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 30px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font-size: 13px; cursor: pointer; }
+.auth-or { margin: -4px 0; }
 .brand { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; font-size: 19px; letter-spacing: -0.4px; }
 .brand img { width: 32px; height: 32px; }
 .shell { display: grid; grid-template-rows: 46px minmax(0, 1fr); grid-template-columns: auto auto minmax(0, 1fr) auto; height: 100%; background: var(--canvas); }
@@ -294,6 +299,21 @@ details.expander > .expander-body { padding: 12px 14px; }
 .page { padding: 16px 20px; }
 .page-head { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .menu { position: absolute; right: 0; top: calc(100% + 4px); min-width: 220px; background: var(--popup); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow); padding: 4px; z-index: 40; }
+.talk-model { display: flex; align-items: center; gap: 7px; min-width: 0; max-width: 280px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text); font-size: 13px; cursor: pointer; }
+.talk-model svg { flex: none; color: var(--text-2); }
+.talk-model:hover:not(:disabled) { border-color: var(--text-2); }
+.talk-model:disabled { opacity: .55; cursor: default; }
+.pick-model { width: 330px; max-width: calc(100vw - 16px) !important; height: min(430px, calc(100vh - 16px)); display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 16px; overflow: hidden !important; }
+.pick-model-list { flex: 1; min-height: 0; overflow: auto; margin: 0 -4px; }
+.pick-model-row { display: flex; align-items: center; gap: 10px; min-height: 34px; padding: 0 10px; border-radius: 9px; font-size: 13px; cursor: pointer; }
+.pick-model-row[aria-selected="true"] { background: var(--chosen); }
+.pick-model-row svg { flex: none; color: var(--link); }
+.pick-model-row > .small { max-width: 45%; }
+.pick-model-none { padding: 18px 12px; text-align: center; }
+.pick-model-effort { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 9px; border-top: 1px solid var(--line); }
+.pick-model .pick-model-effort button { width: auto; min-height: 28px; padding: 0 11px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; }
+.pick-model .pick-model-effort button[aria-pressed="true"] { background: var(--chosen); border-color: transparent; font-weight: 600; }
+.pick-model .pick-model-more { flex: none; border-radius: 9px; font-size: 13px; }
 .turned { display: inline-flex; transform: rotate(180deg); }
 .menu.floating { position: fixed; z-index: 70; right: auto; max-width: min(300px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; }
 .menu.floating > div + div { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); }

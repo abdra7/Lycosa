@@ -1,9 +1,10 @@
 import { useState } from "react";
 
 import { friendly } from "../../api/errors";
-import { BrandHero } from "../../components/brand";
-import { Banner, Button, Card, TextField, useOutsideClick } from "../../components/ui";
+import { AuthCard } from "../../components/brand";
 import { Icon } from "../../components/icons";
+import { MenuButton } from "../../components/menu";
+import { Banner, Button, TextField } from "../../components/ui";
 import { activeProfile, useSession } from "../../state/session";
 import { useStandalone } from "../../state/standalone";
 import { AddControllerDialog } from "../setup/ConnectionForm";
@@ -20,8 +21,6 @@ export function LoginScreen({ fault = null }: { /** Why the app couldn't sign in
   const [error, setError] = useState<string | null>(fault);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [switching, setSwitching] = useState(false);
-  const menuRef = useOutsideClick<HTMLDivElement>(() => setSwitching(false));
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -37,89 +36,19 @@ export function LoginScreen({ fault = null }: { /** Why the app couldn't sign in
 
   const isLocal = profile?.kind === "local";
   const localRunning = local?.phase === "running";
-  return (
-    <div className="auth-page">
-      <div className="auth-card" style={{ maxWidth: 400 }}>
-        <BrandHero />
-        <Card>
-          <div className="stack-12">
-            <div>
-              <h1 style={{ fontSize: 19 }}>Sign in</h1>
-              {profile && (
-                <div className="row" style={{ position: "relative" }} ref={menuRef}>
-                  <span className="small muted grow ellipsis" title={profile.baseUrl}>
-                    {profile.name} — {profile.baseUrl}
-                  </span>
-                  {profiles.length > 1 && (
-                    <button className="icon-btn" title="Switch controller" aria-label="Switch controller" onClick={() => setSwitching((v) => !v)}>
-                      <Icon name="swap" />
-                    </button>
-                  )}
-                  {switching && (
-                    <div className="menu" role="menu">
-                      {profiles.map((p) => (
-                        <button
-                          key={p.id}
-                          role="menuitem"
-                          onClick={() => {
-                            setSwitching(false);
-                            void session.switchProfile(p.id);
-                          }}
-                        >
-                          {p.name} — {p.baseUrl}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-            {ready?.unreachable && !isLocal && (
-              <Banner kind="warning">
-                <div className="row wrap">
-                  <span className="grow">Could not reach {profile?.baseUrl}.</span>
-                  <Button variant="text" onClick={() => void session.restore()}>
-                    Retry
-                  </Button>
-                </div>
-              </Banner>
-            )}
-            {isLocal && (
-              <div className="stack-8">
-                {localRunning && (
-                  <Button icon="computer" busy={busy} onClick={() => void run(session.signInLocal)}>
-                    Sign in to this computer
-                  </Button>
-                )}
-                <p className="small muted">Or sign in with another account:</p>
-              </div>
-            )}
-            <form
-              className="col"
-              style={{ gap: 10 }}
-              onSubmit={(e) => {
-                e.preventDefault();
-                void run(() => session.login(email.trim(), password));
-              }}
-            >
-              <TextField label="Email" value={email} onChange={setEmail} autoComplete="username" />
-              <TextField label="Password" type="password" value={password} onChange={setPassword} autoComplete="current-password" />
-              {error && (
-                <p className="error-text" role="alert">
-                  {error}
-                </p>
-              )}
-              <Button type="submit" variant={isLocal ? "outlined" : "filled"} busy={busy}>
-                Sign in
-              </Button>
-            </form>
-            <Button variant="text" disabled={busy} onClick={() => setAdding(true)}>
-              Use a different controller
-            </Button>
-          </div>
-        </Card>
-      </div>
-      {adding && <AddControllerDialog onClose={() => setAdding(false)} />}
-    </div>
-  );
+  const about = profile && (profiles.length > 1
+    ? <MenuButton label={`Controller: ${profile.name}. Switch controller`} title="Switch controller" groups={[{ title: "Your controllers", items: profiles.map((p) => ({ icon: p.kind === "local" ? "computer" : "hub", label: `${p.name} — ${p.baseUrl}`, chosen: p.id === profile.id, run: () => void session.switchProfile(p.id) })) }]}><span className="ellipsis" title={profile.baseUrl}>{profile.name}</span><Icon name="chevron" size={14} /></MenuButton>
+    : <span title={profile.baseUrl}>to {profile.name}</span>);
+  return <AuthCard title="Sign in" about={about}>
+    {ready?.unreachable && !isLocal && <Banner kind="warning"><div className="row wrap"><span className="grow">Could not reach {profile?.baseUrl}.</span><Button variant="text" onClick={() => void session.restore()}>Retry</Button></div></Banner>}
+    {isLocal && localRunning && <><Button icon="computer" busy={busy} onClick={() => void run(session.signInLocal)}>Sign in to this computer</Button><p className="small muted auth-or">or with another account</p></>}
+    <form className="stack-12" onSubmit={(e) => { e.preventDefault(); void run(() => session.login(email.trim(), password)); }}>
+      <TextField label="Email" value={email} onChange={setEmail} autoComplete="username" />
+      <TextField label="Password" type="password" value={password} onChange={setPassword} autoComplete="current-password" />
+      {error && <p className="error-text" role="alert">{error}</p>}
+      <Button type="submit" variant={isLocal && localRunning ? "outlined" : "filled"} busy={busy}>Sign in</Button>
+    </form>
+    <Button variant="text" disabled={busy} onClick={() => setAdding(true)}>Use a different controller</Button>
+    {adding && <AddControllerDialog onClose={() => setAdding(false)} />}
+  </AuthCard>;
 }

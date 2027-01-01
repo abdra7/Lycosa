@@ -135,7 +135,7 @@ describe("session-driven root (start or connection → shell)", () => {
       .on("session_login", ADMIN);
     renderApp(fake);
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByText("Home lab — http://10.0.0.5:8000")).toBeInTheDocument();
+    expect(screen.getByText("to Home lab")).toBeInTheDocument();
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Email"), "admin@lycosa.local");
     await user.type(screen.getByLabelText("Password"), "pw");
@@ -159,8 +159,8 @@ describe("session-driven root (start or connection → shell)", () => {
     const fake = signedIn().on("session_restore", session({ principal: null, profiles }));
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Switch controller" }));
-    await user.click(screen.getByRole("menuitem", { name: "Office — http://10.1.0.9:8000" }));
+    await user.click(await screen.findByRole("button", { name: /Switch controller$/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Office — http://10.1.0.9:8000" }));
     await waitFor(() => expect(fake.called("session_switch")[0]!.args).toEqual({ id: "b" }));
   });
 

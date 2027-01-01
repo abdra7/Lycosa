@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import { DEFAULT_CLI_SETTINGS, type CliSession, type CliSettings } from "../../api/cli";
 import { credentialProblemOf, friendly } from "../../api/errors";
 import { useAccountModels, useCollections, useLlmAccounts, useNodeModels } from "../../api/queries";
-import { accountIsActive, accountIsNodeRun, startModel, type AgentMode, type Effort } from "../../api/types";
+import { accountIsActive, accountIsNodeRun, chatModels, startModel, type AgentMode, type Effort } from "../../api/types";
 import { Button, Dialog, SelectField, Spinner, TextField } from "../../components/ui";
 import { CredentialAction } from "../llm/UpdateKey";
 import { anyNodeModelOptions, nodeModelOptions, optionOf } from "../nodes/modelOptions";
@@ -55,7 +55,7 @@ export function SessionSettings({ session, bot = false, onClose, onSave }: {
       : []),
   ];
   const accountModels = useAccountModels(account?.id ?? null);
-  const modelList = accountModels.data ?? [];
+  const modelList = chatModels(accountModels.data ?? []);
   const modelsProblem = credentialProblemOf(accountModels.error);
   const pickModel = !!account && modelList.length > 0;
   const savedModel = settings.model?.trim() || null;

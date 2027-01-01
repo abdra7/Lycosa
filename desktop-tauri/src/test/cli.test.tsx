@@ -274,6 +274,30 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     }));
   });
 
+  it("leaves out the models that can't chat, in the settings and where a model is chosen (F-66)", async () => {
+    const listed = (id: string, name: string, capabilities: object, more: object = {}) => ({ id, ref: `g1:${id}`, provider: "gemini", account_id: "g1", account_label: "Mine", display_name: name, capabilities, ...more });
+    const { fake } = setupCli([{ ...makeSession(), settings: { ...DEFAULT_CLI_SETTINGS, llm_account_id: "g1", model: "flash" } }]);
+    fake.route("GET /api/v1/llm/accounts", [{ id: "g1", provider: "gemini", provider_name: "Google Gemini", label: "Mine", usable: true, auth_method: "api_key", status: "active", is_local: false }])
+      .route("GET /api/v1/llm/accounts/:id/models", { models: [listed("flash", "Flash", { chat: true }, { effort_levels: ["low", "high"] }), listed("other", "Other", {}), listed("live", "Live", { chat: false, live: true }), listed("speech", "Speech", { chat: false })] })
+      .route("PATCH /api/v1/cli/sessions/:id", (call: { body?: unknown }) => ({ ...makeSession(), ...(call.body as object) }));
+    renderApp(fake);
+    const user = userEvent.setup();
+    await openPage("CLI");
+    await user.click(await screen.findByRole("button", { name: /^Model of Session 1/ }));
+    const picker = await screen.findByRole("dialog", { name: "Choose a model" });
+    await within(picker).findByRole("option", { name: "Flash" });
+    expect(within(picker).getAllByRole("option").map((o) => o.textContent)).toEqual(["Flash", "Other"]);
+    await user.type(within(picker).getByLabelText("Search models"), "oth{Enter}");
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[0]!.body).toMatchObject({ settings: { llm_account_id: "g1", model: "other" } }));
+    // how much it thinks stands below the one that is used now
+    await user.click(screen.getByRole("button", { name: /^Model of Session 1/ }));
+    await user.click(await within(await screen.findByRole("dialog", { name: "Choose a model" })).findByRole("button", { name: "High" }));
+    await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/s1")[1]!.body).toMatchObject({ settings: { reasoning_effort: "high" } }));
+    await user.click(screen.getByRole("button", { name: "Settings for Session 1" }));
+    const choices = within(await screen.findByRole("dialog", { name: "Settings · Session 1" })).getByLabelText("Model");
+    expect(within(choices).getAllByRole("option").map((o) => o.textContent)).toEqual(["Flash", "Other"]);
+  });
+
   it("says why the model list is empty and offers Update key", async () => {
     const { fake } = setupCli([{ ...makeSession(), settings: { ...DEFAULT_CLI_SETTINGS, llm_account_id: "g1" } }]);
     fake.route("GET /api/v1/llm/accounts", [{ id: "g1", provider: "groq", provider_name: "Groq", label: "Broken", usable: true, manageable: true, auth_method: "api_key", status: "active", is_local: false }])

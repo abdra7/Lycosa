@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import example from "../../../backend/tests/fixtures/bot_group.json";
 import { DEFAULT_CLI_SETTINGS, type CliSession } from "../api/cli";
+import { work } from "../components/message/store";
 import { forgetUnsent } from "../components/message/unsent";
 import { signedIn, type FakeTransport } from "./fakeTransport";
 import { openPage, renderApp } from "./render";
@@ -45,13 +46,15 @@ describe.each(PLACES)("what was typed in $place", ({ open, box }) => {
   });
 
   it("is still there after Lycosa was closed", async () => {
+    await work("lycosa-unsent", "readwrite", (t) => t.clear()); // of the place before
     const first = renderApp(controller());
     const user = userEvent.setup();
     await open(user);
     await user.type(await box(), "for tomorrow");
     window.dispatchEvent(new Event("pagehide"));
     first.unmount();
-    await new Promise((done) => setTimeout(done, 50));
+    // written, however busy this computer is
+    await waitFor(async () => expect(JSON.stringify(await work<unknown[]>("lycosa-unsent", "readonly", (t) => t.getAll()))).toContain("for tomorrow"), { timeout: 5_000 });
     forgetUnsent(); // the memory of the window is gone
     renderApp(controller());
     await open(user);

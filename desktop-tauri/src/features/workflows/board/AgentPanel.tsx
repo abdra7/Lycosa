@@ -23,6 +23,7 @@ import { useEnd } from "../../../components/useEnd";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
 import { clearedRows, ClearDialog, LimitBar, LimitChoice } from "../../commands/Memory";
+import { ModelPicker } from "../../commands/ModelPicker";
 import { useCommands } from "../../commands/useCommands";
 import { useAgentTalk, Working } from "../../tasks/Activity";
 import { TaskList } from "../../tasks/AgentAsks";
@@ -179,7 +180,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
       <section>
         <h3>Works with</h3>
         <div className="wf-place">
-          <p className="row"><Icon name="memory" size={16} /><span className="grow wf-path">{modelLabel(agent.settings)}{modelOn ? ` on ${modelOn}` : ""}</span></p>
+          <div className="row"><Icon name="memory" size={16} /><ModelPicker place={commands.model!} label={`Model of ${agent.name}`} disabled={sessionIsRunning(agent)} more={{ label: "Computer, tools and the rest…", run: onModel }}>{modelLabel(agent.settings)}{modelOn ? ` on ${modelOn}` : ""}</ModelPicker></div>
           <p className="row"><Icon name="computer" size={16} /><span className="grow ellipsis">{modelOn ? `Tools run on ${computer ?? "no computer"}` : computer ?? "Lycosa chooses the computer"}</span></p>
           {usesTools(agent) && agent.settings.agent.workspace && <p className="row"><Icon name="folder" size={16} /><span className="grow wf-path">{agent.settings.agent.worktree ? "Its own copy of " : ""}{displayPath(agent.settings.agent.workspace)}</span></p>}
           <NextModel agent={agent} />
