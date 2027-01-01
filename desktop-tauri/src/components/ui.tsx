@@ -344,9 +344,9 @@ export function OutputBlock({ text, isError }: { text: string; isError?: boolean
   );
 }
 
-export function Segmented<T extends string>({ value, onChange, options }: { value: T; onChange: (v: T) => void; options: { value: T; label: string; icon?: string }[] }) {
+export function Segmented<T extends string>({ value, onChange, options, label }: { label?: string; value: T; onChange: (v: T) => void; options: { value: T; label: string; icon?: string }[] }) {
   return (
-    <div className="segmented" role="group">
+    <div className="segmented" role="group" aria-label={label}>
       {options.map((o) => (
         <button key={o.value} type="button" aria-pressed={o.value === value} onClick={() => onChange(o.value)}>
           {o.icon && <Icon name={o.icon} size={16} />}

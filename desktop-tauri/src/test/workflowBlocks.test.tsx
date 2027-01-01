@@ -109,7 +109,7 @@ describe("blocks on the board", () => {
     // one button for agents and blocks, with the agent chosen first
     expect(screen.queryByRole("button", { name: "Create agent" })).toBe(within(screen.getByRole("dialog")).getByRole("button", { name: "Create agent" }));
     const dialog = screen.getByRole("dialog");
-    expect(within(dialog).getByRole("button", { name: "Agent" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(within(dialog).getByRole("group", { name: "What to add" })).getByRole("button", { name: "Agent" })).toHaveAttribute("aria-pressed", "true");
     await user.click(within(dialog).getByRole("button", { name: "Schedule" }));
     const add = within(dialog).getByRole("button", { name: "Add block" });
     expect(add).toBeDisabled();

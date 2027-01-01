@@ -18,6 +18,7 @@ import { useWait, WaitingList } from "../../components/message/WaitingList";
 import { Button, IconButton, Spinner, useConfirm } from "../../components/ui";
 import { useEnd } from "../../components/useEnd";
 import { useToast } from "../../state/toast";
+import { clearedRows } from "../commands/Memory";
 import { useCommands } from "../commands/useCommands";
 import { TaskList, useAnswers } from "../tasks/AgentAsks";
 import { AgentAnswer, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints, withThoughts } from "../tasks/AgentTimeline";
@@ -61,6 +62,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
         onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
         onUndo={agentIsBusy(session) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />
     ) })),
+    ...clearedRows(session),
   ].sort((a, b) => (a.at || 0) - (b.at || 0));
   const sent = sending.sent[open] ?? null;
   const last = session.tasks[session.tasks.length - 1];

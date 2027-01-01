@@ -48,7 +48,13 @@ export interface CliSettings {
   agent: CliAgentSettings;
 }
 
-export interface CliWorkspace { id: string; name: string; created_at: string }
+export interface CliWorkspace {
+  id: string;
+  name: string;
+  /** Tokens after which an agent of this workflow forgets by itself; null: never. */
+  token_limit?: number | null;
+  created_at: string;
+}
 export interface CliSession {
   id: string;
   workspace_id: string;
@@ -62,6 +68,13 @@ export interface CliSession {
   tokens?: TokenTotals | null;
   /** What the user wrote while it worked. */
   waiting?: Waiting[];
+  /** Its own limit: null is the workflow's, 0 none. */
+  token_limit?: number | null;
+  memory?: { used: number; estimated: boolean; limit: number | null; since: string | null } | null;
+  /** When its model began to remember anew. */
+  clears?: { at: string; by: "user" | "limit"; limit: number | null }[];
+  /** It takes these when its work is done. */
+  next_model?: { model: string | null; mode: AgentMode } | null;
   created_at: string;
 }
 

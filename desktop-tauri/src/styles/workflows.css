@@ -91,6 +91,9 @@
 .wf-meta > span { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .wf-meta .link-button { display: inline-flex; align-items: center; gap: 4px; }
 .wf-meta .wf-model { flex: 0 1 auto; min-width: 0; }
+.wf-card .limit { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+.wf-card .limit-bar { flex: 1; }
+.wf-card:has(.limit) .wf-purpose { height: 18px; -webkit-line-clamp: 1; }
 .wf-prompt { display: flex; margin-top: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
 .wf-prompt > button { border-radius: 0 7px 7px 0; }
 .wf-prompt > .attach { width: 28px; height: auto; border-radius: 0; background: none; color: var(--text-2); }

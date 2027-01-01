@@ -294,18 +294,31 @@ describe("the board of agents", () => {
     expect(await screen.findByText("src/a.py")).toBeInTheDocument();
   });
 
-  it("never copies an agent's tools or its consent to the next one", async () => {
+  it("offers the mode and the folder of the agent before it, and asks for the consent", async () => {
     const lead = agent("lead", "Lead", { node_id: null, settings: { ...DEFAULT_CLI_SETTINGS, llm_account_id: "acc", model: "gpt-x", agent: { mode: "autonomous", node_id: "n1", workspace: "C:\\lab", cloud_consent: true } } });
     const { fake, state } = controller([lead]);
-    fake.route("POST /api/v1/cli/workspaces/:id/sessions", (call: { body?: unknown }) => { const made = agent("n", "", call.body as object); state.agents = [lead, made]; return made; });
+    fake.route("POST /api/v1/cli/workspaces/:id/sessions", (call: { body?: unknown }) => { const made = agent("n", "", call.body as object); state.agents = [lead, made]; return made; })
+      .route("GET /api/v1/llm/accounts", [{ id: "acc", provider_name: "OpenAI", label: "Work", is_local: false, usable: true, status: "active" }])
+      .route("GET /api/v1/nodes", [{ id: "n1", name: "ABD-PC", status: "online" }, { id: "n2", name: "Other", status: "online" }])
+      .route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: ["C:\\other", "C:\\lab"], tools: [], commands: { available: false } });
     const user = await openBoard(fake);
     await card("Lead");
     screen.getByRole("button", { name: "Add an agent after Lead" }).focus();
     await user.keyboard("{Enter}");
-    await user.type(within(screen.getByRole("dialog", { name: "New sub-agent" })).getByLabelText("Name"), "Next{Enter}");
+    const dialog = within(screen.getByRole("dialog", { name: "New sub-agent" }));
+    const modes = within(dialog.getByRole("group", { name: "What it may do" }));
+    expect(modes.getByRole("button", { name: "Autonomous" })).toHaveAttribute("aria-pressed", "true");
+    expect(await dialog.findByLabelText("Workspace folder")).toHaveValue("C:\\lab");
+    await user.type(dialog.getByLabelText("Name"), "Next{Enter}");
+    const consent = dialog.getByRole("checkbox", { name: /may go to OpenAI/ });
+    expect(consent).not.toBeChecked();
+    expect(dialog.getByRole("button", { name: "Create agent" })).toBeDisabled();
+    await user.click(modes.getByRole("button", { name: "Plan" }));
+    await user.click(consent);
+    await user.click(dialog.getByRole("button", { name: "Create agent" }));
     await card("Next");
     const body = fake.apiCall("POST", "/api/v1/cli/workspaces/w1/sessions")[0]!.body as WorkflowAgent;
-    expect(body).toMatchObject({ depends_on: ["lead"], settings: { llm_account_id: "acc", model: "gpt-x", agent: { mode: "chat", node_id: null, workspace: null, cloud_consent: false } } });
+    expect(body).toMatchObject({ depends_on: ["lead"], settings: { llm_account_id: "acc", model: "gpt-x", agent: { mode: "plan", node_id: "n1", workspace: "C:\\lab", cloud_consent: true } } });
   });
 
   it("leaves the CLI page as it was", async () => {

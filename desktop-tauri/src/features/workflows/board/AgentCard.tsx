@@ -8,6 +8,7 @@ import { Icon } from "../../../components/icons";
 import { unless } from "../../../components/message/draft";
 import { MessageBox } from "../../../components/message/MessageBox";
 import { AttachButton, useReady } from "../../../components/message/Pictures";
+import { LimitBar } from "../../commands/Memory";
 import { useCommands } from "../../commands/useCommands";
 import { useWait } from "../../../components/message/WaitingList";
 import { Spinner } from "../../../components/ui";
@@ -97,7 +98,7 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
   const done = run ? next.filter((id) => run.steps[id]?.status === "succeeded").length : 0;
   const counted = !!run && next.some((id) => run.steps[id]);
   const wait = useWait({ session_id: agent.id }, refresh, (message) => setDraft((now) => unless(now, message)));
-  const commands = useCommands({ session: agent, save: (changes) => agentWorkflowApi.updateAgent(agent.id, changes), refresh, place: { clear: true } });
+  const commands = useCommands({ session: agent, save: (changes) => agentWorkflowApi.updateAgent(agent.id, changes), refresh, inWorkflow: true, place: { clear: true } });
   const prompt = useReady(agent.id, draft);
   const submit = (now: boolean) => {
     if (!prompt) return;
@@ -111,8 +112,9 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
       {problem?.again ? <RunAgain onAgain={onAgain} /> : <p className="wf-meta">
         {next.length > 0 && <span title={counted ? `${done} of ${next.length} sub-agents finished in the last run` : `${next.length} agents work after this one`}><Icon name="agents" size={14} />{counted ? `${done}/${next.length}` : next.length}</span>}
         <span className="wf-model" title={`${modelLabel(agent.settings)}${computer ? ` on ${computer}` : ""}`}><Icon name={usesTools(agent) ? "folder" : "memory"} size={14} /><span className="ellipsis">{modelLabel(agent.settings)}{computer ? ` · ${computer}` : ""}</span></span>
-        {tokens && tokens.total > 0 && <span title={tokenDetails(tokens)}>{tokenCount(tokens.total, tokens.estimated)} tok</span>}
+        {tokens && tokens.total > 0 && !agent.memory?.limit && <span title={tokenDetails(tokens)}>{tokenCount(tokens.total, tokens.estimated)} tok</span>}
       </p>}
+      <LimitBar memory={agent.memory} />
       <form className="wf-prompt" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
         <MessageBox place={agent.id} menu={commands.menu} rows={1} aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Next message…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} onChange={setDraft} onSend={submit} />
         <AttachButton value={draft} onChange={setDraft} size={15} />

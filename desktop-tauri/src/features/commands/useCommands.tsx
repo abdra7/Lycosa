@@ -13,24 +13,27 @@ import { useToast } from "../../state/toast";
 import { RunDialog } from "../workflows/board/dialogs";
 import { triggerText } from "../workflows/board/blocks";
 import { CommandMenu, type CommandPlace } from "./CommandMenu";
+import { ClearDialog } from "./Memory";
 import { accountName, type ModelChoice } from "./models";
 
 const stays = (e: SyntheticEvent) => e.stopPropagation();
 
 /** The / of a chat: its menu for the `MessageBox`, and the windows that a command opens.
  * `session` is null in a group of bots. `save`: a new model for this chat. */
-export function useCommands({ session, save, refresh, ofBot, place = {} }: {
+export function useCommands({ session, save, refresh, ofBot, inWorkflow, place = {} }: {
   session: CliSession | null;
   save?: (changes: { settings: CliSettings; node_id: string | null }) => Promise<unknown>;
   refresh: () => unknown;
   /** Its model is the bot's, in all chats. */
   ofBot?: boolean;
+  inWorkflow?: boolean;
   place?: Pick<CommandPlace, "onNew" | "more"> & { clear?: boolean };
 }) {
   const toast = useToast();
   const queries = useQueryClient();
   const { confirm, element } = useConfirm();
   const [routine, setRoutine] = useState<{ id: string; name: string; count: number; text: string } | null>(null);
+  const [clearing, setClearing] = useState(false);
   const [said, setSaid] = useState<{ title: string; text: string } | null>(null);
   const attempt = async (what: () => Promise<unknown>, done?: string) => {
     try { await what(); if (done) toast.show(done); } catch (e) { toast.show(friendly(e), "error"); } finally { void refresh(); }
@@ -46,10 +49,6 @@ export function useCommands({ session, save, refresh, ofBot, place = {} }: {
       agent.cloud_consent = true;
     }
     await attempt(() => save!({ settings: { ...settings, ...model.settings, agent }, node_id: model.node_id }), `${model.label} answers from now on`);
-  };
-  const onClear = async () => {
-    const sure = await confirm({ title: "Clear what the model remembers?", message: "The model forgets this chat and starts new. You still see all of it, and the model, the mode, the folder and your files stay as they are.", confirmLabel: "Clear" });
-    if (sure) await attempt(() => cliApi.clear(session!.id));
   };
   const onRoutine = (flow: { id: string; name: string }) => attempt(async () => {
     const { agents } = await agentWorkflowApi.board(flow.id);
@@ -71,11 +70,12 @@ export function useCommands({ session, save, refresh, ofBot, place = {} }: {
       onEffort: (effort) => void attempt(() => save({ settings: { ...session.settings, reasoning_effort: effort }, node_id: session.node_id })),
       onProvider: (account, command) => void onProvider(account, command),
     } : {}),
-    ...(session && clear ? { onClear: () => void onClear() } : {}),
+    ...(session && clear ? { onClear: () => setClearing(true) } : {}),
   };
   // over the whole window, and a click in them is none on the card below
-  const windows: ReactNode = (element || routine || said) && createPortal(<div onPointerDown={stays} onMouseDown={stays} onClick={stays} onKeyDown={stays}>
+  const windows: ReactNode = (element || routine || said || clearing) && createPortal(<div onPointerDown={stays} onMouseDown={stays} onClick={stays} onKeyDown={stays}>
     {element}
+    {clearing && <ClearDialog title="Clear what the model remembers?" count={1} chat={ofBot || !inWorkflow} onClose={() => setClearing(false)} onClear={() => attempt(() => cliApi.clear(session!.id))} />}
     {routine && <RunDialog flow={routine.id} count={routine.count} from={null} text={routine.text} title={`Run ${routine.name}`} onClose={() => setRoutine(null)} onRun={async (input) => {
       await agentWorkflowApi.run(routine.id, input, null);
       setRoutine(null);

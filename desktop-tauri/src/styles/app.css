@@ -397,6 +397,24 @@ details.expander > .expander-body { padding: 12px 14px; }
 .choice-note svg { flex: none; }
 .said { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
+/* what a model remembers, and its limit (features/commands/Memory) */
+.cleared { display: flex; align-items: center; gap: 12px; margin: 14px 0; font: 12.5px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--text-2); text-align: center; }
+.cleared span { flex: 1; height: 1px; background: var(--border); }
+.limit { display: grid; gap: 4px; font-size: 12px; color: var(--text-2); }
+.limit-bar { height: 6px; border: 1px solid var(--border); border-radius: 4px; background: var(--primary-light); overflow: hidden; }
+.limit-bar i { display: block; height: 100%; background: var(--primary); }
+.limit-bar i.near { background: var(--warning); }
+.limit-choice { margin: 0; padding: 0; border: 0; min-width: 0; }
+.limit-choice legend { padding: 0; margin-bottom: 6px; }
+.field > .segmented { width: max-content; max-width: 100%; }
+.limit-choice .segmented { max-width: 100%; flex-wrap: wrap; }
+.limit-choice .input { width: 104px; }
+.limit-choice .help { margin: 6px 0 0; font-size: 12px; color: var(--text-2); }
+.row.top { align-items: flex-start; }
+.block { display: block; }
+.link-text { color: var(--link); }
+.copied .row > span:first-child { display: inline-flex; }
+
 /* pictures in a box, and in a message that was sent */
 .attach { flex: none; }
 .thumbs { display: flex; flex-wrap: wrap; gap: 10px; padding: 7px 7px 9px 0; }

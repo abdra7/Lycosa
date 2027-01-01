@@ -20,6 +20,7 @@ import { Button, Chip, IconButton, Spinner, StatusDot, useOutsideClick } from ".
 import { useEnd } from "../../components/useEnd";
 import { useArrival } from "../../state/nav";
 import { activeProfile, usePrincipal, useSession } from "../../state/session";
+import { clearedRows } from "../commands/Memory";
 import { useCommands } from "../commands/useCommands";
 import { TaskList, useAnswers } from "./AgentAsks";
 import { AGENT_MODES, AgentEventRow, BackgroundCommands, OwnPrompt, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints, withThoughts } from "./AgentTimeline";
@@ -196,6 +197,7 @@ function SessionCard({ session, atWork, workspaceName, scope, sessionsKey, nodes
   const timeline = [
     ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), order: 0, key: `t:${t.id}`, node: <TaskTranscript key={`t:${t.id}`} task={t} /> })),
     ...withThoughts(agentId ? events.data : undefined).map((e) => ({ at: Date.parse(e.created_at), order: 1, key: `e:${e.seq}`, node: <AgentEventRow key={`e:${e.seq}`} event={e} session={agentId!} name={session.name} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={agentWorking} onDecide={(approval, decision, extra) => void agentAct(() => api.decideAgentApproval(agentId!, approval, decision, extra))} onAnswer={(question, text) => void agentAct(() => api.answerAgentQuestion(agentId!, question, text))} onUndo={agentBusy ? undefined : (checkpoint) => void agentAct(() => api.rollbackAgentChange(agentId!, checkpoint))} /> })),
+    ...clearedRows(session),
   ].sort((a, b) => (a.at || 0) - (b.at || 0) || a.order - b.order);
   const modeLabel = AGENT_MODES.find((m) => m.value === session.settings.agent?.mode)?.label ?? "Chat";
   const running = pending || sessionIsRunning(session);

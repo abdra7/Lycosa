@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { agentState, agentWorkflowApi, isTrigger, modelLabel, type AgentFields, type Point, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
+import { agentState, agentWorkflowApi, isTrigger, type AgentFields, type Point, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { again } from "../../../api/attachments";
-import { agentIsBusy, DEFAULT_CLI_SETTINGS, sessionIsRunning, usesTools, type CliSettings } from "../../../api/cli";
+import { agentIsBusy, DEFAULT_CLI_SETTINGS, sessionIsRunning, usesTools, type CliAgentSettings, type CliSettings } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
 import { heartbeatAge } from "../../../api/format";
@@ -13,6 +13,7 @@ import { Icon } from "../../../components/icons";
 import { Button, IconButton, Spinner, useConfirm, useOutsideClick } from "../../../components/ui";
 import { useArrival } from "../../../state/nav";
 import { useToast } from "../../../state/toast";
+import { ClearDialog } from "../../commands/Memory";
 import { SessionSettings } from "../../tasks/SessionSettings";
 import { openedKey, remember, remembered } from "../opened";
 import { AgentCard, BlockCard } from "./AgentCard";
@@ -21,7 +22,8 @@ import { triggerText } from "./blocks";
 import { BlockPanel } from "./BlockPanel";
 import { Canvas } from "./Canvas";
 import { ColorPicker } from "./color";
-import { AgentDialog, RunDialog, runLabel, RunsDialog, WorkflowNameDialog, type NewAgent } from "./dialogs";
+import { CopyModelDialog } from "./CopyModel";
+import { AgentDialog, MemoryDialog, RunDialog, runLabel, RunsDialog, WorkflowNameDialog, type NewAgent } from "./dialogs";
 import { FlowStrip } from "./FlowStrip";
 import { CARD_W, following, layout, sideOf } from "./layout";
 import { SOFTWARE_TEAM } from "./template";
@@ -32,6 +34,7 @@ type Modal =
   | { kind: "agent"; after: string | null; at: Point | null; side?: Side }
   | { kind: "run"; from: string | null }
   | { kind: "model"; id: string }
+  | { kind: "copy"; id: string } | { kind: "memory" } | { kind: "clear" }
   | null;
 
 /** The agent workflows: pick one, see its agents on the board, run it. */
@@ -42,6 +45,8 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   const flows = useQuery({ queryKey: keys.list(scope), queryFn: agentWorkflowApi.list });
   const nodes = useNodes();
   const routing = useLlmRouting();
+  /** A first agent thinks with this route, when there is one. */
+  const routed = [routeFor(routing.data, "default", "personal"), routeFor(routing.data, "default", "deployment")].some((r) => r && r.chain.length > 0);
   const [flowId, setFlowId] = useState(() => remembered(openedKey(scope)));
   const flow = flows.data?.find((f) => f.id === flowId) ?? flows.data?.[0];
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -90,23 +95,31 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
     try { await fn(); } catch (e) { toast.show(friendly(e), "error"); } finally { void refresh(); }
   };
 
-  /** What a new agent thinks with: the same as the one before it. Its tools,
-   * folder and consent are never copied; those are asked for each agent. */
-  const inferenceFor = async (before: WorkflowAgent | null): Promise<{ settings: CliSettings; node_id: string | null }> => {
+  /** What a new agent thinks with: the same as the one before it. Its mode and its folder
+   * are offered too, but whether what is in the folder may go to a provider is asked for
+   * each agent. */
+  const before = (id: string | null) => {
     // a block has no model: look at what comes before it
-    let after = before;
+    let after = id ? byId.get(id) ?? null : null;
     while (after?.block) after = byId.get(after.depends_on[0] ?? "") ?? null;
+    return after;
+  };
+  const inferenceFor = async (after: WorkflowAgent | null): Promise<{ settings: CliSettings; node_id: string | null }> => {
     if (after) return { settings: { ...DEFAULT_CLI_SETTINGS, provider: after.settings.provider, route: after.settings.route, llm_account_id: after.settings.llm_account_id, model: after.settings.model, model_runtime: after.settings.model_runtime ?? null, reasoning_effort: after.settings.reasoning_effort ?? null }, node_id: after.node_id };
     const current = routing.isSuccess ? routing.data : (await routing.refetch({ throwOnError: true })).data;
     const set = [routeFor(current, "default", "personal"), routeFor(current, "default", "deployment")].some((r) => r && r.chain.length > 0);
     return { settings: { ...DEFAULT_CLI_SETTINGS, route: set ? "default" : null }, node_id: null };
+  };
+  const withTools = async (after: WorkflowAgent | null, agent: CliAgentSettings) => {
+    const { settings, node_id } = await inferenceFor(after);
+    return { settings: { ...settings, agent }, node_id };
   };
   const addAgent = async (made: NewAgent, at: Point | null) => {
     const after = made.after ? byId.get(made.after) ?? null : null;
     const created = await agentWorkflowApi.addAgent(flow!.id, {
       name: made.name, purpose: made.purpose, color: made.color, depends_on: after ? [after.id] : [], position: at && { x: Math.round(at.x - CARD_W / 2), y: Math.round(at.y) },
       ...(after && made.side ? { branches: { [after.id]: made.side } } : {}),
-      ...(made.block ? { block: made.block, settings: DEFAULT_CLI_SETTINGS } : await inferenceFor(after)),
+      ...(made.block ? { block: made.block, settings: DEFAULT_CLI_SETTINGS } : await withTools(before(after?.id ?? null), made.agent)),
     });
     // one card with a place of its own: the others keep theirs
     if (at && agents.some((a) => !a.position)) await place(here());
@@ -140,14 +153,6 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
     void update(to, { depends_on: [...agent.depends_on, from], ...(side ? { branches: { ...agent.branches, [from]: side } } : {}) }).then((ok) => { if (ok) toast.show(`${byId.get(from)!.name} → ${agent.name}: connected`); });
   };
   const disconnect = (from: string, to: string) => void update(to, { depends_on: byId.get(to)!.depends_on.filter((d) => d !== from) });
-  const sameModel = async (agent: WorkflowAgent) => {
-    const where = modelOn(agent) ?? computerOf(agent);
-    if (!(await confirm({ title: "Use this model for all agents?", message: `The other agents will use ${modelLabel(agent.settings)}${where ? ` on ${where}` : ""}. Agents that work right now or use tools keep their own model.`, confirmLabel: "Use it" }))) return;
-    await attempt(async () => {
-      const { changed, kept } = await agentWorkflowApi.useModelForAll(flow!.id, agent.id);
-      toast.show(`${changed.length} agent${changed.length === 1 ? "" : "s"} changed${kept.length ? `, ${kept.length} kept their own` : ""}.`);
-    });
-  };
   /** The other agents with tools get their own copy of the project too. */
   const copyForAll = () => attempt(async () => {
     const others = agents.filter((a) => usesTools(a) && !a.settings.agent.worktree);
@@ -193,12 +198,16 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
   const finished = steps.filter((s) => s.status !== "waiting" && s.status !== "running").length;
   const actions = menuFor ? byId.get(menuFor) : undefined;
   const nextOf = (id: string) => agents.filter((a) => a.depends_on.includes(id)).map((a) => a.id);
+  const atWork = bots.filter(sessionIsRunning);
   const dialogs = <>
     {modal?.kind === "workflow" && <WorkflowNameDialog onClose={() => setModal(null)} onSave={async (name) => { const f = await agentWorkflowApi.create(name); await queries.invalidateQueries({ queryKey: keys.list(scope) }); choose(f.id); setModal(null); }} />}
     {modal?.kind === "rename" && flow && <WorkflowNameDialog name={flow.name} onClose={() => setModal(null)} onSave={async (name) => { await agentWorkflowApi.rename(flow.id, name); await queries.invalidateQueries({ queryKey: keys.list(scope) }); setModal(null); }} />}
-    {modal?.kind === "agent" && flow && <AgentDialog agents={agents} after={modal.after} side={modal.side ?? null} onClose={() => setModal(null)} onSave={(made) => addAgent(made, modal.at)} />}
+    {modal?.kind === "agent" && flow && <AgentDialog agents={agents} before={before} routed={routed} after={modal.after} side={modal.side ?? null} onClose={() => setModal(null)} onSave={(made) => addAgent(made, modal.at)} />}
     {modal?.kind === "run" && flow && <RunDialog flow={flow.id} count={(modal.from ? bots.filter((a) => following(agents, modal.from!).has(a.id)) : bots).length} from={modal.from ? byId.get(modal.from)?.name ?? null : null} text={triggerText(modal.from ? [byId.get(modal.from)] : agents)} onClose={() => setModal(null)} onRun={async (input) => { await agentWorkflowApi.run(flow.id, input, modal.from); setModal(null); await refresh(); }} />}
     {modal?.kind === "runs" && <RunsDialog queryKey={keys.runs(scope, flow!.id)} workflowId={flow!.id} onClose={() => setModal(null)} onOpen={(id) => { setModal(null); if (byId.has(id)) select(id); }} />}
+    {modal?.kind === "copy" && flow && byId.get(modal.id) && <CopyModelDialog flow={flow.id} source={byId.get(modal.id)!} agents={agents} onDone={refresh} onSetUp={(id) => open({ kind: "model", id })} onClose={() => setModal(null)} />}
+    {modal?.kind === "memory" && flow && <MemoryDialog flow={flow} onSave={async (limit) => { await attempt(() => agentWorkflowApi.setLimit(flow.id, limit)); await queries.invalidateQueries({ queryKey: keys.list(scope) }); }} onClear={() => open({ kind: "clear" })} onClose={() => setModal(null)} />}
+    {modal?.kind === "clear" && flow && <ClearDialog title={`Clear what ${bots.length} agent${bots.length === 1 ? "" : "s"} remember${bots.length === 1 ? "s" : ""}?`} count={bots.length - atWork.length} working={atWork.map((a) => a.name)} onClose={() => setModal(null)} onClear={() => attempt(() => agentWorkflowApi.clearAll(flow.id))} />}
     {modal?.kind === "model" && byId.get(modal.id) && <SessionSettings session={byId.get(modal.id)!} onClose={() => setModal(null)} onSave={async (changes) => { await agentWorkflowApi.updateAgent(modal.id, changes as Partial<AgentFields>); await refresh(); setModal(null); }} />}
     {element}
   </>;
@@ -220,6 +229,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
                 <hr />
                 <button role="menuitem" onClick={() => open({ kind: "workflow" })}><Icon name="add" size={16} />New workflow</button>
                 <button role="menuitem" onClick={() => open({ kind: "rename" })}><Icon name="settings" size={16} />Rename this workflow</button>
+                <button role="menuitem" disabled={!bots.length} onClick={() => open({ kind: "memory" })}><Icon name="gauge" size={16} />Memory of its agents…</button>
                 <button role="menuitem" className="error-text" disabled={running} onClick={() => void removeFlow()}><Icon name="delete" size={16} />Delete this workflow</button>
               </div>}
             </div>
@@ -251,6 +261,7 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
               <Icon name="agents" size={40} /><h2>Add the first agent</h2>
               <p className="muted">Start with one agent and add others after it, or begin with a ready team and change it.</p>
               {building ? <p className="row"><Spinner small />{building}</p> : <div className="row wrap center"><Button icon="add" onClick={() => open({ kind: "agent", after: null, at: null })}>Add block</Button><Button variant="outlined" icon="agents" onClick={() => void buildTeam(flow.id)}>Start with a software team ({SOFTWARE_TEAM.length} agents)</Button></div>}
+              {!building && <p className="small muted">The agents of the team only write at first. Each gets a folder and tools in its own settings.</p>}
             </div>
           ) : (
             <Canvas boardKey={flow.id} focus={selected?.id ?? null} items={agents} boxes={boxes} active={new Set(agents.filter((a) => agentState(a, run).key === "running").map((a) => a.id))} tidied={agents.every((a) => !a.position)}
@@ -289,11 +300,12 @@ export function Board({ scope, tabs }: { scope: string; tabs: ReactNode }) {
               <button type="button" disabled={running || !selected} title={selected ? undefined : "Select an agent first"} onClick={() => open({ kind: "run", from: selectedId })}><Icon name="play" size={16} />Run from selected</button>
               <button type="button" disabled={!running && !count("running") && !count("approval")} onClick={() => void stopAll()}><Icon name="stop" size={16} />Stop all</button>
               <button type="button" onClick={() => setFolded(folded.size ? new Set() : new Set(agents.map((a) => a.id)))}><Icon name={folded.size ? "expand" : "collapse"} size={16} />{folded.size ? "Open all" : "Collapse all"}</button>
+              <button type="button" disabled={!bots.length} title="Their models forget, and everything else stays" onClick={() => open({ kind: "clear" })}><Icon name="broom" size={16} />Clear memories…</button>
             </section>
           </div>}
         </div>
         {selected?.block && <BlockPanel key={selected.id} agent={selected} agents={agents} run={run} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onDelete={() => void remove(selected)} refresh={refresh} />}
-        {selected && !selected.block && <AgentPanel agent={selected} agents={agents} run={run} computer={computerOf(selected)} modelOn={modelOn(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => void sameModel(selected)} onCopyForAll={() => void copyForAll()} onDelete={() => void remove(selected)} refresh={refresh} />}
+        {selected && !selected.block && <AgentPanel agent={selected} agents={agents} limit={flow.token_limit ?? null} run={run} computer={computerOf(selected)} modelOn={modelOn(selected)} tab={tab} onTab={setTab} onClose={() => setSelectedId(null)} onSelect={(id) => select(id)} onAddNext={() => open({ kind: "agent", after: selected.id, at: null })} onAgain={() => void runAgain(selected.id)} onConnect={connect} onDisconnect={disconnect} onUpdate={(changes) => update(selected.id, changes)} onModel={() => open({ kind: "model", id: selected.id })} onSameModel={() => open({ kind: "copy", id: selected.id })} onCopyForAll={() => void copyForAll()} onDelete={() => void remove(selected)} refresh={refresh} />}
       </div>
       {dialogs}
     </div>

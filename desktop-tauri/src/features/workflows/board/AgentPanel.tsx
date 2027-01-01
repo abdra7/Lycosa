@@ -3,7 +3,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { agentProblem, agentState, agentWorkflowApi, answersFrom, modelLabel, type AgentFields, type AgentRun, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { attachmentsOf, EMPTY } from "../../../api/attachments";
-import { agentIsBusy, sessionIsRunning, stopOf, usesTools, waitsFor } from "../../../api/cli";
+import { agentIsBusy, cliApi, sessionIsRunning, stopOf, usesTools, waitsFor } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
 import { displayPath, localTime } from "../../../api/format";
@@ -21,6 +21,7 @@ import { useWait, WaitingList } from "../../../components/message/WaitingList";
 import { useEnd } from "../../../components/useEnd";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
+import { clearedRows, ClearDialog, LimitBar, LimitChoice } from "../../commands/Memory";
 import { useCommands } from "../../commands/useCommands";
 import { TaskList, useAnswers } from "../../tasks/AgentAsks";
 import { AGENT_MODES, AgentEventRow, BackgroundCommands, editsOf, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints, withThoughts } from "../../tasks/AgentTimeline";
@@ -45,9 +46,11 @@ const TABS: { value: PanelTab; label: string }[] = [
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 /** Everything about one agent, beside the board. */
-export function AgentPanel({ agent, agents, run, computer, modelOn, tab, onTab, onClose, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, refresh }: {
+export function AgentPanel({ agent, agents, limit, run, computer, modelOn, tab, onTab, onClose, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, refresh }: {
   agent: WorkflowAgent;
   agents: WorkflowAgent[];
+  /** Tokens of an agent without a limit of its own; null: none. */
+  limit: number | null;
   run: AgentRun | null;
   computer: string | null;
   /** The computer that runs its model, when it is a computer's own model and
@@ -100,7 +103,7 @@ export function AgentPanel({ agent, agents, run, computer, modelOn, tab, onTab, 
         {tab === "chat" && <ChatTab {...{ agent, agents, run, computer, modelOn, events, acting, act, onSelect, onAddNext, onAgain, onConnect, onDisconnect, onModel, refresh }} />}
         {tab === "context" && <ContextTab key={agent.id} {...{ agent, agents, working, onUpdate, onSelect }} />}
         {tab === "files" && (agent.agent?.worktree ? <CopyFiles key={agent.id} {...{ agent, agents, refresh }} /> : <FilesTab {...{ agent, events, acting, act, onModel }} />)}
-        {tab === "settings" && <SettingsTab key={agent.id} {...{ agent, computer, modelOn, working, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, alone: agents.length < 2 }} others={agents.filter((a) => a.id !== agent.id && usesTools(a) && !a.settings.agent.worktree).length} />}
+        {tab === "settings" && <SettingsTab key={agent.id} {...{ agent, limit, refresh, computer, modelOn, working, onUpdate, onModel, onSameModel, onCopyForAll, onDelete, alone: agents.length < 2 }} others={agents.filter((a) => a.id !== agent.id && usesTools(a) && !a.settings.agent.worktree).length} />}
       </div>
     </aside>
   );
@@ -131,13 +134,14 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
         onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
         onUndo={agentIsBusy(agent) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />
     ) })),
+    ...clearedRows(agent),
   ].sort((a, b) => (a.at || 0) - (b.at || 0));
   const last = agent.tasks[agent.tasks.length - 1];
   const { log, end } = useEnd();
   useEffect(end, [end, agent.id, sent]);
   const edit = useReplace(draft, setDraft);
   const wait = useWait({ session_id: agent.id }, refresh, (message) => setDraft((now) => unless(now, message)));
-  const commands = useCommands({ session: agent, save: (changes) => agentWorkflowApi.updateAgent(agent.id, changes), refresh, place: { clear: true } });
+  const commands = useCommands({ session: agent, save: (changes) => agentWorkflowApi.updateAgent(agent.id, changes), refresh, inWorkflow: true, place: { clear: true } });
   const prompt = useReady(agent.id, draft);
   const submit = (now: boolean) => {
     if (!prompt) return;
@@ -183,12 +187,17 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
           <p className="row"><Icon name="memory" size={16} /><span className="grow wf-path">{modelLabel(agent.settings)}{modelOn ? ` on ${modelOn}` : ""}</span></p>
           <p className="row"><Icon name="computer" size={16} /><span className="grow ellipsis">{modelOn ? `Tools run on ${computer ?? "no computer"}` : computer ?? "Lycosa chooses the computer"}</span></p>
           {usesTools(agent) && agent.settings.agent.workspace && <p className="row"><Icon name="folder" size={16} /><span className="grow wf-path">{agent.settings.agent.worktree ? "Its own copy of " : ""}{displayPath(agent.settings.agent.workspace)}</span></p>}
+          <NextModel agent={agent} />
+          <LimitBar memory={agent.memory} />
           <Button variant="outlined" icon="settings" disabled={sessionIsRunning(agent)} onClick={onModel}>Change</Button>
         </div>
       </section>
     </>
   );
 }
+
+/** What it takes when its work is done. */
+const NextModel = ({ agent }: { agent: WorkflowAgent }) => agent.next_model ? <p className="row small"><Icon name="clock" size={16} /><span>{agent.next_model.model ?? "Another model"}, mode {AGENT_MODES.find((m) => m.value === agent.next_model!.mode)?.label}: with its next turn</span></p> : null;
 
 /** One question and its answer. */
 function Turn({ agent, task }: { agent: WorkflowAgent; task: TaskInfo }) {
@@ -329,7 +338,21 @@ export function Rules({ sessionId }: { sessionId: string }) {
   );
 }
 
-function SettingsTab({ agent, computer, modelOn, working, alone, others, onUpdate, onModel, onSameModel, onCopyForAll, onDelete }: { agent: WorkflowAgent; computer: string | null; modelOn: string | null; working: boolean; alone: boolean; others: number; onCopyForAll: () => void; onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>; onModel: () => void; onSameModel: () => void; onDelete: () => void }) {
+/** What its model remembers, and when it forgets by itself (ADR-092). */
+function MemorySection({ agent, limit, working, onUpdate, refresh }: { agent: WorkflowAgent; limit: number | null; working: boolean; onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>; refresh: () => Promise<void> }) {
+  const [asking, setAsking] = useState(false);
+  const toast = useToast();
+  const clear = async () => { try { await cliApi.clear(agent.id); } catch (e) { toast.show(friendly(e), "error"); } finally { await refresh(); } };
+  return <section className="stack-8">
+    <h3>Memory of this agent</h3>
+    <LimitBar memory={agent.memory} long />
+    <LimitChoice key={agent.token_limit ?? "like"} value={agent.token_limit ?? null} inherited={limit} onChange={(token_limit) => void onUpdate({ token_limit })} />
+    <Button variant="outlined" icon="broom" className="wf-wide" disabled={working} onClick={() => setAsking(true)}>Clear now</Button>
+    {asking && <ClearDialog title={`Clear what ${agent.name} remembers?`} count={1} onClear={clear} onClose={() => setAsking(false)} />}
+  </section>;
+}
+
+function SettingsTab({ agent, limit, refresh, computer, modelOn, working, alone, others, onUpdate, onModel, onSameModel, onCopyForAll, onDelete }: { agent: WorkflowAgent; /** Of the workflow. */ limit: number | null; refresh: () => Promise<void>; computer: string | null; modelOn: string | null; working: boolean; alone: boolean; others: number; onCopyForAll: () => void; onUpdate: (changes: Partial<AgentFields>) => Promise<boolean>; onModel: () => void; onSameModel: () => void; onDelete: () => void }) {
   const [name, setName] = useState(agent.name);
   const mode = AGENT_MODES.find((m) => m.value === agent.settings.agent.mode);
   return (
@@ -346,9 +369,11 @@ function SettingsTab({ agent, computer, modelOn, working, alone, others, onUpdat
         <h3>Model and tools</h3>
         <dl className="wf-facts"><dt>Model</dt><dd>{modelLabel(agent.settings)}</dd>{modelOn && <><dt>Runs on</dt><dd>{modelOn}</dd></>}<dt>{modelOn ? "Tools on" : "Computer"}</dt><dd>{computer ?? "Lycosa chooses"}</dd><dt>Mode</dt><dd>{mode?.label}: {mode?.help}</dd></dl>
         <Button variant="outlined" icon="settings" className="wf-wide" disabled={working} onClick={onModel}>Change model, computer or tools</Button>
-        {!alone && <Button variant="outlined" icon="copy" className="wf-wide" onClick={onSameModel}>Use this model for all agents</Button>}
+        <NextModel agent={agent} />
+        {!alone && <Button variant="outlined" icon="copy" className="wf-wide" onClick={onSameModel}>Copy this model and mode to all agents</Button>}
         {working && <p className="small muted">You can change these when the agent has finished.</p>}
       </section>
+      <MemorySection {...{ agent, limit, working, onUpdate, refresh }} />
       <CopySetting {...{ agent, others, working, onUpdate }} onForAll={onCopyForAll} />
       <BrowserSetting {...{ agent, computer, working, onUpdate }} />
       {agent.agent && usesTools(agent) && <Rules sessionId={agent.agent.session_id} />}
