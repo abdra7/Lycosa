@@ -15,6 +15,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 #[cfg(windows)]
+mod frame;
+#[cfg(windows)]
 mod windows;
 
 #[derive(Debug, Deserialize)]
@@ -178,6 +180,38 @@ pub fn way(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
                 (f64::from(a) + (f64::from(b) - f64::from(a)) * done).round() as i32
             };
             (between(from.0, to.0), between(from.1, to.1))
+        })
+        .collect()
+}
+
+/// How much of a point something covers, 0 to 255, when it was drawn once on black and once on
+/// white: all that shines through is the ground. A mouse that turns the ground around, as the
+/// one above a text does, covers it too.
+pub fn covered(on_black: u8, on_white: u8) -> u8 {
+    255 - on_white.saturating_sub(on_black)
+}
+
+/// The frame around the mouse (F-68): how strong it is at each point, 0 to 255, when the mouse
+/// covers this much of each. It is `wide` points wide and stands only where the mouse isn't.
+pub fn frame(covers: &[u8], side: usize, wide: usize) -> Vec<u8> {
+    let reach = wide as isize + 1;
+    (0..covers.len())
+        .map(|at| {
+            let (x, y) = ((at % side) as isize, (at / side) as isize);
+            let mut nearest = f64::MAX;
+            for (down, right) in
+                (-reach..=reach).flat_map(|d| (-reach..=reach).map(move |r| (d, r)))
+            {
+                let (left, top) = (x + right, y + down);
+                let inside = (0..side as isize).contains(&left) && top >= 0;
+                let there = inside.then(|| covers.get(top as usize * side + left as usize));
+                if there.flatten().is_some_and(|&c| c > 127) {
+                    nearest = nearest.min(((down * down + right * right) as f64).sqrt());
+                }
+            }
+            // soft at its outer edge
+            let near = (wide as f64 + 1.0 - nearest).clamp(0.0, 1.0);
+            (near * f64::from(255 - covers[at])).round() as u8
         })
         .collect()
 }
@@ -432,6 +466,44 @@ mod tests {
         let paint = [window(4, "Paint", "mspaint.exe"), notes];
         assert_eq!(found(&paint, &browser), None);
         assert_eq!(found(&paint, &[]), Some(4));
+    }
+
+    #[test]
+    fn what_the_mouse_covers_is_seen_from_two_grounds() {
+        assert_eq!(covered(0, 255), 0, "nothing is there");
+        assert_eq!(covered(0, 0), 255, "black");
+        assert_eq!(covered(255, 255), 255, "white");
+        assert_eq!(covered(0, 127), 128, "its soft edge");
+        assert_eq!(covered(255, 0), 255, "it turns the ground around");
+    }
+
+    #[test]
+    fn the_frame_stands_around_the_mouse_and_never_on_it() {
+        const SIDE: usize = 11;
+        let mut mouse = vec![0u8; SIDE * SIDE];
+        for (x, y) in [(5, 5), (5, 6), (6, 6)] {
+            mouse[y * SIDE + x] = 255;
+        }
+        mouse[5 * SIDE + 6] = 64; // a soft edge
+        let drawn = frame(&mouse, SIDE, 2);
+        let at = |x: usize, y: usize| drawn[y * SIDE + x];
+        assert_eq!(
+            [at(5, 5), at(5, 6), at(6, 6)],
+            [0, 0, 0],
+            "the mouse itself"
+        );
+        assert_eq!(at(6, 5), 191, "the soft edge has blue behind it");
+        assert_eq!(
+            [at(4, 5), at(3, 5), at(5, 3), at(8, 6)],
+            [255; 4],
+            "around it"
+        );
+        assert_eq!(
+            [at(2, 5), at(5, 1), at(0, 0), at(10, 10)],
+            [0; 4],
+            "further away"
+        );
+        assert!(frame(&[0; 9], 3, 2).iter().all(|&s| s == 0), "no mouse");
     }
 
     #[test]

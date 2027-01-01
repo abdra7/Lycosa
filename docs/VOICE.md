@@ -55,8 +55,9 @@ computer that runs Lycosa. It is off until you turn it on, and **no other agent 
 - the sound, and the keys for music and video
 - look at the window in front, click, type, press keys and scroll
 
-**You see what it does.** A program or a website that it opens comes to the front, and your mouse
-goes its way to each place before it clicks. Websites that you want to see open in your own browser.
+**You see what it does.** A program or a website that it opens comes to the front. Your mouse goes its
+way to each place before it clicks, with a blue frame as long as Prince leads it. Websites that you
+want to see open in your own browser.
 To read a page or work on it, Prince has a browser of its own, without your sign-ins. In a talk that
 one always has a window, also when *Show its window* is off.
 

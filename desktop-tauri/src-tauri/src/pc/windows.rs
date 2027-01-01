@@ -59,6 +59,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
 };
 
+use super::frame::Frame;
 use super::{
     find, is_of, keys, opened, plain, plain_program, runs_commands, small, volume, way, Done,
     Outcome, Program, Request, Window,
@@ -72,6 +73,8 @@ const MAX_NAMES: usize = 120;
 const NAMES_WITHIN: Duration = Duration::from_secs(4);
 /// One step of the mouse: its whole way takes 0.4 seconds.
 const MOUSE_STEP: Duration = Duration::from_millis(16);
+/// How long its frame is seen after a click.
+const FRAME_STAYS: Duration = Duration::from_millis(400);
 
 fn said(error: windows::core::Error) -> String {
     error.message().to_string()
@@ -608,15 +611,19 @@ fn refused_for_text() -> Option<String> {
     None
 }
 
-/// The mouse goes there so that the user can follow it.
-fn go_to(place: (i32, i32)) -> Result<(), String> {
+/// The mouse goes there so that the user can follow it, with a blue frame as long as the answer
+/// of this lives.
+fn go_to(place: (i32, i32)) -> Result<Frame, String> {
     let mut from = POINT::default();
     unsafe { GetCursorPos(&mut from) }.map_err(said)?;
+    let mut frame = Frame::new();
     for (x, y) in way((from.x, from.y), place) {
+        let begun = Instant::now();
+        frame.go((x, y));
         unsafe { SetCursorPos(x, y) }.map_err(said)?;
-        std::thread::sleep(MOUSE_STEP);
+        std::thread::sleep(MOUSE_STEP.saturating_sub(begun.elapsed()));
     }
-    Ok(())
+    Ok(frame)
 }
 
 fn click((x, y): (i32, i32), right: bool, twice: bool) -> Outcome {
@@ -625,8 +632,8 @@ fn click((x, y): (i32, i32), right: bool, twice: bool) -> Outcome {
         refused(window).map_or(Ok(window), Err)
     };
     under()?;
-    go_to((x, y))?;
-    std::thread::sleep(Duration::from_millis(60));
+    let mut frame = go_to((x, y))?;
+    frame.stay(Duration::from_millis(60));
     let window = under()?; // another one may have come there meanwhile
     let (down, up) = if right {
         (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
@@ -637,7 +644,9 @@ fn click((x, y): (i32, i32), right: bool, twice: bool) -> Outcome {
         send(&[mouse(down, 0), mouse(up, 0)])?;
         std::thread::sleep(Duration::from_millis(60));
     }
-    Ok(json!({ "clicked": true, "window": text_of(window) }).into())
+    let title = text_of(window); // the click may close it soon
+    frame.stay(FRAME_STAYS);
+    Ok(json!({ "clicked": true, "window": title }).into())
 }
 
 /// Whether the cursor is in a field for a password.
@@ -704,19 +713,20 @@ fn press_keys(text: &str) -> Outcome {
 }
 
 fn scroll(up: bool, place: Option<(i32, i32)>) -> Outcome {
-    if let Some(place) = place {
-        go_to(place)?;
-    } else {
+    let middle = || {
         let mut area = RECT::default();
-        if unsafe { GetWindowRect(GetForegroundWindow(), &mut area) }.is_ok() {
-            let middle = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
-            let _ = go_to(middle);
-        }
-    }
+        unsafe { GetWindowRect(GetForegroundWindow(), &mut area) }.ok()?;
+        let (across, down) = (area.left + area.right, area.top + area.bottom);
+        Some((across / 2, down / 2))
+    };
+    let mut frame = place.or_else(middle).map(go_to).transpose()?;
     let turn = if up { 120 } else { -120 };
     for _ in 0..5 {
         send(&[mouse(MOUSEEVENTF_WHEEL, turn)])?;
         std::thread::sleep(Duration::from_millis(30));
+    }
+    if let Some(frame) = &mut frame {
+        frame.stay(FRAME_STAYS);
     }
     Ok(json!({ "scrolled": if up { "up" } else { "down" } }).into())
 }
