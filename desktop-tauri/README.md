@@ -148,7 +148,7 @@ UI code is under `src/`, Rust code under `src-tauri/src/`.
 Prerequisites: Node 24, Rust (stable), Python 3.11.4+ to stage the runtime.
 On Linux, also the WebKitGTK 4.1 development packages
 (`libwebkit2gtk-4.1-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
-libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev`).
+libayatana-appindicator3-dev librsvg2-dev libdbus-1-dev libasound2-dev`).
 
 ```bash
 cd desktop-tauri

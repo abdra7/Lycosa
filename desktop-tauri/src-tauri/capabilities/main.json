@@ -58,6 +58,15 @@
     "allow-update-get",
     "allow-update-stop",
     "allow-update-work",
-    "allow-update-install"
+    "allow-update-install",
+    "allow-standalone-set-computer-control",
+    "allow-voice-start",
+    "allow-voice-stop",
+    "allow-voice-hush",
+    "allow-voice-answer",
+    "allow-voice-clicked",
+    "allow-voice-devices",
+    "allow-voice-try",
+    "allow-voice-shortcut"
   ]
 }

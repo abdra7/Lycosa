@@ -284,6 +284,27 @@ pub async fn api_request(state: State<'_, AppState>, call: ApiCall) -> AppResult
     send(&state, &profile, &token, &call).await
 }
 
+/// A call of the voice assistant (voice/mod.rs). Its answers hold a token for one talk, so it
+/// goes only over HTTPS or inside this computer.
+pub(crate) async fn post_secret(
+    app: &AppHandle,
+    path: String,
+    body: Value,
+    timeout: Duration,
+) -> AppResult<Value> {
+    let state = app.state::<AppState>();
+    let (profile, token) = active_session(&state)?;
+    let call = ApiCall {
+        method: "POST".into(),
+        path,
+        body: Some(body),
+        timeout_ms: Some(timeout.as_millis() as u64),
+        secret: true,
+        ..ApiCall::default()
+    };
+    send(&state, &profile, &token, &call).await
+}
+
 /// The document types the knowledge base reads (the picker's filter; "All
 /// files" stays available and the controller explains anything it refuses).
 pub const KNOWLEDGE_EXTENSIONS: &[&str] = &[
@@ -642,6 +663,19 @@ pub async fn standalone_set_browser(
     state
         .supervisor
         .set_browser(browser)
+        .await
+        .map_err(AppError::supervisor)
+}
+
+/// Let the voice assistant use this computer (ADR-096), or not.
+#[tauri::command]
+pub async fn standalone_set_computer_control(
+    state: State<'_, AppState>,
+    on: bool,
+) -> AppResult<Status> {
+    state
+        .supervisor
+        .set_computer_control(on)
         .await
         .map_err(AppError::supervisor)
 }

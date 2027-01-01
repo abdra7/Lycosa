@@ -36,6 +36,7 @@ from lycosa_agent.netcheck import Problem
 from lycosa_agent.runtimes import local as local_models
 from lycosa_agent.runtimes.claude_code import ClaudeCodeRuntime
 from lycosa_agent.runtimes.registry import with_model_details
+from lycosa_agent.workspace.computer import Computer
 from lycosa_agent.workspace.mcp_client import McpServers, report
 from lycosa_agent.workspace.tools import ToolRunner
 
@@ -61,6 +62,9 @@ def _with_capabilities(profile: dict, settings: AgentSettings) -> dict:
             commands=files and settings.agent_commands,
             mcp=files and (bool(settings.web_search) or _mcp_servers(settings).file.is_file()),
             browser=files and settings.browser,
+            computer=files
+            and settings.computer_control
+            and Computer(settings.computer_program).available(),
         ),
         "claude_subscription": settings.claude_subscription,
         # whether this computer's owner allowed workspace folders (ADR-042)
@@ -137,6 +141,7 @@ def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None
             )
             if settings.browser
             else None,
+            computer=Computer(settings.computer_program) if settings.computer_control else None,
         )
     except (OSError, ValueError) as exc:
         raise Problem(
@@ -147,6 +152,8 @@ def _tool_runner(settings: AgentSettings, agent_token: str) -> ToolRunner | None
     logger.info("workspace tools enabled for: %s", ", ".join(sorted(runner.workspaces)))
     if runner.commands is not None:
         logger.info("terminal commands enabled: %s", runner.commands_info())
+    if settings.computer_control:
+        logger.info("control of this computer: %s", "on" if runner.computer else "not possible")
     if runner.browsers is not None:
         logger.info("browser enabled: %s", runner.browser_info())
     return runner

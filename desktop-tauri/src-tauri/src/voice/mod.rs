@@ -1,0 +1,159 @@
+//! The voice assistant on this computer (ADR-095). Microphone, loudspeaker and the line to the
+//! model are here and not in the page, which gets no new rights and no network for it
+//! (ADR-037). The page says when a talk begins and ends, shows it, and opens its own pages.
+
+mod line;
+mod locked;
+mod shortcut;
+mod sound;
+
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::Value;
+use tauri::{AppHandle, Emitter, State};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+use crate::commands::post_secret;
+use crate::error::{AppError, AppResult};
+use line::{Talk, Told, Wish};
+use sound::{Devices, Heard};
+
+pub const CHANNEL: &str = "lycosa://voice";
+/// How long the settings listen to show that a microphone works.
+const TRY: Duration = Duration::from_secs(8);
+
+#[derive(Default)]
+pub struct Voice {
+    talk: Mutex<Option<UnboundedSender<Wish>>>,
+}
+
+impl Voice {
+    fn held(&self) -> MutexGuard<'_, Option<UnboundedSender<Wish>>> {
+        self.talk.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn wish(&self, wish: Wish) {
+        if let Some(talk) = self.held().as_ref() {
+            let _ = talk.send(wish);
+        }
+    }
+
+    fn running(&self) -> bool {
+        self.held().as_ref().is_some_and(|talk| !talk.is_closed())
+    }
+
+    /// The window goes, or Lycosa ends: the microphone closes.
+    pub fn stop(&self) {
+        self.wish(Wish::Stop);
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VoiceStart {
+    /// As `POST /api/v1/voice/talks` takes it.
+    wanted: Value,
+    microphone: Option<String>,
+    loudspeaker: Option<String>,
+    headset: bool,
+}
+
+#[tauri::command]
+pub fn voice_start(app: AppHandle, voice: State<'_, Voice>, start: VoiceStart) -> AppResult<()> {
+    if voice.running() {
+        return Err(AppError::invalid("A talk is running already"));
+    }
+    let mouth = sound::speak(start.loudspeaker.as_deref()).map_err(AppError::internal)?;
+    let (wish, wishes) = unbounded_channel();
+    *voice.held() = Some(wish);
+    let (to_page, for_posts, microphone) = (app.clone(), app, start.microphone);
+    let talk = Talk {
+        wanted: start.wanted,
+        headset: start.headset,
+        post: Arc::new(move |path, body, timeout| {
+            let app = for_posts.clone();
+            Box::pin(async move { post_secret(&app, path, body, timeout).await })
+        }),
+        tell: Arc::new(move |told: Told| {
+            let _ = to_page.emit(CHANNEL, told);
+        }),
+        wishes,
+        listen: Box::new(move || sound::listen(microphone.as_deref())),
+        mouth: Box::new(mouth),
+        locked: locked::locked,
+    };
+    tauri::async_runtime::spawn(line::run(talk));
+    Ok(())
+}
+
+#[tauri::command]
+pub fn voice_stop(voice: State<'_, Voice>) {
+    voice.stop();
+}
+
+/// Stop speaking, and listen.
+#[tauri::command]
+pub fn voice_hush(voice: State<'_, Voice>) {
+    voice.wish(Wish::Hush);
+}
+
+/// What the page did for the assistant.
+#[tauri::command]
+pub fn voice_answer(voice: State<'_, Voice>, id: u64, answer: Value) {
+    voice.wish(Wish::Answer { id, answer });
+}
+
+/// The user answered the open question with a click.
+#[tauri::command]
+pub fn voice_clicked(voice: State<'_, Voice>) {
+    voice.wish(Wish::Clicked);
+}
+
+#[tauri::command]
+pub async fn voice_devices() -> AppResult<Devices> {
+    tauri::async_runtime::spawn_blocking(sound::devices)
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))
+}
+
+/// Listen for a moment, so that the settings can show whether the microphone hears anything.
+/// Returns how loud it was at most; nothing of it is kept or sent.
+#[tauri::command]
+pub async fn voice_try(
+    app: AppHandle,
+    voice: State<'_, Voice>,
+    microphone: Option<String>,
+) -> AppResult<f32> {
+    if voice.running() {
+        return Err(AppError::invalid("End the talk first"));
+    }
+    let mut ears = sound::listen(microphone.as_deref()).map_err(AppError::internal)?;
+    let (mut most, mut now, mut frames) = (0.0f32, 0.0f32, 0u32);
+    let _ = tokio::time::timeout(TRY, async {
+        while let Some(heard) = ears.frames.recv().await {
+            let Heard::Frame(frame) = heard else { break };
+            now = now.max(sound::level(&frame));
+            most = most.max(now);
+            frames += 1;
+            if frames.is_multiple_of(3) {
+                let _ = app.emit(
+                    CHANNEL,
+                    Told::Level {
+                        level: std::mem::take(&mut now),
+                    },
+                );
+            }
+        }
+    })
+    .await;
+    drop(ears.open);
+    Ok(most)
+}
+
+/// The keys that start and end a talk while another program is in front; None turns them off.
+#[tauri::command]
+pub fn voice_shortcut(app: AppHandle, keys: Option<String>) -> AppResult<()> {
+    shortcut::set(&app, keys.as_deref()).map_err(AppError::invalid)
+}

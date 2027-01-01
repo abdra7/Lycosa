@@ -32,6 +32,7 @@ from typing import Any
 
 from lycosa_agent.browser import VIEW, BrowserError, Browsers, Picture, Saved
 from lycosa_agent.workspace import text as texts
+from lycosa_agent.workspace.computer import Computer, ComputerError
 from lycosa_agent.workspace.fs import (
     FsError,
     PathRefused,
@@ -86,6 +87,10 @@ LOOK = "look"
 # A click at a place of that picture (ADR-082). It asks and is signed like BROWSER, and its
 # answer brings the next picture, so it is a kind of its own for the reason of LOOK.
 POINT = "point"
+# The computer itself, for the voice assistant alone (ADR-096): what only looks, what starts
+# programs and changes the sound, and what clicks and types in any program. An older
+# controller doesn't know these kinds and offers none of them.
+SEES, PC, SCREEN = "view", "pc", "screen"
 SEEN_IN_BROWSER = (BROWSER, POINT)  # the controller looks before it asks
 # what the controller adds to the model's arguments, and signs
 ADDED = ("site", "what", "picture", "cut")
@@ -430,6 +435,153 @@ BROWSER_TOOLS: dict[str, ToolDef] = {
             "Save a picture of the open page in the workspace, for the user.",
             _obj({}, []),
             BROWSER,
+        ),
+    )
+}
+
+
+_ON_SCREEN = {"type": "integer", "minimum": -30_000, "maximum": 30_000}
+_DOES = {
+    "type": "string",
+    "enum": ["opens", "selects", "writes", "sends", "pays", "deletes", "installs", "signs_in"],
+    "description": "What it leads to. Be honest: the user is asked before the last five",
+}
+
+# off unless this computer's owner turned them on
+COMPUTER_TOOLS: dict[str, ToolDef] = {
+    t.id: t
+    for t in (
+        ToolDef(
+            "open_program",
+            "Open a program of this computer by its name in the Start menu. When it isn't "
+            "found, the answer names similar ones.",
+            _obj({"name": {"type": "string", "minLength": 1, "maxLength": 100}}, ["name"]),
+            PC,
+        ),
+        ToolDef(
+            "open_website",
+            "Open a web address in the user's own browser, for the user to see. To read a page "
+            "or work on it, use browser_open instead.",
+            _obj(
+                {
+                    "url": {
+                        "type": "string",
+                        "pattern": r"https?://[^\s\"<>|]{3,1990}",
+                        "description": "Beginning with https://",
+                    }
+                },
+                ["url"],
+            ),
+            PC,
+        ),
+        ToolDef("list_windows", "The open windows of this computer.", _obj({}, []), SEES),
+        ToolDef(
+            "use_window",
+            "Bring an open window to the front, minimize, maximize or close it. A program with "
+            "unsaved work asks the user itself before it closes.",
+            _obj(
+                {
+                    "title": {"type": "string", "minLength": 1, "maxLength": 300},
+                    "action": {
+                        "type": "string",
+                        "enum": ["front", "minimize", "maximize", "close"],
+                    },
+                },
+                ["title", "action"],
+            ),
+            PC,
+        ),
+        ToolDef(
+            "set_sound",
+            "The volume of this computer: up or down by percent (10 when you give none), set "
+            "to percent, mute or unmute. The answer says the new volume.",
+            _obj(
+                {
+                    "action": {"type": "string", "enum": ["up", "down", "set", "mute", "unmute"]},
+                    "percent": {"type": "integer", "minimum": 0, "maximum": 100},
+                },
+                ["action"],
+            ),
+            PC,
+        ),
+        ToolDef(
+            "media_key",
+            "Music and videos that play now: play or pause, the next one, the one before, stop.",
+            _obj(
+                {
+                    "action": {
+                        "type": "string",
+                        "enum": ["play_pause", "next", "previous", "stop"],
+                    }
+                },
+                ["action"],
+            ),
+            PC,
+        ),
+        ToolDef(
+            "look_at_screen",
+            "See the screen: a picture, and the names of what can be clicked. Only when the "
+            "task needs it.",
+            _obj({}, []),
+            SEES,
+        ),
+        ToolDef(
+            "click_screen",
+            "Click something that you saw with look_at_screen.",
+            _obj(
+                {
+                    "x": _ON_SCREEN,
+                    "y": _ON_SCREEN,
+                    "what": {"type": "string", "maxLength": 200},
+                    "does": _DOES,
+                    "button": {"type": "string", "enum": ["left", "right"]},
+                    "twice": {"type": "boolean", "description": "A double click"},
+                },
+                ["x", "y", "does"],
+            ),
+            SCREEN,
+        ),
+        ToolDef(
+            "type_text",
+            "Type a text where the cursor is, in the window in front. enter presses Enter "
+            "after it. Never a password.",
+            _obj(
+                {
+                    "text": {"type": "string", "minLength": 1, "maxLength": 5_000},
+                    "enter": {"type": "boolean"},
+                    "does": _DOES,
+                },
+                ["text", "does"],
+            ),
+            SCREEN,
+        ),
+        ToolDef(
+            "press_keys",
+            "Press one key, or several together, in the window in front: enter, tab, escape, "
+            "backspace, delete, up, down, left, right, home, end, pageup, pagedown, f1 to f12, "
+            "a letter or digit, with ctrl, alt, shift or win before it, joined by +.",
+            _obj(
+                {
+                    "keys": {"type": "string", "pattern": r"[a-z0-9]+(\+[a-z0-9]+){0,3}"},
+                    "does": _DOES,
+                },
+                ["keys", "does"],
+            ),
+            SCREEN,
+        ),
+        ToolDef(
+            "scroll_screen",
+            "Scroll up or down, in the window in front or at something that you saw.",
+            _obj(
+                {
+                    "way": {"type": "string", "enum": ["up", "down"]},
+                    "x": _ON_SCREEN,
+                    "y": _ON_SCREEN,
+                    "what": {"type": "string", "maxLength": 200},
+                },
+                ["way"],
+            ),
+            PC,
         ),
     )
 }
@@ -1241,8 +1393,10 @@ class ToolRunner:
         mcp: McpServers | None = None,
         worktree_dir: Path | None = None,
         browsers: Browsers | None = None,
+        computer: Computer | None = None,
     ) -> None:
         self.browsers = browsers
+        self.computer = computer if computer is not None and computer.available() else None
         self.workspaces = {str(Workspace(r).root): Workspace(r) for r in roots}
         # agents' own copies of a Git project (ADR-061)
         self.worktrees = Worktrees(
@@ -1262,6 +1416,8 @@ class ToolRunner:
             defs += [t.public() for t in COMMAND_TOOLS.values()]
         if self.browsers is not None and self.browsers.info()["available"]:
             defs += [t.public() for t in BROWSER_TOOLS.values()]
+        if self.computer is not None:
+            defs += [t.public() for t in COMPUTER_TOOLS.values()]
         for tool in self.mcp.tools() if self.mcp is not None else []:
             defs.append(
                 ToolDef(
@@ -1430,6 +1586,16 @@ class ToolRunner:
                 self._run_browser_tool(result, tool, arguments, workspace, approval, agent_name)
                 result.duration_ms = int((time.monotonic() - started) * 1000)
                 return result
+            if tool in COMPUTER_TOOLS and self.computer is not None:
+                args = validate(COMPUTER_TOOLS[tool], arguments)
+                self.workspace(workspace)  # an approval belongs to a folder of this computer
+                self.approvals.check(
+                    approval, call_id=call_id, tool=tool, arguments=args, workspace=workspace
+                )
+                result.result, result.picture = self.computer.act(tool, args)
+                result.status = "succeeded"
+                result.duration_ms = int((time.monotonic() - started) * 1000)
+                return result
             if tool.startswith(MCP_PREFIX) and self.mcp is not None:
                 self.workspace(workspace)  # an approval belongs to a folder of this computer
                 if not isinstance(arguments, dict):
@@ -1460,7 +1626,14 @@ class ToolRunner:
             result.truncated = truncated
         except ApprovalError as exc:
             result.status, result.error_code, result.error = "denied", exc.code, str(exc)
-        except (ToolInputError, PathRefused, FsError, McpError, BrowserError) as exc:
+        except (
+            ToolInputError,
+            PathRefused,
+            FsError,
+            McpError,
+            BrowserError,
+            ComputerError,
+        ) as exc:
             result.error_code = getattr(exc, "code", "failed")
             result.error, result.result = str(exc), getattr(exc, "detail", None)
         except OSError as exc:

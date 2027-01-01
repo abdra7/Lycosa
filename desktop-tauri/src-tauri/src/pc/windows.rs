@@ -1,0 +1,796 @@
+//! The part of `pc` that speaks to Windows.
+
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use base64::Engine;
+use serde_json::{json, Value};
+use windows::core::{w, BOOL, HSTRING, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+use windows::Win32::Graphics::Gdi::{
+    CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
+    GetMonitorInfoW, MonitorFromWindow, ReleaseDC, SelectObject, SetStretchBltMode, StretchBlt,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HALFTONE, MONITORINFO,
+    MONITOR_DEFAULTTOPRIMARY, SRCCOPY,
+};
+use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use windows::Win32::Media::Audio::{eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_ALL, CLSCTX_INPROC_SERVER,
+    COINIT_MULTITHREADED,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::System::Variant::VARIANT;
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation8, IUIAutomation2, IUIAutomationCondition, TreeScope_Descendants,
+    UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId,
+    UIA_ComboBoxControlTypeId, UIA_ControlTypePropertyId, UIA_EditControlTypeId,
+    UIA_HyperlinkControlTypeId, UIA_IsOffscreenPropertyId, UIA_ListItemControlTypeId,
+    UIA_MenuItemControlTypeId, UIA_NamePropertyId, UIA_RadioButtonControlTypeId,
+    UIA_SplitButtonControlTypeId, UIA_TabItemControlTypeId, UIA_TreeItemControlTypeId,
+    UIA_CONTROLTYPE_ID,
+};
+use windows::Win32::UI::HiDpi::{
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE, MOUSEEVENTF_LEFTDOWN,
+    MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT,
+    MOUSE_EVENT_FLAGS, VIRTUAL_KEY,
+};
+use windows::Win32::UI::Shell::{
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, SHCreateItemInKnownFolder,
+    ShellExecuteW, KF_FLAG_DEFAULT, SIGDN, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
+    SetCursorPos, SetForegroundWindow, ShowWindow, WindowFromPoint, GA_ROOT, GWL_EXSTYLE,
+    SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE, WS_EX_TOOLWINDOW,
+};
+
+use super::{find, keys, plain, runs_commands, small, volume, Done, Outcome, Program, Request};
+
+const ALT: u16 = 0x12;
+const SHIFT: u16 = 0x10;
+const ENTER: u16 = 0x0D;
+const MAX_NAMES: usize = 120;
+/// How long a program may take to say what stands in its window.
+const NAMES_WITHIN: Duration = Duration::from_secs(4);
+
+fn said(error: windows::core::Error) -> String {
+    error.message().to_string()
+}
+
+pub fn act(request: &Request) -> Outcome {
+    // the places on the screen are its real points, also where Windows enlarges programs
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        CoInitializeEx(None, COINIT_MULTITHREADED)
+            .ok()
+            .map_err(said)?;
+    }
+    let a = &request.arguments;
+    let text = |key: &str| a[key].as_str().unwrap_or_default();
+    let place = || Some((a["x"].as_i64()? as i32, a["y"].as_i64()? as i32));
+    match request.tool.as_str() {
+        "open_program" => open_program(text("name")),
+        "open_website" => open_website(text("url")),
+        "list_windows" => Ok(json!({ "windows": listed() }).into()),
+        "use_window" => use_window(text("title"), text("action")),
+        "set_sound" => set_sound(text("action"), a["percent"].as_i64()),
+        "media_key" => media_key(text("action")),
+        "look_at_screen" => look_at_screen(),
+        "click_screen" => click(
+            place().ok_or("x and y are missing")?,
+            text("button") == "right",
+            a["twice"].as_bool().unwrap_or(false),
+        ),
+        "type_text" => type_text(text("text"), a["enter"].as_bool().unwrap_or(false)),
+        "press_keys" => press_keys(text("keys")),
+        "scroll_screen" => scroll(text("way") == "up", place()),
+        other => Err(format!("Lycosa doesn't know {other}")),
+    }
+}
+
+// --- programs ----------------------------------------------------------------------
+
+fn name_of(item: &IShellItem, kind: SIGDN) -> Option<String> {
+    unsafe {
+        let text = item.GetDisplayName(kind).ok()?;
+        let name = text.to_string().ok();
+        CoTaskMemFree(Some(text.0.cast()));
+        name
+    }
+}
+
+/// What the Start menu lists, programs of the Store too.
+fn programs() -> Result<Vec<Program>, String> {
+    unsafe {
+        let folder: IShellItem =
+            SHCreateItemInKnownFolder(&FOLDERID_AppsFolder, KF_FLAG_DEFAULT, None).map_err(said)?;
+        let items: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems).map_err(said)?;
+        let mut all = Vec::new();
+        loop {
+            let mut one = [None];
+            let mut got = 0;
+            let _ = items.Next(&mut one, Some(&mut got));
+            let Some(item) = one[0].take().filter(|_| got == 1) else {
+                return Ok(all);
+            };
+            if let (Some(name), Some(id)) = (
+                name_of(&item, SIGDN_NORMALDISPLAY),
+                name_of(&item, SIGDN_PARENTRELATIVEPARSING),
+            ) {
+                all.push(Program { name, id });
+            }
+        }
+    }
+}
+
+fn start(what: &str) -> Result<(), String> {
+    let code = unsafe {
+        ShellExecuteW(
+            None,
+            w!("open"),
+            &HSTRING::from(what),
+            None,
+            None,
+            SW_SHOWNORMAL,
+        )
+    };
+    // Windows says it with a number: more than 32 is good
+    if code.0 as usize > 32 {
+        Ok(())
+    } else {
+        Err(format!("Windows could not open it ({})", code.0 as usize))
+    }
+}
+
+fn open_program(name: &str) -> Outcome {
+    let all = programs()?;
+    let Some(program) = find(&all, name) else {
+        let mut names: Vec<&str> = all.iter().map(|p| p.name.as_str()).collect();
+        names.sort_unstable();
+        names.truncate(250);
+        return Err(format!(
+            "There is no program called {name:?} in the Start menu. These are there: {}",
+            names.join(", ")
+        ));
+    };
+    let before: Vec<isize> = windows_now().iter().map(|w| w.handle.0 as isize).collect();
+    start(&format!("shell:AppsFolder\\{}", program.id))?;
+    // one that was started from behind stays behind: bring its window to the front
+    let until = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(250));
+        let new = windows_now()
+            .into_iter()
+            .find(|w| !before.contains(&(w.handle.0 as isize)));
+        if let Some(window) = new {
+            to_front(window.handle);
+            return Ok(json!({ "opened": program.name, "window": window.title }).into());
+        }
+    }
+    Ok(json!({ "opened": program.name, "note": "No new window showed up yet. It may have been open already" }).into())
+}
+
+fn open_website(url: &str) -> Outcome {
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return Err("Only an address that begins with https:// or http://".into());
+    }
+    start(url)?;
+    Ok(json!({ "opened": url }).into())
+}
+
+// --- windows -----------------------------------------------------------------------
+
+struct Window {
+    handle: HWND,
+    title: String,
+    program: String,
+}
+
+fn text_of(handle: HWND) -> String {
+    let mut buffer = [0u16; 512];
+    let length = unsafe { GetWindowTextW(handle, &mut buffer) };
+    String::from_utf16_lossy(&buffer[..length.max(0) as usize])
+}
+
+/// The file of the program that a window belongs to.
+fn file_of(handle: HWND) -> String {
+    unsafe {
+        let mut id = 0;
+        GetWindowThreadProcessId(handle, Some(&mut id));
+        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, id) else {
+            return String::new();
+        };
+        let mut buffer = [0u16; 1024];
+        let mut length = buffer.len() as u32;
+        let found = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buffer.as_mut_ptr()),
+            &mut length,
+        );
+        let _ = CloseHandle(process);
+        match found {
+            Ok(()) => String::from_utf16_lossy(&buffer[..length as usize]),
+            Err(_) => String::new(),
+        }
+    }
+}
+
+fn program_of(handle: HWND) -> String {
+    let file = file_of(handle);
+    file.rsplit('\\').next().unwrap_or_default().to_string()
+}
+
+fn is_lycosa(handle: HWND) -> bool {
+    let own = std::env::current_exe()
+        .map(|p| p.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    !own.is_empty() && file_of(handle).to_lowercase() == own
+}
+
+unsafe extern "system" fn collect(handle: HWND, list: LPARAM) -> BOOL {
+    let all = unsafe { &mut *(list.0 as *mut Vec<HWND>) };
+    all.push(handle);
+    true.into()
+}
+
+/// The windows that the taskbar shows, the one in front first.
+fn windows_now() -> Vec<Window> {
+    let mut all: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(collect), LPARAM(&raw mut all as isize));
+        all.into_iter()
+            .filter(|&handle| {
+                let mut hidden = 0u32;
+                let _ = DwmGetWindowAttribute(
+                    handle,
+                    DWMWA_CLOAKED,
+                    (&raw mut hidden).cast(),
+                    size_of::<u32>() as u32,
+                );
+                let style = GetWindowLongPtrW(handle, GWL_EXSTYLE) as u32;
+                IsWindowVisible(handle).as_bool() && hidden == 0 && style & WS_EX_TOOLWINDOW.0 == 0
+            })
+            .map(|handle| Window {
+                handle,
+                title: text_of(handle),
+                program: program_of(handle),
+            })
+            .filter(|w| !w.title.trim().is_empty() && w.title != "Program Manager")
+            .collect()
+    }
+}
+
+fn listed() -> Vec<Value> {
+    windows_now()
+        .iter()
+        .map(|w| json!({ "title": w.title, "program": w.program }))
+        .collect()
+}
+
+/// Windows lets a program in the background bring nothing to the front, unless a key was just
+/// pressed. The Alt key alone does nothing else.
+fn to_front(handle: HWND) -> bool {
+    unsafe {
+        if IsIconic(handle).as_bool() {
+            let _ = ShowWindow(handle, SW_RESTORE);
+        }
+        if GetForegroundWindow() == handle {
+            return true;
+        }
+        let _ = send(&[key(ALT, false), key(ALT, true)]);
+        let _ = SetForegroundWindow(handle);
+        std::thread::sleep(Duration::from_millis(150));
+        GetForegroundWindow() == handle
+    }
+}
+
+fn use_window(title: &str, action: &str) -> Outcome {
+    let wanted = title.to_lowercase();
+    let all = windows_now();
+    let window = all
+        .iter()
+        .find(|w| w.title.to_lowercase() == wanted)
+        .or_else(|| {
+            all.iter()
+                .find(|w| w.title.to_lowercase().contains(&wanted))
+        })
+        .or_else(|| {
+            all.iter()
+                .find(|w| w.program.to_lowercase().contains(&wanted))
+        });
+    let Some(window) = window else {
+        return Err(format!(
+            "No open window is called {title:?}. Open are: {}",
+            json!(listed())
+        ));
+    };
+    if action == "close" && is_lycosa(window.handle) {
+        return Err("Lycosa itself is closed by the user only".into());
+    }
+    unsafe {
+        match action {
+            "minimize" => {
+                let _ = ShowWindow(window.handle, SW_MINIMIZE);
+            }
+            "maximize" => {
+                let _ = ShowWindow(window.handle, SW_MAXIMIZE);
+                to_front(window.handle);
+            }
+            "close" => {
+                PostMessageW(Some(window.handle), WM_CLOSE, WPARAM(0), LPARAM(0)).map_err(said)?;
+                std::thread::sleep(Duration::from_millis(600));
+                if windows_now().iter().any(|w| w.handle == window.handle) {
+                    return Ok(json!({ "window": window.title, "note": "It is still open. It may ask the user something, such as to save" }).into());
+                }
+            }
+            _ => {
+                if !to_front(window.handle) {
+                    return Err("Windows didn't let it come to the front. A click on it in the taskbar does".into());
+                }
+            }
+        }
+    }
+    Ok(json!({ "window": window.title, "done": action }).into())
+}
+
+// --- sound -------------------------------------------------------------------------
+
+fn set_sound(action: &str, percent: Option<i64>) -> Outcome {
+    unsafe {
+        let devices: IMMDeviceEnumerator =
+            CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).map_err(said)?;
+        let speaker = devices
+            .GetDefaultAudioEndpoint(eRender, eMultimedia)
+            .map_err(|_| "This computer has no loudspeaker")?;
+        let sound: IAudioEndpointVolume = speaker.Activate(CLSCTX_ALL, None).map_err(said)?;
+        let now = (sound.GetMasterVolumeLevelScalar().map_err(said)? * 100.0).round() as i64;
+        let new = volume(action, percent, now);
+        if new != now {
+            sound
+                .SetMasterVolumeLevelScalar(new as f32 / 100.0, std::ptr::null())
+                .map_err(said)?;
+        }
+        match action {
+            "mute" => sound.SetMute(true, std::ptr::null()).map_err(said)?,
+            "unmute" | "up" | "set" => sound.SetMute(false, std::ptr::null()).map_err(said)?,
+            _ => {}
+        }
+        let mute = sound.GetMute().map_err(said)?.as_bool();
+        Ok(json!({ "percent": new, "was": now, "muted": mute }).into())
+    }
+}
+
+fn media_key(action: &str) -> Outcome {
+    let code = match action {
+        "next" => 0xB0,
+        "previous" => 0xB1,
+        "stop" => 0xB2,
+        _ => 0xB3,
+    };
+    send(&[key(code, false), key(code, true)])?;
+    Ok(json!({ "done": action }).into())
+}
+
+// --- mouse and keyboard ------------------------------------------------------------
+
+fn key(code: u16, up: bool) -> INPUT {
+    // arrows, Home, Delete, the Windows and the media keys are "extended" ones
+    let extended = matches!(code, 0x21..=0x28 | 0x2D | 0x2E | 0x5B | 0xA6..=0xB7);
+    let mut flags = KEYBD_EVENT_FLAGS(0);
+    if extended {
+        flags |= KEYEVENTF_EXTENDEDKEY;
+    }
+    if up {
+        flags |= KEYEVENTF_KEYUP;
+    }
+    keyboard(KEYBDINPUT {
+        wVk: VIRTUAL_KEY(code),
+        dwFlags: flags,
+        ..Default::default()
+    })
+}
+
+fn letter(unit: u16, up: bool) -> INPUT {
+    let flags = if up {
+        KEYEVENTF_UNICODE | KEYEVENTF_KEYUP
+    } else {
+        KEYEVENTF_UNICODE
+    };
+    keyboard(KEYBDINPUT {
+        wScan: unit,
+        dwFlags: flags,
+        ..Default::default()
+    })
+}
+
+fn keyboard(ki: KEYBDINPUT) -> INPUT {
+    INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki },
+    }
+}
+
+fn mouse(flags: MOUSE_EVENT_FLAGS, data: i32) -> INPUT {
+    INPUT {
+        r#type: INPUT_MOUSE,
+        Anonymous: INPUT_0 {
+            mi: MOUSEINPUT {
+                mouseData: data as u32,
+                dwFlags: flags,
+                ..Default::default()
+            },
+        },
+    }
+}
+
+fn send(inputs: &[INPUT]) -> Result<(), String> {
+    let sent = unsafe { SendInput(inputs, size_of::<INPUT>() as i32) };
+    if sent as usize == inputs.len() {
+        Ok(())
+    } else {
+        Err("Windows didn't take the keys or the click. A program that runs as administrator can't be used".into())
+    }
+}
+
+/// Why this window may not be clicked or typed into.
+fn refused(handle: HWND) -> Option<String> {
+    if is_lycosa(handle) {
+        return Some("This is Lycosa's own window. Only the user clicks and types there".into());
+    }
+    None
+}
+
+fn refused_for_text() -> Option<String> {
+    let front = unsafe { GetForegroundWindow() };
+    if front.is_invalid() {
+        return Some("No window is in front".into());
+    }
+    if let Some(why) = refused(front) {
+        return Some(why);
+    }
+    let program = program_of(front);
+    let mut class = [0u16; 64];
+    let length = unsafe { GetClassNameW(front, &mut class) };
+    let class = String::from_utf16_lossy(&class[..length.max(0) as usize]);
+    // "Run" and the other small windows of Explorer that take a command
+    let run = class == "#32770" && program.eq_ignore_ascii_case("explorer.exe");
+    if runs_commands(&program) || run {
+        return Some("What is typed there runs as a command. Use run_command instead".into());
+    }
+    None
+}
+
+fn click((x, y): (i32, i32), right: bool, twice: bool) -> Outcome {
+    unsafe {
+        let under = GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT);
+        if let Some(why) = refused(under) {
+            return Err(why);
+        }
+        SetCursorPos(x, y).map_err(said)?;
+        std::thread::sleep(Duration::from_millis(60));
+        let (down, up) = if right {
+            (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP)
+        } else {
+            (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP)
+        };
+        for _ in 0..if twice { 2 } else { 1 } {
+            send(&[mouse(down, 0), mouse(up, 0)])?;
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        Ok(json!({ "clicked": true, "window": text_of(under) }).into())
+    }
+}
+
+/// Whether the cursor is in a field for a password.
+fn in_a_password() -> bool {
+    within(Duration::from_secs(2), || unsafe {
+        let all: IUIAutomation2 =
+            CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok()?;
+        let field = all.GetFocusedElement().ok()?;
+        Some(field.CurrentIsPassword().ok()?.as_bool())
+    })
+    .unwrap_or(false)
+}
+
+fn type_text(text: &str, enter: bool) -> Outcome {
+    if let Some(why) = refused_for_text() {
+        return Err(why);
+    }
+    if in_a_password() {
+        return Err("This field is for a password. Only the user types it".into());
+    }
+    let text = text.replace("\r\n", "\n");
+    for (at, line) in text.split('\n').enumerate() {
+        if at > 0 {
+            // a new line, and in a chat no message that is sent too early
+            send(&[
+                key(SHIFT, false),
+                key(ENTER, false),
+                key(ENTER, true),
+                key(SHIFT, true),
+            ])?;
+        }
+        let units: Vec<u16> = line.encode_utf16().collect();
+        for part in units.chunks(20) {
+            let strokes: Vec<INPUT> = part
+                .iter()
+                .flat_map(|&unit| [letter(unit, false), letter(unit, true)])
+                .collect();
+            send(&strokes)?;
+            std::thread::sleep(Duration::from_millis(15));
+        }
+    }
+    if enter {
+        std::thread::sleep(Duration::from_millis(80));
+        send(&[key(ENTER, false), key(ENTER, true)])?;
+    }
+    let window = text_of(unsafe { GetForegroundWindow() });
+    Ok(json!({ "typed": text.chars().count(), "enter": enter, "window": window }).into())
+}
+
+fn press_keys(text: &str) -> Outcome {
+    let codes = keys(text)?;
+    // the Windows key opens the Start menu, whatever is in front
+    if codes[0] != 0x5B {
+        if let Some(why) = refused_for_text() {
+            return Err(why);
+        }
+    }
+    let down = codes.iter().map(|&code| key(code, false));
+    let up = codes.iter().rev().map(|&code| key(code, true));
+    send(&down.chain(up).collect::<Vec<_>>())?;
+    std::thread::sleep(Duration::from_millis(150));
+    let window = text_of(unsafe { GetForegroundWindow() });
+    Ok(json!({ "pressed": text, "window": window }).into())
+}
+
+fn scroll(up: bool, place: Option<(i32, i32)>) -> Outcome {
+    unsafe {
+        if let Some((x, y)) = place {
+            SetCursorPos(x, y).map_err(said)?;
+        } else {
+            let mut area = RECT::default();
+            let front = GetForegroundWindow();
+            if windows::Win32::UI::WindowsAndMessaging::GetWindowRect(front, &mut area).is_ok() {
+                let _ = SetCursorPos((area.left + area.right) / 2, (area.top + area.bottom) / 2);
+            }
+        }
+    }
+    let turn = if up { 120 } else { -120 };
+    for _ in 0..5 {
+        send(&[mouse(MOUSEEVENTF_WHEEL, turn)])?;
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    Ok(json!({ "scrolled": if up { "up" } else { "down" } }).into())
+}
+
+// --- the screen --------------------------------------------------------------------
+
+fn look_at_screen() -> Outcome {
+    let front = unsafe { GetForegroundWindow() };
+    let screen = screen_of(front)?;
+    let (width, height) = (screen.right - screen.left, screen.bottom - screen.top);
+    let (small_width, small_height, scale) = small(width, height);
+    let names = if is_lycosa(front) {
+        Vec::new() // nothing there is for the assistant to click
+    } else {
+        names_in(front, screen)
+    };
+    let picture = picture_of(screen, small_width, small_height)?;
+    Ok(Done {
+        result: json!({
+            "window": plain(&text_of(front)),
+            "program": program_of(front),
+            "width": small_width,
+            "height": small_height,
+            "left": screen.left,
+            "top": screen.top,
+            "scale": scale,
+            "elements": names,
+        }),
+        picture: Some(picture),
+    })
+}
+
+/// The screen on which a window stands.
+fn screen_of(window: HWND) -> Result<RECT, String> {
+    let mut info = MONITORINFO {
+        cbSize: size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    unsafe {
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY);
+        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return Err("There is no screen to look at".into());
+        }
+    }
+    Ok(info.rcMonitor)
+}
+
+fn picture_of(area: RECT, width: i32, height: i32) -> Result<Value, String> {
+    let mut points = vec![0u8; (width * height * 4) as usize];
+    let whole = unsafe {
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let bitmap = CreateCompatibleBitmap(screen, width, height);
+        let before = SelectObject(memory, bitmap.into());
+        SetStretchBltMode(memory, HALFTONE);
+        let drawn = StretchBlt(
+            memory,
+            0,
+            0,
+            width,
+            height,
+            Some(screen),
+            area.left,
+            area.top,
+            area.right - area.left,
+            area.bottom - area.top,
+            SRCCOPY | CAPTUREBLT,
+        );
+        SelectObject(memory, before);
+        let mut about = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // the first line is the one at the top
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let lines = GetDIBits(
+            memory,
+            bitmap,
+            0,
+            height as u32,
+            Some(points.as_mut_ptr().cast()),
+            &mut about,
+            DIB_RGB_COLORS,
+        );
+        let _ = DeleteObject(bitmap.into());
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        drawn.as_bool() && lines == height
+    };
+    if !whole {
+        return Err("Windows gave no picture of the screen. It may be locked".into());
+    }
+    let mut file = Vec::new();
+    jpeg_encoder::Encoder::new(&mut file, 75)
+        .encode(
+            &points,
+            width as u16,
+            height as u16,
+            jpeg_encoder::ColorType::Bgra,
+        )
+        .map_err(|e| e.to_string())?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, &file);
+    let sha256: String = digest.as_ref().iter().map(|b| format!("{b:02x}")).collect();
+    Ok(json!({
+        "media_type": "image/jpeg",
+        "base64": base64::engine::general_purpose::STANDARD.encode(&file),
+        "sha256": sha256,
+    }))
+}
+
+/// `work` in a thread of its own; None when it takes too long. Programs answer these questions
+/// themselves, and one that hangs would hold Lycosa up.
+fn within<T: Send + 'static>(
+    time: Duration,
+    work: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
+    let (done, wait) = mpsc::channel();
+    std::thread::spawn(move || {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let _ = done.send(work());
+    });
+    wait.recv_timeout(time).ok().flatten()
+}
+
+const KINDS: [(UIA_CONTROLTYPE_ID, &str); 12] = [
+    (UIA_ButtonControlTypeId, "button"),
+    (UIA_SplitButtonControlTypeId, "button"),
+    (UIA_HyperlinkControlTypeId, "link"),
+    (UIA_EditControlTypeId, "text field"),
+    (UIA_ComboBoxControlTypeId, "list"),
+    (UIA_CheckBoxControlTypeId, "checkbox"),
+    (UIA_RadioButtonControlTypeId, "choice"),
+    (UIA_MenuItemControlTypeId, "menu item"),
+    (UIA_TabItemControlTypeId, "tab"),
+    (UIA_ListItemControlTypeId, "list item"),
+    (UIA_TreeItemControlTypeId, "tree item"),
+    (UIA_CONTROLTYPE_ID(0), ""),
+];
+
+/// What can be clicked in a window, by the names that Windows gives to screen readers.
+fn names_in(window: HWND, screen: RECT) -> Vec<Value> {
+    let handle = window.0 as isize;
+    within(NAMES_WITHIN, move || {
+        named(HWND(handle as *mut _), screen).ok()
+    })
+    .unwrap_or_default()
+}
+
+fn named(window: HWND, screen: RECT) -> windows::core::Result<Vec<Value>> {
+    unsafe {
+        let all: IUIAutomation2 = CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER)?;
+        let _ = all.SetConnectionTimeout(2_000);
+        let _ = all.SetTransactionTimeout(3_000);
+        let kinds: Vec<Option<IUIAutomationCondition>> = KINDS
+            .iter()
+            .filter(|(id, _)| id.0 != 0)
+            .map(|(id, _)| {
+                all.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(id.0))
+                    .map(Some)
+            })
+            .collect::<windows::core::Result<_>>()?;
+        let wanted = all.CreateAndCondition(
+            &all.CreatePropertyCondition(UIA_IsOffscreenPropertyId, &VARIANT::from(false))?,
+            &all.CreateOrConditionFromNativeArray(&kinds)?,
+        )?;
+        let with = all.CreateCacheRequest()?;
+        with.AddProperty(UIA_NamePropertyId)?;
+        with.AddProperty(UIA_ControlTypePropertyId)?;
+        with.AddProperty(UIA_BoundingRectanglePropertyId)?;
+        let found = all.ElementFromHandle(window)?.FindAllBuildCache(
+            TreeScope_Descendants,
+            &wanted,
+            &with,
+        )?;
+        let mut out = Vec::new();
+        for at in 0..found.Length()? {
+            if out.len() >= MAX_NAMES {
+                break;
+            }
+            let element = found.GetElement(at)?;
+            let (Ok(kind), Ok(area)) = (
+                element.CachedControlType(),
+                element.CachedBoundingRectangle(),
+            ) else {
+                continue;
+            };
+            let name = plain(
+                &element
+                    .CachedName()
+                    .map(|n| n.to_string())
+                    .unwrap_or_default(),
+            );
+            let what = KINDS
+                .iter()
+                .find(|(id, _)| *id == kind)
+                .map_or("", |(_, word)| word);
+            let (x, y) = ((area.left + area.right) / 2, (area.top + area.bottom) / 2);
+            let inside = (screen.left..screen.right).contains(&x)
+                && (screen.top..screen.bottom).contains(&y)
+                && area.right > area.left
+                && area.bottom > area.top;
+            if what.is_empty() || !inside || (name.is_empty() && what != "text field") {
+                continue;
+            }
+            out.push(json!({
+                "name": name,
+                "kind": what,
+                "x": x,
+                "y": y,
+                "wide": area.right - area.left,
+                "high": area.bottom - area.top,
+            }));
+        }
+        Ok(out)
+    }
+}

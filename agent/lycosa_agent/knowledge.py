@@ -115,10 +115,15 @@ async def answer(adapter, body: GroundedRequest) -> GroundedResponse:
 
 
 def capabilities(
-    *, files: bool = False, commands: bool = False, mcp: bool = False, browser: bool = False
+    *,
+    files: bool = False,
+    commands: bool = False,
+    mcp: bool = False,
+    browser: bool = False,
+    computer: bool = False,
 ) -> dict:
-    """What this agent can do now. `files`, `commands`, `mcp` and `browser` say whether
-    this computer's owner turned them on; they are off by default."""
+    """What this agent can do now. The arguments say what this computer's owner turned
+    on; all of it is off by default."""
     return {
         "local_chat": True,
         "grounded_answer": True,
@@ -131,4 +136,5 @@ def capabilities(
         "autonomous_tool_loop": False,
         "external_mcp_client": mcp,
         "browser": browser,
+        "computer_control": computer,
     }

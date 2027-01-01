@@ -41,6 +41,8 @@ _SEES = re.compile(r"gemini-(?!.*tts)")
 # Google's word for one that comes from another model (F-39)
 NOT_OURS = "skip_thought_signature_validator"
 _WITHOUT_SIGNATURES = re.compile(r"(models/)?gemini-[12]([.-]|$)")
+# one that only translates or writes down what it hears can't be talked to
+_NO_TALK = re.compile(r"translate|transcribe|robotics")
 _FILTERED = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"}
 
 
@@ -316,6 +318,9 @@ class GeminiAdapter(LLMAdapter):
                 embeddings="embedContent" in methods if methods is not None else None,
                 reasoning=as_bool(item.get("thinking")),
                 vision=True if _SEES.match(item["name"].removeprefix("models/")) else None,
+                live="bidiGenerateContent" in methods and not _NO_TALK.search(item["name"])
+                if methods is not None
+                else None,
             ),
         )
 

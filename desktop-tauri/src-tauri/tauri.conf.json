@@ -70,6 +70,12 @@
     "linux": {
       "appimage": {
         "bundleMediaFramework": false
+      },
+      "deb": {
+        "depends": ["libasound2 | libasound2t64"]
+      },
+      "rpm": {
+        "depends": ["alsa-lib"]
       }
     }
   }

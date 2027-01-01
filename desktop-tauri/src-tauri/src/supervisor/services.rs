@@ -246,6 +246,18 @@ pub fn with_browser(cmd: &mut tokio::process::Command, browser: Option<&Browser>
     }
 }
 
+/// Let the local agent use this computer for the voice assistant (ADR-096). This program does
+/// it, started as a helper (pc/mod.rs), so the agent is told where it is.
+pub fn with_computer_control(cmd: &mut tokio::process::Command, on: bool) {
+    if !on {
+        return;
+    }
+    if let Ok(own) = std::env::current_exe() {
+        cmd.env("LYCOSA_COMPUTER_CONTROL", "true");
+        cmd.env("LYCOSA_COMPUTER_PROGRAM", own);
+    }
+}
+
 pub fn node_name() -> String {
     let host = std::env::var("COMPUTERNAME")
         .or_else(|_| std::env::var("HOSTNAME"))
@@ -332,6 +344,31 @@ mod tests {
             "commands need an allowed workspace folder"
         );
     }
+    #[test]
+    fn the_agent_gets_this_program_only_when_the_user_allowed_it() {
+        let given = |on: bool| {
+            let mut cmd = tokio::process::Command::new("agent");
+            with_computer_control(&mut cmd, on);
+            cmd.as_std()
+                .get_envs()
+                .filter_map(|(k, v)| {
+                    Some((
+                        k.to_string_lossy().into_owned(),
+                        v?.to_string_lossy().into_owned(),
+                    ))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(given(false).is_empty());
+        let on = given(true);
+        let own = std::env::current_exe().unwrap();
+        assert!(on.contains(&("LYCOSA_COMPUTER_CONTROL".into(), "true".into())));
+        assert!(on.contains(&(
+            "LYCOSA_COMPUTER_PROGRAM".into(),
+            own.to_string_lossy().into_owned()
+        )));
+    }
+
     #[test]
     fn the_browser_reaches_the_agent_only_when_it_is_on() {
         let given = |browser: Option<Browser>| {

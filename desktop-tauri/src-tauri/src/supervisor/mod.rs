@@ -160,6 +160,7 @@ pub struct Status {
     /// Web search on this computer; None is off.
     pub web_search: Option<WebSearch>,
     pub browser: Option<Browser>,
+    pub computer_control: bool,
     pub data_dir: String,
     pub runtime: Option<RuntimeInfo>,
     pub admin_email: String,
@@ -259,6 +260,7 @@ impl Supervisor {
             claude_owner: config.claude_owner.clone(),
             web_search: config.web_search.clone(),
             browser: config.browser.clone(),
+            computer_control: config.computer_control,
             data_dir: data.root.to_string_lossy().into_owned(),
             runtime: runtime_info.as_ref().ok().cloned(),
             admin_email: config::ADMIN_EMAIL.to_string(),
@@ -369,6 +371,7 @@ impl Supervisor {
             s.claude_owner = config.claude_owner.clone();
             s.web_search = config.web_search.clone();
             s.browser = config.browser.clone();
+            s.computer_control = config.computer_control;
         });
     }
 
@@ -511,6 +514,25 @@ impl Supervisor {
         let mut config = self.config();
         config.local_node = config.local_node || browser.is_some();
         config.browser = browser;
+        config
+            .save(&self.inner.data.config_file())
+            .map_err(|e| format!("cannot save settings: {e}"))?;
+        self.sync_config_flags(&config);
+        if self.status().phase == Phase::Running && config.local_node {
+            let _guard = self.inner.ops.lock().await;
+            self.stop_service(ServiceName::Agent).await;
+            self.start_agent().await?;
+        }
+        Ok(self.status())
+    }
+
+    /// Let the voice assistant use this computer's programs, sound and screen (ADR-096), or
+    /// not. It needs the local node too, which restarts.
+    pub async fn set_computer_control(&self, on: bool) -> Result<Status, String> {
+        std::fs::create_dir_all(&self.inner.data.root).map_err(|e| e.to_string())?;
+        let mut config = self.config();
+        config.local_node = config.local_node || on;
+        config.computer_control = on;
         config
             .save(&self.inner.data.config_file())
             .map_err(|e| format!("cannot save settings: {e}"))?;
@@ -1022,6 +1044,7 @@ impl Supervisor {
         );
         services::with_web_search(&mut cmd, config.web_search.as_ref());
         services::with_browser(&mut cmd, config.browser.as_ref());
+        services::with_computer_control(&mut cmd, config.computer_control);
         let proc = process::spawn_service(cmd, "agent", &inner.logs)
             .map_err(|e| format!("the local node could not start: {e}"))?;
         let pid = proc.pid;
