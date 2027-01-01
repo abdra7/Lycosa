@@ -147,8 +147,9 @@ async def test_hardware_profile_absent_without_a_collector() -> None:
 class CountingAdapter(FakeAdapter):
     async def generate_with_usage(
         self, model: str, prompt: str, options: dict[str, Any] | None = None
-    ) -> tuple[str, dict[str, int]]:
-        return "counted", {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}
+    ) -> tuple[str, dict[str, int], str | None]:
+        usage = {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}
+        return "counted", usage, "I count"
 
 
 async def test_execute_returns_the_runtimes_token_counts() -> None:
@@ -162,6 +163,7 @@ async def test_execute_returns_the_runtimes_token_counts() -> None:
     body = response.json()
     assert body["output"] == "counted"
     assert body["usage"] == {"prompt_tokens": 12, "completion_tokens": 3, "total_tokens": 15}
+    assert body["reasoning"] == "I count"
 
 
 async def test_execute_without_counts_reports_empty_usage() -> None:
