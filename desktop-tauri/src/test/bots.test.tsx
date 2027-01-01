@@ -321,7 +321,7 @@ describe("web search", () => {
     const user = await openBots(withBots(bot()).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", tools("read_file")));
     await useTemplate(user, "Research Bot");
     const dialog = await screen.findByRole("dialog", { name: "New Bot" });
-    expect(await within(dialog).findByText(/Until you turn it on/)).toHaveTextContent("Settings → This computer → Local node → Web search");
+    expect(await within(dialog).findByText(/Until you turn it on/)).toHaveTextContent("Settings → This computer → Node → Web search");
     await user.click(within(dialog).getByRole("button", { name: "Turn on web search" }));
     expect(await screen.findByRole("heading", { name: "This computer" })).toBeInTheDocument();
   });
@@ -343,7 +343,7 @@ describe("web search", () => {
     renderApp(fake);
     const user = userEvent.setup();
     await openPage("This computer");
-    const box = await screen.findByRole("checkbox", { name: /search the web from this computer/ });
+    const box = await screen.findByRole("switch", { name: /search the web from this computer/ });
     expect(box).not.toBeChecked();
     expect(screen.queryByLabelText("Search engine")).toBeNull();
     await user.click(box);
@@ -358,7 +358,7 @@ describe("web search", () => {
     await user.type(screen.getByLabelText("Address of your SearXNG"), "http://127.0.0.1:8888");
     await user.click(screen.getByRole("button", { name: "Save address" }));
     expect(fake.called("standalone_set_web_search")[2]!.args).toEqual({ web: { engines: "searxng", searxngUrl: "http://127.0.0.1:8888" } });
-    await user.click(screen.getByRole("checkbox", { name: /search the web from this computer/ }));
+    await user.click(screen.getByRole("switch", { name: /search the web from this computer/ }));
     expect(fake.called("standalone_set_web_search")[3]!.args).toEqual({ web: null });
   });
 });
@@ -374,7 +374,7 @@ describe("the browser of a computer (ADR-075)", () => {
     renderApp(fake);
     const user = userEvent.setup();
     await openPage("This computer");
-    const box = await screen.findByRole("checkbox", { name: /use a browser on this computer/ });
+    const box = await screen.findByRole("switch", { name: /use a browser on this computer/ });
     expect(box).not.toBeChecked();
     expect(screen.queryByLabelText(/Websites to open/)).toBeNull();
     expect(screen.queryByText(/no Microsoft Edge/)).toBeNull();
@@ -384,8 +384,8 @@ describe("the browser of a computer (ADR-075)", () => {
     expect(await screen.findByText(/no Microsoft Edge and no Google Chrome/)).toBeInTheDocument();
     await user.type(await screen.findByLabelText(/Websites to open/), "github.com");
     await user.click(screen.getByRole("button", { name: "Save websites" }));
-    await user.click(await screen.findByRole("checkbox", { name: /Show its window/ }));
-    await user.click(screen.getByRole("checkbox", { name: /use a browser on this computer/ }));
+    await user.click(await screen.findByRole("switch", { name: /Show its window/ }));
+    await user.click(screen.getByRole("switch", { name: /use a browser on this computer/ }));
     expect(sent().slice(1)).toEqual([{ sites: "github.com", visible: true, app: "" }, { sites: "github.com", visible: false, app: "" }, null]);
   });
 

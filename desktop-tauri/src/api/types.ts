@@ -312,7 +312,7 @@ export const providerGroup = (p: LlmProvider): ProviderGroup =>
     ? p.group
     : p.kind === "local" || p.kind === "compatible"
       ? "network"
-      : p.kind === "node"
+      : p.kind === "node" || providerUsesSubscriptionSignIn(p)
         ? "plans"
         : "cloud";
 

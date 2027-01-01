@@ -95,7 +95,7 @@ def _extra_cost(model: str, plan: Any, told: bool = False) -> str:
 
 NOT_ENABLED = (
     "Claude isn't turned on for this computer. In its Lycosa app: Settings, This computer, "
-    "Local node, Claude plan. Without the app: LYCOSA_CLAUDE_SUBSCRIPTION=true for its agent"
+    "Node, Claude plan. Without the app: LYCOSA_CLAUDE_SUBSCRIPTION=true for its agent"
 )
 SIGN_IN_HINT = "Claude Code on the node is not signed in; run `claude auth login` on that machine"
 

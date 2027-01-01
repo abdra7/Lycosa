@@ -24,7 +24,11 @@ from pydantic import ValidationError
 
 from app.llm import catalog
 from app.llm.accounts import resolve_base_url
-from app.llm.adapters.openai_compat import OpenAICompatibleAdapter, ZaiAdapter
+from app.llm.adapters.openai_compat import (
+    GlmPlanAdapter,
+    OpenAICompatibleAdapter,
+    ZaiAdapter,
+)
 from app.llm.errors import EndpointNotAllowedError
 from app.llm.http import Connection
 from app.llm.netpolicy import PUBLIC_ONLY, local_policy, parse_networks
@@ -106,10 +110,13 @@ def test_every_spec_builds_its_adapter_and_records_its_check():
 def test_new_providers_use_the_compatible_adapter_and_leave_capabilities_unknown():
     for provider in T1 | T1_LOCAL:
         spec = catalog.spec(provider)
-        # Z.ai differs only in how much a model thinks (test_effort.py)
-        own = ZaiAdapter if provider.startswith("zai") else OpenAICompatibleAdapter
+        # Z.ai differs in how much a model thinks (test_effort.py), its plan in its faults too
+        own = {"zai": ZaiAdapter, "zai_coding": GlmPlanAdapter}.get(
+            provider, OpenAICompatibleAdapter
+        )
         assert type(catalog.get(provider)) is own
-        assert spec.verified_date == "2026-12-20"
+        # the plan was read again when its page got its own words (test_glm_plan.py)
+        assert spec.verified_date == ("2027-01-01" if provider == "zai_coding" else "2026-12-20")
         caps = spec.capabilities.model_dump()
         # only chat is claimed: streaming, tools and the rest stay unknown
         assert {k for k, v in caps.items() if v is True} == {"chat"}

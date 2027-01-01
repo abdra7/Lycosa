@@ -5,7 +5,12 @@
 import { createContext, useContext, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import type { BarState } from "../../state/bar";
+
 export interface Slots {
+  /** The left bar, for its choice in Settings. */
+  bar: BarState;
+  onBar: (bar: BarState) => void;
   panel: HTMLElement | null;
   title: HTMLElement | null;
   cards: HTMLElement | null;
@@ -16,7 +21,7 @@ export interface Slots {
   /** Something in the list was chosen: over the page, the list goes. */
   chosen: () => void;
 }
-const Context = createContext<Slots>({ panel: null, title: null, cards: null, onInspector: () => {}, onPanel: () => {}, chosen: () => {} });
+const Context = createContext<Slots>({ bar: "icons", onBar: () => {}, panel: null, title: null, cards: null, onInspector: () => {}, onPanel: () => {}, chosen: () => {} });
 export const SlotsProvider = Context.Provider;
 
 /** The list of a page, such as the sessions of the CLI. */
@@ -26,6 +31,7 @@ export function SecondPanel({ label, children }: { label: string; children: Reac
   return panel && createPortal(<section className="panel-page" aria-label={label}>{children}</section>, panel);
 }
 export const useChosen = () => useContext(Context).chosen;
+export const useLeftBar = (): [BarState, (bar: BarState) => void] => { const { bar, onBar } = useContext(Context); return [bar, onBar]; };
 
 /** What is open, in the middle of the top bar. */
 export function TopTitle({ children }: { children: ReactNode }) {

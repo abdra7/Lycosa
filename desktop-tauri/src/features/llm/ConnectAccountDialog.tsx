@@ -11,7 +11,7 @@ import {
   type OpenRouterSignIn,
   type SignInCallback,
 } from "../../api/types";
-import { Button, Dialog, IconButton, LinearProgress, TextField, useCopy } from "../../components/ui";
+import { Banner, Button, Dialog, IconButton, LinearProgress, TextField, useCopy } from "../../components/ui";
 import { transport } from "../../ipc/transport";
 
 /** Connect a provider account: an API key (or none, for local runtimes),
@@ -229,6 +229,7 @@ export function ConnectAccountDialog({
     >
       <div className="stack-12">
         {p.subscription_note && <p>{p.subscription_note}</p>}
+        {p.data_notice && <Banner kind="warning">{p.data_notice}</Banner>}
         {(p.notes ?? []).map((n) => (
           <p key={n} className="small muted">
             {n}

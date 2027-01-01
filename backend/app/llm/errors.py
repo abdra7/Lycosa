@@ -214,6 +214,8 @@ _KNOWN_CODES = frozenset(
         "subscription_sharing_usage_unavailable",
         "subscription_sharing_user_not_eligible",
         "subscription_sharing_user_unavailable",
+        # Z.ai (docs.z.ai/api-reference/api-code)
+        *("1000", "1001", "1003", "1113", "1220", "1308", "1309", "1310", "1311", "1313"),
     }
 )
 
@@ -225,9 +227,24 @@ def known_code(body: Any) -> str | None:
     err = body.get("error")
     named = [err.get("code"), err.get("type")] if isinstance(err, dict) else [err]
     for value in (*named, body.get("code")):
+        if isinstance(value, int) and not isinstance(value, bool):
+            value = str(value)
         if isinstance(value, str) and value in _KNOWN_CODES:
             return value
     return None
+
+
+def explained(
+    exc: LLMError, known: dict[str, tuple[type[LLMError], str]], *, provider: str
+) -> LLMError:
+    """A documented fault of one provider, in words that say what to do."""
+    found = known.get(exc.provider_code or "")
+    if found is None:
+        return exc
+    kind, message = found
+    error = kind(message, provider=provider, status=exc.status, retry_after=exc.retry_after)
+    error.provider_code = exc.provider_code
+    return error
 
 
 def parse_retry_after(value: str | None) -> float | None:

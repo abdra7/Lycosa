@@ -173,7 +173,7 @@ SEARCH_ENGINE = re.compile(r'[^\n]*\nResults for "[^\n]*" from ([^"\n]{1,40})\.(
 WEB_OFF = (
     "Web search is off on this computer now. When the user asks you to search the web, "
     "don't run a command. Answer in text that web search is off, and that the user can turn "
-    "it on in Lycosa under: Settings → This computer → Local node → Web search."
+    "it on in Lycosa under: Settings → This computer → Node → Web search."
 )
 WEB_NOT_IN_PLAN = (
     "Web search doesn't work in the mode Plan. When the user asks you to search the web, "
@@ -370,7 +370,7 @@ async def node_tools(db: AsyncSession, node_id: uuid.UUID | None) -> dict[str, A
         raise RuntimeError_(
             409,
             f"No folder is allowed on {node.name} yet. In the Lycosa app: Settings → "
-            "This computer → Local node → Agent workspace folders. For an agent you started "
+            "This computer → Node → Folders for agents. For an agent you started "
             "yourself: `lycosa-agent run --workspace FOLDER`.",
         )
     if not response.is_success:

@@ -130,8 +130,8 @@ describe("the settings", () => {
     await openPage("About");
     await act(() => vi.advanceTimersByTimeAsync(7 * 60 * 60_000));
     expect(fake.called("update_look")).toHaveLength(0);
-    expect(screen.getByRole("checkbox", { name: "Get them by itself. Installing still asks." })).toBeDisabled();
-    await user.click(screen.getByRole("checkbox", { name: "Look for updates by itself" }));
+    expect(screen.getByRole("switch", { name: "Get them by itself" })).toBeDisabled();
+    await user.click(screen.getByRole("switch", { name: "Look for updates by itself" }));
     await waitFor(() => expect(fake.called("update_look")).toHaveLength(1));
   });
 
@@ -140,7 +140,7 @@ describe("the settings", () => {
     await card();
     await press("Later");
     await openPage("About");
-    await user.click(screen.getByRole("checkbox", { name: "Get them by itself. Installing still asks." }));
+    await user.click(screen.getByRole("switch", { name: "Get them by itself" }));
     await waitFor(async () => expect(await card()).toHaveTextContent("Lycosa 0.11.1 is ready"));
     expect(fake.called("update_install")).toHaveLength(0);
     expect(JSON.parse(localStorage.getItem("lycosa_updates")!)).toEqual({ look: true, get: true });

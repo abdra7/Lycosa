@@ -10,11 +10,11 @@ folder there are no tools at all.
 
 | Permission | In the desktop app | With an agent you start yourself |
 |---|---|---|
-| Files in a folder | *Settings → This computer → Local node → Agent workspace folders* | `lycosa-agent run --workspace FOLDER`, or `LYCOSA_WORKSPACE_ROOTS` |
+| Files in a folder | *Settings → This computer → Node → Folders for agents* | `lycosa-agent run --workspace FOLDER`, or `LYCOSA_WORKSPACE_ROOTS` |
 | Terminal commands in those folders | *Let the agent run terminal commands in these folders* | `LYCOSA_AGENT_COMMANDS=true` |
 | Tools of your MCP servers | the file `.lycosa-agent/mcp.json` in your user folder | the same file, or `LYCOSA_MCP_FILE` |
-| Web search | *Settings → This computer → Local node → Web search* | `LYCOSA_WEB_SEARCH=exa,parallel` |
-| A browser | *Settings → This computer → Local node → Browser* | `LYCOSA_BROWSER=true` |
+| Web search | *Settings → This computer → Node → Web search* | `LYCOSA_WEB_SEARCH=exa,parallel` |
+| A browser | *Settings → This computer → Node → Browser* | `LYCOSA_BROWSER=true` |
 
 A Lycosa user or administrator can't turn these on from the controller.
 

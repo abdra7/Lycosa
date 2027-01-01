@@ -93,7 +93,7 @@ export function Shell() {
   const [cardsAt, setCardsAt] = useState<HTMLElement | null>(null);
   const [hasPanel, setHasPanel] = useState(false);
   const [inspected, setInspected] = useState(false);
-  const slots = useMemo(() => ({ panel, title, cards: cardsAt, onInspector: setInspected, onPanel: setHasPanel, chosen: list.close }), [panel, title, cardsAt, list.close]);
+  const slots = useMemo(() => ({ bar: bar.state, onBar: bar.set, panel, title, cards: cardsAt, onInspector: setInspected, onPanel: setHasPanel, chosen: list.close }), [bar.state, bar.set, panel, title, cardsAt, list.close]);
   const settings = useSettingsWay();
   const theme = useTheme();
 

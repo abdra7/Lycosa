@@ -6,149 +6,72 @@ import { friendly } from "../../api/errors";
 import { localTime } from "../../api/format";
 import { useApiKeys, useAuditLogs } from "../../api/queries";
 import { auditActor, type ApiKeyInfo } from "../../api/types";
-import { Icon } from "../../components/icons";
-import { Button, Card, Dialog, IconButton, LinearProgress, Spinner, useConfirm } from "../../components/ui";
+import { PageHeader, Tabs } from "../../components/page";
+import { SettingsGroup, SettingsRow } from "../../components/settings";
+import { Button, Dialog, IconButton, LinearProgress, Spinner, useConfirm } from "../../components/ui";
 import { usePrincipal } from "../../state/session";
 import { useToast } from "../../state/toast";
 import { PROVIDER_LABELS } from "../tasks/providerLabels";
+
+type Tab = "keys" | "log";
+const TABS: { value: Tab; label: string }[] = [{ value: "keys", label: "API keys" }, { value: "log", label: "Audit log" }];
 
 export function AdminScreen() {
   const principal = usePrincipal();
   const queries = useQueryClient();
   const [legacy, setLegacy] = useState(false);
-  if (principal.role !== "admin") {
-    return <div className="fill-center muted">This section requires the admin role.</div>;
-  }
-  return (
-    <div className="page col" style={{ height: "100%", gap: 12 }}>
-      <div className="page-head" style={{ marginBottom: 0 }}>
-        <h1>Admin</h1>
-        <span className="spacer" />
-        {/* not "Providers": that is the section for LLM accounts */}
-        <Button variant="text" icon="key" onClick={() => setLegacy(true)}>
-          Legacy provider keys
-        </Button>
-        <IconButton
-          icon="refresh"
-          label="Refresh"
-          onClick={() => {
-            void queries.invalidateQueries({ queryKey: ["audit-logs"] });
-            void queries.invalidateQueries({ queryKey: ["api-keys"] });
-          }}
-        />
-      </div>
-      <div style={{ flex: 2, minHeight: 0, display: "flex" }}>
-        <ApiKeysCard />
-      </div>
-      <div style={{ flex: 3, minHeight: 0, display: "flex" }}>
-        <AuditCard />
-      </div>
-      {legacy && <LegacyKeysDialog onClose={() => setLegacy(false)} />}
-    </div>
-  );
+  const [tab, setTab] = useState<Tab>("keys");
+  if (principal.role !== "admin") return <div className="fill-center muted">This section requires the admin role.</div>;
+  const refresh = () => { for (const key of ["audit-logs", "api-keys"]) void queries.invalidateQueries({ queryKey: [key] }); };
+  return <div className={`page-middle ${tab === "log" ? "wide" : ""}`}>
+    <PageHeader title="Admin" about="The keys that computers and programs use for Lycosa itself, and a record of what happened."><IconButton icon="refresh" label="Refresh" onClick={refresh} /></PageHeader>
+    <Tabs label="Admin" tabs={TABS} value={tab} onChange={setTab}>
+      {tab === "keys" ? <>
+        <ApiKeys />
+        {/* not "Providers": that is the page for the accounts of models */}
+        <SettingsGroup title="Older settings"><SettingsRow title="Legacy provider keys" help="Keys of model providers for the whole controller, from before the page Providers."><Button variant="outlined" icon="key" onClick={() => setLegacy(true)}>Legacy provider keys</Button></SettingsRow></SettingsGroup>
+      </> : <AuditLog />}
+    </Tabs>
+    {legacy && <LegacyKeysDialog onClose={() => setLegacy(false)} />}
+  </div>;
 }
 
-function ApiKeysCard() {
+function ApiKeys() {
   const keys = useApiKeys();
   const queries = useQueryClient();
   const toast = useToast();
   const { confirm, element } = useConfirm();
-
+  const [old, setOld] = useState(false);
   const revoke = async (key: ApiKeyInfo) => {
-    const ok = await confirm({
-      title: `Revoke ${key.name}?`,
-      message: "Anything using this key stops working at once; a node using it is cut off until it gets a new key. This cannot be undone.",
-      confirmLabel: "Revoke",
-      danger: true,
-    });
-    if (!ok) return;
+    if (!(await confirm({ title: `Revoke ${key.name}?`, message: "Anything using this key stops working at once; a node using it is cut off until it gets a new key. This cannot be undone.", confirmLabel: "Revoke", danger: true }))) return;
     try {
       await api.revokeApiKey(key.id);
-      void queries.invalidateQueries({ queryKey: ["api-keys"] });
-      void queries.invalidateQueries({ queryKey: ["audit-logs"] });
+      for (const k of ["api-keys", "audit-logs"]) void queries.invalidateQueries({ queryKey: [k] });
       toast.show(`Revoked ${key.name}`);
-    } catch (e) {
-      toast.show(friendly(e), "error");
-    }
+    } catch (e) { toast.show(friendly(e), "error"); }
   };
-
-  return (
-    <Card title="API keys" className="grow col" >
-      <div style={{ overflow: "auto", flex: 1 }}>
-        {keys.isPending ? (
-          <Spinner />
-        ) : keys.isError ? (
-          <p className="error-text">Failed: {friendly(keys.error)}</p>
-        ) : keys.data.length === 0 ? (
-          <p className="muted">No API keys.</p>
-        ) : (
-          keys.data.map((k) => (
-            <div key={k.id} className="list-item">
-              <span style={{ color: k.revoked_at ? "var(--error-text)" : undefined }}>
-                <Icon name={k.revoked_at ? "block" : "key"} />
-              </span>
-              <div className="grow">
-                <div>
-                  {k.name} ({k.key_prefix}…)
-                </div>
-                <div className="small muted">
-                  {[k.revoked_at ? "revoked" : null, k.node_id ? "bound to node" : null, k.last_used_at ? `last used ${localTime(k.last_used_at)}` : null]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </div>
-              </div>
-              {!k.revoked_at && (
-                <Button variant="text" onClick={() => void revoke(k)}>
-                  Revoke
-                </Button>
-              )}
-            </div>
-          ))
-        )}
-      </div>
-      {element}
-    </Card>
-  );
+  if (keys.isPending) return <div className="fill-center"><Spinner /></div>;
+  if (keys.isError) return <p className="error-text">Failed: {friendly(keys.error)}</p>;
+  const [live, gone] = [keys.data.filter((k) => !k.revoked_at), keys.data.filter((k) => k.revoked_at)];
+  const row = (k: ApiKeyInfo) => <SettingsRow key={k.id} title={k.name} help={[`${k.key_prefix}…`, k.revoked_at ? "revoked" : null, k.node_id ? "bound to a node" : null, k.last_used_at ? `last used ${localTime(k.last_used_at)}` : "never used"].filter(Boolean).join(" · ")}>
+    {!k.revoked_at && <Button variant="outlined" onClick={() => void revoke(k)}>Revoke</Button>}
+  </SettingsRow>;
+  return <>
+    <SettingsGroup title="API keys">{live.length ? live.map(row) : <SettingsRow title="No API keys" />}</SettingsGroup>
+    {gone.length > 0 && (old ? <SettingsGroup title="Revoked">{gone.map(row)}</SettingsGroup> : <div><Button variant="text" onClick={() => setOld(true)}>Show {gone.length} revoked</Button></div>)}
+    {element}
+  </>;
 }
 
-function AuditCard() {
+function AuditLog() {
   const logs = useAuditLogs();
-  return (
-    <Card title="Audit log" className="grow col">
-      <div style={{ overflow: "auto", flex: 1 }}>
-        {logs.isPending ? (
-          <Spinner />
-        ) : logs.isError ? (
-          <p className="error-text">Failed: {friendly(logs.error)}</p>
-        ) : logs.data.length === 0 ? (
-          <p className="muted">No audit entries.</p>
-        ) : (
-          <table className="table" style={{ minWidth: 720 }}>
-            <thead>
-              <tr>
-                <th>Time</th>
-                <th>Action</th>
-                <th>Actor</th>
-                <th>Resource</th>
-                <th>IP</th>
-              </tr>
-            </thead>
-            <tbody>
-              {logs.data.map((entry, i) => (
-                <tr key={`${entry.created_at}-${i}`}>
-                  <td style={{ whiteSpace: "nowrap" }}>{localTime(entry.created_at)}</td>
-                  <td>{entry.action}</td>
-                  <td>{auditActor(entry)}</td>
-                  <td>{entry.resource_type ?? "—"}</td>
-                  <td>{entry.ip_address ?? "—"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-      </div>
-    </Card>
-  );
+  if (logs.isPending) return <div className="fill-center"><Spinner /></div>;
+  if (logs.isError) return <p className="error-text">Failed: {friendly(logs.error)}</p>;
+  if (!logs.data.length) return <p className="muted">No audit entries.</p>;
+  return <div className="set-card admin-log"><table className="table">
+    <thead><tr>{["Time", "Action", "Actor", "Resource", "IP"].map((h) => <th key={h}>{h}</th>)}</tr></thead>
+    <tbody>{logs.data.map((entry, i) => <tr key={`${entry.created_at}-${i}`}><td className="nowrap">{localTime(entry.created_at)}</td><td>{entry.action}</td><td>{auditActor(entry)}</td><td>{entry.resource_type ?? "—"}</td><td>{entry.ip_address ?? "—"}</td></tr>)}</tbody>
+  </table></div>;
 }
 
 /** Controller-wide keys of the older provider route (ADR-029). Exceptions

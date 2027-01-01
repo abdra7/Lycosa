@@ -2,6 +2,8 @@
 
 import { useId, type ReactNode } from "react";
 
+import { Icon } from "./icons";
+
 /** Rows that belong together, in one card below their name. */
 export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
   return <section className="set-group"><h2>{title}</h2><div className="set-card">{children}</div></section>;
@@ -28,3 +30,7 @@ export function SettingsSwitch({ title, help, on, disabled, onChange }: { title:
 export function SettingsChoice({ label, value, options, disabled, onChange }: { label: string; value: string; options: { value: string; label: string }[]; disabled?: boolean; onChange: (value: string) => void }) {
   return <select className="select set-select" aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)}>{options.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}</select>;
 }
+
+/** A whole row that leads somewhere. */
+export const SettingsLink = ({ title, help, onClick }: { title: string; help?: string; onClick: () => void }) =>
+  <button type="button" className="set-row set-link" onClick={onClick}><span className="set-what"><span className="set-name">{title}</span>{help && <span className="small muted">{help}</span>}</span><Icon name="arrow" size={16} /></button>;

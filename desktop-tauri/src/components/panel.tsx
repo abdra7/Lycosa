@@ -5,10 +5,11 @@ import { useEffect, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { Icon } from "./icons";
 import { StatusDot } from "./ui";
 
-/** `/` goes to the search, unless one writes. */
-export function PanelSearch({ label, value, onChange, onEnter }: { label: string; value: string; onChange: (words: string) => void; /** Take the first one that was found. */ onEnter?: () => void }) {
+/** `/` goes to the search, unless one writes. `inPage`: a page has its own one beside the list's. */
+export function PanelSearch({ label, value, onChange, onEnter, inPage }: { label: string; value: string; onChange: (words: string) => void; /** Take the first one that was found. */ onEnter?: () => void; inPage?: boolean }) {
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
+    if (inPage) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       const at = e.target as HTMLElement | null;
       if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || at?.closest?.("input, textarea, select, [contenteditable], [role=dialog]")) return;
@@ -17,7 +18,7 @@ export function PanelSearch({ label, value, onChange, onEnter }: { label: string
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [inPage]);
   const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter" && onEnter) onEnter();
     if (e.key === "Escape") { onChange(""); e.currentTarget.blur(); }
@@ -25,7 +26,7 @@ export function PanelSearch({ label, value, onChange, onEnter }: { label: string
   return <label className="panel-search">
     <Icon name="search" size={15} />
     <input ref={field} type="search" aria-label={label} placeholder={label} value={value} onChange={(e) => onChange(e.target.value)} onKeyDown={onKeyDown} />
-    <kbd>/</kbd>
+    {!inPage && <kbd>/</kbd>}
   </label>;
 }
 

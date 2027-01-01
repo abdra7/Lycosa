@@ -1,6 +1,6 @@
 // Settings at the bottom of the menu, the panel, and the pages in it (ADR-079).
 
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 
@@ -74,6 +74,31 @@ describe("Appearance", () => {
     await user.click(screen.getByRole("button", { name: "Account and controllers" }));
     await user.click(screen.getByRole("menuitem", { name: "Light mode" }));
     expect(choice("Light")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("chooses how the left bar stands, and the key does the same", async () => {
+    renderApp(signedIn());
+    await openPage("Appearance");
+    const user = userEvent.setup();
+    const choice = (name: string) => screen.getByRole("button", { name });
+    expect(choice("Icons")).toHaveAttribute("aria-pressed", "true");
+    await user.click(choice("Names"));
+    expect(document.querySelector(".shell")).toHaveClass("bar-open");
+    await user.keyboard("{Control>}\\{/Control}");
+    expect(choice("Hidden")).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("can switch the notice of the system off, and the card stays", async () => {
+    const ask = { session_id: "s1", kind: "session", place_id: "w1", chat_id: "c1", who: "Worker", place: "Lab", folder: "C:\\work", computer: "PC", event: { seq: 1, kind: "question", payload: { question: "Which one?", options: [] }, created_at: new Date().toISOString() }, left: null };
+    let list: object[] = [];
+    const fake = signedIn().route("GET /api/v1/agent/asks", () => list);
+    renderApp(fake);
+    await openPage("Appearance");
+    await userEvent.setup().click(await screen.findByRole("switch", { name: "When an agent waits for you" }));
+    list = [ask];
+    act(() => fake.emit("lycosa://events", { type: "event", event: { type: "asks.changed", ts: "", data: {} } }));
+    expect(await screen.findByText("Which one?")).toBeInTheDocument();
+    expect(fake.called("notify_waiting")).toHaveLength(0);
   });
 });
 

@@ -377,8 +377,8 @@ The agent lives in your **CLI** sessions; there is no separate screen.
 1. Allow a folder on the computer that runs Lycosa. Agents use files and commands
    only there; on other computers they use the models, until the connection between
    two computers is encrypted (ADR-067):
-   - in the desktop app: **Settings → This computer → Local node → Agent workspace
-     folders → Add folder**, and tick **Let the agent run terminal commands
+   - in the desktop app: **Settings → This computer → Node → Folders for
+     agents → Add folder**, and turn on **Let agents run terminal commands
      in these folders** if you want commands too;
    - for a controller without the desktop app: on an agent of the same computer,
      `lycosa-agent run --workspace /path/to/folder` and, for commands,
@@ -508,7 +508,7 @@ Claude Code:
    (Anthropic's own sign-in; Lycosa is not involved).
 2. In the desktop app, open **Settings → Providers → Claude subscription → Connect**.
    On the computer that runs Lycosa, press **Use this computer**. It is off
-   until you do, and **Settings → This computer → Local node** turns it off again.
+   until you do, and **Settings → This computer → Node** turns it off again.
    On another computer, start its agent with
    `LYCOSA_CLAUDE_SUBSCRIPTION=true` and
    `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER=<your Lycosa email>` instead.

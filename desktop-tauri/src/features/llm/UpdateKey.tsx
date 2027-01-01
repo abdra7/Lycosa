@@ -11,7 +11,7 @@ import { useLlmAccounts, useLlmProviders } from "../../api/queries";
 import type { LlmAccount, LlmProvider } from "../../api/types";
 import { Button, Dialog, TextField } from "../../components/ui";
 import { openProviderPage } from "../../ipc/links";
-import { probeMessage } from "./ProvidersScreen";
+import { probeMessage } from "./accountText";
 
 export function UpdateKeyDialog({
   account,

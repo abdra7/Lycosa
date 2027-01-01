@@ -506,7 +506,7 @@ providers:
   official_base_url_patterns:
   - https://api\.z\.ai/api/paas/v4
   - https://open\.bigmodel\.cn/api/paas/v4
-  key_url: https://z.ai
+  key_url: https://z.ai/manage-apikey/apikey-list
   notes:
   - >-
     Global (api.z.ai, USD) or mainland China (open.bigmodel.cn, CNY): pick the endpoint of
@@ -518,7 +518,7 @@ providers:
   display_name: Z.ai GLM Coding Plan
   kind: cloud
   group: plans
-  adapter: ZaiAdapter
+  adapter: GlmPlanAdapter
   default_base_url: https://api.z.ai/api/coding/paas/v4
   base_url_mode: fixed
   auth_methods:
@@ -526,13 +526,19 @@ providers:
   capabilities:
     chat: true
     embeddings: false
-  docs_url: https://docs.z.ai/api-reference/introduction
-  key_url: https://z.ai
+  docs_url: https://docs.z.ai/devpack/faq
+  key_url: https://z.ai/manage-apikey/apikey-list
+  subscription_note: >-
+    Z.ai allows this plan only in the tools that it supports itself, and Lycosa isn't one of them.
+    So Z.ai may refuse it here although the key is right, or limit your plan. A normal Z.ai key,
+    pay as you go, has no such rule: connect it with the provider Z.ai (GLM).
   notes:
-  - Your GLM Coding Plan subscription; it has its own endpoint, separate from pay-as-you-go.
+  - >-
+    It has no sign-in like Claude and ChatGPT: the plan connects with its API key from the
+    console of Z.ai. Lycosa tests it on the address of the plan.
   verified:
-    source: https://docs.z.ai/api-reference/introduction
-    date: '2026-12-20'
+    source: https://docs.z.ai/devpack/faq
+    date: '2027-01-01'
 - id: moonshot
   display_name: Kimi (Moonshot AI)
   kind: cloud

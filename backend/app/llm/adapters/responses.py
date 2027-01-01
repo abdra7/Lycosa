@@ -25,6 +25,7 @@ from app.llm.errors import (
     ProviderUnavailableError,
     QuotaExceededError,
     UnsupportedCapabilityError,
+    explained,
     from_stream_payload,
     known_code,
 )
@@ -318,24 +319,12 @@ class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
             payload.pop(name, None)
         return payload
 
-    def _explained(self, exc: LLMError) -> LLMError:
-        """The documented plan errors, in words that say what to do."""
-        known = _PLAN_ERRORS.get(exc.provider_code or "")
-        if known is None:
-            return exc
-        kind, message = known
-        error = kind(
-            message, provider=self.provider, status=exc.status, retry_after=exc.retry_after
-        )
-        error.provider_code = exc.provider_code
-        return error
-
     async def stream(self, conn: Connection, request: LLMRequest) -> AsyncIterator[StreamEvent]:
         try:
             async for event in super().stream(conn, request):
                 yield event
         except LLMError as exc:
-            raise self._explained(exc) from None
+            raise explained(exc, _PLAN_ERRORS, provider=self.provider) from None
 
     @staticmethod
     def _levels(raw: Any) -> list[Effort]:
@@ -346,7 +335,7 @@ class ChatGPTPlanAdapter(OpenAIResponsesAdapter):
         try:
             data = await request_json(conn, "GET", self.models_path, headers=self.headers(conn))
         except LLMError as exc:
-            raise self._explained(exc) from None
+            raise explained(exc, _PLAN_ERRORS, provider=self.provider) from None
         items = data.get("models") if isinstance(data, dict) else None
         if not isinstance(items, list):
             raise MalformedResponseError(provider=self.provider)

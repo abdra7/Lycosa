@@ -155,7 +155,7 @@ function ComputerTab() {
     setVoice({ asks });
   };
   return <>
-    {!here.loading && !here.folders.length && <Banner kind="warning"><span>Allow a folder first: without one it can only talk and use Lycosa itself.</span>{" "}<button type="button" className="link-button" onClick={() => nav.go("local")}>Open This computer, Local node</button></Banner>}
+    {!here.loading && !here.folders.length && <Banner kind="warning"><span>Allow a folder first: without one it can only talk and use Lycosa itself.</span>{" "}<button type="button" className="link-button" onClick={() => nav.go("local")}>Open This computer</button></Banner>}
     <SettingsGroup title="On this computer">
       <SettingsSwitch title="Use this computer" on={on} disabled={busy || !mayHere} onChange={(wanted) => void use(wanted)}
         help={mayHere ? "Opens programs and websites, changes the sound, looks at your screen when a task needs it, clicks and types. Only the voice assistant gets this, never another agent. It never touches Lycosa's own window or a field for a password." : "Works only on Windows for now, where Lycosa itself runs."} />

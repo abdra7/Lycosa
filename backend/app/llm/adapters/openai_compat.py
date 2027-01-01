@@ -23,9 +23,11 @@ from app.llm.adapters.base import (
 from app.llm.errors import (
     LLMError,
     MalformedResponseError,
+    ModelNotFoundError,
     PermissionDeniedError,
     QuotaExceededError,
     RateLimitError,
+    explained,
     from_stream_payload,
 )
 from app.llm.http import Connection, iter_sse, loads_event, request_json, stream_lines
@@ -473,6 +475,71 @@ class ZaiAdapter(OpenAICompatibleAdapter):
         if request.reasoning_effort is not None:
             payload["thinking"] = {"type": "enabled"}  # the effort counts only with it
         return payload
+
+
+_PLAN_UNUSABLE = (
+    "Z.ai takes this key, but the GLM Coding Plan can't be used with it: the plan isn't active, "
+    "its quota is used up, or Z.ai doesn't count Lycosa among the plan's tools. A normal Z.ai key "
+    "(pay as you go) works with the provider Z.ai (GLM)."
+)
+_PLAN_LIMIT = "The GLM Coding Plan's usage limit is reached. It is filled up again later."
+_PLAN_FAULTS: dict[str, tuple[type[LLMError], str]] = {
+    "1113": (QuotaExceededError, _PLAN_UNUSABLE),
+    "1220": (PermissionDeniedError, "This key may not use the address of the GLM Coding Plan."),
+    "1308": (QuotaExceededError, _PLAN_LIMIT),
+    "1309": (QuotaExceededError, "The GLM Coding Plan has expired. Renew it at Z.ai."),
+    "1310": (QuotaExceededError, _PLAN_LIMIT),
+    "1311": (ModelNotFoundError, "This model isn't a part of your GLM Coding Plan."),
+    "1313": (
+        PermissionDeniedError,
+        "Z.ai limits this plan under its fair use policy. You can ask Z.ai to lift it.",
+    ),
+}
+_PLAN_ADDRESS = (
+    "Z.ai answers, but it has nothing at the address of the GLM Coding Plan. The address may have "
+    "changed: look for a newer version of Lycosa."
+)
+
+
+class GlmPlanAdapter(ZaiAdapter):
+    """The GLM Coding Plan: Z.ai's models at an address of their own, paid by a subscription.
+    Its faults and what they mean: docs.z.ai/api-reference/api-code and docs.z.ai/devpack/faq,
+    read on 2027-01-01."""
+
+    async def health_check(self, conn: Connection) -> HealthStatus:
+        """The list answers without a plan too, so one word is asked for: only that shows that the
+        plan can be used."""
+        started = time.monotonic()
+        try:
+            try:
+                models = await self.list_models(conn)
+            except ModelNotFoundError:
+                return HealthStatus(status="error", detail=_PLAN_ADDRESS)
+            if models:
+                ids = [m.id for m in models]
+                cheap = next((i for i in ids if "flash" in i.lower()), ids[0])
+                word = [Message(role="user", content="Hi")]
+                await self.generate(conn, LLMRequest(model=cheap, messages=word, max_tokens=1))
+        except LLMError as exc:
+            return health_from_error(exc)
+        return HealthStatus(
+            status="ready",
+            latency_ms=int((time.monotonic() - started) * 1000),
+            models_available=len(models),
+        )
+
+    async def generate(self, conn: Connection, request: LLMRequest) -> LLMResponse:
+        try:
+            return await super().generate(conn, request)
+        except LLMError as exc:
+            raise explained(exc, _PLAN_FAULTS, provider=self.provider) from None
+
+    async def stream(self, conn: Connection, request: LLMRequest) -> AsyncIterator[StreamEvent]:
+        try:
+            async for event in super().stream(conn, request):
+                yield event
+        except LLMError as exc:
+            raise explained(exc, _PLAN_FAULTS, provider=self.provider) from None
 
 
 class LMStudioAdapter(OpenAICompatibleAdapter):

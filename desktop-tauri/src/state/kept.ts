@@ -1,10 +1,13 @@
 import { useCallback, useState } from "react";
 
+/** What was kept last, or what counts at first. */
+export function kept(key: string, first: boolean): boolean {
+  try { return (localStorage.getItem(key) ?? (first ? "1" : "0")) === "1"; } catch { return first; }
+}
+
 /** A yes or no of this computer that is still there at the next start. */
 export function useKept(key: string, first: boolean): [boolean, (on: boolean) => void] {
-  const [on, set] = useState(() => {
-    try { return (localStorage.getItem(key) ?? (first ? "1" : "0")) === "1"; } catch { return first; }
-  });
+  const [on, set] = useState(() => kept(key, first));
   const keep = useCallback((next: boolean) => {
     set(next);
     try { localStorage.setItem(key, next ? "1" : "0"); } catch { /* only the memory of it is lost */ }

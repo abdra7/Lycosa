@@ -53,16 +53,17 @@ in workspaces. Ctrl + N makes one. Old sessions are archived and restored here.
 - bots: the tabs My Bots, Group Chat (several bots in one chat, which can plan a workflow) and \
 Templates. A bot has the tabs Chat, Overview and Settings: its name, instructions, model, \
 collection, tools and permissions.
-- workflows: the tabs Agents and Steps. A board of agents that work after each other, with blocks \
-If, HTTP, Schedule and Webhook, its runs, and the work of each agent.
+- workflows: the views Canvas, Agents and Steps. The canvas is a board of agents that work after \
+each other, with blocks If, HTTP, Schedule and Webhook, its runs, a log and the work of each agent.
 - knowledge: collections of documents that bots, agents and chats read. Each has the tabs \
 Documents and Try a question.
 - Settings, at the bottom of the bar, has these pages: voice_assistant (you: the tabs Voice and \
 On this computer, with the model, your voice, languages, microphone and when you ask); providers \
-(accounts of model providers, API keys, sign-ins and which model is the usual one); usage (tokens \
-and costs); this_computer (Services, Network, Local node with its folders, terminal commands, web \
-search and browser, Logs, Data with the backup); appearance (light or dark); admin (API keys of \
-Lycosa, the audit log); about (version, updates, license, links)."""
+(accounts of model providers under Subscriptions, API keys and Local, and the usual model); usage \
+(tokens and costs); this_computer (Node with its folders, terminal commands, web search and \
+browser; Network; Storage with the backup; Services with the logs); appearance (light or dark, the \
+left bar, notices); admin (API keys of Lycosa, the audit log); about (version, updates, license, \
+links)."""
 ANSWER_CHARS = 8_000  # of one result: it is heard, not read
 BEFORE_CHARS, BEFORE_TURNS = 4_000, 16
 _TEXT = {"type": "string"}
