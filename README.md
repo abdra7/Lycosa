@@ -190,6 +190,7 @@ A session is a chat that can also work. Choose a model, a folder and how much it
 - 📄 **Reads Word, Excel, PowerPoint and PDF files** in its folder, on Windows scanned PDFs too, and names the file it used.
 - 💬 **Asks you when it needs a choice**, and shows its task list during longer work.
 - 🧰 **Your own MCP servers**: each call asks first, like a command.
+- 📎 **Long pasted texts as small files**, [diagrams, code in colors, and what each answer cost](docs/GUIDE.md#messages-and-answers), in every chat.
 
 See [what an agent may do](docs/AGENT_PERMISSIONS.md) and [which models work](docs/SUPPORTED_MODELS.md).
 

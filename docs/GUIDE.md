@@ -410,6 +410,30 @@ ends a turn mid-step, and a plain answer while it is being written; a controller
 minutes (ADR-052). Cloud models need your explicit consent before workspace
 content is sent to the provider.
 
+## Messages and answers
+
+The same in every chat: *CLI* sessions, bots, groups of bots, and the agents of a workflow.
+
+- **Enter** sends, **Shift + Enter** makes a new line.
+- **A long pasted text becomes a small file** in the line where you paste it, from about 4,000
+  characters on. Put the mouse on it for its size, click it to read or copy it, and write your
+  question around it. The model reads the text at exactly that place. One message can have
+  200,000 characters, its pasted texts included, and 20 pasted texts. What is longer isn't cut: the
+  box says so, and nothing is sent. Whether a model can read that much is up to the model.
+- **Your own messages** show bold text, lists, quotes and code, and keep your line breaks. The copy
+  button gives the text as you wrote it, with the pasted texts in their places.
+- **Code** shows its language and its colors, with buttons to wrap long lines and to copy. A block
+  for the shell of your computer also has **Run**: see
+  [commands out of an answer](AGENT_PERMISSIONS.md#commands-out-of-an-answer).
+- **Diagrams** that a model writes as Mermaid are drawn. Open one large to zoom and move it, copy its
+  text, or save it as PNG or SVG. With a mistake in it you see its text. Nothing in a diagram can
+  open a website or load a picture.
+- **Thinking:** when the provider sends what its model thought before the answer, it stands above
+  the answer, closed. Some providers send a summary, some nothing. It isn't sent back to the model.
+- **Below an answer** stand the model, its tokens and what it cost: in your plan, billed by the
+  provider, at your own price, at the public price, or no bill because it ran on your own computer.
+  When Lycosa doesn't know the cost, it says so. See [usage and costs](#usage-and-costs).
+
 ## Hardware and best models
 
 Each computer's **Hardware** card (in its node page) lists every CPU, GPU and

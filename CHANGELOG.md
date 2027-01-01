@@ -6,6 +6,30 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+The update adds a table for pasted texts; all your data stays. An older Lycosa can't open the data
+after it.
+
+### Added
+
+- **Long pasted texts** become a small file at the place where you paste them, in every chat. A
+  message can have 200,000 characters with them, before 10,000. Too long is said, and never cut.
+- **Diagrams** in an answer are drawn (Mermaid), with a large view and saving as PNG or SVG.
+- **Run** on a code block for your computer's shell, always with a question first.
+- **Thinking and cost at the answer:** what the model thought, when its provider sends it, and its
+  tokens and cost.
+- **Code in colors,** with its language and a button that wraps long lines.
+
+### Changed
+
+- **Your own messages are formatted** like answers, and can be copied as you wrote them.
+- **The box of the *CLI* page has more than one line.**
+- A chat stays at its end when a diagram or code makes it longer, and no longer jumps there while you
+  read further up.
+
+### Removed
+
+- The old *Chat* page, which no button opened any more. The controller's `/llm/chat` stays.
+
 ### Fixed
 
 - **A list of addresses without a proxy (`NO_PROXY`) with `[::1]` in it stopped Lycosa** from

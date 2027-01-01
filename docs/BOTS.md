@@ -19,6 +19,9 @@ the same modes, questions, limits and Undo as in
 
 What you change counts from the next message on, also in chats that are open.
 
+Pasted texts, code, diagrams and costs work as in every chat:
+[messages and answers](GUIDE.md#messages-and-answers).
+
 ## What it may do
 
 | Mode | |

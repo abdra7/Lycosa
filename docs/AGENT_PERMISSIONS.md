@@ -84,6 +84,18 @@ You choose a mode for each session or workflow agent.
   don't ask again*. A saved *no* still counts. See
   [several bots in one chat](BOTS.md#several-bots-in-one-chat).
 
+## Commands out of an answer
+
+A code block for the shell of your computer has **Run** when the chat works in a folder and commands
+are switched on there. It is you who runs it, not the model:
+
+- It always asks first, in every mode, and shows the whole command, the folder and the computer.
+- It runs like a command of the agent: in the folder, with the same time limit, signed for that
+  command only, and in the audit log with your name. *Stop* ends it.
+- A saved *no* still counts, and **Plan** refuses what doesn't only read.
+- No model is called. Your next message tells the model what you ran and what came out.
+- In a group of bots there is no **Run**.
+
 ## Limits that always hold
 
 - **Files:** only inside the allowed folder. Links and Windows junctions are never
