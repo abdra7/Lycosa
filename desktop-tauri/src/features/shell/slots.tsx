@@ -9,12 +9,14 @@ export interface Slots {
   panel: HTMLElement | null;
   title: HTMLElement | null;
   cards: HTMLElement | null;
+  /** What is chosen on the page, in place of the cards. */
+  onInspector: (there: boolean) => void;
   /** The page has a list, also while it is hidden. */
   onPanel: (there: boolean) => void;
   /** Something in the list was chosen: over the page, the list goes. */
   chosen: () => void;
 }
-const Context = createContext<Slots>({ panel: null, title: null, cards: null, onPanel: () => {}, chosen: () => {} });
+const Context = createContext<Slots>({ panel: null, title: null, cards: null, onInspector: () => {}, onPanel: () => {}, chosen: () => {} });
 export const SlotsProvider = Context.Provider;
 
 /** The list of a page, such as the sessions of the CLI. */
@@ -34,4 +36,12 @@ export function TopTitle({ children }: { children: ReactNode }) {
 export function SideCards({ children }: { children: ReactNode }) {
   const { cards } = useContext(Context);
   return cards && createPortal(children, cards);
+}
+
+/** Everything about the one thing that is chosen on the page. The frame takes its cards away
+ * meanwhile, so that the page keeps its room. */
+export function Inspector({ children }: { children: ReactNode }) {
+  const { onInspector } = useContext(Context);
+  useEffect(() => { onInspector(true); return () => onInspector(false); }, [onInspector]);
+  return children;
 }

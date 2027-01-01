@@ -222,7 +222,7 @@ describe("step workflows", () => {
     renderApp(fake);
     await openSteps();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "New workflow" }));
+    await user.click(await screen.findByRole("button", { name: "New step workflow" }));
     const definition = screen.getByLabelText("Definition (JSON)");
     await user.clear(definition);
     await user.type(definition, "{{not json");

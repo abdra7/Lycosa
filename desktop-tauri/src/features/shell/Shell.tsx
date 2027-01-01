@@ -92,7 +92,8 @@ export function Shell() {
   const [title, setTitle] = useState<HTMLElement | null>(null);
   const [cardsAt, setCardsAt] = useState<HTMLElement | null>(null);
   const [hasPanel, setHasPanel] = useState(false);
-  const slots = useMemo(() => ({ panel, title, cards: cardsAt, onPanel: setHasPanel, chosen: list.close }), [panel, title, cardsAt, list.close]);
+  const [inspected, setInspected] = useState(false);
+  const slots = useMemo(() => ({ panel, title, cards: cardsAt, onInspector: setInspected, onPanel: setHasPanel, chosen: list.close }), [panel, title, cardsAt, list.close]);
   const settings = useSettingsWay();
   const theme = useTheme();
 
@@ -126,7 +127,7 @@ export function Shell() {
           <Content />
         </PageFault>
       </main>
-      {cards.shown && <RightCards connected={connected} last={last} over={!cards.beside} onClose={cards.close} slot={setCardsAt} />}
+      {cards.shown && !(inspected && cards.beside) && <RightCards connected={connected} last={last} over={!cards.beside} onClose={cards.close} slot={setCardsAt} />}
       <Corner>
         <AskCards asks={asks} hidden={hidden} onHide={(id) => setHidden((old) => new Set([...old, id]))} />
         <UpdateCard />

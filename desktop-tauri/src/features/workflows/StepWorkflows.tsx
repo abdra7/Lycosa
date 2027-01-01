@@ -62,7 +62,7 @@ export function StepWorkflows() {
         <span className="spacer" />
         <IconButton icon="refresh" label="Refresh" onClick={() => void queries.invalidateQueries({ queryKey: ["workflows"] })} />
         <Button icon="add" onClick={() => setCreating(true)}>
-          New workflow
+          New step workflow
         </Button>
       </div>
       {workflows.isPending ? (

@@ -4,7 +4,7 @@ import type { Point, Side } from "../../../api/agentWorkflows";
 import { Icon } from "../../../components/icons";
 import { IconButton } from "../../../components/ui";
 import { colorStyle } from "./color";
-import { boundsOf, fit, lines, rounded, SIDE_AT, zoomAt, type Box, type Boxes, type Item, type View } from "./layout";
+import { boundsOf, curve, fit, lines, SIDE_AT, zoomAt, type Box, type Boxes, type Item, type View } from "./layout";
 
 type Drag =
   | { kind: "pan"; from: Point; view: View }
@@ -17,9 +17,10 @@ const near = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y) < 4;
 const inside = (p: Point, b: Box) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
 
 /** The board: cards to move, lines to draw between them, and a view to pan
- * and zoom. Everything here also has a way without the mouse, on the cards
- * and in the side panel. */
-export function Canvas({ boardKey, focus, items, boxes, active, children, overlay, onSelect, onMove, onConnect, onAddAfter, onDisconnect, onTidy, tidied }: {
+ * and zoom. It fills the whole window, under the panels; `free` is the part that
+ * none of them covers. Everything here also has a way without the mouse, on the
+ * cards and in the side panel. */
+export function Canvas({ boardKey, focus, items, boxes, active, children, overlay, bottom, folded, onFold, onSelect, onMove, onConnect, onAddAfter, onDisconnect, onTidy, tidied }: {
   /** Another workflow: show all of it. */
   boardKey: string;
   /** The open agent: its card is never outside the view. */
@@ -30,7 +31,13 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
   active: ReadonlySet<string>;
   children: (state: { box: (id: string) => Box; target: string | null }) => ReactNode;
   /** Drawn over the board, not zoomed. */
-  overlay?: (toScreen: (p: Point) => Point, size: { w: number; h: number }) => ReactNode;
+  overlay?: (toScreen: (p: Point) => Point, free: Box) => ReactNode;
+  /** Beside the buttons of the view, along the lower edge. */
+  bottom?: ReactNode;
+  /** Every card is a circle. */
+  folded: boolean;
+  /** All of them to circles, or back to cards. */
+  onFold: () => void;
   onSelect: (id: string | null) => void;
   onMove: (id: string, to: Point) => void;
   /** `side`: of an If block. */
@@ -41,7 +48,8 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
   tidied: boolean;
 }) {
   const frame = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 900, h: 520 });
+  const free = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<Box>({ x: 0, y: 0, w: 900, h: 520 });
   const [view, setView] = useState<View>({ zoom: 1, x: 24, y: 24 });
   const drag = useRef<Drag | null>(null);
   const [moving, setMoving] = useState<{ id: string; at: Point } | null>(null);
@@ -51,10 +59,16 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
   const touched = useRef<string | null>(null);
 
   useLayoutEffect(() => {
-    const el = frame.current!;
-    const measure = () => { if (el.clientWidth) setSize({ w: el.clientWidth, h: el.clientHeight }); };
+    const [el, part] = [frame.current!, free.current!];
+    const measure = () => {
+      if (!part.clientWidth) return;
+      const [whole, now] = [el.getBoundingClientRect(), part.getBoundingClientRect()];
+      const next = { x: now.left - whole.left, y: now.top - whole.top, w: now.width, h: now.height };
+      setSize((old) => (old.x === next.x && old.y === next.y && old.w === next.w && old.h === next.h ? old : next));
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(el);
+    observer.observe(part);
     measure();
     return () => observer.disconnect();
   }, []);
@@ -81,8 +95,8 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
   const reveal = () => {
     if (card) setView((v) => {
       const into = (start: number, length: number, room: number) => (start + length > room - 16 ? room - 16 - start - length : start < 16 ? 16 - start : 0);
-      const dx = into(v.x + card.x * v.zoom, card.w * v.zoom, size.w);
-      const dy = into(v.y + card.y * v.zoom, card.h * v.zoom, size.h);
+      const dx = into(v.x + card.x * v.zoom - size.x, card.w * v.zoom, size.w);
+      const dy = into(v.y + card.y * v.zoom - size.y, card.h * v.zoom, size.h);
       return dx || dy ? { ...v, x: v.x + dx, y: v.y + dy } : v;
     });
   };
@@ -91,7 +105,7 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
 
   const zoomTo = useCallback((next: (zoom: number) => number, at?: Point) => {
     touched.current = boardKey;
-    setView((v) => zoomAt(v, next(v.zoom), at ?? { x: size.w / 2, y: size.h / 2 }));
+    setView((v) => zoomAt(v, next(v.zoom), at ?? { x: size.x + size.w / 2, y: size.y + size.h / 2 }));
   }, [boardKey, size]);
 
   useEffect(() => {
@@ -165,9 +179,10 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
   const source = linking && shown.get(linking.from);
   const start = source && { x: source.x + source.w * (linking.side ? SIDE_AT[linking.side] : 0.5), y: source.y + source.h };
   const box = (id: string) => shown.get(id)!;
-  return (
+  const dots = 24 * view.zoom * (view.zoom < 0.7 ? 2 : 1);
+  return (<>
     <div ref={frame} className={`wf-canvas ${linking ? "linking" : ""} ${moving ? "moving" : ""}`} data-testid="workflow-board" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => { drag.current = null; setMoving(null); setLinking(null); }}
-      style={{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${24 * view.zoom}px ${24 * view.zoom}px` }}>
+      style={{ backgroundPosition: `${view.x}px ${view.y}px`, backgroundSize: `${dots}px ${dots}px` }}>
       <div className="wf-world" style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})` }}>
         <svg className="wf-lines" aria-hidden="true">
           {all.map((l) => {
@@ -181,7 +196,7 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
               </g>
             );
           })}
-          {linking && start && <path className="wf-line draft" d={rounded([start, { x: start.x, y: (start.y + linking.at.y) / 2 }, { x: linking.at.x, y: (start.y + linking.at.y) / 2 }, linking.at])} />}
+          {linking && start && <path className="wf-line draft" d={curve(start, linking.at)} />}
         </svg>
         {all.map((l) => {
           const id = `${l.from}>${l.to}`;
@@ -190,13 +205,18 @@ export function Canvas({ boardKey, focus, items, boxes, active, children, overla
         {children({ box, target })}
       </div>
       {overlay?.((p) => ({ x: view.x + p.x * view.zoom, y: view.y + p.y * view.zoom }), size)}
-      <div className="wf-zoom" role="group" aria-label="View" data-over>
+    </div>
+    <div ref={free} className="wf-free" aria-hidden="true" />
+    <div className="wf-bottom">
+      <div className="wf-zoom" role="group" aria-label="View">
         <IconButton icon="minus" label="Zoom out" onClick={() => zoomTo((z) => z / 1.2)} />
         <button type="button" className="wf-percent" title="Back to 100%" onClick={() => zoomTo(() => 1)}>{Math.round(view.zoom * 100)}%</button>
         <IconButton icon="add" label="Zoom in" onClick={() => zoomTo((z) => z * 1.2)} />
         <IconButton icon="fit" label="Show the whole workflow" onClick={() => { width.current = 0; showAll(); }} />
         <IconButton icon="grid" label="Tidy up the cards" disabled={tidied} onClick={() => { touched.current = null; onTidy(); }} />
+        <IconButton icon={folded ? "expand" : "collapse"} label={folded ? "Open all the cards" : "Fold all the cards"} onClick={() => { touched.current = null; onFold(); }} />
       </div>
+      {bottom}
     </div>
-  );
+  </>);
 }

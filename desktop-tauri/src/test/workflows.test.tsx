@@ -6,7 +6,8 @@ import { agentProblem, agentState, type AgentRun, type WorkflowAgent } from "../
 import { DEFAULT_CLI_SETTINGS } from "../api/cli";
 import { changedFiles } from "../features/workflows/board/AgentPanel";
 import { inkOn } from "../features/workflows/board/color";
-import { boundsOf, CARD_H, CARD_W, depths, FIRST_W, fit, flowLayout, following, layout, lines, zoomAt, type Boxes, type Item } from "../features/workflows/board/layout";
+import { boundsOf, CARD_H, CARD_W, CIRCLE, depths, FIRST_W, fit, following, layout, lines, zoomAt, type Boxes, type Item } from "../features/workflows/board/layout";
+import { drawnAt, length, logOf, piecesOf } from "../features/workflows/board/timeline";
 import { apiError, signedIn, type FakeTransport } from "./fakeTransport";
 import { renderApp } from "./render";
 
@@ -48,11 +49,22 @@ describe("the board's layout", () => {
     expect(clash(boxes)).toEqual([]);
   });
 
+  it("folds a card to a circle in its middle, and none lies on another", () => {
+    const some = new Set(["lead", "a", "a1"]);
+    for (const room of [{ w: 1300, h: 460 }, { w: 700, h: 900 }]) expect(clash(layout(TEAM, some, room))).toEqual([]);
+    const moved = [item("a", [], { x: 100, y: 20 }), item("b", ["a"], { x: 100, y: 400 })];
+    const [open, folded] = [layout(moved, none), layout(moved, new Set(["a"]))];
+    const middle = (b: { x: number; w: number }) => b.x + b.w / 2;
+    expect(middle(folded.get("a")!)).toBe(middle(open.get("a")!));
+    expect(folded.get("a")!.x - folded.get("a")!.round!).toBe(100); // its card's place, to be saved when it is moved
+    expect(folded.get("a")!.h).toBeGreaterThan(CIRCLE); // room for its name
+    expect(lines(moved, folded)[0]!.path).toMatch(new RegExp(`^M${middle(folded.get("a")!)} `));
+  });
+
   it("survives a circle, a missing agent and an empty workflow", () => {
     const circle = [item("a", ["c"]), item("b", ["a"]), item("c", ["b", "gone"])];
     expect(layout(circle, none).size).toBe(3);
     expect(lines(circle, layout(circle, none))).toHaveLength(3);
-    expect(flowLayout(circle).boxes.size).toBe(3);
     expect(layout([], none).size).toBe(0);
     expect(fit(boundsOf(new Map()), { w: 900, h: 500 }).zoom).toBe(1);
   });
@@ -73,6 +85,37 @@ describe("the board's layout", () => {
 
   it("draws on a color in the ink that is easier to see", () => {
     expect([inkOn("#a8c7fa"), inkOn("#ffff00"), inkOn("#1b2a6b"), inkOn("#000000")]).toEqual(["#13294b", "#13294b", "#ffffff", "#ffffff"]);
+  });
+});
+
+describe("the bar of a run", () => {
+  const at = (s: number) => new Date(Date.UTC(2026, 11, 23, 9, 0, s)).toISOString();
+  const worked = (name: string, from: number, to: number | null) => ({ name, status: to === null ? "running" as const : "succeeded" as const, error: null, started_at: at(from), finished_at: to === null ? null : at(to) });
+  const RUN: AgentRun = { id: "r", workspace_id: "w1", input: "x", status: "succeeded", error: null, started_at: at(0), finished_at: at(108), started_by: "Every morning",
+    steps: { clock: worked("Clock", 0, 1), look: worked("Look", 1, 42), write: worked("Write", 44, 76), keep: worked("Keep", 44, 62), send: { ...worked("Send", 82, 108), status: "failed", error: "No right to send." }, wait: { ...worked("Wait", 0, 0), status: "waiting", started_at: null, finished_at: null } } };
+  const now = Date.parse(at(200)) / 1000;
+
+  it("has a bar for each agent that worked, and those at the same time below each other", () => {
+    const { pieces, rows, seconds } = piecesOf(RUN, now);
+    expect(pieces.map((p) => [p.id, p.from, p.to, p.row])).toEqual([["clock", 0, 1, 0], ["look", 1, 42, 0], ["write", 44, 76, 0], ["keep", 44, 62, 1], ["send", 82, 108, 0]]);
+    expect([rows, length(seconds), length(59.6), length(3725)]).toEqual([2, "1m 48s", "1m 00s", "1h 02m"]);
+  });
+
+  it("grows while the run works", () => {
+    const live = { ...RUN, status: "running" as const, finished_at: null, steps: { look: worked("Look", 1, null) } };
+    expect(piecesOf(live, Date.parse(at(31)) / 1000)).toMatchObject({ seconds: 31, pieces: [{ from: 1, to: 31, live: true }] });
+  });
+
+  it("shows one second of a long run too, beside the next one and inside the bar", () => {
+    const { pieces, seconds } = piecesOf(RUN, now);
+    const places = drawnAt(pieces, seconds);
+    expect(places[0]!.width).toBeGreaterThan(2);
+    expect(places[1]!.left).toBeGreaterThan(places[0]!.left + places[0]!.width);
+    expect(Math.max(...places.map((p) => p.left + p.width))).toBeLessThanOrEqual(100.001);
+  });
+
+  it("is told in words by the log, in the order of time", () => {
+    expect(logOf(RUN).map((l) => l.text)).toEqual(["Every morning started the run", "Clock started", "Clock finished after 1s", "Look started", "Look finished after 41s", "Write started", "Keep started", "Keep finished after 18s", "Write finished after 32s", "Send started", "Send failed after 26s. No right to send.", "The run is finished"]);
   });
 });
 
@@ -123,9 +166,9 @@ describe("the board of agents", () => {
       .route("POST /api/v1/cli/workspaces", (call: { body?: unknown }) => { flows = [{ id: "w1", name: (call.body as { name: string }).name, created_at: "" }]; return flows[0]; })
       .route("POST /api/v1/cli/workspaces/:id/sessions", (call: { body?: unknown }) => { state.agents = [agent("n1", "", call.body as object)]; return state.agents[0]; });
     const user = await openBoard(fake);
-    await user.click(await screen.findByRole("button", { name: "New workflow" }));
+    await user.click((await screen.findAllByRole("button", { name: "New workflow" }))[0]!);
     await user.type(screen.getByLabelText("Workflow name"), "Shop{Enter}");
-    await user.click(await screen.findByRole("button", { name: "Add block" })); // one, also on an empty board
+    await user.click(await screen.findByRole("button", { name: "Add a node" })); // one, also on an empty board
     const dialog = screen.getByRole("dialog");
     await user.type(within(dialog).getByLabelText("Name"), "Writer");
     await user.type(within(dialog).getByLabelText("Job"), "Write the text");
@@ -144,6 +187,55 @@ describe("the board of agents", () => {
     await user.click(within(screen.getByRole("menu", { name: "Actions for Backend" })).getByRole("button", { name: "Violet" }));
     expect(fake.apiCall("PATCH", "/api/v1/cli/sessions/back")[0]!.body).toEqual({ color: "#8e7ce6" });
     await waitFor(async () => expect((await card("Backend")).style.getPropertyValue("--agent")).toBe("#8e7ce6"));
+  });
+
+  it("folds a card to a circle and opens it again, and keeps it after a restart", async () => {
+    const { fake } = controller([LEAD, BACK]);
+    const user = await openBoard(fake);
+    await user.click(await screen.findByRole("button", { name: "Fold the card of Backend" }));
+    expect(await card("Backend")).toHaveClass("wf-circle");
+    expect(screen.queryByLabelText("Prompt for Backend")).toBeNull();
+    expect(JSON.stringify({ ...localStorage })).toContain("back");
+    // a click with the mouse is the board's, which also drags it
+    const disc = screen.getByRole("button", { name: "Open the card of Backend" });
+    fireEvent.pointerDown(disc, { clientX: 5, clientY: 5, button: 0 });
+    fireEvent.pointerUp(disc, { clientX: 5, clientY: 5, button: 0 });
+    expect(await screen.findByLabelText("Prompt for Backend")).toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Agent: Backend" })).toBeNull(); // it opens the card, not more
+    await user.click(screen.getByRole("button", { name: "Fold all the cards" }));
+    expect(document.querySelectorAll(".wf-circle")).toHaveLength(2);
+    await user.click(screen.getByRole("button", { name: "Open all the cards" }));
+    expect(document.querySelectorAll(".wf-circle")).toHaveLength(0);
+  });
+
+  it("shows who worked how long, and opens an agent from there and from the log", async () => {
+    const latest = run("succeeded", { lead: "succeeded", back: "succeeded" });
+    Object.assign(latest.steps["lead"]!, { name: "Lead", started_at: "2026-12-23T09:00:00Z", finished_at: "2026-12-23T09:00:20Z" });
+    Object.assign(latest.steps["back"]!, { name: "Backend", started_at: "2026-12-23T09:00:20Z", finished_at: "2026-12-23T09:01:00Z" });
+    const { fake } = controller([LEAD, BACK], latest);
+    const user = await openBoard(fake);
+    const bar = await screen.findByRole("group", { name: "The last run: 1m 00s" });
+    await user.click(within(bar).getByRole("button", { name: "Backend · 40s" }));
+    expect(await screen.findByRole("complementary", { name: "Agent: Backend" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Log" }));
+    await user.click(within(screen.getByRole("log", { name: "" })).getByRole("button", { name: "Lead finished after 20s" }));
+    expect(await screen.findByRole("complementary", { name: "Agent: Lead" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Hide the log" }));
+    expect(screen.queryByRole("button", { name: "Lead finished after 20s" })).toBeNull();
+  });
+
+  it("lists the agents with what they work with, and only those in one state", async () => {
+    const asks = { ...BACK, settings: { ...DEFAULT_CLI_SETTINGS, agent: { ...DEFAULT_CLI_SETTINGS.agent, mode: "agent" as const } }, agent: { session_id: "s", mode: "agent", status: "awaiting_approval", last_error: null } } as unknown as WorkflowAgent;
+    const { fake } = controller([LEAD, asks]);
+    fake.route("GET /api/v1/agent/sessions/:id/events", []);
+    const user = await openBoard(fake);
+    await card("Lead");
+    await user.click(within(screen.getByRole("toolbar", { name: "Workflow" })).getByRole("button", { name: "Agents" }));
+    expect(await screen.findByRole("heading", { name: "Agents" })).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Needs you" }));
+    expect(screen.queryByRole("button", { name: /Split the work/ })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Backend.*Needs approval/ }));
+    expect(await screen.findByRole("complementary", { name: "Agent: Backend" })).toBeInTheDocument();
   });
 
   it("prompts an agent from its card and shows the answer in its chat", async () => {
@@ -186,7 +278,7 @@ describe("the board of agents", () => {
     };
     const draw = (from: string, to: string) => {
       const port = screen.getByRole("button", { name: `Add an agent after ${from}` });
-      fireEvent.pointerDown(port, middle(from, 86));
+      fireEvent.pointerDown(port, middle(from, CARD_H / 2));
       fireEvent.pointerMove(board, middle(to));
       fireEvent.pointerUp(board, middle(to));
     };
