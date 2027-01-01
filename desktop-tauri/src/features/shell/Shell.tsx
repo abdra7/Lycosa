@@ -93,7 +93,7 @@ export function Shell() {
   const [cardsAt, setCardsAt] = useState<HTMLElement | null>(null);
   const [hasPanel, setHasPanel] = useState(false);
   const [inspected, setInspected] = useState(false);
-  const slots = useMemo(() => ({ bar: bar.state, onBar: bar.set, panel, title, cards: cardsAt, onInspector: setInspected, onPanel: setHasPanel, chosen: list.close }), [bar.state, bar.set, panel, title, cardsAt, list.close]);
+  const slots = useMemo(() => ({ bar: bar.state, onBar: bar.set, panel, title, cards: cardsAt, onInspector: setInspected, onPanel: setHasPanel, chosen: list.close, callList: list.call }), [bar.state, bar.set, panel, title, cardsAt, list.close, list.call]);
   const settings = useSettingsWay();
   const theme = useTheme();
 
@@ -156,7 +156,9 @@ function useSide(key: string, room: string, hold = false) {
     return () => wide.removeEventListener("change", look);
   }, [room]);
   const beside = fits && !hold;
-  return { beside, shown: beside ? kept : called, toggle: () => (beside ? keep(!kept) : setCalled(!called)), close: useCallback(() => setCalled(false), []) };
+  const shown = (beside && kept) || called;
+  const toggle = () => { setCalled(!beside && !shown); if (beside) keep(!shown); };
+  return { beside, shown, toggle, call: useCallback(() => setCalled(true), []), close: useCallback(() => setCalled(false), []) };
 }
 
 /** Into Settings where one was last, and out to the page before it. */

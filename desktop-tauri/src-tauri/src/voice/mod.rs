@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::Value;
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_notification::NotificationExt;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
@@ -229,6 +229,35 @@ pub async fn voice_try(
 #[tauri::command]
 pub fn voice_shortcut(app: AppHandle, keys: Option<String>) -> AppResult<()> {
     shortcut::set(&app, keys.as_deref()).map_err(AppError::invalid)
+}
+
+/// Lycosa to the front, and the mouse to a place of its page, in points of the screen from the
+/// corner of the page: what the assistant opens there is seen (F-68). Nothing is clicked.
+#[tauri::command]
+pub async fn voice_lead(window: WebviewWindow, place: Option<(f64, f64)>) -> AppResult<()> {
+    let failed = |e: tauri::Error| AppError::internal(e.to_string());
+    window.show().map_err(failed)?;
+    if window.is_minimized().map_err(failed)? {
+        window.unminimize().map_err(failed)?;
+    }
+    #[cfg(windows)]
+    {
+        let (corner, size) = (window.inner_position(), window.inner_size());
+        let (corner, size) = (corner.map_err(failed)?, size.map_err(failed)?);
+        let inside = |v: f64, room: u32| (0.0..f64::from(room)).contains(&v);
+        let place = place
+            .filter(|&(x, y)| inside(x, size.width) && inside(y, size.height))
+            .map(|(x, y)| (corner.x + x as i32, corner.y + y as i32));
+        let handle = window.hwnd().map_err(failed)?.0 as isize;
+        tauri::async_runtime::spawn_blocking(move || crate::pc::lead(handle, place))
+            .await
+            .map_err(failed)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = place; // only Windows lets the assistant use the mouse (ADR-096)
+        window.set_focus().map_err(failed)
+    }
 }
 
 /// Listen for "Hey Prince", or no longer.

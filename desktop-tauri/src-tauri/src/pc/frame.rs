@@ -15,11 +15,11 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, DrawIconEx, GetCursorInfo, GetCursorPos, GetIconInfo,
-    LoadCursorW, SetWindowPos, ShowWindow, UpdateLayeredWindow, CURSORINFO, CURSOR_SHOWING,
-    DI_NORMAL, HCURSOR, HICON, HWND_TOPMOST, ICONINFO, IDC_ARROW, SWP_NOACTIVATE, SWP_NOSIZE,
-    SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, DrawIconEx, GetCursorInfo, GetCursorPos,
+    GetIconInfo, LoadCursorW, PeekMessageW, SetWindowPos, ShowWindow, UpdateLayeredWindow,
+    CURSORINFO, CURSOR_SHOWING, DI_NORMAL, HCURSOR, HICON, HWND_TOPMOST, ICONINFO, IDC_ARROW, MSG,
+    PM_REMOVE, SWP_NOACTIVATE, SWP_NOSIZE, SW_HIDE, SW_SHOWNOACTIVATE, ULW_ALPHA, WS_EX_LAYERED,
+    WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 use super::{covered, frame};
@@ -95,6 +95,11 @@ impl Frame {
                 // above a menu, too, that the click has opened
                 let (above, how) = (Some(HWND_TOPMOST), SWP_NOSIZE | SWP_NOACTIVATE);
                 let _ = SetWindowPos(window, above, left, top, 0, 0, how);
+            }
+            // what Windows asks of a window, such as to draw it, waits for its thread
+            let mut asked = MSG::default();
+            while PeekMessageW(&mut asked, Some(window), 0, 0, PM_REMOVE).as_bool() {
+                DispatchMessageW(&asked);
             }
             // it is seen there with the next picture of the screen, as the mouse is
             let _ = DwmFlush();

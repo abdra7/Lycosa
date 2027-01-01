@@ -32,7 +32,7 @@ export function LeftBar({ bar, asks, onSettings }: { bar: ReturnType<typeof useB
       <nav className={`left-bar ${look}${hidden ? " over" : ""}`} aria-label="Sections" style={{ "--own-width": `${bar.width}px` } as CSSProperties} onMouseEnter={stay} onMouseLeave={hidden ? leave : undefined}>
         <div className="bar-sections">
           {SECTIONS.map((s) => (
-            <button key={s.id} type="button" className="bar-item" title={look === "icons" ? s.label : undefined} aria-current={nav.section === s.id ? "page" : undefined} aria-description={waits.has(s.id) ? "Waits for you" : undefined} onClick={() => nav.go(s.id)}>
+            <button key={s.id} type="button" className="bar-item" data-page={s.id} title={look === "icons" ? s.label : undefined} aria-current={nav.section === s.id ? "page" : undefined} aria-description={waits.has(s.id) ? "Waits for you" : undefined} onClick={() => nav.go(s.id)}>
               <Icon name={s.icon} size={20} />
               <span className="bar-name">{s.label}</span>
               {waits.has(s.id) && <i className="bar-waits" aria-hidden="true" />}
@@ -41,7 +41,7 @@ export function LeftBar({ bar, asks, onSettings }: { bar: ReturnType<typeof useB
         </div>
         <div className="bar-foot">
           <Spider />
-          <button type="button" className="bar-item" title={look === "icons" ? "Settings" : undefined} aria-current={isSettings(nav.section) ? "page" : undefined} onClick={onSettings}>
+          <button type="button" className="bar-item" data-page="settings" title={look === "icons" ? "Settings" : undefined} aria-current={isSettings(nav.section) ? "page" : undefined} onClick={onSettings}>
             <Icon name="settings" size={20} />
             <span className="bar-name">Settings</span>
           </button>

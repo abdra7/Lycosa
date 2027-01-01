@@ -132,6 +132,12 @@ pub fn find<'a>(programs: &'a [Program], wanted: &str) -> Option<&'a Program> {
         .map(|(_, p)| p)
 }
 
+/// Lycosa's own window to the front, and the mouse with its frame to a place of it.
+#[cfg(windows)]
+pub fn lead(window: isize, place: Option<(i32, i32)>) {
+    windows::lead(window, place);
+}
+
 /// A window that the taskbar shows.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Window {

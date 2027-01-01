@@ -50,5 +50,7 @@ export const voiceApi = {
   keys: (keys: string | null) => invoke<void>("voice_shortcut", { keys }),
   /** Listen for "Hey Prince", or no longer (ADR-100). */
   wake: (on: boolean) => invoke<void>("voice_wake", { on }),
+  /** The window to the front, and the mouse of this computer to a place of it. */
+  lead: (place: [number, number] | null) => invoke<void>("voice_lead", { place }),
   useComputer: (on: boolean) => invoke<void>("standalone_set_computer_control", { on }),
 };

@@ -20,8 +20,10 @@ export interface Slots {
   onPanel: (there: boolean) => void;
   /** Something in the list was chosen: over the page, the list goes. */
   chosen: () => void;
+  /** Show the list until something in it is chosen. */
+  callList: () => void;
 }
-const Context = createContext<Slots>({ bar: "icons", onBar: () => {}, panel: null, title: null, cards: null, onInspector: () => {}, onPanel: () => {}, chosen: () => {} });
+const Context = createContext<Slots>({ bar: "icons", onBar: () => {}, panel: null, title: null, cards: null, onInspector: () => {}, onPanel: () => {}, chosen: () => {}, callList: () => {} });
 export const SlotsProvider = Context.Provider;
 
 /** The list of a page, such as the sessions of the CLI. */
@@ -31,6 +33,7 @@ export function SecondPanel({ label, children }: { label: string; children: Reac
   return panel && createPortal(<section className="panel-page" aria-label={label}>{children}</section>, panel);
 }
 export const useChosen = () => useContext(Context).chosen;
+export const useCallList = () => useContext(Context).callList;
 export const useLeftBar = (): [BarState, (bar: BarState) => void] => { const { bar, onBar } = useContext(Context); return [bar, onBar]; };
 
 /** What is open, in the middle of the top bar. */

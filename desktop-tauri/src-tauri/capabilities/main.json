@@ -68,6 +68,7 @@
     "allow-voice-devices",
     "allow-voice-try",
     "allow-voice-shortcut",
-    "allow-voice-wake"
+    "allow-voice-wake",
+    "allow-voice-lead"
   ]
 }

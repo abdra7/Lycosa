@@ -216,6 +216,7 @@ pub fn run() {
             voice::voice_try,
             voice::voice_shortcut,
             voice::voice_wake,
+            voice::voice_lead,
         ])
         .build(context)
         .expect("failed to build the Lycosa desktop app");

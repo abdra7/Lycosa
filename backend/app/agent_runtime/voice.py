@@ -82,7 +82,8 @@ OWN = (
         OPEN,
         "Show the user a page of Lycosa. With a name, one thing on it, as the user calls it: a bot "
         "or a group of bots on bots, a session on cli, a workflow, a computer on nodes, a "
-        "collection on knowledge. place is a tab or a heading there, such as Templates or Network. "
+        "collection on knowledge. place is a tab, a view or a heading there, such as Templates, "
+        "Canvas or Network, or a card on the canvas. "
         "When a name or a place doesn't fit, the answer says which ones there are.",
         ["page"],
         page={"type": "string", "enum": list(PAGES)},

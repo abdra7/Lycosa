@@ -586,7 +586,7 @@ fn send(inputs: &[INPUT]) -> Result<(), String> {
 /// Why this window may not be clicked or typed into.
 fn refused(handle: HWND) -> Option<String> {
     if is_lycosa(handle) {
-        return Some("This is Lycosa's own window. Only the user clicks and types there".into());
+        return Some("This is Lycosa's own window. Only the user clicks and types there. open_in_lycosa opens what is on its pages".into());
     }
     None
 }
@@ -624,6 +624,22 @@ fn go_to(place: (i32, i32)) -> Result<Frame, String> {
         std::thread::sleep(MOUSE_STEP.saturating_sub(begun.elapsed()));
     }
     Ok(frame)
+}
+
+/// For what Lycosa opens on its own pages: the mouse is there when this ends, and its frame
+/// stays a moment longer.
+pub fn lead(window: isize, place: Option<(i32, i32)>) {
+    to_front(HWND(window as *mut _));
+    let Some(place) = place else { return };
+    let (there, wait) = mpsc::channel();
+    std::thread::spawn(move || {
+        let frame = go_to(place);
+        let _ = there.send(());
+        if let Ok(mut frame) = frame {
+            frame.stay(FRAME_STAYS);
+        }
+    });
+    let _ = wait.recv_timeout(Duration::from_secs(2));
 }
 
 fn click((x, y): (i32, i32), right: bool, twice: bool) -> Outcome {

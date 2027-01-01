@@ -4,8 +4,9 @@
 import { readFileSync } from "node:fs";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DEFAULT_CLI_SETTINGS } from "../api/cli";
 import { SETTINGS } from "../features/settings/pages";
 import { SECTIONS } from "../features/shell/sections";
 import { forgetVoice } from "../features/voice/settings";
@@ -27,6 +28,13 @@ const ready = (): FakeTransport => signedIn()
   .route("GET /api/v1/voice", { session_id: null, voices: ["Kore", "Puck"] })
   .route("GET /api/v1/agent/asks", [])
   .on("voice_devices", { inputs: [{ id: "m1", name: "Headset" }], outputs: [] });
+
+/** One workflow, with one agent on its canvas. */
+const withWorkflow = () => ready()
+  .route("GET /api/v1/cli/workspaces", (call: { query?: [string, string][] }) => (call.query?.[0]?.[1] === "workflow" ? [{ id: "w1", name: "News", created_at: "" }] : []))
+  .route("GET /api/v1/cli/workspaces/:id/board", { run: null, agents: [{ id: "a1", workspace_id: "w1", name: "Writer", archived: false, node_id: null, settings: DEFAULT_CLI_SETTINGS, tasks: [], agent: null, created_at: "2027-01-01T00:00:00Z", purpose: null, color: null, depends_on: [], position: null }] })
+  .route("GET /api/v1/cli/workspaces/:id/runs", [])
+  .route("GET /api/v1/workflows", []);
 
 const spider = () => screen.findByRole("button", { name: /^Prince, the voice assistant/ });
 const says = (fake: FakeTransport, event: object) => act(async () => { fake.emit("lycosa://voice", event); await Promise.resolve(); });
@@ -148,6 +156,51 @@ describe("the assistant inside Lycosa", () => {
     const wrong = (await asked(fake, "open_in_lycosa", { page: "voice_assistant", place: "Engine" })).answer;
     expect(wrong.status).toBe("failed");
     expect(wrong.error).toContain("On this computer");
+  });
+
+  it("finds a view in the list beside the page, by its place or as a name (F-68)", async () => {
+    const fake = withWorkflow();
+    localStorage.setItem("lycosa-workflows-view", "agents");
+    await talking(fake);
+    const view = async (name: string) => within(await screen.findByRole("region", { name: "Views" })).getByRole("button", { name: new RegExp(`^${name}`) });
+    expect((await asked(fake, "open_in_lycosa", { page: "workflows", place: "Canvas" })).answer).toEqual({ status: "succeeded", result: "Canvas is open" });
+    expect(await view("Canvas")).toHaveAttribute("aria-current", "page");
+    expect((await asked(fake, "open_in_lycosa", { page: "workflows", name: "Steps" })).answer.status).toBe("succeeded");
+    expect(await view("Steps")).toHaveAttribute("aria-current", "page");
+    expect((await asked(fake, "open_in_lycosa", { page: "workflows", name: "canvas" })).answer.status).toBe("succeeded");
+    expect(await view("Canvas")).toHaveAttribute("aria-current", "page");
+    expect((await asked(fake, "open_in_lycosa", { page: "workflows", place: "Writer" })).answer.result).toBe("Writer is open");
+    expect(await screen.findByRole("complementary", { name: "Agent: Writer" })).toBeInTheDocument();
+    const wrong = (await asked(fake, "open_in_lycosa", { page: "workflows", name: "Cooking" })).answer;
+    expect(wrong.error).toBe("There is no thing called Cooking. There are: News");
+  }, 15_000);
+
+  it("finds it also when the user hid the list, and hides the list again", async () => {
+    const fake = withWorkflow();
+    localStorage.setItem("lycosa-workflows-view", "steps");
+    localStorage.setItem("lycosa_second_panel", "false");
+    await talking(fake);
+    expect((await asked(fake, "open_in_lycosa", { page: "workflows", place: "Canvas" })).answer.status).toBe("succeeded");
+    expect(await screen.findByRole("article", { name: "Writer" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Workflows" })).toBeNull();
+    expect(localStorage.getItem("lycosa_second_panel")).toBe("false");
+  });
+
+  it.each([
+    ["when it may use the computer", "open_program", [[120, 110], [220, 210]]],
+    ["and only brings the window to the front otherwise", "read_file", [null, null]],
+  ])("leads the mouse to what it opens, %s (F-68)", async (_, tool, leads) => {
+    const box = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const at = this.getAttribute("data-page") === "workflows" ? 100 : this.textContent === "Canvas" ? 200 : 300;
+      return new DOMRect(at, at, 40, 20);
+    });
+    try {
+      const fake = withWorkflow().route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: ["C:\\lab"], tools: [{ id: tool, risk: "pc" }], browser: { available: false }, commands: {} });
+      await talking(fake);
+      await waitFor(() => expect(fake.apiCall("GET", "/api/v1/agent/nodes/n1/workspaces")).not.toHaveLength(0));
+      await asked(fake, "open_in_lycosa", { page: "workflows", place: "Canvas" });
+      expect(fake.called("voice_lead").map((c) => c.args["place"])).toEqual(leads);
+    } finally { box.mockRestore(); }
   });
 
   it("makes a collection with a name that Lycosa can use, and opens it", async () => {

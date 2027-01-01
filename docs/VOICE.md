@@ -57,7 +57,8 @@ computer that runs Lycosa. It is off until you turn it on, and **no other agent 
 
 **You see what it does.** A program or a website that it opens comes to the front. Your mouse goes its
 way to each place before it clicks, with a blue frame as long as Prince leads it. Websites that you
-want to see open in your own browser.
+want to see open in your own browser. On Lycosa's own pages the mouse goes to what Prince opens,
+and Lycosa opens it itself: there the assistant clicks nothing. That needs *Use this computer* too.
 To read a page or work on it, Prince has a browser of its own, without your sign-ins. In a talk that
 one always has a window, also when *Show its window* is off.
 

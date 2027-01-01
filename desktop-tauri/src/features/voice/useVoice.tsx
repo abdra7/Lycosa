@@ -65,7 +65,7 @@ export function VoiceProvider({ asks, children }: { asks: Ask[]; children: React
   const { info } = useStandalone();
   const models = useVoiceModels();
   const here = useHere();
-  const { run, dialogs } = useDeeds();
+  const { run, dialogs } = useDeeds(here.computer);
   const [talk, setTalk] = useState<Talk>(QUIET);
   const [shown, show] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
