@@ -47,6 +47,12 @@ const COMMANDS: &[&str] = &[
     "standalone_sign_in",
     "standalone_open_data_dir",
     "standalone_backup_now",
+    "update_status",
+    "update_look",
+    "update_get",
+    "update_stop",
+    "update_work",
+    "update_install",
 ];
 
 fn main() {

@@ -10,6 +10,7 @@ import { SessionProvider, useSession } from "./state/session";
 import { StandaloneProvider } from "./state/standalone";
 import { ThemeProvider } from "./state/theme";
 import { ToastProvider } from "./state/toast";
+import { UpdateProvider } from "./state/update";
 
 export function makeQueryClient() {
   return new QueryClient({
@@ -29,9 +30,11 @@ export function Root({ client }: { client?: QueryClient }) {
       <ToastProvider>
         <QueryClientProvider client={queries}>
           <StandaloneProvider>
-            <SessionProvider>
-              <RootGate />
-            </SessionProvider>
+            <UpdateProvider>
+              <SessionProvider>
+                <RootGate />
+              </SessionProvider>
+            </UpdateProvider>
           </StandaloneProvider>
         </QueryClientProvider>
       </ToastProvider>

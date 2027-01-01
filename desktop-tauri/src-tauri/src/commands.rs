@@ -10,6 +10,7 @@ use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
+use tauri_plugin_updater::UpdaterExt;
 
 use crate::controller::events::{EventsHub, Outgoing, Sink};
 use crate::controller::http::{self, ApiCall};
@@ -24,7 +25,8 @@ use crate::links;
 use crate::oauth::{self, Receivers};
 use crate::supervisor::config::{Browser, WebSearch};
 use crate::supervisor::logs::LogLine;
-use crate::supervisor::{ServiceName, Status, Supervisor};
+use crate::supervisor::{Phase, ServiceName, Status, Supervisor};
+use crate::updates::{UpdateStatus, Updates};
 
 pub const EVENTS_CHANNEL: &str = "lycosa://events";
 pub const STANDALONE_CHANNEL: &str = "lycosa://standalone";
@@ -39,6 +41,7 @@ pub struct AppState {
     pub oauth: Receivers,
     pub supervisor: Supervisor,
     pub renewals: Renewals,
+    pub updates: Updates,
 }
 
 #[derive(Serialize)]
@@ -856,6 +859,68 @@ pub async fn standalone_backup_now(state: State<'_, AppState>) -> AppResult<Stri
         .map_err(AppError::supervisor)
 }
 
+#[tauri::command]
+pub fn update_status(state: State<'_, AppState>) -> UpdateStatus {
+    state.updates.status()
+}
+
+#[tauri::command]
+pub async fn update_look(app: AppHandle, state: State<'_, AppState>) -> AppResult<UpdateStatus> {
+    state.updates.look(app.updater_builder()).await
+}
+
+#[tauri::command]
+pub async fn update_get(state: State<'_, AppState>) -> AppResult<UpdateStatus> {
+    state.updates.get().await
+}
+
+#[tauri::command]
+pub fn update_stop(state: State<'_, AppState>) {
+    state.updates.stop();
+}
+
+/// How much works on this computer now, which an update would stop: the numbers of its own
+/// controller, whichever one the page shows. None: it can't be known.
+#[tauri::command]
+pub async fn update_work(state: State<'_, AppState>) -> AppResult<Option<Value>> {
+    if matches!(
+        state.supervisor.status().phase,
+        Phase::Off | Phase::Unavailable
+    ) {
+        return Ok(Some(Value::Object(Default::default())));
+    }
+    let (views, _) = state.profiles.views();
+    let local = views.iter().find(|p| p.kind == ProfileKind::Local);
+    let signed_in = local.and_then(|p| state.profiles.get(&p.id).zip(state.profiles.token(&p.id)));
+    let Some((profile, token)) = signed_in else {
+        return Ok(None);
+    };
+    let call = ApiCall {
+        method: "GET".into(),
+        path: "/api/v1/work".into(),
+        timeout_ms: Some(5_000),
+        ..Default::default()
+    };
+    Ok(send(&state, &profile, &token, &call).await.ok())
+}
+
+/// The services end first, as when the app is closed: the installer replaces their files.
+#[tauri::command]
+pub async fn update_install(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let supervisor = state.supervisor.clone();
+    let ran = !matches!(supervisor.status().phase, Phase::Off | Phase::Unavailable);
+    if let Err(error) = state.updates.install(supervisor.stop()).await {
+        if ran {
+            tauri::async_runtime::spawn(async move {
+                let _ = supervisor.start().await;
+            });
+        }
+        return Err(error);
+    }
+    app.request_restart();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Mutex;
@@ -915,6 +980,7 @@ mod tests {
             oauth: Receivers::default(),
             supervisor,
             renewals: Renewals::default(),
+            updates: Updates::new(Default::default(), true),
         }
     }
 

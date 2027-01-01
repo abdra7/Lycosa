@@ -20,7 +20,7 @@ pub const MAX_TIMEOUT: Duration = Duration::from_secs(20 * 60);
 // a message can have 20 MB of pictures, a third more in base64
 const MAX_BODY: usize = 32 * 1024 * 1024;
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ApiCall {
     pub method: String,

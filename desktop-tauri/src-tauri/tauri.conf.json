@@ -29,6 +29,13 @@
       "capabilities": ["main-capability"]
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": ["https://github.com/abdra7/Lycosa/releases/latest/download/latest.json"],
+      "pubkey": "",
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
     "targets": "all",

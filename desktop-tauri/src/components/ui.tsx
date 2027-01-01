@@ -384,3 +384,11 @@ export function useOutsideClick<T extends HTMLElement>(onOutside: () => void) {
   }, [onOutside]);
   return ref;
 }
+
+/** How much of something is there, in a bar and in words. Without an end (`of`) only the words. */
+export function Meter({ label, at, of, near, title, children }: { label: string; at: number; of: number | null; /** Almost full, and that matters. */ near?: boolean; title?: string; children: ReactNode }) {
+  return <div className="limit" title={title}>
+    {of && <div className="limit-bar" role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={of} aria-valuenow={Math.min(at, of)}><i className={near ? "near" : undefined} style={{ width: `${Math.min(100, (100 * at) / of)}%` }} /></div>}
+    <span>{children}</span>
+  </div>;
+}

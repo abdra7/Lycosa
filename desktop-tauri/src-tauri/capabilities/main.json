@@ -49,6 +49,12 @@
     "allow-standalone-set-local-node",
     "allow-standalone-sign-in",
     "allow-standalone-open-data-dir",
-    "allow-standalone-backup-now"
+    "allow-standalone-backup-now",
+    "allow-update-status",
+    "allow-update-look",
+    "allow-update-get",
+    "allow-update-stop",
+    "allow-update-work",
+    "allow-update-install"
   ]
 }

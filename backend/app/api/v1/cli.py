@@ -87,12 +87,12 @@ from app.services.audit import audit
 from app.services.bot_groups import GroupTurn, TurnFailed
 from app.services.knowledge.router import RetrievalResult, UnknownCollectionError, retrieve
 from app.services.orchestrator import stop_task, submit_task, unknown_collection_message
+from app.services.work import AGENT_BUSY as _AGENT_BUSY
 
 router = APIRouter(prefix="/cli", tags=["cli"])
 logger = logging.getLogger(__name__)
 OperatorDep = Annotated[Principal, Depends(require_roles(ROLE_ADMIN, ROLE_OPERATOR))]
 _UNFINISHED = (TaskStatus.QUEUED, TaskStatus.ASSIGNED, TaskStatus.RUNNING)
-_AGENT_BUSY = ("running", "awaiting_approval")
 # how an agent looks and what it is connected to: a running turn doesn't notice
 _BOARD_FIELDS = {"purpose", "color", "depends_on", "branches", "position", "block", "token_limit"}
 _ANSWER_CHARS, _ANSWERS_CHARS = 8_000, 24_000  # of one agent, of all together

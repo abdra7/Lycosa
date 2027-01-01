@@ -31,7 +31,7 @@ from app.schemas.node import (
 )
 from app.services import hardware as hardware_service
 from app.services import node as node_service
-from app.services import node_link, node_models
+from app.services import node_link, node_models, work
 from app.services.audit import audit
 from app.services.llm_recommendation import (
     DEFAULT_CONTEXT,
@@ -524,6 +524,7 @@ async def install_model(
             "page from its recommendation, install it, then rescan the node's models",
         )
     node = await _online_agent(db, node_id, "install a model")
+    work.pulls += 1
     try:
         result = await node_link.call(
             node,
@@ -534,6 +535,8 @@ async def install_model(
         )
     except NodeLinkError as exc:
         raise _agent_failed(exc) from exc
+    finally:
+        work.pulls -= 1
     if result.get("status") != "succeeded":
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

@@ -3,7 +3,7 @@ import { useState, type ReactNode } from "react";
 import type { CliSession } from "../../api/cli";
 import { localTime } from "../../api/format";
 import { Icon } from "../../components/icons";
-import { Button, Dialog, Segmented } from "../../components/ui";
+import { Button, Dialog, Meter, Segmented } from "../../components/ui";
 
 const PRESETS = [100_000, 250_000, 500_000, 1_000_000];
 /** 312k, 1M, 950. */
@@ -20,10 +20,7 @@ export function LimitBar({ memory, long }: { memory: CliSession["memory"]; long?
   const { used, limit, estimated, since } = memory;
   const about = estimated ? "≈ " : "";
   const words = long ? `${about}${used.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} tokens${since ? ` since ${localTime(since)}` : ""}` : `${about}${short(used)} / ${short(limit)}`;
-  return <div className="limit" title={long ? undefined : `${about}${used.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} tokens since its model last began to remember. At the limit it starts new by itself, between two turns`}>
-    <div className="limit-bar" role="progressbar" aria-label="Tokens used" aria-valuemin={0} aria-valuemax={limit} aria-valuenow={Math.min(used, limit)}><i className={used >= limit * 0.9 ? "near" : undefined} style={{ width: `${Math.min(100, (100 * used) / limit)}%` }} /></div>
-    <span>{words}</span>
-  </div>;
+  return <Meter label="Tokens used" at={used} of={limit} near={used >= limit * 0.9} title={long ? undefined : `${about}${used.toLocaleString("en-US")} of ${limit.toLocaleString("en-US")} tokens since its model last began to remember. At the limit it starts new by itself, between two turns`}>{words}</Meter>;
 }
 
 /** The limit: one of a few, another number, or none. `inherited`: of the workflow, when this is

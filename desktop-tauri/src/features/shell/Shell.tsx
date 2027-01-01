@@ -28,6 +28,7 @@ import { AppearanceScreen } from "../settings/AppearanceScreen";
 import { SettingsMenu } from "../settings/SettingsMenu";
 import { AddControllerDialog } from "../setup/ConnectionForm";
 import { TasksScreen } from "../tasks/TasksScreen";
+import { UpdateCard } from "../update/UpdateCard";
 import { UsageScreen } from "../usage/UsageScreen";
 import { RunView } from "../workflows/RunView";
 import { WorkflowsScreen } from "../workflows/WorkflowsScreen";
@@ -104,6 +105,7 @@ export function Shell() {
       </main>
       <Corner>
         <AskCards asks={asks} hidden={hidden} onHide={(id) => setHidden((old) => new Set([...old, id]))} />
+        <UpdateCard />
       </Corner>
       <footer className="statusbar">
         <StatusDot color={connected ? "var(--success)" : "var(--text-2)"} />
