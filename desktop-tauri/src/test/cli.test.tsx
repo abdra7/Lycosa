@@ -82,14 +82,14 @@ describe("CLI sessions", () => {
     expect(screen.getByLabelText("Command for Session 1")).toHaveValue("Keep my instruction");
   });
 
-  it("supports independent concurrent sessions and disables edits only on the running card", async () => {
+  it("supports independent concurrent sessions and locks the settings only on the running card", async () => {
     const { fake } = setupCli([makeSession(), makeSession("s2", "Session 2")]);
     let finish!: (task: TaskInfo) => void;
     fake.route("POST /api/v1/cli/sessions/s1/tasks", () => new Promise<TaskInfo>((resolve) => { finish = resolve; }));
     renderApp(fake); await openCli(); const user = userEvent.setup();
     await user.type(await screen.findByLabelText("Command for Session 1"), "Slow job");
     await user.click(screen.getByRole("button", { name: "Send to Session 1" }));
-    expect(screen.getByLabelText("Command for Session 1")).toBeDisabled();
+    expect(screen.getByLabelText("Command for Session 1")).toBeEnabled(); // the next message can be written
     expect(screen.getByRole("button", { name: "Settings for Session 1" })).toBeDisabled();
     expect(screen.getByLabelText("Command for Session 2")).toBeEnabled();
     await user.type(screen.getByLabelText("Command for Session 2"), "Quick job");
@@ -457,7 +457,7 @@ describe("the agent inside CLI sessions (Sprint 17 §13)", () => {
     expect(screen.getByText("make a.txt")).toBeInTheDocument();
     expect(screen.getByText(/no native tool calling/)).toBeInTheDocument();
     expect(screen.getByText("a.txt")).toBeInTheDocument();
-    expect(screen.getByLabelText("Command for Session 1")).toBeDisabled();
+    expect(screen.getByLabelText("Command for Session 1")).toBeEnabled();
     expect(screen.getByRole("button", { name: "Settings for Session 1" })).toBeDisabled();
     await user.click(screen.getByRole("button", { name: "Approve" }));
     await waitFor(() => expect(fake.apiCall("POST", "/api/v1/agent/sessions/ag1/approvals/ap1")[0]!.body).toEqual({ decision: "approve" }));

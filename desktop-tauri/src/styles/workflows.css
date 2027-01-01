@@ -91,13 +91,15 @@
 .wf-meta > span { display: inline-flex; align-items: center; gap: 4px; flex: none; }
 .wf-meta .link-button { display: inline-flex; align-items: center; gap: 4px; }
 .wf-meta .wf-model { flex: 0 1 auto; min-width: 0; }
-.wf-prompt { display: flex; margin-top: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); overflow: hidden; }
+.wf-prompt { display: flex; margin-top: auto; border: 1px solid var(--border); border-radius: 8px; background: var(--bg); }
+.wf-prompt > button { border-radius: 0 7px 7px 0; }
+.wf-prompt:not(:focus-within) > .stash { display: none; }
 .wf-prompt:focus-within { border-color: var(--agent-line); }
 .wf-prompt { --box-height: 33px; align-items: stretch; font-size: 12.5px; }
 .wf-prompt .message-field { padding: 7px 9px; }
 .wf-prompt .message-over { inset: 7px 9px; width: auto; }
-.wf-prompt button, .wf-send { flex: none; width: 34px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: var(--agent); color: var(--agent-ink); cursor: pointer; }
-.wf-prompt button:disabled, .wf-send:disabled { background: color-mix(in srgb, var(--agent) 22%, var(--bg)); color: var(--text-2); cursor: default; }
+.wf-prompt > button, .wf-send { flex: none; width: 34px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: var(--agent); color: var(--agent-ink); cursor: pointer; }
+.wf-prompt > button:disabled, .wf-send:disabled { background: color-mix(in srgb, var(--agent) 22%, var(--bg)); color: var(--text-2); cursor: default; }
 .wf-card .wf-port { box-shadow: 0 0 0 2px var(--bg); }
 /* a block: what it does in words, and two ways out of an If */
 .wf-block .wf-avatar { border-radius: 50%; }

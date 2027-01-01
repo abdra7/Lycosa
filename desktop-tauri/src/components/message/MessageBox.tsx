@@ -1,18 +1,22 @@
 import { useLayoutEffect, useRef, useState, type ClipboardEvent, type ComponentProps, type KeyboardEvent, type RefObject } from "react";
 
-import { inBrackets, type Message, type PastedText } from "../../api/attachments";
+import { EMPTY, inBrackets, type Message, type PastedText } from "../../api/attachments";
+import { useToast } from "../../state/toast";
 import { Icon } from "../icons";
 import { asFile, beside, GAP, nameIn, named, places, readBack, repaired, shown, sizeIn, tooLong, type Place } from "./draft";
 import { aboutFile, PastedDialog } from "./PastedFile";
+import { MAX_STASHED, useReplace, useStash } from "./stash";
+import { StashTab } from "./StashTab";
 
 type Own = "value" | "onChange" | "onSelect" | "ref";
 
 /** The box of every message: CLI, bots, groups and workflows. It grows with its text, and a
- * long pasted text becomes a file in it (ADR-088). Enter sends where `onSend` is given. */
+ * long pasted text becomes a file in it (ADR-088). Enter sends where `onSend` is given, and
+ * Ctrl + Enter too, with `now`. Ctrl + S puts the draft aside, or brings the last one back. */
 export function MessageBox({ value, onChange, onSend, onCursor, box, onKeyDown, ...rest }: {
   value: Message;
   onChange: (message: Message) => void;
-  onSend?: () => void;
+  onSend?: (now: boolean) => void;
   /** Where the cursor is, in the text of the box (`shown`). */
   onCursor?: (at: number) => void;
   box?: RefObject<HTMLTextAreaElement | null>;
@@ -26,6 +30,17 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, onKeyDown, 
   // a file is in the draft before its name is in the box
   const pasted = useRef(value.pasted);
   const jump = useRef<number | null>(null);
+  const toast = useToast();
+  const stash = useStash();
+  const replace = useReplace(value, onChange);
+  const aside = async () => {
+    const draft = { text: value.text, pasted: named(value) };
+    if (!draft.text.trim()) { const last = stash.list[0]; if (last) onChange(stash.take(last.id)!.message); return; }
+    onChange(EMPTY);
+    if (await stash.add(draft)) return;
+    onChange(draft);
+    toast.show(stash.list.length >= MAX_STASHED ? `The stash holds ${MAX_STASHED} drafts. Delete one first.` : "Could not put the draft aside", "error");
+  };
   useLayoutEffect(() => {
     pasted.current = value.pasted;
     if (jump.current === null) return;
@@ -57,15 +72,17 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, onKeyDown, 
   const key = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     onKeyDown?.(e);
     if (e.defaultPrevented || e.nativeEvent.isComposing) return;
+    // the place of the key, not its letter: on an Arabic keyboard it writes another one
+    if (e.code === "KeyS" && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) { e.preventDefault(); void aside(); return; }
     const el = e.currentTarget;
     const here = el.selectionStart === el.selectionEnd ? el.selectionStart : null;
     // beside a file these keys take all of it, and Ctrl + Z brings all of it back
     const gone = files.find((p) => (e.key === "Backspace" ? p.to === here : e.key === "Delete" && p.from === here));
     if (gone) el.setSelectionRange(gone.from, gone.to);
-    else if (e.key === "Enter" && !e.shiftKey && onSend) { e.preventDefault(); onSend(); }
+    else if (e.key === "Enter" && !e.shiftKey && onSend) { e.preventDefault(); onSend(e.ctrlKey || e.metaKey); }
   };
   const problem = tooLong(value);
-  return <div className="message-box">
+  return <><div className="message-box">
     <div className="message-field">
       <textarea dir="auto" {...rest} ref={field} className={files.length ? "has-files" : undefined} value={text} aria-invalid={problem ? true : undefined}
         onChange={(e) => write(e.target.value)} onSelect={select} onPaste={paste} onKeyDown={key} />
@@ -73,7 +90,7 @@ export function MessageBox({ value, onChange, onSend, onCursor, box, onKeyDown, 
     </div>
     {problem && <p className="message-long" role="alert"><Icon name="warning" size={15} />{problem}</p>}
     {open && <PastedDialog file={open} onClose={() => { setOpen(null); field.current?.focus(); }} />}
-  </div>;
+  </div><StashTab stash={stash} onTake={(message) => { replace(message); field.current?.focus(); }} /></>;
 }
 
 /** The same text, letter for letter on the field's own, with the files drawn as files. */

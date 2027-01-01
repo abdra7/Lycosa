@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { EMPTY, type Message } from "../../../api/attachments";
 import type { Group, GroupQuestion } from "../../../api/botGroups";
 import { Icon } from "../../../components/icons";
+import { BoxHint } from "../../../components/message/BoxHint";
 import { readBack, ready, shown } from "../../../components/message/draft";
 import { MessageBox } from "../../../components/message/MessageBox";
 import { Spinner } from "../../../components/ui";
@@ -15,7 +16,8 @@ interface Choice { key: string; icon: string; color?: string | null; label: stri
 /** The box: a chip for each bot, a list after @, and actions after / . Enter sends. */
 export function GroupComposer({ group, question, works, value: draft, onChange, onSend, onStop, onSettings }: {
   group: Group; question: GroupQuestion | null; works: boolean; value: Message; onChange: (message: Message) => void;
-  onSend: (message: Message) => void; onStop: () => void; onSettings: () => void;
+  /** `now`: the bots still answer, and the next one reads it. */
+  onSend: (message: Message, now: boolean) => void; onStop: () => void; onSettings: () => void;
 }) {
   const box = useRef<HTMLTextAreaElement>(null);
   const value = shown(draft); // as it stands in the box: names and the cursor are looked for there
@@ -39,7 +41,7 @@ export function GroupComposer({ group, question, works, value: draft, onChange, 
   const summer = bots.find((b) => b.sums_up && b.state !== "stopped");
   const actions = [
     { name: "stop", icon: "stop", hint: "End what the bots are doing", when: works, act: onStop },
-    { name: "summary", icon: "list", hint: summer ? `${summer.name} sums up this chat` : "", when: !works && !!summer, act: () => onSend({ text: `@${summer!.name} Sum up what was said in this chat.`, pasted: [] }) },
+    { name: "summary", icon: "list", hint: summer ? `${summer.name} sums up this chat` : "", when: !works && !!summer, act: () => onSend({ text: `@${summer!.name} Sum up what was said in this chat.`, pasted: [] }, false) },
     { name: "settings", icon: "settings", hint: "Bots, order and permissions of this group", when: true, act: onSettings },
   ].filter((a) => a.when);
   const typed = closed === value ? null : typing(value, cursor);
@@ -49,10 +51,10 @@ export function GroupComposer({ group, question, works, value: draft, onChange, 
       : suggested(typed.search, bots).map((b) => ({ key: b.bot_id, icon: botIcon(b), color: b.color, label: b.name, hint: b.state === "stopped" ? "Switched off" : b.description, pick: () => { const next = withName(value, typed.from, cursor, b.name); put(next.text, next.cursor); } }));
   const chosen = Math.min(at, choices.length - 1);
   const message = ready(draft);
-  const submit = () => {
+  const submit = (now: boolean) => {
     const action = actions.find((a) => `/${a.name}` === value.trim().toLowerCase());
     if (action) run(action);
-    else if (message && !works) onSend(message);
+    else if (message) onSend(message, now);
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.nativeEvent.isComposing) return;
@@ -63,10 +65,10 @@ export function GroupComposer({ group, question, works, value: draft, onChange, 
   };
   const asker = question && bots.find((b) => b.bot_id === question.bot_id);
   const worker = bots.find((b) => b.state === "working");
-  const hint = asker ? `${asker.name} waits for your answer above` : worker ? `${worker.name} is working…` : works ? "The bots are working…" : "Message the group… Use @ for one bot, / for actions";
+  const hint = asker ? `${asker.name} waits for your answer above` : worker ? `${worker.name} is working…` : works ? "The bots are working… Write the next message" : "Message the group… Use @ for one bot, / for actions";
   const direction = directionOf(value, bots);
   return (
-    <form className="group-box" onSubmit={(e) => { e.preventDefault(); submit(); }}>
+    <form className="group-box" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
       {choices.length > 0 && (
         <ul className="group-choices" role="listbox" id="group-choices" aria-label={typed!.kind === "@" ? "Bots in this chat" : "Actions"}>
           {choices.map((c, n) => <li key={c.key} id={`group-choice-${n}`} role="option" aria-selected={n === chosen} style={colorStyle(c.color ?? null)} onMouseDown={(e) => { e.preventDefault(); c.pick(); setAt(0); }} onMouseEnter={() => setAt(n)}>
@@ -77,11 +79,12 @@ export function GroupComposer({ group, question, works, value: draft, onChange, 
       <MessageBox box={box} aria-label={`Message to ${group.name}`} rows={1} dir={direction} value={draft} placeholder={hint} autoFocus
         role="combobox" aria-expanded={choices.length > 0} aria-controls="group-choices" aria-autocomplete="list" aria-activedescendant={choices.length ? `group-choice-${chosen}` : undefined}
         onChange={(next) => { onChange(next); setClosed(null); setAt(0); }} onCursor={setCursor} onKeyDown={onKey} onSend={submit} />
+      {works && !!message && <BoxHint busy steers />}
       <div className="group-box-row">
         <div className="group-chips" role="group" aria-label="Ask one bot">
           {bots.map((b) => <button key={b.bot_id} type="button" className="own-direction" title={`Ask only ${b.name}`} onClick={() => { const next = withName(value, cursor, cursor, b.name); const space = cursor > 0 && !/\s/.test(value[cursor - 1]!) ? " " : ""; put(value.slice(0, cursor) + space + next.text.slice(cursor), next.cursor + space.length); }}>@{b.name}</button>)}
         </div>
-        <button type="submit" className="wf-send" aria-label="Send" title={works ? "The bots are still answering" : "Send. Shift + Enter makes a new line"} disabled={!message || (works && !value.trim().startsWith("/"))}>{works && !question ? <Spinner small /> : <Icon name="send" size={18} />}</button>
+        <button type="submit" className="wf-send" aria-label="Send" title={works ? "Send it when they are done. Ctrl + Enter: the next bot reads it" : "Send. Shift + Enter makes a new line"} disabled={!message}>{works && !question && !message ? <Spinner small /> : <Icon name="send" size={18} />}</button>
       </div>
     </form>
   );

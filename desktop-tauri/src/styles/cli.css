@@ -54,14 +54,15 @@
 .cli-trace { font-size: 12px; margin-bottom: 12px; }
 .cli-trace summary { cursor: pointer; color: var(--text-2); }
 .cli-trace p { margin: 6px 0 0; }
-.cli-composer { flex-shrink: 0; border-top: 1px solid var(--border); background: var(--cli-surface); padding: 11px; display: flex; gap: 7px; }
+.cli-composer > span { font: 12.5px/1.45 "Segoe UI", system-ui, sans-serif; }
+.cli-composer { flex-wrap: wrap; flex-shrink: 0; border-top: 1px solid var(--border); background: var(--cli-surface); padding: 11px; display: flex; gap: 7px; }
 .cli-input-wrap { display: flex; align-items: flex-end; gap: 7px; width: 100%; border: 1px solid var(--border); background: var(--bg); border-radius: 7px; padding: 6px 9px; color: var(--text-2); font: 13px/1.55 "Cascadia Mono",Consolas,monospace; }
 .cli-input-wrap > :is(span, .message-box) { margin: 4px 0; }
 .cli-input-wrap > span { align-self: flex-start; }
 .cli-input-wrap .message-box { color: var(--text); }
 .cli-input-wrap:focus-within { border-color: var(--cli-accent); box-shadow: 0 0 0 2px color-mix(in srgb,var(--cli-accent) 15%,transparent); }
-.cli-input-wrap button { border: 0; background: transparent; width: 28px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center; flex: none; border-radius: 6px; color: var(--cli-accent); cursor: pointer; }
-.cli-input-wrap button:disabled { opacity: .4; cursor: default; }
+.cli-input-wrap > button { border: 0; background: transparent; width: 28px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center; flex: none; border-radius: 6px; color: var(--cli-accent); cursor: pointer; }
+.cli-input-wrap > button:disabled { opacity: .4; cursor: default; }
 .cli-archive-note { color: var(--text-2); font-size: 12px; align-items: center; min-height: 58px; }
 .cli-empty { display: flex; align-items: center; flex-direction: column; text-align: center; gap: 14px; padding: 80px 24px; color: var(--text-2); }
 .cli-empty > svg { color: var(--cli-accent); }

@@ -72,6 +72,16 @@ def named_in(message: Mapping[str, Any] | None, known: Mapping[str, Pasted]) -> 
     return [known[info["id"]] for info in infos if info["id"] in known]
 
 
+async def drop(db: AsyncSession, message: Mapping[str, Any]) -> None:
+    """Those of one message that isn't there any more."""
+    ids = [uuid.UUID(info["id"]) for info in message.get("attachments") or []]
+    await db.execute(
+        delete(Attachment)
+        .where(Attachment.id.in_(ids))
+        .execution_options(synchronize_session=False)
+    )
+
+
 async def forget(db: AsyncSession, place_ids: Sequence[uuid.UUID]) -> None:
     await db.execute(
         delete(Attachment)

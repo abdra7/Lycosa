@@ -16,6 +16,7 @@ from app.models.task import TaskType
 from app.schemas.attachments import MAX_MESSAGE_CHARS, AttachmentInfos, WithAttachments
 from app.schemas.blocks import Block, BlockOut, Side
 from app.schemas.task import LLM_ROUTE_PATTERN, NonBlankText, TaskCreate, TaskOut
+from app.schemas.waiting import WaitingOut
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 
@@ -188,6 +189,7 @@ class SessionOut(BaseModel):
     branches: dict[uuid.UUID, Side] = Field(default_factory=dict)
     position: Position | None
     block: BlockOut | None = None
+    waiting: list[WaitingOut] = Field(default_factory=list)
     created_at: datetime
 
 

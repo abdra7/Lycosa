@@ -2,16 +2,19 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import { attachmentsOf, EMPTY, type Message } from "../../api/attachments";
 import type { Bot, BotChat } from "../../api/bots";
-import { agentIsBusy, cliApi, sessionIsRunning, stopOf, waitsFor, type CliSession } from "../../api/cli";
+import { agentIsBusy, cliApi, sessionIsRunning, stopOf, usesTools, waitsFor, type CliSession } from "../../api/cli";
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
 import { heartbeatAge, localTime } from "../../api/format";
 import { taskPrompt, type TaskInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
-import { ready } from "../../components/message/draft";
+import { BoxHint } from "../../components/message/BoxHint";
+import { ready, unless } from "../../components/message/draft";
 import { MessageBox } from "../../components/message/MessageBox";
 import { OwnMessage } from "../../components/message/OwnMessage";
 import type { Pasted } from "../../components/message/PastedFile";
+import { useReplace } from "../../components/message/stash";
+import { useWait, WaitingList } from "../../components/message/WaitingList";
 import { Button, IconButton, Spinner, useConfirm } from "../../components/ui";
 import { useEnd } from "../../components/useEnd";
 import { useToast } from "../../state/toast";
@@ -65,6 +68,14 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const stop = chat && stopOf(chat, sent !== null);
   const { log, end } = useEnd();
   useEffect(end, [end, open, sent]);
+  const draft = sending.drafts[open] ?? EMPTY;
+  const edit = useReplace(draft, (message) => sending.draft(open, message));
+  const wait = useWait({ session_id: session.id }, refresh, (message) => sending.draft(open, unless(draft, message)));
+  const submit = (message: Message, now: boolean) => {
+    if (!busy) return void sending.send(bot, open, message);
+    sending.draft(open, EMPTY);
+    void wait(message, now);
+  };
   const remove = async () => {
     const sure = await confirm({ title: "Delete this chat?", message: `“${session.name}” and all that was said in it goes. This can't be undone.`, confirmLabel: "Delete chat", danger: true });
     if (sure) await act(async () => { await cliApi.deleteSession(session.id); onOpen(chats.find((c) => c.id !== session.id)?.id ?? NEW); });
@@ -102,26 +113,28 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
           {sent && !saved && <><You text={sent.text} pasted={sent.pasted} /><p className="wf-working"><Spinner small /> Working…</p></>}
           {!sent && chat?.agent?.status === "running" && <p className="wf-working"><Spinner small /> Working…</p>}
           {agentId && background.data && <BackgroundCommands commands={background.data} disabled={acting} onStop={(task) => void act(async () => { await api.stopAgentBackgroundCommand(agentId, task); await background.refetch(); })} />}
+          <WaitingList list={chat?.waiting} who="the bot" refresh={refresh} onEdit={edit} className="wf-you" />
           {events.isError && <p className="error-text small">Could not load what the bot did: {friendly(events.error)}</p>}
         </div>
         {bot.stopped ? (
           <div className="bots-off" role="status"><p className="grow">This bot is off. It takes no messages until you start it.</p><Button icon="play" busy={starting} onClick={onStart}>Start</Button></div>
-        ) : <Composer key={open} name={bot.name} value={sending.drafts[open] ?? EMPTY} onChange={(message) => sending.draft(open, message)} busy={busy} hint={waiting ? waitsFor(session) : busy ? "Working…" : `Write to ${bot.name}…`} onSend={(message) => void sending.send(bot, open, message)} />}
+        ) : <Composer key={open} name={bot.name} value={draft} onChange={(message) => sending.draft(open, message)} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
       </section>
       {element}
     </div>
   );
 }
 
-function Composer({ name, value, onChange, busy, hint, onSend }: { name: string; value: Message; onChange: (message: Message) => void; busy: boolean; hint: string; onSend: (message: Message) => void }) {
+/** `locked`: a new chat is being made, and nothing can wait for it yet. */
+function Composer({ name, value, onChange, busy, locked, steers, hint, onSend }: { name: string; value: Message; onChange: (message: Message) => void; busy: boolean; locked: boolean; steers: boolean; hint: string; onSend: (message: Message, now: boolean) => void }) {
   const message = ready(value);
-  const submit = () => { if (message && !busy) onSend(message); };
+  const submit = (now: boolean) => { if (message && !locked) onSend(message, now); };
   return (
-    <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-      <MessageBox aria-label={`Message to ${name}`} rows={2} value={value} disabled={busy} placeholder={hint} autoFocus onChange={onChange} onSend={submit} />
+    <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
+      <MessageBox aria-label={`Message to ${name}`} rows={2} value={value} disabled={locked} placeholder={hint} autoFocus onChange={onChange} onSend={submit} />
       <div className="row">
-        <span className="small muted grow">Shift + Enter for a new line.</span>
-        <button type="submit" className="wf-send" aria-label="Send" title="Send" disabled={busy || !message}>{busy ? <Spinner small /> : <Icon name="send" size={18} />}</button>
+        <BoxHint busy={busy} steers={steers} />
+        <button type="submit" className="wf-send" aria-label="Send" title="Send" disabled={locked || !message}>{busy && !message ? <Spinner small /> : <Icon name="send" size={18} />}</button>
       </div>
     </form>
   );

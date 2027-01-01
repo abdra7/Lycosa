@@ -4,6 +4,7 @@ import { asBody, type Message } from "./attachments";
 import { api } from "./client";
 import type { AgentMode, Effort, TaskInfo } from "./types";
 import { send } from "./send";
+import type { Waiting } from "./waiting";
 
 /** Where the session's agent works (Sprint 17 §13). Chat keeps the plain
  * task path; the other modes run the agent loop with workspace tools. */
@@ -59,6 +60,8 @@ export interface CliSession {
   agent: CliAgentStatus | null;
   /** Every turn of the session together; null until a model has answered. */
   tokens?: TokenTotals | null;
+  /** What the user wrote while it worked. */
+  waiting?: Waiting[];
   created_at: string;
 }
 

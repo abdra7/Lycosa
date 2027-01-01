@@ -20,6 +20,7 @@ from app.models.node import Agent, AgentCapability, Node, NodeStatus
 from app.models.node_hardware import NodeHardwareOverride
 from app.models.task import ExecutionStatus, Task, TaskExecution, TaskStatus, TaskType
 from app.models.user import ApiKey, Role, Session, User
+from app.models.waiting import WaitingMessage
 from app.models.workflow import (
     RunStatus,
     StepRunStatus,
@@ -29,6 +30,7 @@ from app.models.workflow import (
 )
 
 __all__ = [
+    "WaitingMessage",
     "AgentApproval",
     "AgentCommandRule",
     "AgentEvent",

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import type { Message } from "../../../api/attachments";
 import type { GroupMessage, GroupPage } from "../../../api/botGroups";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
@@ -8,6 +9,7 @@ import { localTime } from "../../../api/format";
 import { Answer, type Person } from "../../../components/Answer";
 import { Icon } from "../../../components/icons";
 import { OwnMessage } from "../../../components/message/OwnMessage";
+import { WaitingList } from "../../../components/message/WaitingList";
 import { Button, Spinner } from "../../../components/ui";
 import { useEnd } from "../../../components/useEnd";
 import { useAnswers } from "../../tasks/AgentAsks";
@@ -22,7 +24,7 @@ import { didLine, shortTime } from "./words";
 type Act = (what: () => Promise<unknown>) => Promise<boolean>;
 
 /** The shared chat: what the user and the bots said, and the question that is open. */
-export function Transcript({ page, works, acting, act, onOlder }: { page: GroupPage; works: boolean; acting: boolean; act: Act; onOlder: () => Promise<void> }) {
+export function Transcript({ page, works, acting, act, onOlder, refresh, onEdit }: { page: GroupPage; works: boolean; acting: boolean; act: Act; onOlder: () => Promise<void>; refresh: () => unknown; onEdit: (message: Message) => void }) {
   const { group, messages, question, older } = page;
   const [loading, setLoading] = useState(false);
   const { log, end } = useEnd();
@@ -56,6 +58,7 @@ export function Transcript({ page, works, acting, act, onOlder }: { page: GroupP
         </Row>
       )}
       {working && <div className="group-line" style={colorStyle(working.color)}><span className="wf-avatar"><Icon name={botIcon(working)} size={18} /></span><p className="wf-working"><Spinner small /> <bdi>{working.name}</bdi> is working…</p></div>}
+      <WaitingList list={page.waiting} who="the group" refresh={refresh} onEdit={onEdit} className="wf-you" />
       </div>
     </div>
   );

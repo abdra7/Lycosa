@@ -17,6 +17,7 @@ from app.schemas.attachments import MAX_MESSAGE_CHARS, AttachmentInfos, WithAtta
 from app.schemas.blocks import Rhythm
 from app.schemas.cli import Name, Purpose
 from app.schemas.task import NonBlankText
+from app.schemas.waiting import WaitingOut
 from app.services.group_turns import RoutingMode, Why
 
 MIN_BOTS, MAX_BOTS = 2, 8
@@ -213,3 +214,4 @@ class GroupPage(BaseModel):
     # a message which a client has already
     plans: dict[int, PlanOut]
     question: GroupQuestion | None
+    waiting: list[WaitingOut] = Field(default_factory=list)

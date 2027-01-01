@@ -129,14 +129,19 @@ async def of_agent(db: AsyncSession, agent: AgentSession | None) -> list[Turn]:
     known = await attachments.of(db, (e.payload for e in events))
     turns: list[Turn] = []
     said = ""
+    added: list[AgentEvent] = []  # what the user wrote while the agent worked
     for event in events:  # the newest first
         text = str(event.payload.get("text") or "")
         if event.kind == "assistant":
             said = said or text
+        elif said and event.payload.get("steered"):
+            added.append(event)
         elif said:
-            pasted = tuple(attachments.named_in(event.payload, known))
-            turns.append(Turn(aware(event.created_at), text, said, pasted))
-            said = ""
+            whole = [event, *reversed(added)]
+            pasted = tuple(p for e in whole for p in attachments.named_in(e.payload, known))
+            question = "\n\n".join(str(e.payload.get("text") or "") for e in whole)
+            turns.append(Turn(aware(event.created_at), question, said, pasted))
+            said, added = "", []
     return turns[::-1]
 
 

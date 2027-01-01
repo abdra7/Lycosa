@@ -6,6 +6,7 @@ import type { Rhythm } from "./agentWorkflows";
 import { asBody, type AttachmentInfo, type Message } from "./attachments";
 import { send } from "./send";
 import type { AgentEvent } from "./types";
+import type { Waiting } from "./waiting";
 
 export type RoutingMode = "fitting" | "everyone" | "mentions";
 export type MemberState = "running" | "stopped" | "working" | "waiting" | "next";
@@ -113,6 +114,7 @@ export interface GroupPage {
   /** What became of each plan, by the number of its message, also of messages that aren't sent again. */
   plans: Record<string, GroupPlan>;
   question: GroupQuestion | null;
+  waiting?: Waiting[];
 }
 
 export interface Participant { bot_id: string; words: string[]; sums_up: boolean }

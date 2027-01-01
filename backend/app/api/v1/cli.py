@@ -47,6 +47,7 @@ from app.models import (
     Task,
     TaskExecution,
     TaskStatus,
+    WaitingMessage,
     WorkflowBlock,
 )
 from app.models.agent_session import AgentApproval, AgentEvent, AgentSession
@@ -67,7 +68,8 @@ from app.schemas.cli import (
     WorkspacePatch,
 )
 from app.schemas.task import TaskCreate, TaskOut
-from app.services import attachments, chat_history, node_models, workflow_blocks
+from app.schemas.waiting import WaitingOut
+from app.services import attachments, chat_history, node_models, waiting, workflow_blocks
 from app.services.agent_workflow import Link
 from app.services.attachments import Pasted
 from app.services.audit import audit
@@ -260,7 +262,7 @@ async def _role(db: AsyncSession, session: CliSession) -> tuple[str | None, str 
 
 async def _forget_tasks(db: AsyncSession, session_ids: list[uuid.UUID]) -> None:
     """Delete what was said in a bot's chats. What it used stays counted."""
-    await attachments.forget(db, session_ids)
+    await waiting.forget(db, session_ids)
     ids = select(Task.id).where(Task.cli_session_id.in_(session_ids))
     await db.execute(
         delete(TaskExecution)
@@ -489,6 +491,7 @@ def _session_out(
     tasks: list[Task],
     agent: AgentSession | None = None,
     block: WorkflowBlock | None = None,
+    waits: Sequence[WaitingMessage] = (),
 ) -> SessionOut:
     return SessionOut(
         id=session.id,
@@ -506,8 +509,20 @@ def _session_out(
         branches=session.branches or {},
         position=session.position,
         block=workflow_blocks.out(block) if block is not None else None,
+        waiting=[WaitingOut.model_validate(w) for w in waits],
         created_at=session.created_at,
     )
+
+
+async def _whole_out(
+    db: AsyncSession,
+    session: CliSession,
+    agent: AgentSession | None,
+    block: WorkflowBlock | None = None,
+) -> SessionOut:
+    """One session with all that belongs to it."""
+    waits = (await waiting.of(db, [session.id])).get(session.id, ())
+    return _session_out(session, await _tasks(db, session.id), agent, block, waits)
 
 
 async def _tasks(db: AsyncSession, session_id: uuid.UUID) -> list[Task]:
@@ -622,7 +637,7 @@ async def delete_workflow(workspace_id: uuid.UUID, db: DbDep, principal: Operato
         await _ensure_idle(db, session_id)
     for session_id in ids:
         await _delete_agent(db, session_id)
-    await attachments.forget(db, [*ids, workspace_id])
+    await waiting.forget(db, [*ids, workspace_id])
     await db.execute(update(Task).where(Task.cli_session_id.in_(ids)).values(cli_session_id=None))
     await db.execute(delete(WorkflowBlock).where(WorkflowBlock.session_id.in_(ids)))
     await db.execute(delete(CliSession).where(CliSession.workspace_id == workspace_id))
@@ -673,7 +688,11 @@ async def list_sessions(
             select(WorkflowBlock).where(WorkflowBlock.session_id.in_(grouped))
         )
     }
-    return [_session_out(s, grouped[s.id], agents.get(s.id), blocks.get(s.id)) for s in sessions]
+    waits = await waiting.of(db, list(grouped))
+    return [
+        _session_out(s, grouped[s.id], agents.get(s.id), blocks.get(s.id), waits.get(s.id, ()))
+        for s in sessions
+    ]
 
 
 @router.post(
@@ -787,7 +806,7 @@ async def patch_session(
         )
     await db.commit()
     block = await db.get(WorkflowBlock, session_id)
-    return _session_out(session, await _tasks(db, session_id), agent, block)
+    return await _whole_out(db, session, agent, block)
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -803,7 +822,7 @@ async def delete_session(session_id: uuid.UUID, db: DbDep, principal: OperatorDe
         update(Task).where(Task.cli_session_id == session_id).values(cli_session_id=None)
     )
     await _delete_agent(db, session_id)
-    await attachments.forget(db, [session_id])
+    await waiting.forget(db, [session_id])
     # the agents after it are connected to the ones before it
     others = await db.scalars(
         select(CliSession).where(
@@ -1004,17 +1023,15 @@ async def stop_answer(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) 
     await _locked_session(db, session_id, principal)
     writing = select(Task.id).where(Task.cli_session_id == session_id, Task.status.in_(_UNFINISHED))
     task_ids = list(await db.scalars(writing))
+    await waiting.hold(db, session_id)
     await db.commit()
     for task_id in task_ids:
         await stop_task(db, task_id, principal.id if principal.type == "user" else None)
     session = await db.get(CliSession, session_id, populate_existing=True)
     if session is None:
         raise HTTPException(404, "Session not found")
-    return _session_out(
-        session,
-        await _tasks(db, session_id),
-        await _agent_of(db, session_id),
-        await db.get(WorkflowBlock, session_id),
+    return await _whole_out(
+        db, session, await _agent_of(db, session_id), await db.get(WorkflowBlock, session_id)
     )
 
 
@@ -1026,10 +1043,11 @@ async def dispatch_prompt(
     group: GroupTurn | None = None,
     given: Sequence[PastedText] = (),
     pasted: Sequence[Pasted] = (),
+    waited: uuid.UUID | None = None,
 ) -> Task:
     """Run one chat-mode prompt to its end, whether or not the caller stays. `group`: it is
     this bot's turn in a group. `given`: pasted texts that came with it; `pasted`: those
-    that a workflow or a group keeps already."""
+    that a workflow or a group keeps already. `waited`: the waiting message that it is."""
 
     async def _run() -> Task:
         async with get_runtime_sessionmaker()() as db:
@@ -1061,6 +1079,7 @@ async def dispatch_prompt(
                 said = f"{heard}\n\nThe user's message, which you answer now:\n\n{asked}"
                 answers = None
                 await _begin(db, group)
+            await _out_of_the_queue(db, waited)
             return await submit_task(
                 db,
                 task_body,
@@ -1096,6 +1115,12 @@ async def _heard(
         )
     except TurnFailed as exc:
         raise HTTPException(409, str(exc)) from None
+
+
+async def _out_of_the_queue(db: AsyncSession, waited: uuid.UUID | None) -> None:
+    """In the transaction that saves the turn: sent once, and never lost (ADR-089)."""
+    if waited is not None and not await waiting.gone(db, waited):
+        raise HTTPException(409, "This message was sent already, or taken out.")
 
 
 async def _begin(db: AsyncSession, group: GroupTurn) -> None:
@@ -1143,7 +1168,7 @@ async def prompt_agent(
     session, agent = await start_agent_prompt(
         db, principal, session_id, body.prompt, given=body.attachments
     )
-    return _session_out(session, await _tasks(db, session_id), agent)
+    return await _whole_out(db, session, agent)
 
 
 @router.post(
@@ -1162,7 +1187,7 @@ async def run_command(
     except agent_runtime.RuntimeError_ as exc:
         raise HTTPException(exc.status, str(exc)) from None
     await db.refresh(agent)
-    return _session_out(session, await _tasks(db, session_id), agent)
+    return await _whole_out(db, session, agent)
 
 
 async def _agent_at_rest(
@@ -1199,10 +1224,11 @@ async def start_agent_prompt(
     group: GroupTurn | None = None,
     given: Sequence[PastedText] = (),
     pasted: Sequence[Pasted] = (),
+    waited: uuid.UUID | None = None,
 ) -> tuple[CliSession, AgentSession]:
     """`again`: the model had too many requests; go on with that turn if it is
     still the last one. `alone`: nobody is there to answer a question. `group`: it is
-    this bot's turn in a group. `given`, `pasted`: see `dispatch_prompt`."""
+    this bot's turn in a group. `given`, `pasted`, `waited`: see `dispatch_prompt`."""
     session, settings, agent = await _agent_at_rest(db, principal, session_id, group is not None)
     if again and agent.status == "failed" and agent.state.get("retry"):
         await agent_runtime.continue_turn(db, agent, Actor.from_principal(principal))
@@ -1225,6 +1251,7 @@ async def start_agent_prompt(
         if group is not None:
             heard = await _heard(db, group, session, settings)
             await _begin(db, group)
+        await _out_of_the_queue(db, waited)
         await agent_runtime.start_turn(
             db,
             agent,

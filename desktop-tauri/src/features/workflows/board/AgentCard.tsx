@@ -7,6 +7,7 @@ import { tokenCount, tokenDetails } from "../../../components/tokens";
 import { Icon } from "../../../components/icons";
 import { ready, unless } from "../../../components/message/draft";
 import { MessageBox } from "../../../components/message/MessageBox";
+import { useWait } from "../../../components/message/WaitingList";
 import { Spinner } from "../../../components/ui";
 import { blockNews, BLOCKS, blockSummary } from "./blocks";
 import { colorStyle } from "./color";
@@ -93,10 +94,12 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
   const problem = pending ? null : agentProblem(agent, run);
   const done = run ? next.filter((id) => run.steps[id]?.status === "succeeded").length : 0;
   const counted = !!run && next.some((id) => run.steps[id]);
-  const submit = () => {
+  const wait = useWait({ session_id: agent.id }, refresh, (message) => setDraft((now) => unless(now, message)));
+  const submit = (now: boolean) => {
     const prompt = ready(draft);
-    if (!prompt || busy) return;
+    if (!prompt) return;
     setDraft(EMPTY);
+    if (busy) return void wait(prompt, now);
     ask(prompt).catch(() => setDraft((now) => unless(now, prompt)));
   };
   return (
@@ -107,9 +110,9 @@ export function AgentCard({ next, computer, refresh, ...props }: CardProps & {
         <span className="wf-model" title={`${modelLabel(agent.settings)}${computer ? ` on ${computer}` : ""}`}><Icon name={usesTools(agent) ? "folder" : "memory"} size={14} /><span className="ellipsis">{modelLabel(agent.settings)}{computer ? ` · ${computer}` : ""}</span></span>
         {tokens && tokens.total > 0 && <span title={tokenDetails(tokens)}>{tokenCount(tokens.total, tokens.estimated)} tok</span>}
       </p>}
-      <form className="wf-prompt" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-        <MessageBox rows={1} aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Working…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} disabled={busy} onChange={setDraft} onSend={submit} />
-        <button type="submit" aria-label={`Send to ${agent.name}`} disabled={busy || !ready(draft)}>{busy ? <Spinner small /> : <Icon name="send" size={16} />}</button>
+      <form className="wf-prompt" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
+        <MessageBox rows={1} aria-label={`Prompt for ${agent.name}`} placeholder={state.key === "approval" ? "Waiting for your approval…" : busy ? "Next message…" : box.w > CARD_W ? "Enter prompt for this agent…" : "Enter prompt…"} value={draft} onChange={setDraft} onSend={submit} />
+        <button type="submit" aria-label={`Send to ${agent.name}`} disabled={!ready(draft)}>{busy && !ready(draft) ? <Spinner small /> : <Icon name="send" size={16} />}</button>
       </form>
     </CardShell>
   );

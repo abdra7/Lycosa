@@ -26,9 +26,9 @@ from app.api.v1.cli import (
     _normalized,
     _owned_workspaces,
     _session_out,
-    _tasks,
     _validate_agent,
     _validate_target,
+    _whole_out,
     in_a_group,
 )
 from app.llm.accounts import Actor
@@ -264,7 +264,7 @@ async def get_bot(
             )
             for s in sessions
         ],
-        chat=opened and _session_out(opened, await _tasks(db, opened.id), agents.get(opened.id)),
+        chat=opened and await _whole_out(db, opened, agents.get(opened.id)),
     )
 
 

@@ -24,6 +24,7 @@ from app.api.v1.cli import (
     _delete_agent,
     _forget_tasks,
     _normalized,
+    _out_of_the_queue,
     _owned_workspaces,
     _stays_home,
     add_session,
@@ -47,6 +48,7 @@ from app.models import (
     TaskStatus,
 )
 from app.models.agent_session import AgentEvent, AgentSession
+from app.schemas.attachments import PastedText
 from app.schemas.blocks import ScheduleBlock
 from app.schemas.bot_groups import (
     GroupCreate,
@@ -63,7 +65,8 @@ from app.schemas.bot_groups import (
     PlanOut,
 )
 from app.schemas.cli import CliAgentSettings, CliSettings, SessionCreate, WorkspaceCreate
-from app.services import attachments, bot_groups, group_turns
+from app.schemas.waiting import WaitingOut
+from app.services import attachments, bot_groups, group_turns, waiting
 from app.services.attachments import Pasted
 from app.services.audit import audit
 from app.services.bot_groups import ACTIVE, Answer, GroupTurn, TurnFailed
@@ -230,6 +233,10 @@ async def _page(
         older=bool(messages) and messages[0].message_id > 1 and after is None,
         plans={m.message_id: PlanOut.model_validate(m.plan) for m in await db.scalars(plans)},
         question=await _question(db, out.run, group.id),
+        waiting=[
+            WaitingOut.model_validate(w)
+            for w in (await waiting.of(db, [group.id])).get(group.id, ())
+        ],
     )
 
 
@@ -358,7 +365,7 @@ async def delete_group(group_id: uuid.UUID, db: DbDep, principal: OperatorDep) -
     await _idle(db, group_id)
     chats = select(BotGroupMember.session_id).where(BotGroupMember.group_id == group_id)
     await _drop_chats(db, list(await db.scalars(chats)))
-    await attachments.forget(db, [group_id])
+    await waiting.forget(db, [group_id])
     await db.execute(delete(BotGroupMessage).where(BotGroupMessage.group_id == group_id))
     await db.execute(delete(BotGroupRun).where(BotGroupRun.group_id == group_id))
     await db.delete(group)
@@ -374,14 +381,31 @@ async def send_message(
     group_id: uuid.UUID, body: GroupMessageIn, db: DbDep, principal: OperatorDep
 ) -> GroupPage:
     """Saves the message and answers at once; the bots work in the background."""
+    number = await say(db, principal, group_id, body.text, given=body.attachments)
+    return await _page(db, await _owned(db, group_id, principal), after=number - 1)
+
+
+async def say(
+    db: AsyncSession,
+    principal: Principal,
+    group_id: uuid.UUID,
+    text: str,
+    *,
+    given: Sequence[PastedText] = (),
+    pasted: Sequence[Pasted] = (),
+    waited: uuid.UUID | None = None,
+) -> int:
+    """A message of the user, with its number. `given`, `pasted`, `waited`: as in
+    `dispatch_prompt`."""
     group = await _owned(db, group_id, principal, change=True)
     await _idle(db, group_id)
     rows = await bot_groups.rows_of(db, [group_id])
     members = bot_groups.as_members(rows)
-    text = body.text.strip()
+    text = text.strip()
     choice = group_turns.who_answers(text, members, group.routing_mode)
-    pasted = await attachments.keep(db, principal, group_id, body.attachments)
-    message = await bot_groups.add_message(db, group_id, "user", text, **attachments.infos(pasted))
+    texts = [*pasted, *await attachments.keep(db, principal, group_id, given)]
+    await _out_of_the_queue(db, waited)
+    message = await bot_groups.add_message(db, group_id, "user", text, **attachments.infos(texts))
     number = message.message_id
     for note in _why_silent(choice, rows, group):
         await bot_groups.add_message(db, group_id, "note", note)
@@ -389,13 +413,13 @@ async def send_message(
         await _audit(db, principal, group_id, "run.start")
 
         async def ask(run_id: uuid.UUID, bot_id: uuid.UUID, why: group_turns.Why) -> Answer:
-            return await _ask(principal, GroupTurn(run_id, group_id, bot_id, why), text, pasted)
+            return await _ask(principal, GroupTurn(run_id, group_id, bot_id, why), text, texts)
 
         await bot_groups.start(db, group, message, rows, choice.turns, ask)
     else:
         await db.commit()
         bot_groups.changed(group_id)
-    return await _page(db, await _owned(db, group_id, principal), after=number - 1)
+    return number
 
 
 def _why_silent(
@@ -650,6 +674,8 @@ async def stop_group(group_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> 
     the bot at work, with an open question of it."""
     await _owned(db, group_id, principal)
     run_id = await bot_groups.running_in(db, group_id)
+    await waiting.hold(db, group_id)
+    await db.commit()
     if run_id is not None and await bot_groups.stop(db, run_id, group_id):
         chats = select(BotGroupMember.session_id).where(BotGroupMember.group_id == group_id)
         for session_id in list(await db.scalars(chats)):

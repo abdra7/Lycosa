@@ -399,3 +399,32 @@ details.expander > .expander-body { padding: 12px 14px; }
 .field .message-box { --box-height: 40vh; width: 100%; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg); line-height: 1.5; }
 .field .message-box:focus-within { border-color: var(--link); }
 .field .message-box textarea { min-height: 6em; }
+
+/* drafts that were put aside, on the edge of a box, and messages that wait */
+:is(.wf-composer, .cli-input-wrap, .wf-prompt, .field):has(> .stash) { position: relative; }
+/* the tab has a line of its own, so that it covers nothing of the chat */
+:is(.wf-composer, .group-box):has(> .stash) { margin-top: 33px; }
+.cli-composer:has(.stash) { padding-top: 33px; }
+.stash { position: absolute; z-index: 7; right: 14px; bottom: 100%; font: 13px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--text); text-align: start; }
+.stash:has(.stash-list) { left: 14px; }
+.stash b { color: var(--link); font-weight: 600; }
+.stash-tab { display: flex; align-items: center; gap: 8px; margin-left: auto; margin-bottom: -1px; padding: 5px 13px 6px; border: 1px solid var(--border); border-bottom-color: var(--bg); border-radius: 11px 11px 0 0; background: var(--bg); color: inherit; font: inherit; cursor: pointer; }
+.stash-list { border: 1px solid var(--border); border-radius: 12px 12px 0 0; background: var(--popup); box-shadow: var(--shadow); padding: 5px; }
+.stash-list ul { list-style: none; margin: 0; padding: 0; max-height: 300px; overflow: auto; }
+.stash-list li { display: flex; align-items: center; border-radius: 8px; }
+.stash-list li:hover, .stash-list li:focus-within { background: var(--popup-hover); }
+.stash-list li .icon-btn { width: 28px; height: 28px; }
+.stash-head, .stash-draft { display: flex; align-items: center; gap: 9px; width: 100%; min-width: 0; padding: 7px 9px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.stash-head > :last-child { transform: rotate(180deg); }
+.waiting { display: grid; justify-items: end; gap: 10px; }
+.wait { display: grid; justify-items: end; gap: 4px; max-width: 80%; min-width: 0; }
+.cli-terminal .wait { max-width: 100%; width: 100%; }
+.wait .own.wf-you { max-width: 100%; margin-bottom: 0; }
+.wait .own.wf-you > .icon-btn { display: none; }
+.cli-terminal .wait > .own { width: 100%; }
+.wait.queued > .own { background: transparent; border: 1px dashed color-mix(in srgb, var(--link) 45%, var(--border)); }
+.wait p.wait-line { display: flex; align-items: center; gap: 6px; margin: 0; font: 12.5px/1.45 "Segoe UI", system-ui, sans-serif; color: var(--text-2); }
+.wait p.wait-line.error-text { color: var(--error-text); }
+.wait-line .icon-btn { width: 26px; height: 26px; }
+.wait-line .btn { min-height: 26px; padding: 0 8px; font-size: 12.5px; color: var(--link); }
+kbd { border: 1px solid var(--border); border-bottom-width: 2px; border-radius: 5px; padding: 0 5px; font: inherit; font-size: 11.5px; background: var(--bg-2); }

@@ -11,9 +11,12 @@ import { useCollections } from "../../../api/queries";
 import { taskOutput, taskPrompt, type AgentEvent, type TaskInfo } from "../../../api/types";
 import { Answer } from "../../../components/Answer";
 import { Icon } from "../../../components/icons";
+import { BoxHint } from "../../../components/message/BoxHint";
 import { ready, unless } from "../../../components/message/draft";
 import { MessageBox } from "../../../components/message/MessageBox";
 import { OwnMessage } from "../../../components/message/OwnMessage";
+import { useReplace } from "../../../components/message/stash";
+import { useWait, WaitingList } from "../../../components/message/WaitingList";
 import { useEnd } from "../../../components/useEnd";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
@@ -130,10 +133,13 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   const last = agent.tasks[agent.tasks.length - 1];
   const { log, end } = useEnd();
   useEffect(end, [end, agent.id, sent]);
-  const submit = () => {
+  const edit = useReplace(draft, setDraft);
+  const wait = useWait({ session_id: agent.id }, refresh, (message) => setDraft((now) => unless(now, message)));
+  const submit = (now: boolean) => {
     const prompt = ready(draft);
-    if (!prompt || busy) return;
+    if (!prompt) return;
     setDraft(EMPTY);
+    if (busy) return void wait(prompt, now);
     ask(prompt).catch(() => setDraft((now) => unless(now, prompt)));
   };
   const problem = pending ? null : agentProblem(agent, run);
@@ -148,18 +154,19 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
           {sent && !(last && taskPrompt(last) === sent.text && !last.finished_at) && !usesTools(agent) && <OwnMessage className="wf-you" text={sent.text} pasted={sent.pasted} />}
           {agent.agent?.status === "running" && <p className="wf-working"><Spinner small /> Working…</p>}
           {agentId && background.data && <BackgroundCommands commands={background.data} disabled={acting} onStop={(task) => void act(async () => { await api.stopAgentBackgroundCommand(agentId, task); await background.refetch(); })} />}
+          <WaitingList list={agent.waiting} who="the agent" refresh={refresh} onEdit={edit} className="wf-you" />
           {events.isError && <p className="error-text small">Could not load what the agent did: {friendly(events.error)}</p>}
         </div>
         {problem && <div className="wf-problem" role="status">
           <p>{problem.text}</p>
           {problem.again && <Button variant="outlined" icon="refresh" onClick={onAgain}>Run again from here</Button>}
         </div>}
-        <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(); }}>
-          <MessageBox aria-label={`Message to ${agent.name}`} rows={2} value={draft} disabled={busy} placeholder={waiting ? waitsFor(agent) : busy ? "Working…" : "Ask the agent to continue, modify, or provide more details…"}
+        <form className="wf-composer" onSubmit={(e) => { e.preventDefault(); submit(false); }}>
+          <MessageBox aria-label={`Message to ${agent.name}`} rows={2} value={draft} placeholder={waiting ? waitsFor(agent) : busy ? "Write the next message…" : "Ask the agent to continue, modify, or provide more details…"}
             onChange={setDraft} onSend={submit} />
           <div className="row">
-            <span className="small muted grow">{before.length ? `Also gets the latest answers of ${before.map((b) => b.name).join(", ")}.` : "Shift + Enter for a new line."}</span>
-            <button type="submit" className="wf-send" aria-label={`Send message to ${agent.name}`} disabled={busy || !ready(draft)}>{busy ? <Spinner small /> : <Icon name="send" size={18} />}</button>
+            <BoxHint busy={busy} steers={usesTools(agent)} idle={before.length ? `Also gets the latest answers of ${before.map((b) => b.name).join(", ")}.` : undefined} />
+            <button type="submit" className="wf-send" aria-label={`Send message to ${agent.name}`} disabled={!ready(draft)}>{busy && !ready(draft) ? <Spinner small /> : <Icon name="send" size={18} />}</button>
           </div>
         </form>
       </section>

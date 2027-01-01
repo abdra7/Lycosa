@@ -45,6 +45,12 @@ export function Shell() {
   const { info } = useStandalone();
   useSessionExpiry();
 
+  useEffect(() => { // Ctrl + S puts a draft aside (MessageBox); the window never saves its page
+    const stop = (e: KeyboardEvent) => { if (e.code === "KeyS" && (e.ctrlKey || e.metaKey)) e.preventDefault(); };
+    window.addEventListener("keydown", stop);
+    return () => window.removeEventListener("keydown", stop);
+  }, []);
+
   const [last, setLast] = useState<LycosaEvent | null>(null);
   const { connected } = useLiveEvents((event) => {
     // it says nothing to a person: only that an open group has news
