@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
+from pydantic import ValidationError
 from sqlalchemy import select, update
 
 from app.agent_runtime import runtime as agent_runtime
@@ -17,15 +18,19 @@ from app.api.v1.cli import (
     _AGENT_BUSY,
     OperatorDep,
     _agent_of,
+    _clear,
     _ensure_idle,
     _locked_session,
     _owned_workspaces,
+    _stays_home,
+    _validate_agent,
     _workflow,
     answers_before,
     dispatch_prompt,
     list_sessions,
     sources,
     start_agent_prompt,
+    take_next_model,
 )
 from app.db.session import get_runtime_sessionmaker
 from app.llm.accounts import Actor
@@ -46,11 +51,13 @@ from app.schemas.blocks import TRIGGERS, BlockOut, HttpBlock, IfBlock
 from app.schemas.cli import (
     AgentRunOut,
     BoardOut,
+    ClearedOut,
     CliSettings,
     CopyMerged,
     CopyOut,
     ModelForAll,
     ModelForAllOut,
+    NeedsSetup,
     PositionsPut,
     RunStart,
 )
@@ -177,6 +184,10 @@ async def _ask(
         session = await db.get(CliSession, session_id)
         if session is None:
             raise StepFailed("This agent was deleted.")
+        if session.next_model is not None and not again:
+            await _ensure_idle(db, session_id)
+            await take_next_model(db, principal, session)
+            await db.commit()
         block = await db.get(WorkflowBlock, session_id) is not None
     if block:
         whole = attachments.in_place(prompt, pasted)
@@ -253,47 +264,100 @@ async def put_positions(
 async def use_model_for_all(
     workspace_id: uuid.UUID, body: ModelForAll, db: DbDep, principal: OperatorDep
 ) -> ModelForAllOut:
-    """Give the other agents this agent's model and computer. Kept as they
-    are: agents at work, and agents with tools, whose consent to send files to
-    a cloud model was given for the model they have."""
+    """Give all other agents this agent's model and mode. Each keeps its own computer for
+    its tools, its folder and its copy. One that works now takes them when it is done; one
+    that can't work so stays as it is, and the answer says why (ADR-092)."""
     await _workflow(db, workspace_id, principal)
     source = await db.scalar(
         select(CliSession).where(
             CliSession.workspace_id == workspace_id, CliSession.id == body.agent_id
         )
     )
-    if source is None:
+    if source is None or await db.get(WorkflowBlock, source.id) is not None:
         raise HTTPException(404, "Agent not found")
-    model = {k: source.settings.get(k) for k in MODEL_KEYS}
-    changed, kept = [], []
+    chosen = CliSettings.model_validate(source.settings)
+    leaves = not await _stays_home(db, source.node_id, chosen)
+    tools = chosen.agent.mode != "chat"
+    if tools and leaves and not body.cloud_consent:
+        raise HTTPException(
+            422,
+            "This model runs in the cloud: confirm that what these agents read in their "
+            "folders, and pictures of web pages, may be sent to the provider (cloud_consent)",
+        )
+    agent = {"mode": chosen.agent.mode, **({"cloud_consent": True} if tools and leaves else {})}
+    after = {
+        "settings": {k: source.settings.get(k) for k in MODEL_KEYS},
+        "agent": agent,
+        "node_id": str(source.node_id) if source.node_id else None,
+    }
+    out = ModelForAllOut(changed=[], queued=[], needs_setup=[])
     others = select(CliSession.id).where(
         CliSession.workspace_id == workspace_id,
         CliSession.id != source.id,
+        CliSession.archived.is_(False),
         CliSession.id.not_in(select(WorkflowBlock.session_id)),
     )
-    for session_id in list(await db.scalars(others)):
+    for session_id in list(await db.scalars(others.order_by(CliSession.created_at))):
         session = await _locked_session(db, session_id, principal)
+        own = session.settings.get("agent") or {}
+        try:
+            wanted = CliSettings.model_validate(
+                {**session.settings, **after["settings"], "agent": {**own, **agent}}
+            )
+            await _validate_agent(db, principal, source.node_id, wanted)
+        except ValidationError:
+            why = "It has no computer or folder for its tools yet."
+            out.needs_setup.append(NeedsSetup(id=session_id, why=why))
+            continue
+        except HTTPException as exc:
+            out.needs_setup.append(NeedsSetup(id=session_id, why=str(exc.detail)))
+            continue
+        session.next_model = after
         try:
             await _ensure_idle(db, session_id)
         except HTTPException:
-            kept.append(session_id)
+            out.queued.append(session_id)
             continue
-        if CliSettings.model_validate(session.settings).agent.mode != "chat":
-            kept.append(session_id)
-            continue
-        session.settings = {**session.settings, **model}
-        session.node_id = source.node_id
-        changed.append(session_id)
+        await take_next_model(db, principal, session)
+        out.changed.append(session_id)
     await audit(
         db,
         action="agent_workflow.model",
         **principal.audit_actor(),
         resource_type="cli_workspace",
         resource_id=str(workspace_id),
-        detail={"agents": len(changed)},
+        detail={
+            "mode": chosen.agent.mode,
+            "changed": len(out.changed),
+            "queued": len(out.queued),
+            "needs_setup": len(out.needs_setup),
+        },
     )
     await db.commit()
-    return ModelForAllOut(changed=changed, kept=kept)
+    return out
+
+
+@router.post("/workspaces/{workspace_id}/clear", response_model=ClearedOut)
+async def clear_all(workspace_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> ClearedOut:
+    """The models of all agents that rest forget what was said (ADR-092)."""
+    await _workflow(db, workspace_id, principal)
+    out = ClearedOut(cleared=[], working=[])
+    agents = select(CliSession.id).where(
+        CliSession.workspace_id == workspace_id,
+        CliSession.archived.is_(False),
+        CliSession.id.not_in(select(WorkflowBlock.session_id)),
+    )
+    for session_id in list(await db.scalars(agents.order_by(CliSession.created_at))):
+        session = await _locked_session(db, session_id, principal)
+        try:
+            await _ensure_idle(db, session_id)
+        except HTTPException:
+            out.working.append(session_id)
+            continue
+        await _clear(db, principal, session)
+        out.cleared.append(session_id)
+    await db.commit()
+    return out
 
 
 @router.post(

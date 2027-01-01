@@ -589,4 +589,4 @@ async def test_one_model_for_all_leaves_blocks_alone(client, db_session, users):
     r = await client.post(
         f"{board.url}/model", headers=board.headers, json={"agent_id": agent["id"]}
     )
-    assert r.json() == {"changed": [], "kept": []}
+    assert r.json() == {"changed": [], "queued": [], "needs_setup": []}

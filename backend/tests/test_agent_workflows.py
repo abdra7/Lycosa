@@ -509,13 +509,19 @@ async def test_one_model_for_all_agents(client, db_session, users, monkeypatch):
     r = await client.post(
         f"{board.url}/model", headers=board.headers, json={"agent_id": made["a"]["id"]}
     )
-    assert r.json()["changed"] == [made["b"]["id"]], r.text
-    assert set(r.json()["kept"]) == {made["busy"]["id"], made["tools"]["id"]}
+    assert set(r.json()["changed"]) == {made["b"]["id"], made["tools"]["id"]}, r.text
+    assert r.json()["queued"] == [made["busy"]["id"]] and not r.json()["needs_setup"]
     after = await board.all()
     assert after["b"]["node_id"] == str(node.id)
     assert after["b"]["settings"]["model"] == "tiny:1b"
     assert after["b"]["settings"]["llm_account_id"] is None
-    assert after["tools"]["settings"]["model"] == "gpt-x"
+    # the mode too; its folder stays, for the day it gets tools again
+    tools = after["tools"]["settings"]
+    assert tools["model"] == "tiny:1b" and tools["agent"] == {
+        **tools["agent"],
+        **agent,
+        "mode": "chat",
+    }
     # an account's effort goes along with its model
     hard = {**board.settings, "reasoning_effort": "high"}
     await board.patch(made["a"], settings=hard, node_id=None)

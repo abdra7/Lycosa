@@ -33,9 +33,7 @@ from app.core.config import get_settings
 from app.db.session import get_runtime_sessionmaker
 from app.llm import local_model
 from app.llm.accounts import AccountError, Actor, require_account
-from app.llm.adapters.base import as_count
 from app.llm.routing import LOCAL_ONLY, is_local_target
-from app.llm.types import TokenTotals, Usage
 from app.models import (
     AgentWorkflowRun,
     Bot,
@@ -56,8 +54,11 @@ from app.schemas.attachments import AttachmentOut, Given, Picture, PictureReader
 from app.schemas.blocks import TRIGGERS, Block
 from app.schemas.cli import (
     AgentStatusOut,
+    ClearOut,
     CliSettings,
     CommandIn,
+    MemoryOut,
+    NextModelOut,
     SessionCreate,
     SessionOut,
     SessionPatch,
@@ -73,6 +74,7 @@ from app.services import (
     attachments,
     chat_history,
     chat_search,
+    memory,
     message_pictures,
     node_models,
     picture_readers,
@@ -92,7 +94,7 @@ OperatorDep = Annotated[Principal, Depends(require_roles(ROLE_ADMIN, ROLE_OPERAT
 _UNFINISHED = (TaskStatus.QUEUED, TaskStatus.ASSIGNED, TaskStatus.RUNNING)
 _AGENT_BUSY = ("running", "awaiting_approval")
 # how an agent looks and what it is connected to: a running turn doesn't notice
-_BOARD_FIELDS = {"purpose", "color", "depends_on", "branches", "position", "block"}
+_BOARD_FIELDS = {"purpose", "color", "depends_on", "branches", "position", "block", "token_limit"}
 _ANSWER_CHARS, _ANSWERS_CHARS = 8_000, 24_000  # of one agent, of all together
 
 
@@ -474,34 +476,17 @@ def _agent_out(agent: AgentSession | None) -> AgentStatusOut | None:
     )
 
 
-def _tokens(tasks: list[Task], agent: AgentSession | None) -> TokenTotals | None:
-    """The whole session's tokens. A turn whose provider gave no count is
-    counted as such, so that a partial sum never looks complete."""
-    totals = TokenTotals.model_validate((agent.state or {}).get("usage") or {} if agent else {})
-    for task in tasks:
-        result = task.result or {}
-        if task.status != TaskStatus.SUCCEEDED or not result.get("model"):
-            continue  # no model answered
-        counts = result.get("usage")
-        counts = counts if isinstance(counts, dict) else {}
-        known = Usage(
-            prompt_tokens=as_count(counts.get("prompt_tokens")),
-            completion_tokens=as_count(counts.get("completion_tokens")),
-            total_tokens=as_count(counts.get("total_tokens")),
-            estimated=counts.get("estimated") is True,
-        )
-        if not totals.add(known):
-            totals.uncounted_turns += 1
-    return totals if totals.total or totals.uncounted_turns else None
-
-
 def _session_out(
     session: CliSession,
     tasks: list[Task],
     agent: AgentSession | None = None,
     block: WorkflowBlock | None = None,
     waits: Sequence[WaitingMessage] = (),
+    place: CliWorkspace | None = None,
 ) -> SessionOut:
+    """`place`: its workflow, whose limit it may have."""
+    used = memory.used(session, tasks, agent)
+    after = session.next_model
     return SessionOut(
         id=session.id,
         workspace_id=session.workspace_id,
@@ -511,7 +496,7 @@ def _session_out(
         settings=CliSettings.model_validate(session.settings),
         tasks=[TaskOut.model_validate(t) for t in tasks],
         agent=_agent_out(agent),
-        tokens=_tokens(tasks, agent),
+        tokens=memory.tokens(tasks, agent),
         purpose=session.purpose,
         color=session.color,
         depends_on=[uuid.UUID(d) for d in session.depends_on or []],
@@ -519,6 +504,16 @@ def _session_out(
         position=session.position,
         block=workflow_blocks.out(block) if block is not None else None,
         waiting=[WaitingOut.model_validate(w) for w in waits],
+        token_limit=session.token_limit,
+        memory=MemoryOut(
+            used=used.total,
+            estimated=used.estimated,
+            limit=memory.limit_of(session, place),
+            since=memory.cleared_at(session),
+        ),
+        clears=[ClearOut.model_validate(c) for c in session.clears or []],
+        next_model=after
+        and NextModelOut(model=after["settings"]["model"], mode=after["agent"]["mode"]),
         created_at=session.created_at,
     )
 
@@ -531,7 +526,8 @@ async def _whole_out(
 ) -> SessionOut:
     """One session with all that belongs to it."""
     waits = (await waiting.of(db, [session.id])).get(session.id, ())
-    return _session_out(session, await _tasks(db, session.id), agent, block, waits)
+    place = await db.get(CliWorkspace, session.workspace_id)
+    return _session_out(session, await _tasks(db, session.id), agent, block, waits, place)
 
 
 async def _tasks(db: AsyncSession, session_id: uuid.UUID) -> list[Task]:
@@ -611,12 +607,15 @@ async def _workflow(
 
 
 @router.patch("/workspaces/{workspace_id}", response_model=WorkspaceOut)
-async def rename_workflow(
+async def change_workflow(
     workspace_id: uuid.UUID, body: WorkspacePatch, db: DbDep, principal: OperatorDep
 ) -> WorkspaceOut:
     workspace = await _workflow(db, workspace_id, principal)
-    workspace.name = body.name
-    workspace.normalized_name = _normalized(body.name, workspace.kind)
+    if body.name is not None:
+        workspace.name = body.name
+        workspace.normalized_name = _normalized(body.name, workspace.kind)
+    if "token_limit" in body.model_fields_set:
+        workspace.token_limit = body.token_limit or None
     try:
         await db.flush()
     except IntegrityError:
@@ -667,7 +666,7 @@ async def delete_workflow(workspace_id: uuid.UUID, db: DbDep, principal: Operato
 async def list_sessions(
     workspace_id: uuid.UUID, db: DbDep, principal: OperatorDep
 ) -> list[SessionOut]:
-    await _workspace(db, workspace_id, principal)
+    workspace = await _workspace(db, workspace_id, principal)
     sessions = list(
         (
             await db.scalars(
@@ -699,7 +698,9 @@ async def list_sessions(
     }
     waits = await waiting.of(db, list(grouped))
     return [
-        _session_out(s, grouped[s.id], agents.get(s.id), blocks.get(s.id), waits.get(s.id, ()))
+        _session_out(
+            s, grouped[s.id], agents.get(s.id), blocks.get(s.id), waits.get(s.id, ()), workspace
+        )
         for s in sessions
     ]
 
@@ -720,7 +721,7 @@ async def create_session(
     await db.refresh(session)
     if agent is not None:
         await db.refresh(agent)
-    return _session_out(session, [], agent, block)
+    return _session_out(session, [], agent, block, place=workspace)
 
 
 async def add_session(
@@ -788,12 +789,15 @@ async def patch_session(
         session.purpose = body.purpose or None
     if "color" in fields:
         session.color = body.color
+    if "token_limit" in fields:
+        session.token_limit = body.token_limit
     node_id = body.node_id if "node_id" in body.model_fields_set else session.node_id
     settings = body.settings or CliSettings.model_validate(session.settings)
     if {"node_id", "settings"} & body.model_fields_set:
         await _validate_target(db, node_id, settings)
         await _validate_agent(db, principal, node_id, settings)
         await _leave_copy(db, session_id, settings)
+        session.next_model = None  # this is the newer choice
     session.node_id = node_id
     session.settings = settings.model_dump(mode="json")
     if body.name is not None:
@@ -816,6 +820,55 @@ async def patch_session(
     await db.commit()
     block = await db.get(WorkflowBlock, session_id)
     return await _whole_out(db, session, agent, block)
+
+
+@router.post("/sessions/{session_id}/clear", response_model=SessionOut)
+async def clear_session(session_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> SessionOut:
+    """Its model forgets what was said. The user still sees all of it (ADR-092)."""
+    session = await _locked_session(db, session_id, principal)
+    await _not_a_block(db, session_id)
+    await _only_its_group_writes(db, session_id)
+    await _ensure_idle(db, session_id)
+    await _clear(db, principal, session)
+    await db.commit()
+    await db.refresh(session)
+    return await _whole_out(db, session, await _agent_of(db, session_id))
+
+
+async def _clear(db: AsyncSession, principal: Principal, session: CliSession) -> None:
+    memory.clear(session, await _agent_of(db, session.id), "user")
+    await audit(
+        db,
+        action="cli.session.clear",
+        **principal.audit_actor(),
+        resource_type="cli_session",
+        resource_id=str(session.id),
+    )
+
+
+async def _clear_if_full(db: AsyncSession, principal: Principal, session_id: uuid.UUID) -> None:
+    """After a plain answer. An agent does it at the end of its own turn."""
+    try:
+        await _locked_session(db, session_id, principal)
+        await _ensure_idle(db, session_id)
+    except HTTPException:  # deleted, or the next one began: that one looks before it starts
+        await db.rollback()
+        return
+    await memory.clear_if_full(db, session_id)
+    await db.commit()
+
+
+async def take_next_model(db: AsyncSession, principal: Principal, session: CliSession) -> None:
+    """The model and mode that waited until its work was done (ADR-092). The user allowed it
+    for this agent when he chose it."""
+    after = session.next_model
+    if after is None:
+        return
+    settings = {**session.settings, **after["settings"]}
+    settings["agent"] = {**settings.get("agent", {}), **after["agent"]}
+    session.settings, session.node_id = settings, after["node_id"] and uuid.UUID(after["node_id"])
+    session.next_model = None
+    await _sync_agent(db, principal, session, CliSettings.model_validate(settings))
 
 
 @router.delete("/sessions/{session_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -986,8 +1039,9 @@ async def _with_history(
     """A plain prompt with what was said before, to an agent too (F-06). What an
     agent said can hold content of its folder: a cloud model gets it only with the
     consent that the agent itself needs for one."""
-    said = await chat_history.of_tasks(db, await _tasks(db, session.id))
-    by_agent = await chat_history.of_agent(db, await _agent_of(db, session.id))
+    said = await chat_history.of_tasks(db, memory.since(session, await _tasks(db, session.id)))
+    agent = await _agent_of(db, session.id)
+    by_agent = await chat_history.of_agent(db, agent, memory.first_event(session))
     note = None
     if by_agent:
         settings = CliSettings.model_validate(session.settings)
@@ -1119,6 +1173,8 @@ async def dispatch_prompt(
                 await _only_its_group_writes(db, session_id)
             await _ensure_idle(db, session_id)
             await _follow_bot(db, session)
+            await take_next_model(db, principal, session)
+            await memory.clear_if_full(db, session_id)
             settings = CliSettings.model_validate(session.settings)
             if settings.agent.mode != "chat":
                 raise HTTPException(
@@ -1141,7 +1197,7 @@ async def dispatch_prompt(
                 answers = None
                 await _begin(db, group)
             await _out_of_the_queue(db, waited)
-            return await submit_task(
+            answered = await submit_task(
                 db,
                 task_body,
                 created_by_user_id=principal.id if principal.type == "user" else None,
@@ -1152,6 +1208,8 @@ async def dispatch_prompt(
                 documents=group.documents if group is not None else None,
                 attachments=attachments.infos(texts),
             )
+            await _clear_if_full(db, principal, session_id)
+            return answered
 
     # The task and its session link survive a disconnected/reloaded desktop.
     dispatch = asyncio.create_task(_run())
@@ -1263,10 +1321,11 @@ async def _agent_at_rest(
     if not in_group:
         await _only_its_group_writes(db, session_id)
     await _follow_bot(db, session)
+    await _ensure_idle(db, session_id)
+    await take_next_model(db, principal, session)
     settings = CliSettings.model_validate(session.settings)
     if settings.agent.mode == "chat":
         raise HTTPException(409, "This session is in chat mode; choose a tool mode first.")
-    await _ensure_idle(db, session_id)
     # the account, consent and folder may have changed since the settings were saved
     await _validate_agent(db, principal, session.node_id, settings)
     agent = await _sync_agent(db, principal, session, settings)
@@ -1295,10 +1354,12 @@ async def start_agent_prompt(
         await agent_runtime.continue_turn(db, agent, Actor.from_principal(principal))
         await db.refresh(agent)
         return session, agent
+    if await memory.clear_if_full(db, session_id):
+        await db.flush()
     await _seen(db, principal, session, given)
     prompt = prompt.strip()
     knowledge = await _agent_knowledge(db, principal, settings, prompt)
-    said = await chat_history.of_tasks(db, await _tasks(db, session_id))
+    said = await chat_history.of_tasks(db, memory.since(session, await _tasks(db, session_id)))
     texts = [*pasted, *await attachments.keep(db, principal, session_id, given)]
     try:
         note = None

@@ -7,7 +7,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import Text, cast, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import DbDep, Principal
@@ -15,7 +15,7 @@ from app.api.v1 import bot_groups as groups
 from app.api.v1 import cli
 from app.api.v1.cli import OperatorDep
 from app.db.session import get_runtime_sessionmaker
-from app.models import BotGroup, BotGroupRun, CliSession, Task, User, WaitingMessage
+from app.models import BotGroup, BotGroupRun, CliSession, CliWorkspace, Task, User, WaitingMessage
 from app.models.task import TaskStatus
 from app.models.user import ROLE_ADMIN, ROLE_OPERATOR
 from app.schemas.cli import CliSettings
@@ -104,6 +104,7 @@ async def take_out(waiting_id: uuid.UUID, db: DbDep, principal: OperatorDep) -> 
 
 async def look() -> None:
     """Begin what can be sent now. Called every second; nearly always nothing waits."""
+    await _take_models()
     async with get_runtime_sessionmaker()() as db:
         ready = select(WaitingMessage.place_id).where(WaitingMessage.held.is_(False)).distinct()
         places = list(await db.scalars(ready))
@@ -112,6 +113,37 @@ async def look() -> None:
             task = asyncio.get_running_loop().create_task(_next(place))
             _sending[place] = task
             task.add_done_callback(lambda _, place=place: _sending.pop(place, None))
+
+
+async def _take_models() -> None:
+    """A model and mode for an agent that worked when the user chose them (ADR-092)."""
+    async with get_runtime_sessionmaker()() as db:
+        # one that was taken is JSON's null
+        wanted = select(CliSession.id).where(
+            CliSession.next_model.is_not(None), cast(CliSession.next_model, Text) != "null"
+        )
+        for session_id in list(await db.scalars(wanted)):
+            session = await db.get(CliSession, session_id)
+            place = await db.get(CliWorkspace, session.workspace_id) if session else None
+            if session is None or place is None or await _works(db, session_id, False):
+                continue
+            owner = await _owner(db, place.owner_type, place.owner_id)
+            if owner is None:
+                session.next_model = None
+            else:
+                await cli._locked_session(db, session_id, owner)
+                await cli.take_next_model(db, owner, session)
+            await db.commit()
+
+
+async def _owner(db: AsyncSession, kind: str, owner_id: uuid.UUID) -> Principal | None:
+    """While this user may send messages."""
+    owner = await db.get(User, owner_id) if kind == "user" else None
+    if owner is None or not owner.is_active:
+        return None
+    if owner.role.name not in (ROLE_ADMIN, ROLE_OPERATOR):
+        return None
+    return Principal(type="user", id=owner.id, role=owner.role.name, email=owner.email)
 
 
 async def settled() -> None:
@@ -145,14 +177,9 @@ async def _next(place: uuid.UUID) -> None:
                 await waiting.hold(db, place, FAILED)
                 await db.commit()
                 return
-            owner = await db.get(User, row.owner_id) if row.owner_type == "user" else None
-            if (
-                owner is None
-                or not owner.is_active
-                or owner.role.name not in (ROLE_ADMIN, ROLE_OPERATOR)
-            ):
+            principal = await _owner(db, row.owner_type, row.owner_id)
+            if principal is None:
                 raise HTTPException(409, "Its user may not send messages any more.")
-            principal = Principal(type="user", id=owner.id, role=owner.role.name, email=owner.email)
             message = await waiting.whole(db, row)
             tools = (
                 session is not None

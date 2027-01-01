@@ -120,14 +120,19 @@ async def of_tasks(db: AsyncSession, tasks: Sequence[Task]) -> list[Turn]:
     return turns
 
 
-async def of_agent(db: AsyncSession, agent: AgentSession | None) -> list[Turn]:
-    """The user's messages to the agent, each with the last thing it said."""
+async def of_agent(db: AsyncSession, agent: AgentSession | None, first: int = 0) -> list[Turn]:
+    """The user's messages to the agent, each with the last thing it said. `first`: the event
+    from which its model still knows them."""
     if agent is None:
         return []
     events = list(
         await db.scalars(
             select(AgentEvent)
-            .where(AgentEvent.session_id == agent.id, AgentEvent.kind.in_(("user", "assistant")))
+            .where(
+                AgentEvent.session_id == agent.id,
+                AgentEvent.seq >= first,
+                AgentEvent.kind.in_(("user", "assistant")),
+            )
             .order_by(AgentEvent.seq.desc())
             .limit(_MAX_EVENTS)
         )

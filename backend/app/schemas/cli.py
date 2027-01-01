@@ -83,15 +83,27 @@ class WorkspaceCreate(BaseModel):
     kind: WorkspaceKind = "cli"
 
 
+# tokens since a chat's model last began to remember (ADR-092); 0 is off
+TokenLimit = Annotated[int, Field(ge=0, le=100_000_000)]
+
+
 class WorkspacePatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    name: Name
+    name: Name | None = None
+    token_limit: TokenLimit | None = None
+
+    @model_validator(mode="after")
+    def non_null_name(self) -> "WorkspacePatch":
+        if "name" in self.model_fields_set and self.name is None:
+            raise ValueError("name cannot be null")
+        return self
 
 
 class WorkspaceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: uuid.UUID
     name: str
+    token_limit: int | None = None  # of its agents, when they have none of their own
     created_at: datetime
 
 
@@ -140,6 +152,7 @@ class SessionPatch(BaseModel):
     branches: Annotated[dict[uuid.UUID, Side], Field(max_length=10)] | None = None
     position: Position | None = None
     block: Block | None = None
+    token_limit: TokenLimit | None = None  # null: as the workflow says
 
     @model_validator(mode="after")
     def non_null_fields(self) -> "SessionPatch":
@@ -171,6 +184,30 @@ class AgentStatusOut(BaseModel):
     worktree: AgentCopy | None = None
 
 
+class ClearOut(BaseModel):
+    """From here on its model knows nothing of what was said before."""
+
+    at: datetime
+    by: Literal["user", "limit"]
+    limit: int | None = None
+
+
+class MemoryOut(BaseModel):
+    """What its model used since it last began to remember."""
+
+    used: int
+    estimated: bool
+    limit: int | None  # its own or the workflow's
+    since: datetime | None
+
+
+class NextModelOut(BaseModel):
+    """It takes these when its work is done."""
+
+    model: str | None
+    mode: AgentMode
+
+
 class SessionOut(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
@@ -190,6 +227,10 @@ class SessionOut(BaseModel):
     position: Position | None
     block: BlockOut | None = None
     waiting: list[WaitingOut] = Field(default_factory=list)
+    token_limit: int | None = None
+    memory: MemoryOut | None = None
+    clears: list[ClearOut] = Field(default_factory=list)
+    next_model: NextModelOut | None = None
     created_at: datetime
 
 
@@ -281,10 +322,25 @@ class PositionsPut(BaseModel):
 
 
 class ModelForAll(BaseModel):
+    """This agent's model and mode for all others. `cloud_consent`: what they read may go to
+    its provider, which the user was asked for all of them together."""
+
     model_config = ConfigDict(extra="forbid")
     agent_id: uuid.UUID
+    cloud_consent: bool = False
+
+
+class NeedsSetup(BaseModel):
+    id: uuid.UUID
+    why: str
 
 
 class ModelForAllOut(BaseModel):
     changed: list[uuid.UUID]
-    kept: list[uuid.UUID]
+    queued: list[uuid.UUID]  # they work now, and take it afterwards
+    needs_setup: list[NeedsSetup]  # as they were
+
+
+class ClearedOut(BaseModel):
+    cleared: list[uuid.UUID]
+    working: list[uuid.UUID]  # as they were

@@ -70,7 +70,7 @@ from app.llm.types import (
 from app.models import CliSession, LLMProviderAccount, Node
 from app.models.agent_session import AgentApproval, AgentCommandRule, AgentEvent, AgentSession
 from app.models.node import NodeStatus
-from app.services import message_pictures, node_link, waiting
+from app.services import memory, message_pictures, node_link, waiting
 from app.services.attachments import Pasted, infos
 from app.services.audit import audit
 from app.services.chat_history import DIAGRAMS, Turn, aware, marked, newest, with_pasted
@@ -1109,6 +1109,7 @@ async def _finish(db: AsyncSession, session: AgentSession, actor: Actor, answer:
     session.status = "idle"
     _set_state(session, iterations=0)
     await emit(db, session, "finish")
+    await memory.clear_if_full(db, session.cli_session_id)
     await db.commit()
 
 
