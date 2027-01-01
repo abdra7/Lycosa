@@ -175,9 +175,9 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Test the runtime staging script
+      - name: Test the scripts of the build and the release
         run: |
-          pip install pytest==9.1.1
+          pip install pytest==9.1.1 cryptography -c runtime/constraints.txt
           python -m pytest scripts -q
 
       - name: Linux build dependencies (Tauri)

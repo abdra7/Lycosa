@@ -4,7 +4,8 @@ name: Desktop bundles
 # (ADR-037), installs every package, smoke-tests it (start the bundled
 # PostgreSQL + Qdrant + API, sign in, knowledge round trip, clean stop,
 # restart, data check), and uploads the installers under their release
-# names. Called by release.yml on a version tag, and by Desktop standalone
+# names, for a release with the signature that installed apps ask for
+# (ADR-094). Called by release.yml on a version tag, and by Desktop standalone
 # as a release dry run on pull requests labeled `release-check`, so the
 # exact release path is exercised before anything is tagged.
 #
@@ -19,6 +20,16 @@ on:
         description: The release version (semver, no leading v).
         required: true
         type: string
+      sign:
+        description: Sign the files that an installed app updates itself with.
+        default: false
+        type: boolean
+    # the private key: it signs, and no step prints or keeps it
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
 
 permissions:
   contents: read
@@ -154,12 +165,12 @@ jobs:
           $dir = Join-Path $env:LOCALAPPDATA 'Lycosa'
           $exe = Join-Path $dir 'lycosa-desktop.exe'
           if (-not (Test-Path $exe)) { Get-ChildItem -Recurse -Depth 1 $dir; throw "not installed at $exe" }
-          # an upgrade in place must not keep files only the older version had
+          # an update from inside the app must not keep files only the older version had
           $site = Join-Path $dir 'runtime\python\Lib\site-packages'
           $old = Join-Path $site 'lycosa_backend-0.0.1.dist-info'
           New-Item -ItemType Directory -Force $old | Out-Null
           Set-Content (Join-Path $old 'METADATA') "Metadata-Version: 2.1`nName: lycosa-backend`nVersion: 0.0.1"
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S', '/UPDATE' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "installing over it exited with $($p.ExitCode)" }
           $found = @(Get-ChildItem $site -Filter 'lycosa_backend-*.dist-info')
           if ($found.Count -ne 1 -or (Test-Path $old)) { throw "an older version is still there: $($found.Name)" }
@@ -224,11 +235,31 @@ jobs:
               cp "$(ls $bundle/deb/*.deb)" "dist-release/Lycosa-linux-amd64-$VERSION.deb"
               cp "$(ls $bundle/appimage/*.AppImage)" "dist-release/Lycosa-linux-x86_64-$VERSION.AppImage" ;;
             macos-arm64)
-              cp "$(ls $bundle/dmg/*.dmg)" "dist-release/Lycosa-macos-arm64-$VERSION.dmg" ;;
+              cp "$(ls $bundle/dmg/*.dmg)" "dist-release/Lycosa-macos-arm64-$VERSION.dmg"
+              # what the app changes itself with; the .dmg is for people
+              COPYFILE_DISABLE=1 tar -czf "dist-release/Lycosa-macos-arm64-$VERSION.app.tar.gz" -C $bundle/macos Lycosa.app ;;
             macos-x64)
-              cp "$(ls $bundle/dmg/*.dmg)" "dist-release/Lycosa-macos-x64-$VERSION.dmg" ;;
+              cp "$(ls $bundle/dmg/*.dmg)" "dist-release/Lycosa-macos-x64-$VERSION.dmg"
+              # what the app changes itself with; the .dmg is for people
+              COPYFILE_DISABLE=1 tar -czf "dist-release/Lycosa-macos-x64-$VERSION.app.tar.gz" -C $bundle/macos Lycosa.app ;;
           esac
           ls -la dist-release
+
+      # last, so it signs the very bytes that were tested and are uploaded (the
+      # AppImage is packed anew after Tauri made it)
+      - name: Sign what an installed app updates itself with
+        if: inputs.sign
+        working-directory: desktop-tauri
+        env:
+          VERSION: ${{ inputs.version }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          test -n "$TAURI_SIGNING_PRIVATE_KEY" || { echo "the secret TAURI_SIGNING_PRIVATE_KEY is not set" >&2; exit 1; }
+          for f in ../dist-release/*.exe ../dist-release/*.AppImage ../dist-release/*.app.tar.gz; do
+            if [ -f "$f" ]; then npx tauri signer sign --app-version "$VERSION" "$f" > /dev/null; fi
+          done
+          ls ../dist-release/*.sig
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:

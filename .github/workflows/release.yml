@@ -11,7 +11,10 @@ name: Release
 #   3. builds the lycosa-agent package for other computers, installs it and
 #      starts it once
 #   4. creates the GitHub Release with the installers, the agent package,
-#      SHA256SUMS.txt and the notes from CHANGELOG.md
+#      SHA256SUMS.txt, the notes from CHANGELOG.md, and latest.json: the list
+#      that installed apps look at for a newer version (ADR-094). Its files are
+#      signed with the secrets TAURI_SIGNING_PRIVATE_KEY and
+#      TAURI_SIGNING_PRIVATE_KEY_PASSWORD
 #
 # Supply-chain hardening (ADR-030): the token is read-only unless a job
 # publishes; actions are pinned to commit SHAs (Dependabot keeps them
@@ -76,6 +79,20 @@ jobs:
             || { echo "tag $GITHUB_REF_NAME is not a semver version" >&2; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # before an hour of builds: without both halves no installed app could
+      # ever update
+      - name: Check the key for updates is there
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          test -n "$KEY" || { echo "the secret TAURI_SIGNING_PRIVATE_KEY is not set" >&2; exit 1; }
+          jq -e '.plugins.updater.pubkey | length > 0' desktop-tauri/src-tauri/tauri.conf.json \
+            || { echo "tauri.conf.json has no public key for updates" >&2; exit 1; }
+
   # build, install, smoke-test and upload on native runners; the same
   # workflow runs as a dry run on pull requests labeled release-check
   desktop:
@@ -84,6 +101,10 @@ jobs:
     uses: ./.github/workflows/desktop-bundles.yml
     with:
       version: ${{ needs.version.outputs.version }}
+      sign: true
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
 
   # for a computer without internet, or for a certain version: the installers
   # take it with LYCOSA_AGENT_FILE
@@ -128,6 +149,15 @@ jobs:
           path: artifacts
           pattern: installer-*
           merge-multiple: true
+
+      - name: Make the list for installed apps, with every signature checked
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          python3 -m venv venv
+          venv/bin/python -m pip install cryptography -c desktop-tauri/runtime/constraints.txt
+          venv/bin/python desktop-tauri/scripts/update_list.py "${VERSION#v}" artifacts
+          cat artifacts/latest.json
 
       - name: Check every installer is present, then checksum them
         env:
