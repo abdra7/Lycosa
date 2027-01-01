@@ -417,7 +417,7 @@ The same in every chat: *CLI* sessions, bots, groups of bots, and the agents of 
 - **Enter** sends, **Shift + Enter** makes a new line.
 - **A long pasted text becomes a small file** in the line where you paste it, from about 4,000
   characters on. Put the mouse on it for its size, click it to read or copy it, and write your
-  question around it. The model reads the text at exactly that place. One message can have
+  question around it. The model gets the whole text and knows where it belongs. One message can have
   200,000 characters, its pasted texts included, and 20 pasted texts. What is longer isn't cut: the
   box says so, and nothing is sent. Whether a model can read that much is up to the model.
 - **Your own messages** show bold text, lists, quotes and code, and keep your line breaks. The copy
