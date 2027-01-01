@@ -38,27 +38,31 @@ function whyNot(ask: Ask): string | null {
 /** The questions of all agents, one at a time, on every page (ADR-093). One that the user sees
  * in its chat has no card. `hidden`: those that he closed; they still wait. */
 export function AskCards({ asks, hidden, onHide }: { asks: Ask[]; hidden: ReadonlySet<string>; onHide: (id: string) => void }) {
+  const seen = useSeenQuestions();
+  const [at, setAt] = useState<string | null>(null);
+  const shown = asks.filter((a) => !seen.has(askId(a)) && !hidden.has(askId(a)));
+  const place = Math.max(0, shown.findIndex((a) => askId(a) === at));
+  const ask = shown[place];
+  // each card has its own clock, which starts with it
+  return ask ? <AskCard key={askId(ask)} ask={ask} shown={shown} place={place} setAt={setAt} onHide={onHide} /> : null;
+}
+
+function AskCard({ ask, shown, place, setAt, onHide }: { ask: Ask; shown: Ask[]; place: number; setAt: (id: string) => void; onHide: (id: string) => void }) {
   const queries = useQueryClient();
   const nav = useNav();
   const toast = useToast();
-  const seen = useSeenQuestions();
-  const [at, setAt] = useState<string | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
-  const shown = asks.filter((a) => !seen.has(askId(a)) && !hidden.has(askId(a)));
-  const now = useNow(shown.some((a) => a.expires_at));
-  const place = Math.max(0, shown.findIndex((a) => askId(a) === at));
-  const ask = shown[place];
-  if (!ask) return null;
+  const [busy, setBusy] = useState(false);
+  const now = useNow(!!ask.expires_at);
   const id = askId(ask);
   const p = ask.event.payload;
   const open = () => nav.open({ kind: ask.kind, place_id: ask.place_id, session_id: ask.chat_id });
   const decide = async (decision: "approve" | "reject", extra?: { remember: boolean }) => {
-    setBusy(id);
+    setBusy(true);
     try {
       await api.decideAgentApproval(ask.session_id, id, decision, extra);
       queries.setQueryData<Ask[]>(ASKS, (old) => old?.filter((a) => askId(a) !== id));
     } catch (e) { toast.show(friendly(e), "error"); } finally {
-      setBusy(null);
+      setBusy(false);
       // its chat may be open below, and shows the same question
       for (const key of [ASKS, ["agent"], ["cli"], ["bots"], ["agent-workflows"]]) void queries.invalidateQueries({ queryKey: key });
     }
@@ -75,14 +79,14 @@ export function AskCards({ asks, hidden, onHide }: { asks: Ask[]; hidden: Readon
   return <div className={shown.length > 1 ? "corner-stack" : undefined} role="region" aria-label="Waiting for you">
     {/* said once for each, and not again with every minute that passes */}
     <p className="unseen" aria-live="polite">{late ? null : `${ask.who} waits for you: ${question ? String(p["question"]) : CHANGES[String(p["tool"])] ?? toolName(p["tool"])}`}</p>
-    <CornerCard key={id} icon={ICONS[ask.kind]} who={who} late={late} left={late ? "ended" : left === null ? undefined : `${Math.ceil(left / 60_000)} min left`} onClose={() => onHide(id)}
+    <CornerCard icon={ICONS[ask.kind]} who={who} late={late} left={late ? "ended" : left === null ? undefined : `${Math.ceil(left / 60_000)} min left`} onClose={() => onHide(id)}
       actions={<>
         {late ? <Button variant="outlined" onClick={open}>Open the chat</Button>
           : question ? <Button onClick={open}>Answer</Button>
           : <>
-            {whole ? <Button disabled={busy === id} onClick={() => void decide("approve")}>Yes</Button> : <Button icon="view" onClick={open}>Look at it first</Button>}
-            <Button variant="outlined" disabled={busy === id} onClick={() => void decide("reject")}>No</Button>
-            {whole && always.length > 0 && <Button variant="outlined" disabled={busy === id} onClick={() => void decide("approve", { remember: true })}>Always for {always.map(ruleName).join(", ")}</Button>}
+            {whole ? <Button disabled={busy} onClick={() => void decide("approve")}>Yes</Button> : <Button icon="view" onClick={open}>Look at it first</Button>}
+            <Button variant="outlined" disabled={busy} onClick={() => void decide("reject")}>No</Button>
+            {whole && always.length > 0 && <Button variant="outlined" disabled={busy} onClick={() => void decide("approve", { remember: true })}>Always for {always.map(ruleName).join(", ")}</Button>}
           </>}
         {steps}
       </>}>

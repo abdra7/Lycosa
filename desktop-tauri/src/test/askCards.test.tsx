@@ -25,7 +25,8 @@ async function open(list: Ask[]) {
     .route("POST /api/v1/agent/sessions/:id/approvals/:approval", (_: unknown, [, approval]: string[]) => { state.list = state.list.filter((a) => a.event.payload["approval_id"] !== approval); return {}; });
   renderApp(fake);
   const user = userEvent.setup();
-  const region = await screen.findByRole("region", { name: "Waiting for you" });
+  await screen.findByRole("button", { name: "Nodes" });
+  const region = list.length ? await screen.findByRole("region", { name: "Waiting for you" }) : document.body;
   const card = () => within(screen.getByRole("region", { name: "Waiting for you" }));
   return { fake, user, state, region, card };
 }
@@ -44,6 +45,17 @@ describe("the card of a question", () => {
     expect(screen.queryByText(/for you$/)).not.toBeInTheDocument();
   });
 
+  it("counts the minutes from when it comes, also in an app that is open for hours", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { fake, state } = await open([]);
+      await act(() => vi.advanceTimersByTimeAsync(3 * 60 * 60_000));
+      state.list = [{ ...COMMAND, expires_at: at(9.9) }];
+      act(() => fake.emit("lycosa://events", { type: "event", event: { type: "asks.changed", ts: "", data: {} } }));
+      expect((await screen.findByText(/min left$/)).textContent).toBe("10 min left");
+    } finally { vi.useRealTimers(); }
+  });
+
   it("comes with the event, and goes when it was answered in the chat", async () => {
     const { fake, state, card } = await open([COMMAND]);
     state.list = [COMMAND, SEND];
@@ -52,7 +64,7 @@ describe("the card of a question", () => {
     expect(screen.getByRole("button", { name: "2 wait for you" })).toBeInTheDocument();
     state.list = [SEND]; // a yes in the chat of the first one
     act(() => fake.emit("lycosa://events", { type: "event", event: { type: "asks.changed", ts: "", data: {} } }));
-    expect(await card().findByText("Report Bot")).toBeInTheDocument();
+    await waitFor(() => expect(card().getByText("Report Bot")).toBeInTheDocument());
     expect(screen.queryByText("npm run build", { exact: false })).not.toBeInTheDocument();
   });
 
