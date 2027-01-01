@@ -30,6 +30,7 @@ from app.llm.types import (
     LLMRequest,
     LLMResponse,
     ModelInfo,
+    ProviderCommand,
     StreamEvent,
     StreamEventType,
     ToolCall,
@@ -179,6 +180,14 @@ class LLMAdapter(ABC):
 
     @abstractmethod
     async def list_models(self, conn: Connection) -> list[ModelInfo]: ...
+
+    async def commands(self, conn: Connection) -> list[ProviderCommand]:
+        """The provider's own commands for "/" in a chat (ADR-091): only what it reports
+        itself. Nearly all have none."""
+        return []
+
+    async def run_command(self, conn: Connection, name: str) -> str:
+        raise UnsupportedCapabilityError(provider=self.provider)
 
     async def health_check(self, conn: Connection) -> HealthStatus:
         """A real, authenticated, token-free call (model listing by default)."""

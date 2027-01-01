@@ -400,6 +400,22 @@ async def test_models_and_effort_are_for_the_owner(record) -> None:
     assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
 
 
+async def test_a_command_of_claude_code_is_run_by_it_and_names_nobody(record, monkeypatch) -> None:
+    async with client_for(runtime()) as client:
+        offered = await client.get("/claude/commands", headers=headers())
+        usage = await client.post("/claude/commands/usage", headers=headers())
+        # it has this one, but Lycosa doesn't offer it: nobody saw that it does something
+        unknown = await client.post("/claude/commands/context", headers=headers())
+        other = await client.post("/claude/commands/usage", headers=headers("x@example.com"))
+        monkeypatch.setenv("FAKE_CLAUDE_MODE", "no_commands")
+        none = await client.get("/claude/commands", headers=headers())
+        gone = await client.post("/claude/commands/usage", headers=headers())
+    assert offered.json() == {"commands": [{"name": "usage", "description": "Show plan limits"}]}
+    assert usage.json() == {"text": "Current session: 27% used (…)"}
+    assert (unknown.status_code, other.status_code, gone.status_code) == (404, 403, 404)
+    assert none.json() == {"commands": []}
+
+
 async def test_disabled_runtime(record) -> None:
     async with client_for(None) as client:
         status = await client.get("/claude/status", headers=headers())

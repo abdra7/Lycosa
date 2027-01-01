@@ -9,7 +9,7 @@ import uuid
 from collections.abc import AsyncIterator
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from fastapi.responses import StreamingResponse
 from pydantic import BeforeValidator, ValidationError
 from sqlalchemy import select
@@ -35,11 +35,12 @@ from app.llm.accounts import (
     usable_accounts,
     visible_accounts,
 )
-from app.llm.adapters.base import health_from_error
+from app.llm.adapters.base import LLMAdapter, health_from_error
 from app.llm.adapters.claude_subscription import ClaudeSubscriptionAdapter
 from app.llm.errors import LLMError
+from app.llm.http import Connection
 from app.llm.spec import BILLING_LABELS, FREE_MAY_TRAIN_LABEL, AuthMethod
-from app.llm.types import LLMRequest, Message
+from app.llm.types import LLMRequest, Message, ProviderCommand
 from app.llm.usage_summary import summarize
 from app.models.llm import LLMProviderAccount, LLMRoutingPolicy, LLMUsage
 from app.models.node import Node
@@ -55,6 +56,7 @@ from app.schemas.llm import (
     ChatRequest,
     ChatResponse,
     ClaudeNodeOut,
+    CommandSaid,
     HealthOut,
     LLMTarget,
     ModelListOut,
@@ -354,6 +356,40 @@ async def account_models(
         await db.commit()
         raise
     return ModelListOut(models=[_model_out(account, m) for m in models])
+
+
+@router.get("/accounts/{account_id}/commands", response_model=list[ProviderCommand])
+async def account_commands(
+    account_id: uuid.UUID, principal: OperatorDep, db: DbDep
+) -> list[ProviderCommand]:
+    """The provider's own commands for "/" in a chat with this account: what it says itself
+    that it has (ADR-091)."""
+    adapter, conn = await _asked(db, principal, account_id)
+    return await adapter.commands(conn)
+
+
+@router.post("/accounts/{account_id}/commands/{name}", response_model=CommandSaid)
+async def run_account_command(
+    account_id: uuid.UUID,
+    name: Annotated[str, Path(pattern=r"^[a-z][a-z0-9-]{0,39}$")],
+    principal: OperatorDep,
+    db: DbDep,
+) -> CommandSaid:
+    """One of them, done by the provider's own program. No model gets it."""
+    adapter, conn = await _asked(db, principal, account_id)
+    return CommandSaid(text=await adapter.run_command(conn, name))
+
+
+async def _asked(
+    db: AsyncSession, principal: Principal, account_id: uuid.UUID
+) -> tuple[LLMAdapter, Connection]:
+    try:
+        account = await require_account(db, _actor(principal), account_id, "use")
+        conn = await connection_for(db, account)
+    except AccountError as exc:
+        raise _http(exc) from None
+    await db.commit()  # its program can take seconds
+    return catalog.get(account.provider), conn
 
 
 def _model_out(account: LLMProviderAccount, model) -> ModelOut:

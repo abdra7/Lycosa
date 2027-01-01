@@ -21,6 +21,12 @@ LEVELS = ["low", "medium", "high", "xhigh", "max"]
 def control(args: list[str]) -> None:
     """The answer to `initialize`, as Claude Code 2.1.358 gives it (shortened)."""
     request = json.loads(sys.stdin.readline())
+    if request.get("type") == "user":
+        said = request["message"]["content"]
+        emit({"type": "system", "subtype": "init", "slash_commands": ["usage", "context"]})
+        text = "Current session: 27% used (owner@example.com)" if said == "/usage" else "?"
+        emit({"type": "result", "subtype": "success", "num_turns": 0, "result": text})
+        return
     if RECORD:
         with open(RECORD, "w", encoding="utf-8") as fh:
             json.dump({"argv": args, "request": request}, fh)
@@ -51,6 +57,12 @@ def control(args: list[str]) -> None:
                         {"value": "--dangerous", "resolvedModel": "x"},
                         "not a model",
                     ],
+                    "commands": [
+                        {"name": "usage", "description": "Show plan limits", "argumentHint": ""},
+                        {"name": "context", "description": "Show context", "argumentHint": ""},
+                    ]
+                    if MODE != "no_commands"
+                    else [],
                     "account": {"email": "owner@example.com", "organization": "org-secret"},
                 },
             },

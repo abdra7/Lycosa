@@ -41,6 +41,13 @@ class ImagePart(BaseModel):
 ContentPart = Annotated[TextPart | ImagePart, Field(discriminator="type")]
 
 
+class ProviderCommand(BaseModel):
+    """One of a provider's own commands for "/" in a chat (ADR-091)."""
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")
+    description: str = Field(default="", max_length=200)
+
+
 class ToolCall(BaseModel):
     """A complete tool invocation requested by the model. Lycosa does not run
     tools itself; callers receive the call and decide what to do with it."""

@@ -268,6 +268,22 @@ def create_app(
         """The models and effort levels that Claude Code offers here."""
         return await claude_for(x_lycosa_owner).models()
 
+    @app.get("/claude/commands", dependencies=[Depends(check_token)])
+    async def claude_commands(
+        x_lycosa_owner: Annotated[str | None, Header()] = None,
+    ) -> dict[str, Any]:
+        """Claude Code's own commands that Lycosa offers here."""
+        return {"commands": await claude_for(x_lycosa_owner).commands()}
+
+    @app.post("/claude/commands/{name}", dependencies=[Depends(check_token)])
+    async def claude_command(
+        name: str, x_lycosa_owner: Annotated[str | None, Header()] = None
+    ) -> dict[str, Any]:
+        said = await claude_for(x_lycosa_owner).command(name)
+        if said is None:
+            raise HTTPException(404, "Claude Code on this computer doesn't have this command")
+        return {"text": said}
+
     @app.post("/claude/complete", dependencies=[Depends(check_token)])
     async def claude_complete(
         body: ClaudeCompleteRequest,

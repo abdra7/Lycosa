@@ -20,7 +20,7 @@ from collections.abc import Collection, Sequence
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -72,6 +72,7 @@ from app.schemas.waiting import WaitingOut
 from app.services import (
     attachments,
     chat_history,
+    chat_search,
     message_pictures,
     node_models,
     picture_readers,
@@ -996,6 +997,17 @@ async def _with_history(
         else:
             note = chat_history.NOT_SENT
     return chat_history.as_prompt(chat_history.newest(said), prompt, note, pasted)
+
+
+@router.get("/search", response_model=list[chat_search.Found])
+async def search_chats(
+    q: Annotated[str, Query(min_length=2, max_length=200)], db: DbDep, principal: OperatorDep
+) -> list[chat_search.Found]:
+    """The newest messages in the user's own chats that have all these words."""
+    if not q.strip():
+        return []
+    owner = (principal.type, principal.id)
+    return await chat_search.find(db, _owned_workspaces(principal), owner, q)
 
 
 @router.get("/attachments/{attachment_id}", response_model=AttachmentOut)

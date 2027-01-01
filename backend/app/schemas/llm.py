@@ -157,6 +157,10 @@ class ModelOut(BaseModel):
     effort_levels: list[Effort] = []  # how much it can be told to think
 
 
+class CommandSaid(BaseModel):
+    text: str
+
+
 class ModelListOut(BaseModel):
     models: list[ModelOut]
     errors: list[dict[str, str]] = []  # per-account discovery failures (public messages)
