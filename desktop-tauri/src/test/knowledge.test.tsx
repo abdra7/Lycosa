@@ -22,47 +22,48 @@ const setup = async (documents: Record<string, unknown[]> = { c1: [guide], c2: [
   await openPage("Knowledge");
   return { fake, user: userEvent.setup() };
 };
-const card = async (name: string) => (await screen.findByRole("button", { name })).closest("li")!;
-const fact = (name: string) => screen.getByText(name).nextElementSibling;
+const row = (name: string) => screen.findByRole("button", { name: new RegExp(`^${name}`) });
+const list = () => within(screen.getByRole("navigation", { name: "Collections" }));
+const does = async (user: ReturnType<typeof userEvent.setup>, name: string, what: string) => { await user.click(await screen.findByRole("button", { name: `Actions for ${name}` })); await user.click(screen.getByRole("menuitem", { name: what })); };
 
 describe("the Knowledge page", () => {
   it("opens the first collection, and shows what each one has", async () => {
     await setup();
     expect(await screen.findByRole("heading", { name: "docs" })).toBeInTheDocument();
     expect(await screen.findByText("guide.pdf")).toBeInTheDocument();
-    expect(within(await card("docs")).getByText("1 document")).toBeInTheDocument();
-    expect(within(await card("store")).getByText("0 documents")).toBeInTheDocument();
-    expect(fact("Type")).toHaveTextContent("Keyword search");
-    expect(fact("Status")).toHaveTextContent("Ready");
+    expect(await row("docs")).toHaveAccessibleDescription("1 document");
+    expect(await row("store")).toHaveAccessibleDescription("0 documents");
+    expect(screen.getByRole("heading", { name: "docs" }).parentElement).toHaveTextContent("Ready");
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Show the cards/ }));
+    expect(screen.getByRole("region", { name: "This collection" })).toHaveTextContent("Documents1Chunks4Finds byKeyword search");
   });
 
   it("says nothing about a number that an older controller doesn't send", async () => {
     await setup(undefined, [{ id: "c1", name: "docs", embedding_backend: "hashing" }]);
-    expect(within(await card("docs")).queryByText(/document/)).not.toBeInTheDocument();
+    expect(await row("docs")).not.toHaveAccessibleDescription(/document/);
   });
 
   it("opens a collection with the keyboard, like with the mouse", async () => {
     const { user } = await setup();
-    (await screen.findByRole("button", { name: "store" })).focus();
+    (await row("store")).focus();
     await user.keyboard("{Enter}");
     expect(await screen.findByRole("heading", { name: "No documents in this collection" })).toBeInTheDocument();
-    expect(fact("Type")).toHaveTextContent("Semantic search");
-    expect(fact("Status")).toHaveTextContent("Empty");
+    expect(screen.getByRole("heading", { name: "store" }).parentElement).toHaveTextContent("Empty");
     expect(screen.getByRole("button", { name: "Choose files" })).toBeEnabled();
   });
 
   it("names the documents that couldn't be read in the status", async () => {
     await setup({ c1: [guide, { ...guide, id: "d2", filename: "old.doc", status: "failed", error: "Save it as .docx" }] });
-    expect(await screen.findByText("Save it as .docx")).toBeInTheDocument();
-    expect(fact("Status")).toHaveTextContent("1 of 2 not read");
+    expect(await screen.findByText(/Save it as \.docx/)).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "docs" }).parentElement).toHaveTextContent("1 of 2 not read");
   });
 
   it("finds a collection by its name or description", async () => {
     const { user } = await setup();
     const find = await screen.findByLabelText("Search collections");
     await user.type(find, "SHOP");
-    expect(screen.getByRole("button", { name: "store" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "docs" })).not.toBeInTheDocument();
+    expect(list().getByRole("button", { name: /^store/ })).toBeInTheDocument();
+    expect(list().queryByRole("button", { name: /^docs/ })).not.toBeInTheDocument();
     // what is open stays open: a search isn't a choice
     expect(screen.getByRole("heading", { name: "docs" })).toBeInTheDocument();
     await user.clear(find);
@@ -72,7 +73,7 @@ describe("the Knowledge page", () => {
 
   it("changes a description, and says why the name stays", async () => {
     const { fake, user } = await setup();
-    await user.click(await screen.findByRole("button", { name: "Change the description of docs" }));
+    await does(user, "docs", "Change the description…");
     const dialog = screen.getByRole("dialog", { name: "docs" });
     expect(dialog).toHaveTextContent("The name stays");
     const box = within(dialog).getByLabelText("Description");
@@ -85,7 +86,7 @@ describe("the Knowledge page", () => {
 
   it("asks before it deletes a collection", async () => {
     const { fake, user } = await setup();
-    await user.click(await screen.findByRole("button", { name: "Delete store" }));
+    await does(user, "store", "Delete…");
     expect(fake.apiCall("DELETE", "/api/v1/knowledge/collections/c2")).toHaveLength(0);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     await waitFor(() => expect(fake.apiCall("DELETE", "/api/v1/knowledge/collections/c2")).toHaveLength(1));
@@ -93,7 +94,8 @@ describe("the Knowledge page", () => {
 
   it("tries a question in all collections, with as many results as chosen", async () => {
     const { fake, user } = await setup();
-    const retrieve = await screen.findByRole("button", { name: "Retrieve" });
+    await user.click(await screen.findByRole("tab", { name: "Try a question" }));
+    const retrieve = screen.getByRole("button", { name: "Retrieve" });
     expect(retrieve).toBeDisabled();
     expect(screen.getByText("The passages appear here.")).toBeInTheDocument();
     await user.click(screen.getByLabelText("Only in docs"));

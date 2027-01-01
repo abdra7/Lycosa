@@ -66,7 +66,7 @@ describe("session-driven root (start or connection → shell)", () => {
     await user.type(await screen.findByLabelText("Email"), "admin@lycosa.local");
     await user.type(screen.getByLabelText("Password"), "pw");
     await user.click(screen.getByRole("button", { name: "Connect" }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
     expect(fake.called("session_add_profile")[0]!.args).toMatchObject({ baseUrl: "http://localhost:8000", email: "admin@lycosa.local", password: "pw" });
   });
 
@@ -96,7 +96,7 @@ describe("session-driven root (start or connection → shell)", () => {
     expect(screen.getByRole("progressbar", { name: "Starting Lycosa" })).toHaveAttribute("aria-valuenow", "60");
     expect(document.querySelector(".waiting-web")).toBe(web); // the same web, it doesn't begin again
     act(() => fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "running", enabled: true, apiUrl: HERE.baseUrl }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
     expect(fake.called("standalone_sign_in")).toHaveLength(1);
   });
 
@@ -140,7 +140,7 @@ describe("session-driven root (start or connection → shell)", () => {
     await user.type(screen.getByLabelText("Email"), "admin@lycosa.local");
     await user.type(screen.getByLabelText("Password"), "pw");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
   });
 
   it("offers a retry when the saved controller is unreachable", async () => {
@@ -173,7 +173,7 @@ describe("session-driven root (start or connection → shell)", () => {
     expect(await screen.findByText("Starting PostgreSQL")).toBeInTheDocument();
     fake.on("session_restore", session({ profiles: local }));
     act(() => fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "running", enabled: true, apiUrl: "http://127.0.0.1:18000" }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
     expect(fake.called("standalone_sign_in")).toHaveLength(0);
   });
 
@@ -193,7 +193,7 @@ describe("session-driven root (start or connection → shell)", () => {
     const again = make().on("session_restore", session({ principal: null, profiles: [HERE] }));
     renderApp(again);
     await user.click(await screen.findByRole("button", { name: "Sign in to this computer" }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
     expect(again.called("standalone_sign_in")).toHaveLength(1);
   });
 });
@@ -214,7 +214,7 @@ describe("shell", () => {
   it("follows the live event stream and raises alerts", async () => {
     const fake = signedIn();
     renderApp(fake);
-    await screen.findByRole("heading", { name: "Nodes" });
+    await screen.findByRole("heading", { name: "Nodes", level: 1 });
     await waitFor(() => expect(fake.called("events_start")).toHaveLength(1));
     await userEvent.setup().click(screen.getByRole("button", { name: /Show the cards at the right/ }));
     act(() => fake.emit("lycosa://events", { type: "status", connected: true }));

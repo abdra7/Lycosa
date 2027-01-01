@@ -8,10 +8,10 @@ export function statusColor(status: string): string {
     case "embedded":
     case "running":
       return "var(--success)";
-    case "offline":
     case "failed":
     case "error":
       return "var(--error)";
+    case "offline": // switched off is no fault
     case "skipped":
       return "var(--text-2)";
     default:

@@ -22,7 +22,6 @@ import { groupChanged } from "../bots/groups/useGroup";
 import { KnowledgeScreen } from "../knowledge/KnowledgeScreen";
 import { ProvidersScreen } from "../llm/ProvidersScreen";
 import { LocalControllerScreen } from "../local/LocalControllerScreen";
-import { NodeDetail } from "../nodes/NodeDetail";
 import { NodesScreen } from "../nodes/NodesScreen";
 import { AboutScreen } from "../settings/AboutScreen";
 import { AppearanceScreen } from "../settings/AppearanceScreen";
@@ -160,7 +159,7 @@ function useSettingsWay() {
 
 function Content() {
   const nav = useNav();
-  if (nav.view?.kind === "node") return <NodeDetail nodeId={nav.view.nodeId} />;
+  if (nav.view?.kind === "node") return <NodesScreen nodeId={nav.view.nodeId} />;
   if (nav.view?.kind === "run") return <RunView {...nav.view} />;
   switch (nav.section) {
     case "nodes":

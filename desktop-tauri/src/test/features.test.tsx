@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { displayPath } from "../api/format";
 import { OPERATOR, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
 import { HARDWARE, recommendations } from "./hwFixtures";
-import { openPage, renderApp } from "./render";
+import { openPage, openNode, renderApp } from "./render";
 
 const NODE = {
   id: "n1",
@@ -34,8 +34,9 @@ describe("nodes", () => {
       .route("GET /api/v1/nodes/:id", NODE)
       .route("GET /api/v1/nodes/:id/hardware", HARDWARE)
       .route("GET /api/v1/nodes/:id/recommendations", recommendations());
+    localStorage.setItem("lycosa_nodes_list", "1");
     renderApp(fake);
-    const row = (await screen.findByText("gpu-box")).closest("tr")!;
+    const row = (await screen.findByRole("cell", { name: "gpu-box" })).closest("tr")!;
     expect(within(row).getByText("ai_compute (82%)")).toBeInTheDocument();
     expect(within(row).getByText("12%")).toBeInTheDocument();
     await userEvent.setup().click(row);
@@ -58,7 +59,7 @@ describe("nodes", () => {
       .on("open_official_link", true);
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByText("gpu-box"));
+    await openNode("gpu-box");
     await user.click(await screen.findByRole("button", { name: "Save" }));
     await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/nodes/n1")[0]!.body).toEqual({ role: "ai_compute" }));
     expect(await screen.findByText("Role set to ai_compute")).toBeInTheDocument();
@@ -81,7 +82,7 @@ describe("nodes", () => {
       .route("DELETE /api/v1/nodes/:id", null);
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByText("gpu-box"));
+    await openNode("gpu-box");
     await user.click(await screen.findByRole("button", { name: "Delete node" }));
     expect(screen.getByRole("dialog", { name: "Delete gpu-box?" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Delete" }));
@@ -92,7 +93,7 @@ describe("nodes", () => {
   it("operators get no add or delete controls", async () => {
     const fake = signedIn(OPERATOR).route("GET /api/v1/nodes", [NODE]);
     renderApp(fake);
-    await screen.findByText("gpu-box");
+    await within(await screen.findByRole("navigation", { name: "Nodes" })).findByRole("button", { name: "gpu-box" });
     expect(screen.queryByRole("button", { name: "Add node" })).not.toBeInTheDocument();
   });
 
@@ -104,10 +105,12 @@ describe("nodes", () => {
         { name: "laptop", address: "10.0.0.9", port: 8010, version: null },
       ]);
     renderApp(fake);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Scan" }));
-    expect(await screen.findByText("registered — click for details & model setup")).toBeInTheDocument();
-    expect(screen.getByText("not registered — click to add a node key")).toBeInTheDocument();
-    expect(screen.getByText("10.0.0.7:8010 · v0.5.0")).toBeInTheDocument();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Find on the network" }));
+    const found = await screen.findByRole("region", { name: "Found on the network" });
+    expect(within(found).getByText("10.0.0.7:8010 · v0.5.0 · is one of your nodes")).toBeInTheDocument();
+    expect(within(found).getByText("10.0.0.9:8010 · not registered")).toBeInTheDocument();
+    await userEvent.setup().click(within(found).getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
   it("explains a failed scan", async () => {
@@ -115,7 +118,7 @@ describe("nodes", () => {
       throw { kind: "internal", message: "LAN scan failed: no interfaces" };
     });
     renderApp(fake);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Scan" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Find on the network" }));
     expect(await screen.findByText(/no interfaces — mDNS needs UDP 5353/)).toBeInTheDocument();
   });
 
@@ -192,6 +195,7 @@ describe("nodes", () => {
       .route("GET /api/v1/nodes/:id", cut)
       .route("GET /api/v1/nodes/:id/hardware", HARDWARE)
       .route("GET /api/v1/nodes/:id/recommendations", recommendations());
+    localStorage.setItem("lycosa_nodes_list", "1");
     renderApp(fake);
     expect(await screen.findByText(/online, but it can't receive tasks\. gpu-box refused the connection/)).toBeInTheDocument();
     const cell = await screen.findByRole("cell", { name: "gpu-box" });
@@ -285,16 +289,16 @@ describe("knowledge", () => {
       .route("POST /api/v1/knowledge/retrieve", { chunks: [{ text: "Reset the router", source: "guide.pdf", collection: "docs", score: 0.91 }] });
     renderApp(fake);
     await go("Knowledge");
-    expect(await screen.findByText("Manuals · keyword search")).toBeInTheDocument();
+    expect(await screen.findByText("1 document · Manuals")).toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "docs" }));
-    expect(await screen.findByText("4 chunks · 2.0 KB")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Upload documents" }));
+    expect(screen.getByText("2.0 KB · 4 chunks")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add files" }));
     const results = await screen.findByRole("alert");
     expect(within(results).getByText("1 of 3 documents added")).toBeInTheDocument();
     expect(results).toHaveTextContent("sheet.xlsx: contained no extractable text");
     expect(results).toHaveTextContent("huge.pdf: the file is 90 MB; uploads are limited to 64 MB");
     expect(fake.called("knowledge_upload")[0]!.args).toEqual({ collectionId: "c1" });
+    await user.click(screen.getByRole("tab", { name: "Try a question" }));
     await user.type(screen.getByLabelText("Query"), "router");
     await user.click(screen.getByRole("button", { name: "Retrieve" }));
     expect(await screen.findByText("Reset the router")).toBeInTheDocument();
@@ -331,8 +335,8 @@ describe("upload results", () => {
     renderApp(fake);
     await go("Knowledge");
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "docs" }));
-    await user.click(screen.getByRole("button", { name: "Upload documents" }));
+    await screen.findByRole("heading", { name: "docs" });
+    await user.click(screen.getByRole("button", { name: "Add files" }));
     return user;
   };
 
@@ -352,7 +356,7 @@ describe("upload results", () => {
     expect(await screen.findByText("notes.md: embedded as 2 chunks")).toBeInTheDocument();
     cleanup();
     await open(null);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Upload documents" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add files" })).toBeEnabled());
     expect(screen.queryByRole("button", { name: "Dismiss upload results" })).not.toBeInTheDocument();
   });
 });

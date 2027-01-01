@@ -1,0 +1,23 @@
+/* The page Nodes (mockup 10) */
+.graph-canvas { position: relative; flex: none; height: clamp(300px, 52vh, 520px); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; background: radial-gradient(var(--canvas-dots) 1.1px, transparent 1.2px) 0 0 / 22px 22px, var(--glass); touch-action: none; cursor: grab; }
+.graph-canvas.full { position: fixed; z-index: 47; inset: 46px 0 0; height: auto; border-radius: 0; border-width: 1px 0 0; background-color: var(--bg); }
+.graph-canvas > svg { display: block; width: 100%; height: 100%; }
+.graph-canvas line { stroke: color-mix(in srgb, var(--link) 55%, transparent); stroke-width: 2; }
+.graph-canvas line.off { stroke: color-mix(in srgb, var(--text-2) 45%, transparent); stroke-dasharray: 5 7; }
+.graph-ring { fill: var(--popup); stroke-width: 2.5; }
+.graph-icon { color: var(--text); }
+.graph-node { cursor: pointer; }
+.graph-node:hover .graph-ring { fill: var(--popup-hover); }
+.graph-canvas text { text-anchor: middle; fill: var(--text-2); font-size: 12px; }
+.graph-canvas text.graph-name { fill: var(--text); font-size: 13.5px; font-weight: 600; }
+.graph-zoom { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; padding: 4px; border: 1px solid var(--line); border-radius: 14px; background: var(--popup); }
+.numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin: 0; }
+.numbers > div { display: flex; flex-direction: column; padding: 14px 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--glass); min-width: 0; }
+.numbers dd { order: -1; margin: 0; font-size: 22px; font-weight: 650; }
+.numbers small { font-size: 13px; font-weight: 400; color: var(--text-2); }
+.numbers dt { font-size: 12.5px; color: var(--text-2); overflow-wrap: anywhere; }
+.table-card { padding: 4px 8px; overflow: auto; }
+.table-card .table tr:last-child td { border-bottom: 0; }
+.found { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; max-height: 220px; overflow: auto; }
+.found li { display: flex; align-items: center; gap: 10px; padding: 6px 2px; }
+.found li > span { display: flex; }

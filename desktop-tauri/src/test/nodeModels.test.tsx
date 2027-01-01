@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_CLI_SETTINGS, type CliSession } from "../api/cli";
 import type { NodeModels } from "../api/types";
 import { apiError, signedIn } from "./fakeTransport";
-import { renderApp } from "./render";
+import { openNode, renderApp } from "./render";
 
 const model = (name: string, more = {}) => ({ name, can_chat: true, tools: false, vision: false, thinking: false, remote: false, size_gb: null, context_length: null, parameters: null, quantization: null, ...more });
 const MODELS: NodeModels = {
@@ -102,7 +102,7 @@ describe("the node page", () => {
       });
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByText("Laptop"));
+    await openNode("Laptop");
     const row = within(await screen.findByTestId("installed-small:1b"));
     expect(row.getByText("tools")).toBeInTheDocument();
     expect(within(screen.getByTestId("installed-embed")).getByText("can't answer prompts")).toBeInTheDocument();
@@ -121,7 +121,7 @@ describe("the node page", () => {
   it("says so when the default is gone or there is no model", async () => {
     const fake = setup().route("GET /api/v1/nodes/:id/models", { ...MODELS, default_model: { runtime: "ollama", name: "gone:7b" } });
     renderApp(fake);
-    await userEvent.setup().click(await screen.findByText("Laptop"));
+    await openNode("Laptop");
     expect(await screen.findByText(/gone:7b is no longer on this computer/)).toBeInTheDocument();
   });
 });
@@ -167,7 +167,7 @@ describe("more programs than Ollama on one computer", () => {
     const fake = setup().route("GET /api/v1/nodes/:id/models", both);
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByText("Laptop"));
+    await openNode("Laptop");
     expect(await screen.findByText("Ollama 0.32.6")).toBeInTheDocument();
     expect(screen.getByText("LM Studio isn't answering. Start it there, then try again.")).toBeInTheDocument();
     expect(screen.getByText("LiteLLM can send your prompts to other companies.")).toBeInTheDocument();
@@ -179,7 +179,7 @@ describe("more programs than Ollama on one computer", () => {
   it("says why there is no model yet", async () => {
     const fake = setup().route("GET /api/v1/nodes/:id/models", { ...both, used_when_blank: null, runtimes: [{ name: "jan", label: "Jan", version: null, answering: false, message: "Jan asks for a key.", models: [] }] });
     renderApp(fake);
-    await userEvent.setup().click(await screen.findByText("Laptop"));
+    await openNode("Laptop");
     expect(await screen.findByText("Jan asks for a key.")).toBeInTheDocument();
     expect(screen.getByText(/No local model found here yet/)).toBeInTheDocument();
   });

@@ -29,7 +29,8 @@
 .shell.bar-open .second-panel.over { left: 248px; }
 .panel-page { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
 .panel-top { display: flex; align-items: flex-start; gap: 6px; }
-.panel-head { flex: 1; min-width: 0; padding: 2px 4px 0; }
+.panel-head { flex: none; min-width: 0; padding: 2px 4px 0; }
+.panel-top > .panel-head { flex: 1; }
 .panel-head h2 { font-size: 14px; }
 .panel-new { flex: none; width: 100%; }
 .panel-back { display: flex; align-items: center; gap: 6px; align-self: flex-start; padding: 5px 8px 5px 4px; border: 0; border-radius: 8px; background: none; color: var(--text-2); font-size: 13px; cursor: pointer; }
@@ -57,6 +58,26 @@
 .panel-fold svg { transform: rotate(-90deg); transition: transform var(--fast) var(--ease); }
 .panel-fold[aria-expanded="true"] svg { transform: none; }
 .panel-none { padding: 10px 8px; }
+
+/* the middle of a page that is read and not written in: at most 860 wide */
+.page-middle { max-width: 860px; margin: 0 auto; padding: 22px 28px 28px; display: flex; flex-direction: column; gap: 16px; }
+.page-middle.wide { max-width: 1160px; }
+.page-middle > * { min-width: 0; }
+.page-top { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 16px; }
+.page-top > .grow { flex: 1 1 280px; min-width: 0; }
+.page-top p { margin: 3px 0 0; overflow-wrap: anywhere; }
+.page-name { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.page-name h1 { overflow-wrap: anywhere; }
+.page-deeds { display: flex; align-items: center; gap: 8px; }
+.tabs-row { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.tabs { display: flex; flex-wrap: wrap; gap: 8px; flex: 1; }
+.tabs button { height: 34px; padding: 0 15px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--text-2); font-size: 13px; cursor: pointer; }
+.tabs button:hover { color: var(--text); border-color: var(--text-2); }
+.tabs button[aria-selected="true"] { border-color: transparent; background: var(--chosen); color: var(--text); font-weight: 600; }
+.tabs-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.empty-card { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 46px 24px; text-align: center; }
+.empty-card > svg { color: var(--text-2); }
+.empty-card .btn { margin-top: 8px; }
 
 /* the cards at the right */
 .right-cards { grid-area: 2 / 4; width: 296px; min-height: 0; overflow: auto; margin: 14px 16px 14px 0; display: flex; flex-direction: column; gap: 14px; }

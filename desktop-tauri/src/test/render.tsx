@@ -27,6 +27,12 @@ export async function openSteps(place: HTMLElement) {
   for (let next = closed(); next; next = closed()) await user.click(next);
 }
 
+/** A computer, from the list beside the page. */
+export async function openNode(name: string) {
+  const list = await screen.findByRole("navigation", { name: "Nodes" });
+  await userEvent.setup().click(await within(list).findByRole("button", { name: new RegExp(`^${name}`) }));
+}
+
 const IN_SETTINGS = ["Usage", "Appearance", "About", "Providers", "Admin", "This computer"];
 
 /** Open a page through the menu, as a user does. */

@@ -1,18 +1,22 @@
-import { useId, useState } from "react";
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
-import { chunksLabel, searchKind, statusColor } from "../../api/format";
+import { capitalize, chunksLabel, searchKind } from "../../api/format";
 import { useCollections, useDocuments } from "../../api/queries";
 import type { CollectionInfo, DocumentInfo, RetrievedChunk, UploadOutcome } from "../../api/types";
 import { Icon } from "../../components/icons";
+import { MenuButton, type MenuItem } from "../../components/menu";
+import { PageHeader, Tabs } from "../../components/page";
+import { PanelGroup, PanelHead, PanelRow, PanelSearch } from "../../components/panel";
 import { Button, Chip, Dialog, IconButton, Spinner, TextField, useConfirm } from "../../components/ui";
 import { useToast } from "../../state/toast";
+import { fitsWords } from "../settings/pages";
+import { SecondPanel, SideCards, useChosen } from "../shell/slots";
 import "../../styles/knowledge.css";
 
 const documentsLabel = (n: number) => `${n} document${n === 1 ? "" : "s"}`;
-const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function KnowledgeScreen() {
   const collections = useCollections();
@@ -27,8 +31,9 @@ export function KnowledgeScreen() {
   const all = collections.data ?? [];
   // the first one is open until another is chosen, also after the open one is deleted
   const open = all.find((c) => c.id === chosen) ?? all[0];
-  const words = find.trim().toLowerCase();
-  const shown = all.filter((c) => `${c.name} ${c.description ?? ""}`.toLowerCase().includes(words));
+  const shown = all.filter((c) => fitsWords(find, c.name, c.description ?? ""));
+  const chosenNow = useChosen();
+  const choose = (id: string) => { setChosen(id); chosenNow(); };
 
   const remove = async ({ id, name }: CollectionInfo) => {
     const ok = await confirm({
@@ -47,78 +52,46 @@ export function KnowledgeScreen() {
     }
   };
 
+  const deedsOf = (c: CollectionInfo): MenuItem[] => [
+    { icon: "pen", label: "Change the description…", run: () => setDescribing(c) },
+    { icon: "delete", label: "Delete…", run: () => void remove(c), danger: true },
+  ];
+
   return (
-    <div className="kn">
-      <section className="kn-side" aria-label="Collections">
-        <div className="row wrap">
-          <h2>Collections</h2>
-          <span className="spacer" />
-          <Button variant="outlined" icon="add" onClick={() => setCreating(true)}>
-            New collection
-          </Button>
-        </div>
-        {all.length > 0 && (
-          <div className="kn-find">
-            <Icon name="search" size={18} />
-            <input type="search" aria-label="Search collections" placeholder="Search collections…" value={find} onChange={(e) => setFind(e.target.value)} />
-          </div>
-        )}
-        {collections.isPending ? (
-          <Spinner />
-        ) : collections.isError ? (
-          <p className="error-text">Failed: {friendly(collections.error)}</p>
-        ) : all.length === 0 ? (
-          <p className="muted">No collections yet.</p>
-        ) : shown.length === 0 ? (
-          <p className="muted" role="status">
-            No collection has “{find.trim()}” in its name or description.
-          </p>
-        ) : (
-          <ul className="kn-list">
-            {shown.map((c) => (
-              <li key={c.id} className={`kn-item ${c === open ? "open" : ""}`}>
-                <Icon name="folder" />
-                <div className="grow">
-                  <button type="button" className="kn-open" aria-pressed={c === open} onClick={() => setChosen(c.id)}>
-                    {c.name}
-                  </button>
-                  <div className="kn-about">{[c.description || null, searchKind(c.embedding_backend)].filter(Boolean).join(" · ")}</div>
-                  <div className="kn-foot">
-                    {c.document_count !== undefined && <Chip small>{documentsLabel(c.document_count)}</Chip>}
-                    <span className="spacer" />
-                    <IconButton icon="pen" label={`Change the description of ${c.name}`} onClick={() => setDescribing(c)} />
-                  </div>
-                </div>
-                <span className="kn-delete">
-                  <IconButton icon="delete" label={`Delete ${c.name}`} onClick={() => void remove(c)} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <div className="kn-main">
-        {open ? (
-          <CollectionDetail key={open.id} collection={open} />
-        ) : (
-          collections.isSuccess && (
-            <div className="kn-empty">
-              <span className="kn-tile">
-                <Icon name="knowledge" size={28} />
-              </span>
+    <>
+      <SecondPanel label="Collections">
+        <PanelHead title="Knowledge" about="What your agents can read" />
+        <PanelSearch label="Search collections" value={find} onChange={setFind} onEnter={() => { if (shown[0]) { choose(shown[0].id); setFind(""); } }} />
+        <Button icon="add" className="panel-new" onClick={() => { setCreating(true); chosenNow(); }}>New collection</Button>
+        <nav className="panel-list" aria-label="Collections">
+          {shown.length > 0 && <PanelGroup title="Collections">{shown.map((c) => (
+            <PanelRow key={c.id} label={c.name} icon="folder" current={c === open} title={[c.name, c.description].filter(Boolean).join(" · ")} description={c.document_count === undefined ? undefined : documentsLabel(c.document_count)} end={c.document_count} onClick={() => choose(c.id)}
+              menu={<MenuButton className="panel-more" label={`Actions for ${c.name}`} title="More" groups={[deedsOf(c)]} />} />
+          ))}</PanelGroup>}
+          {all.length > 0 && !shown.length && <p className="small muted panel-none" role="status">No collection has “{find.trim()}” in its name or description.</p>}
+        </nav>
+      </SecondPanel>
+      {open ? (
+        <CollectionDetail key={open.id} collection={open} deeds={deedsOf(open)} />
+      ) : (
+        <div className="page-middle">
+          <PageHeader title="Knowledge" about="What your bots, agents and chats can read." />
+          {collections.isPending ? <Spinner /> : collections.isError ? <p className="error-text">Failed: {friendly(collections.error)}</p> : (
+            <div className="card empty-card">
+              <Icon name="knowledge" size={34} />
               <h2>Give your agents something to read</h2>
               <p className="muted">A collection holds documents about one subject. Bots, agents and chats find what is in them.</p>
               <Button icon="add" onClick={() => setCreating(true)}>
                 Make your first collection
               </Button>
             </div>
-          )
-        )}
-      </div>
+          )}
+        </div>
+      )}
       {creating && <CreateCollectionDialog onClose={() => setCreating(false)} onCreated={setChosen} />}
       {describing && <DescriptionDialog collection={describing} onClose={() => setDescribing(null)} />}
       {element}
-    </div>
+    </>
   );
 }
 
@@ -220,11 +193,17 @@ function status(documents: DocumentInfo[] | undefined, uploading: boolean): { te
   return { text: "Ready", color: "var(--success)" };
 }
 
-function CollectionDetail({ collection }: { collection: CollectionInfo }) {
-  const { id, name, embedding_backend } = collection;
+/** What one document became. */
+const DOCUMENT: Record<string, { label: string; color: string }> = { embedded: { label: "Ready", color: "var(--success)" }, failed: { label: "Not read", color: "var(--error)" } };
+const READING = { label: "Reading…", color: "var(--link)" };
+type Tab = "documents" | "try";
+
+function CollectionDetail({ collection, deeds }: { collection: CollectionInfo; deeds: MenuItem[] }) {
+  const { id, name, description, embedding_backend } = collection;
   const documents = useDocuments(id);
   const queries = useQueryClient();
   const toast = useToast();
+  const [tab, setTab] = useState<Tab>("documents");
   const [uploading, setUploading] = useState(false);
   const [outcomes, setOutcomes] = useState<UploadOutcome[]>([]);
   // the collections with their numbers, and the documents of this one
@@ -245,85 +224,62 @@ function CollectionDetail({ collection }: { collection: CollectionInfo }) {
   };
 
   const state = status(documents.data, uploading);
+  const chunks = documents.data?.reduce((sum, d) => sum + d.chunk_count, 0);
+  const add: MenuItem = { icon: "upload", label: "Add files…", run: () => void upload(), disabled: uploading };
   return (
-    <div className="kn-inner">
-      <div className="kn-head">
-        <div className="kn-title">
-          <h1>{name}</h1>
-          <dl className="kn-facts">
-            <div title={embedding_backend === "hashing" ? "Finds passages with the words of the question" : undefined}>
-              <dt>Type</dt>
-              <dd>
-                <Chip small>{capital(searchKind(embedding_backend))}</Chip>
-              </dd>
-            </div>
-            {state && (
-              <div>
-                <dt>Status</dt>
-                <dd>
-                  <Chip small>
-                    <span className="dot" style={{ background: state.color }} />
-                    {state.text}
-                  </Chip>
-                </dd>
-              </div>
-            )}
-          </dl>
-        </div>
-        <div className="row">
-          <Button icon="upload" busy={uploading} onClick={() => void upload()}>
-            Upload documents
-          </Button>
-          <IconButton icon="refresh" label="Refresh" busy={documents.isRefetching} onClick={() => void refresh()} />
-        </div>
-      </div>
+    <div className="page-middle">
+      <PageHeader title={name} about={[documents.data && documentsLabel(documents.data.length), description].filter(Boolean).join(" · ")} mark={state && <Chip small><span className="dot" style={{ background: state.color }} />{state.text}</Chip>}>
+        <IconButton icon="refresh" label="Refresh" busy={documents.isRefetching} onClick={() => void refresh()} />
+      </PageHeader>
+      <SideCards><section className="side-card" aria-label="This collection">
+        <h2><Icon name="knowledge" size={17} /><span className="ellipsis" title={name}>{name}</span></h2>
+        <dl>
+          {documents.data && <><div><dt>Documents</dt><dd>{documents.data.length}</dd></div><div><dt>Chunks</dt><dd>{chunks}</dd></div></>}
+          <div title={embedding_backend === "hashing" ? "Finds passages with the words of the question" : undefined}><dt>Finds by</dt><dd>{capitalize(searchKind(embedding_backend))}</dd></div>
+        </dl>
+        <h3>Actions</h3>
+        {[add, ...deeds].map((i) => <button key={i.label} type="button" className={`side-row${i.danger ? " danger" : ""}`} disabled={i.disabled} onClick={i.run}><Icon name={i.icon} size={16} />{i.label}</button>)}
+      </section></SideCards>
       {outcomes.length > 0 && <UploadResults outcomes={outcomes} onDismiss={() => setOutcomes([])} />}
-      <section className="card kn-card" aria-label="Documents">
-        {documents.isPending ? (
-          <div className="kn-empty">
-            <Spinner />
-          </div>
-        ) : documents.isError ? (
-          <p className="error-text" style={{ padding: 18 }}>
-            Failed: {friendly(documents.error)}
-          </p>
-        ) : documents.data.length === 0 ? (
-          <div className="kn-empty">
-            <span className="kn-tile">
-              <Icon name="folder" size={28} />
-            </span>
-            <h2>No documents in this collection</h2>
-            <p className="muted">Upload files, and bots, agents and chats can find what is in them.</p>
-            <Button icon="upload" busy={uploading} onClick={() => void upload()}>
-              Choose files
-            </Button>
-            <div className="kn-tip">
-              <Icon name="info" size={16} />
-              <span>PDF, Word, Excel, PowerPoint, OpenDocument, EPUB, HTML, CSV and plain text, up to 20 MB for each file.</span>
+      <Tabs<Tab> label={name} value={tab} onChange={setTab} tabs={[{ value: "documents", label: "Documents" }, { value: "try", label: "Try a question" }]}
+        end={<Button variant="outlined" icon="upload" busy={uploading} onClick={() => void upload()}>Add files</Button>}>
+        {tab === "try" ? <Playground collection={name} /> : <section className="card kn-card" aria-label="Documents">
+          {documents.isPending ? (
+            <div className="empty-card"><Spinner /></div>
+          ) : documents.isError ? (
+            <p className="error-text" style={{ padding: 18 }}>Failed: {friendly(documents.error)}</p>
+          ) : documents.data.length === 0 ? (
+            <div className="empty-card">
+              <Icon name="folder" size={34} />
+              <h2>No documents in this collection</h2>
+              <p className="muted">PDF, Word, Excel, PowerPoint, OpenDocument, EPUB, HTML, CSV and plain text, up to 20 MB for each file.</p>
+              <Button icon="upload" busy={uploading} onClick={() => void upload()}>Choose files</Button>
             </div>
-          </div>
-        ) : (
-          <ul className="kn-docs" tabIndex={0}>
-            {documents.data.map((d) => (
-              <li key={d.id}>
-                <span style={{ color: statusColor(d.status) }}>
-                  <Icon name={d.status === "embedded" ? "check" : d.status === "failed" ? "warning" : "pause"} />
-                </span>
-                <div className="grow">
-                  <div>{d.filename}</div>
-                  <div className="small muted">
-                    {d.status === "embedded" ? `${chunksLabel(d.chunk_count)} · ${(d.size_bytes / 1024).toFixed(1)} KB` : (d.error ?? d.status)}
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-      <Playground collection={name} />
+          ) : (
+            <ul className="kn-docs">
+              {documents.data.map((d) => {
+                const { label, color } = DOCUMENT[d.status] ?? READING;
+                return (
+                  <li key={d.id}>
+                    <span className="kn-tile"><Icon name="file" size={17} /></span>
+                    <div className="grow">
+                      <strong><bdi>{d.filename}</bdi></strong>
+                      <div className="small muted">{sizeOf(d.size_bytes)}{d.status === "embedded" ? ` · ${chunksLabel(d.chunk_count)}` : d.error ? ` · ${d.error}` : ""}</div>
+                    </div>
+                    <Chip small><span className="dot" style={{ background: color }} />{label}</Chip>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>}
+      </Tabs>
     </div>
   );
 }
+
+/** 640 KB, 2.4 MB. */
+const sizeOf = (bytes: number) => (bytes < 1_048_576 ? `${(bytes / 1024).toFixed(bytes < 10_240 ? 1 : 0)} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`);
 
 /** What became of the picked files, until dismissed: toasts keep the last four
  * for a few seconds, and a file that never reached the controller (missing, too
@@ -357,7 +313,6 @@ function Playground({ collection }: { collection: string }) {
   const [busy, setBusy] = useState(false);
   const [chunks, setChunks] = useState<RetrievedChunk[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const title = useId();
 
   const search = async () => {
     if (!query.trim() || busy) return;
@@ -373,16 +328,8 @@ function Playground({ collection }: { collection: string }) {
   };
 
   return (
-    <section className="card kn-card kn-try" aria-labelledby={title}>
-      <div className="kn-try-head">
-        <span className="kn-tile small">
-          <Icon name="search" />
-        </span>
-        <div>
-          <h2 id={title}>Retrieval playground</h2>
-          <p className="small muted">See which passages a question finds, before a bot or an agent uses them.</p>
-        </div>
-      </div>
+    <section className="card kn-try" aria-label="Try a question">
+      <p className="muted">See which passages a question finds, before a bot or an agent uses them.</p>
       <div className="kn-find">
         <Icon name="search" size={18} />
         <input

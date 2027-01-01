@@ -487,8 +487,6 @@ details.expander > .expander-body { padding: 12px 14px; }
 .answer .katex-error { color: inherit !important; }
 .answer math { font-size: 1.15em; }
 .answer math[display="block"] { margin: 4px 0; }
-.graph-canvas { position: relative; flex: 1; min-height: 360px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--bg-2); touch-action: none; }
-.graph-canvas svg { width: 100%; height: 100%; display: block; }
 .logview { font-size: 12px; max-height: 360px; overflow: auto; background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px; white-space: pre-wrap; word-break: break-all; user-select: text; }
 
 @media (prefers-reduced-motion: reduce) {
