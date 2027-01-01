@@ -115,7 +115,7 @@ describe("a talk", () => {
     await talking(fake);
     await says(fake, { kind: "state", state: "asks" });
     const card = await screen.findByRole("region", { name: "Waiting for you" });
-    expect(card).toHaveTextContent("Prince · voice assistant");
+    expect(card).toHaveTextContent("Prince needs your yesvoice assistant");
     expect(fake.called("voice_clicked")).toHaveLength(0);
     await userEvent.click(within(card).getByRole("button", { name: "Yes" }));
     await waitFor(() => expect(fake.called("voice_clicked")).toHaveLength(1));

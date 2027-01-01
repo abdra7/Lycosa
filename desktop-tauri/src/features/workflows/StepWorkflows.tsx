@@ -6,6 +6,8 @@ import { friendly } from "../../api/errors";
 import { useWorkflows } from "../../api/queries";
 import { workflowSteps, type WorkflowInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
+import { PageHeader } from "../../components/page";
+import { SettingsGroup, SettingsRow } from "../../components/settings";
 import { Button, Dialog, IconButton, LinearProgress, Spinner, TextField, useConfirm } from "../../components/ui";
 import { useNav } from "../../state/nav";
 import { useToast } from "../../state/toast";
@@ -56,45 +58,21 @@ export function StepWorkflows() {
   };
 
   return (
-    <div className="page">
-      <div className="page-head">
-        <h2>Step workflows</h2>
-        <span className="spacer" />
+    <div className="page-middle">
+      <PageHeader title="Steps" about="The older kind of workflow: named steps, written as JSON, that run one after the other.">
         <IconButton icon="refresh" label="Refresh" onClick={() => void queries.invalidateQueries({ queryKey: ["workflows"] })} />
-        <Button icon="add" onClick={() => setCreating(true)}>
-          New step workflow
-        </Button>
-      </div>
-      {workflows.isPending ? (
-        <div className="center" style={{ padding: 24 }}>
-          <Spinner />
-        </div>
-      ) : workflows.isError ? (
-        <p className="error-text">Failed to load: {friendly(workflows.error)}</p>
-      ) : workflows.data.length === 0 ? (
-        <p className="muted center" style={{ padding: 24 }}>
-          No workflows defined yet.
-        </p>
-      ) : (
-        <div className="stack-8">
-          {workflows.data.map((w) => (
-            <div key={w.id} className="card row" style={{ padding: "10px 14px" }}>
-              <Icon name="workflows" />
-              <div className="grow">
-                <div>{w.name}</div>
-                <div className="small muted">{w.description ?? `${workflowSteps(w).length} steps`}</div>
-              </div>
-              <Button variant="text" icon="view" onClick={() => setViewing(w)}>
-                View
-              </Button>
-              <Button variant="tonal" icon="play" onClick={() => setRunning(w)}>
-                Run
-              </Button>
-              <IconButton icon="delete" label="Delete workflow" onClick={() => void remove(w)} />
-            </div>
-          ))}
-        </div>
-      )}
+        <Button variant="outlined" icon="add" onClick={() => setCreating(true)}>New step workflow</Button>
+      </PageHeader>
+      {workflows.isPending ? <div className="fill-center"><Spinner /></div>
+        : workflows.isError ? <p className="error-text">Failed to load: {friendly(workflows.error)}</p>
+        : !workflows.data.length ? <div className="card empty-card"><Icon name="list" size={36} /><h2>No steps yet</h2><p className="muted">For most work a board of agents is easier: you find it under Canvas.</p></div>
+        : <SettingsGroup title="Your step workflows">
+          {workflows.data.map((w) => <SettingsRow key={w.id} title={w.name} help={w.description ?? `${workflowSteps(w).length} steps`}>
+            <Button variant="text" icon="view" onClick={() => setViewing(w)}>View</Button>
+            <Button variant="outlined" icon="play" onClick={() => setRunning(w)}>Run</Button>
+            <IconButton icon="delete" label="Delete workflow" onClick={() => void remove(w)} />
+          </SettingsRow>)}
+        </SettingsGroup>}
       {creating && <CreateWorkflowDialog onClose={() => setCreating(false)} />}
       {viewing && <DefinitionDialog workflow={viewing} onClose={() => setViewing(null)} />}
       {running && <RunInputDialog workflow={running} onClose={() => setRunning(null)} />}

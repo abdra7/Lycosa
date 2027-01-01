@@ -8,7 +8,8 @@ import { useRun } from "../../api/queries";
 import { runFinished, type StepRun, type WorkflowRun } from "../../api/types";
 import { Answer } from "../../components/Answer";
 import { Icon } from "../../components/icons";
-import { Button, Card, IconButton, Spinner } from "../../components/ui";
+import { PageHeader } from "../../components/page";
+import { Button, Card, Spinner } from "../../components/ui";
 import { useNav } from "../../state/nav";
 import { useToast } from "../../state/toast";
 
@@ -31,27 +32,13 @@ export function RunView({ workflowId, runId, workflowName }: { workflowId: strin
   const nav = useNav();
   const run = useRun(workflowId, runId);
   return (
-    <div className="page">
-      <div className="page-head">
-        <IconButton icon="back" label="Back" onClick={nav.back} />
-        <h1>{workflowName} — run</h1>
-      </div>
-      {run.isPending ? (
-        <Spinner />
-      ) : run.isError ? (
-        <p className="error-text">Failed to load run: {friendly(run.error)}</p>
-      ) : (
-        <div className="stack-12" style={{ maxWidth: 1000 }}>
-          <StatusBanner run={run.data} />
-          <h2>Steps</h2>
-          <div className="stack-8">
-            {(run.data.step_runs ?? []).map((s) => (
-              <StepTile key={`${s.step_id}-${s.attempt}`} step={s} />
-            ))}
-          </div>
-          {run.data.status === "paused" && <ApprovalBar workflowId={workflowId} runId={runId} />}
-        </div>
-      )}
+    <div className="page-middle">
+      <PageHeader title={workflowName} about="One run of its steps"><Button variant="outlined" icon="back" onClick={nav.back}>Back</Button></PageHeader>
+      {run.isPending ? <div className="fill-center"><Spinner /></div> : run.isError ? <p className="error-text">Failed to load run: {friendly(run.error)}</p> : <>
+        <StatusBanner run={run.data} />
+        {run.data.status === "paused" && <ApprovalBar workflowId={workflowId} runId={runId} />}
+        <section className="set-group"><h2>Steps</h2><div className="stack-8">{(run.data.step_runs ?? []).map((s) => <StepTile key={`${s.step_id}-${s.attempt}`} step={s} />)}</div></section>
+      </>}
     </div>
   );
 }
