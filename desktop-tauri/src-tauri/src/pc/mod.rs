@@ -15,7 +15,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 #[cfg(windows)]
-mod frame;
+pub(crate) mod frame;
 #[cfg(windows)]
 mod windows;
 

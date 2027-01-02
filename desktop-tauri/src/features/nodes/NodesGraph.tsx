@@ -9,44 +9,53 @@ import { hitTest, HUB_RADIUS, NODE_RADIUS, placed, zoomed, type Spot, type View 
 
 const HUB: Spot = { x: 0, y: 0 };
 
-/** The controller with every computer beside it. A computer can be moved, empty space moves the
- * view, Ctrl and the wheel zoom, and a click opens a computer. `here`: the one that runs this
+/** The controller with every computer beside it, over the whole window and under every panel, as
+ * the board of a workflow. `free` is what no panel and no text covers: the view fits in there. A
+ * computer can be moved, empty space and the wheel move the view, Ctrl and the wheel zoom, and a
+ * click opens a computer. `here`: the one that runs this
  * app. */
 export function NodesGraph({ nodes, here }: { nodes: NodeInfo[]; here: string | null }) {
   const nav = useNav();
   const box = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 0, h: 0 });
-  const [full, setFull] = useState(false);
+  const free = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState({ x: 0, y: 0, w: 0, h: 0 });
   const [moved, setMoved] = useState<ReadonlyMap<string, Spot>>(new Map());
   const [own, setOwn] = useState<View | null>(null); // until somebody moves it, the view fits
   const drag = useRef<{ id: string | null; x: number; y: number; moved: boolean } | null>(null);
   useEffect(() => {
-    const el = box.current;
-    if (!el) return;
-    const measure = () => setSize({ w: el.clientWidth, h: el.clientHeight });
+    const [el, part] = [box.current!, free.current!];
+    const measure = () => {
+      const [whole, now] = [el.getBoundingClientRect(), part.getBoundingClientRect()];
+      const next = { x: now.left - whole.left, y: now.top - whole.top, w: now.width, h: now.height };
+      setSize((old) => (old.x === next.x && old.y === next.y && old.w === next.w && old.h === next.h ? old : next));
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(el);
+    observer.observe(part);
     measure();
     return () => observer.disconnect();
   }, []);
   const ids = [...nodes].sort((a, b) => Number(b.name === here) - Number(a.name === here)).map((n) => n.id).join(",");
   const { spots: first, view: fits } = useMemo(() => placed(ids.split(","), size.w, size.h), [ids, size]);
   const spots = new Map([...first].map(([id, at]) => [id, moved.get(id) ?? at]));
-  const view = own ?? fits;
+  const view = own ?? { ...fits, x: fits.x + size.x, y: fits.y + size.y };
 
   const inside = (e: { clientX: number; clientY: number }): Spot => { const r = box.current!.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   const world = (at: Spot): Spot => ({ x: (at.x - view.x) / view.zoom, y: (at.y - view.y) / view.zoom });
   const hit = (e: { clientX: number; clientY: number }) => { const at = world(inside(e)); return hitTest(spots, at.x, at.y); };
-  const zoomBy = (factor: number, at: Spot = { x: size.w / 2, y: size.h / 2 }) => setOwn(zoomed(view, factor, at));
+  const zoomBy = (factor: number, at: Spot = { x: size.x + size.w / 2, y: size.y + size.h / 2 }) => setOwn(zoomed(view, factor, at));
 
-  return (
+  return <>
     <div
       ref={box}
-      className={`graph-canvas${full ? " full" : ""}`}
+      className="graph-canvas"
+      style={{ backgroundSize: `${22 * view.zoom}px ${22 * view.zoom}px`, backgroundPosition: `${view.x}px ${view.y}px` }}
       data-testid="nodes-graph"
-      onWheel={(e) => { if (full || e.ctrlKey) zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1, inside(e)); }} // else the page scrolls
+      onWheel={(e) => {
+        if (e.ctrlKey || e.metaKey) zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1, inside(e));
+        else setOwn({ ...view, x: view.x - (e.shiftKey ? e.deltaY : e.deltaX), y: view.y - (e.shiftKey ? 0 : e.deltaY) });
+      }}
       onPointerDown={(e) => {
-        if ((e.target as Element).closest(".graph-zoom")) return;
         drag.current = { id: hit(e), x: e.clientX, y: e.clientY, moved: false };
         e.currentTarget.setPointerCapture?.(e.pointerId);
       }}
@@ -76,14 +85,15 @@ export function NodesGraph({ nodes, here }: { nodes: NodeInfo[]; here: string | 
           {nodes.map((n) => <Ring key={n.id} at={spots.get(n.id)!} radius={NODE_RADIUS} icon="computer" color={n.unreachable ? "var(--warning)" : statusColor(n.status)} name={n.name} link lines={[about(n, here), usage(n)]} />)}
         </g>
       </svg>
+    </div>
+    <div ref={free} className="graph-free">
       <div className="graph-zoom">
         <IconButton icon="add" label="Zoom in" onClick={() => zoomBy(1.2)} />
         <IconButton icon="minus" label="Zoom out" onClick={() => zoomBy(1 / 1.2)} />
         <IconButton icon="fit" label="Reset view" onClick={() => { setOwn(null); setMoved(new Map()); }} />
-        <IconButton icon={full ? "collapse" : "expand"} label={full ? "Exit full screen" : "Expand"} onClick={() => { setFull(!full); setOwn(null); }} />
       </div>
     </div>
-  );
+  </>;
 }
 
 function about(n: NodeInfo, here: string | null): string {

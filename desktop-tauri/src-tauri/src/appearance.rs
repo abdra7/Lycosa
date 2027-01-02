@@ -1,7 +1,7 @@
 //! Keep the native window frame aligned with the webview's chosen theme.
 
 use serde::Deserialize;
-use tauri::{Theme, WebviewWindow};
+use tauri::{Manager, Theme, WebviewWindow};
 
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -12,6 +12,12 @@ pub enum ThemeMode {
 
 #[tauri::command]
 pub fn set_window_theme(window: WebviewWindow, mode: ThemeMode) -> Result<(), String> {
+    // What the page doesn't draw has its color too: a strip stayed white (F-71)
+    let [red, green, blue] = ground(mode);
+    window
+        .set_background_color(Some(tauri::window::Color(red, green, blue, 255)))
+        .map_err(|error| error.to_string())?;
+    crate::edge::paint(window.app_handle(), ground(mode));
     // Also updates native controls and provides the Windows 10 fallback.
     window
         .set_theme(Some(match mode {
@@ -30,6 +36,14 @@ pub fn set_window_theme(window: WebviewWindow, mode: ThemeMode) -> Result<(), St
             .map_err(|error| error.to_string())?;
     }
     Ok(())
+}
+
+/// The lowest color of --canvas in styles/app.css, red, green, blue: the edge of the window.
+fn ground(mode: ThemeMode) -> [u8; 3] {
+    match mode {
+        ThemeMode::Light => [0xee, 0xf2, 0xf8],
+        ThemeMode::Dark => [0x0b, 0x11, 0x1e],
+    }
 }
 
 #[cfg(any(windows, test))]
@@ -117,6 +131,17 @@ mod tests {
                     "{mode:?} {name}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_ground_of_the_window_is_the_end_of_the_canvas() {
+        let css = include_str!("../../src/styles/app.css");
+        let canvas: Vec<&str> = css.lines().filter(|l| l.contains("--canvas:")).collect();
+        for (mode, line) in [ThemeMode::Light, ThemeMode::Dark].into_iter().zip(canvas) {
+            let last = line.rsplit_once('#').unwrap().1;
+            let [red, green, blue] = ground(mode);
+            assert_eq!(last[..6], format!("{red:02x}{green:02x}{blue:02x}"));
         }
     }
 

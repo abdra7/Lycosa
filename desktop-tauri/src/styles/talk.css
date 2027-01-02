@@ -36,3 +36,16 @@
 .talk-status { display: flex; align-items: center; gap: 16px; height: 30px; margin-block: 0; padding: 0 12px; font-size: 12px; color: var(--text-2); }
 .talk-status > span { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
 .talk-status .dot { width: 7px; height: 7px; }
+
+/* how much of the model's memory, or of the plan, is used (commands/Usage) */
+.usage-ring { display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 10px 0 6px; border: 1px solid var(--line); border-radius: 999px; background: none; font-size: 12.5px; color: var(--text-2); cursor: pointer; --ring: var(--link); }
+.usage-ring:hover { background: var(--chosen); }
+.usage-ring.near { --ring: var(--warning); }
+.usage-ring.full { --ring: var(--error); }
+.usage-ring b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.usage-ring circle { fill: none; stroke: var(--line); stroke-width: 3; }
+.usage-ring .used { stroke: var(--ring); stroke-linecap: round; }
+.menu.usage-more { width: 290px; padding: 14px; display: grid; gap: 14px; }
+.usage-more section { display: grid; gap: 7px; }
+.usage-more h3 { margin: 0; font-size: 13px; }
+.usage-more p { margin: 0; overflow-wrap: anywhere; }

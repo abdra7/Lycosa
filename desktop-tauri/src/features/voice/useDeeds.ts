@@ -8,7 +8,7 @@ import { agentWorkflowApi } from "../../api/agentWorkflows";
 import { EMPTY } from "../../api/attachments";
 import { botApi } from "../../api/bots";
 import { groupApi, groupWorks } from "../../api/botGroups";
-import { cliApi } from "../../api/cli";
+import { cliApi, usesTools } from "../../api/cli";
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
 import { taskOutput } from "../../api/types";
@@ -18,7 +18,10 @@ import { BOTS } from "../bots/useBots";
 import { isSettings, SETTINGS } from "../settings/pages";
 import { useCallList, useChosen } from "../shell/slots";
 import { newSession } from "../tasks/newSession";
-import { buttonOf, buttons, isSeen, isWay, lead, lineOf, onlyOpens, onlyTheUser, overName, places, wait } from "./places";
+import { agentBefore, thinksLike } from "../workflows/board/newAgent";
+import { root as BOARD } from "../workflows/board/useBoard";
+import { openedKey, remembered, useWorkflowScope } from "../workflows/opened";
+import { boxes, buttonOf, buttons, card, fill, isSeen, isWay, lead, lineOf, onlyOpens, onlyTheUser, overName, places, wait } from "./places";
 import { Prepared, type Wish } from "./Prepared";
 import type { WorkflowPlan } from "./PreparedWorkflow";
 
@@ -31,7 +34,9 @@ export const PAGES: Record<string, Section> = {
 const PATIENCE = 160_000;
 const ANSWER = 5_000; // characters: it is read out
 const READS = 7_000;
-const NAMES = 60; // of buttons, in one answer
+const NAMES = 120; // of buttons, in one answer
+/** So long a card stands before the assistant answers it: the user said it to what he saw. */
+const SEEN = 3_000;
 const done = (result: unknown) => ({ status: "succeeded", result });
 const failed = (error: string) => ({ status: "failed", error });
 const LATER = "It still works on it. The chat is open, and the user sees the answer there";
@@ -96,6 +101,7 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
   const nav = useNav();
   const queries = useQueryClient();
   const [callList, closeList] = [useCallList(), useChosen()];
+  const scope = useWorkflowScope();
   const [wish, setWish] = useState<Wish | null>(null);
 
   const run = useCallback(async (name: string, args: Record<string, unknown>) => {
@@ -130,11 +136,32 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
       nav.open({ kind, place_id, session_id });
       closeList();
     };
+    const waits = () => { const c = card(); return c && { waits_for_the_user: { says: c.says, buttons: c.buttons.map((b) => b.name.slice(0, 120)) } }; };
+    /** A button on the card of an agent that waits. `heard`: the answer that the controller found
+     * in the user's own words; nothing else presses Yes, No or Always (ADR-103). */
+    const pressCard = async (said: string, heard: string) => {
+      const c = card();
+      const wanted = plain(said);
+      const one = c && (c.buttons.find((b) => b.e.dataset["answer"] === heard) ?? c.buttons.find((b) => plain(b.name) === wanted));
+      if (!c || !one) return null;
+      const answer = one.e.dataset["answer"];
+      if (answer && answer !== heard) return failed("Only the user's own words press this");
+      if (answer && Date.now() - c.since < SEEN) return failed(`This question has only just come: ${c.says}. Say it to the user and ask them`);
+      if ((one.e as HTMLButtonElement).disabled) return failed(`${one.name} can't be pressed now: it is greyed out`);
+      await point(one.e);
+      one.e.click();
+      await wait(300);
+      return done({ pressed: one.name, now: now() });
+    };
     /** What can be pressed now, for the answer. */
-    const now = () => ({ where: overName() ?? Object.keys(PAGES).find((p) => PAGES[p] === nav.section) ?? "Lycosa", buttons: [...new Set(buttons().filter((b) => !onlyTheUser(b.e)).map((b) => b.name.slice(0, 60)))].slice(0, NAMES) });
+    const now = () => ({ where: overName() ?? Object.keys(PAGES).find((p) => PAGES[p] === nav.section) ?? "Lycosa", buttons: [...new Set(buttons().filter((b) => !onlyTheUser(b.e)).map((b) => b.name.slice(0, 60)))].slice(0, NAMES), boxes: [...new Set(boxes().filter((b) => !onlyTheUser(b.e)).map((b) => b.name.slice(0, 60)))].slice(0, NAMES), ...waits() });
     /** Press a button by its whole name. `sure`: the user said yes to this one, in this place. */
     const press = async (said: string, sure: boolean, where: string) => {
-      const same = buttons().filter((b) => plain(b.name) === plain(said));
+      const all = buttons();
+      let same = all.filter((b) => plain(b.name) === plain(said));
+      // else what is written on it or said under the mouse, or the only one that it can mean
+      if (!same.length) same = all.filter((b) => [b.e.textContent ?? "", b.e.title].some((t) => plain(t) === plain(said)));
+      if (!same.length) same = all.filter((b) => b.e === meant(all, said)?.e);
       const one = same.find((b) => isSeen(b.e)) ?? same[0];
       const here = now();
       if (!one) return failed(`There is no button called ${said} in ${here.where}. There are: ${here.buttons.join(", ") || "none"}`);
@@ -146,6 +173,19 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
       one.e.click();
       await wait(300); // what it opens
       return done({ pressed: one.name, now: now() });
+    };
+    /** Write into a box. Nothing is sent or saved by it. */
+    const type = async (said: string, words: string) => {
+      const all = boxes();
+      const one = meant(all, said);
+      const here = now();
+      if (!one) return failed(`There is no box called ${said} in ${here.where}. There are: ${here.boxes.join(", ") || "none"}`);
+      if (onlyTheUser(one.e) || (isSettings(nav.section) && nav.section !== "appearance" && !overName())) return failed(`Only the user writes in ${one.name}`);
+      one.e.scrollIntoView?.({ block: "nearest" });
+      await point(one.e);
+      if (!fill(one.e, words)) return failed(`${one.name} has no ${words}. It has: ${[...(one.e as HTMLSelectElement).options].map((o) => o.text).slice(0, 40).join(", ")}`);
+      await wait(150);
+      return done({ written_in: one.name, now: now() });
     };
     /** A tab, a view, a card or a heading of the page that just opened, which may still be loading. */
     const goTo = async (said: string, tries = 12) => {
@@ -184,6 +224,23 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
       }
     };
 
+    /** The workflow that the user means: by its name, or the one that is open. */
+    const flowOf = async () => {
+      const all = await agentWorkflowApi.list();
+      const said = given("workflow");
+      return { all, flow: said ? meant(all, said) : all.find((f) => f.id === remembered(openedKey(scope))) ?? all[0] };
+    };
+    const noFlow = (all: { name: string }[]) => none("workflow", given("workflow") || "that", all);
+    const agentsOf = async (flow: string) => (await agentWorkflowApi.board(flow)).agents.filter((a) => !a.archived);
+
+    /** Its chat beside the canvas, with the mouse on its card. */
+    const openAgent = async (flow: { id: string; name: string }, id: string) => {
+      await at("agent", flow.name, flow.id, id)();
+      const its = () => document.querySelector(`[data-card="${id}"]`);
+      for (let tries = 0; mouse && !its() && tries < 10; tries++) await wait(150);
+      if (mouse && its()) await point(its());
+    };
+
     const create = async () => {
       const called = given("name");
       switch (given("what")) {
@@ -194,11 +251,23 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
           await at("session", made.name, place.id, made.id)();
           return done(`The session ${made.name} is open`);
         }
+        case "agent": {
+          const { all, flow } = await flowOf();
+          if (!flow) return noFlow(all);
+          const agents = await agentsOf(flow.id);
+          const after = given("after") ? meant(agents, given("after")) : undefined;
+          if (given("after") && !after) return none("agent", given("after"), agents);
+          const thinks = await thinksLike(agentBefore(new Map(agents.map((a) => [a.id, a])), after?.id ?? null), () => queries.fetchQuery({ queryKey: ["llm", "routing"], queryFn: api.getLlmRouting }));
+          const made = await agentWorkflowApi.addAgent(flow.id, { name: called, purpose: given("about") || null, color: null, depends_on: after ? [after.id] : [], position: null, ...thinks });
+          await queries.invalidateQueries({ queryKey: [BOARD] });
+          await openAgent(flow, made.id);
+          return done(`${made.name} is on the canvas of ${flow.name} and open. It only writes; its tools and its folder are in its Settings`);
+        }
         case "collection": {
           // other parts of Lycosa find it by its name, which has only these letters
           const safe = called.replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^[-_]+|[-_]+$/g, "");
           if (!safe) return failed("The name of a collection has only English letters, digits, - and _. Suggest one to the user");
-          const made = await api.createCollection(safe, given("about") || null);
+          const made = await api.createCollection(safe, given("about").slice(0, 300) || null);
           await queries.invalidateQueries({ queryKey: ["collections"] });
           await at("collection", made.name, made.id)();
           return done(`The collection ${made.name} is open`);
@@ -235,6 +304,22 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
           await at("bot", bot.name, bot.id, chat)();
           return askSession(chat, bot.settings.agent.mode !== "chat", words);
         }
+        case "agent": {
+          const { all, flow } = await flowOf();
+          if (!flow) return noFlow(all);
+          // in the open workflow first, then in the others
+          let place = flow;
+          const agents = await agentsOf(flow.id);
+          let agent = meant(agents, called);
+          for (const f of given("workflow") || agent ? [] : all.filter((one) => one.id !== flow.id)) {
+            const found = meant(await agentsOf(f.id), called);
+            if (found) { [place, agent] = [f, found]; break; }
+          }
+          if (!agent) return none("agent", called, agents);
+          if (agent.block) return failed(`${agent.name} is a block and has no chat`);
+          await openAgent(place, agent.id);
+          return askSession(agent.id, usesTools(agent), words).finally(() => void queries.invalidateQueries({ queryKey: [BOARD] }));
+        }
         default: {
           const all = await sessions();
           const one = meant(all, called);
@@ -265,7 +350,11 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
         }
         case "press_in_lycosa": {
           await point(null);
-          return await press(given("button"), args["changes"] === true, given("where"));
+          return (await pressCard(given("button"), given("said"))) ?? (given("said") ? failed("No card waits for the user now") : await press(given("button"), args["changes"] === true, given("where")));
+        }
+        case "type_in_lycosa": {
+          await point(null);
+          return await type(given("box"), given("text"));
         }
         case "create_in_lycosa": return await create();
         case "write_to": return await write().finally(() => void queries.invalidateQueries({ queryKey: ["cli"] }));
@@ -290,6 +379,6 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
         default: return failed("Lycosa doesn't know this");
       }
     } catch (e) { return failed(friendly(e)); }
-  }, [nav, queries, mouse, callList, closeList]);
+  }, [nav, queries, mouse, callList, closeList, scope]);
   return { run, dialogs: wish && createElement(Prepared, { wish, onClose: () => setWish(null) }) };
 }

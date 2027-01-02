@@ -34,6 +34,7 @@ const WORDS_CALM: Duration = Duration::from_millis(350);
 const GOODBYE_WITHIN: Duration = Duration::from_secs(10);
 const MOST_LINES: u32 = 4; // tries in a row
 const ANSWERED: &str = "user_answered";
+const PRESS: &str = "press_in_lycosa";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -172,17 +173,24 @@ struct Since {
     aloud: bool,
     words: String,
     at: Option<Instant>,
+    /// The user's words in this turn of the talk, for the card of another agent.
+    lately: String,
+    heard: Option<Instant>,
 }
 
 impl Since {
     fn ask(&mut self, open: bool) {
         *self = Self {
             open,
+            lately: std::mem::take(&mut self.lately),
+            heard: self.heard,
             ..Self::default()
         };
     }
 
     fn hear(&mut self, text: &str) {
+        self.lately.push_str(text);
+        self.heard = Some(Instant::now());
         if self.open && self.aloud {
             self.words.push_str(text);
             self.at = Some(Instant::now());
@@ -752,6 +760,10 @@ impl Running {
             }
         }
         let over = |key: &str| content[key].as_bool() == Some(true);
+        if over("turnComplete") {
+            let mut since = lock(&self.since);
+            (since.lately, since.heard) = (String::new(), None);
+        }
         if over("turnComplete") || over("interrupted") {
             self.turn_over = true;
             self.hushed = false;
@@ -838,8 +850,11 @@ async fn work(
                 let (mut answers, mut pictures, mut asks) = (Vec::new(), Vec::new(), false);
                 for call in calls {
                     let _ = done.send(Did::Acts(call.name.clone()));
-                    let heard = answer_to_a_question(&since).await;
+                    let heard = answer_to_a_question(&since, answers_a_card(&call)).await;
                     let (answer, picture) = ask(&id, &post, &done, &call, heard).await;
+                    if answers_a_card(&call) {
+                        lock(&since).lately.clear(); // one yes is for one card
+                    }
                     asks = answer["status"] == "needs_yes";
                     pictures.extend(picture);
                     answers.push((call, answer));
@@ -858,7 +873,7 @@ async fn work(
                     arguments: json!({}),
                 };
                 let _ = done.send(Did::Acts(call.name.clone()));
-                let (answer, _) = ask(&id, &post, &done, &call, String::new()).await;
+                let (answer, _) = ask(&id, &post, &done, &call, <_>::default()).await;
                 let asks = answer["status"] == "needs_yes";
                 let _ = done.send(Did::Clicked { answer, asks });
             }
@@ -870,15 +885,30 @@ fn cut(text: &str) -> String {
     text.chars().take(19_000).collect()
 }
 
-/// The words since the open question, once they are whole.
-async fn answer_to_a_question(since: &Mutex<Since>) -> String {
+/// Yes, No or Always on the card of an agent that waits: the controller looks for it in the
+/// user's own words (ADR-103).
+fn answers_a_card(call: &Call) -> bool {
+    let button = call.arguments["button"].as_str().unwrap_or_default();
+    let first = button.split_whitespace().next().unwrap_or_default();
+    call.name == PRESS && ["yes", "no", "always"].contains(&first.to_lowercase().as_str())
+}
+
+/// The words since the open question, once they are whole, and those of this turn. `card`: the
+/// call needs the latter.
+async fn answer_to_a_question(since: &Mutex<Since>, card: bool) -> (String, String) {
     let began = Instant::now();
     loop {
         {
             let since = lock(since);
-            let calm = since.at.is_some_and(|at| at.elapsed() > WORDS_CALM);
-            if !since.open || calm || began.elapsed() > WORDS_WITHIN {
-                return since.words.chars().take(4_000).collect();
+            let (wanted, last) = if since.open {
+                (true, since.at)
+            } else {
+                (card, since.heard)
+            };
+            let calm = last.is_some_and(|at| at.elapsed() > WORDS_CALM);
+            if !wanted || calm || began.elapsed() > WORDS_WITHIN {
+                let short = |text: &str| text.chars().take(4_000).collect();
+                return (short(&since.words), short(&since.lately));
             }
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -890,9 +920,11 @@ async fn ask(
     post: &Post,
     done: &mpsc::UnboundedSender<Did>,
     call: &Call,
-    heard: String,
+    (heard, lately): (String, String),
 ) -> (Value, Option<Value>) {
-    let body = json!({ "name": call.name, "arguments": call.arguments, "heard": heard });
+    let body = json!({
+        "name": call.name, "arguments": call.arguments, "heard": heard, "lately": lately,
+    });
     let out = match post(path(id, "calls"), body, ACTION_WITHIN).await {
         Ok(out) => out,
         Err(error) => {

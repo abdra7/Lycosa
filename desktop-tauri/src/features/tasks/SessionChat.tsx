@@ -22,6 +22,7 @@ import { useEnd } from "../../components/useEnd";
 import { useToast } from "../../state/toast";
 import { clearedRows } from "../commands/Memory";
 import { ModelPicker } from "../commands/ModelPicker";
+import { UsageRing } from "../commands/Usage";
 import { useCommands } from "../commands/useCommands";
 import { useAgentTalk, Working, type Row } from "./Activity";
 import { TaskList } from "./AgentAsks";
@@ -139,6 +140,7 @@ export function SessionChat({ session, scope, sessionsKey, onSettings, onNew, on
         <div className="talk-tools">
           <AttachButton value={draft} onChange={setDraft} />
           {running && hasContent(draft) ? <BoxHint busy steers={tools} /> : <span className="grow" />}
+          <UsageRing chat={session} />
           <ModelPicker place={commands.model!} label={`Model of ${session.name}: ${model}`} disabled={running} more={{ label: "Mode, folder and the rest…", run: onSettings }}>{model}</ModelPicker>
           <button type="button" className="icon-btn" aria-label={`Settings for ${session.name}`} title="Model, mode and folder of this session" disabled={running} onClick={onSettings}><Icon name="settings" size={18} /></button>
           {stop && <button type="button" className="talk-send stop" aria-label={`Stop ${session.name}`} title="Stop" disabled={acting} onClick={() => void act(stop)}><Icon name="stop" size={17} /></button>}

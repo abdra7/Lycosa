@@ -428,6 +428,17 @@ def _count_usage(session: AgentSession, result: Any) -> None:
             target.account.provider, target.model, usage, cost, result.cost_source
         )
         _set_state(session, spent=spent.together(session.state.get("spent"), now))
+        if held := spent.held(usage):
+            node = target.account.node_id
+            context = {
+                **{"used": held, "estimated": usage.estimated, "model": target.model},
+                "provider": ""
+                if node and is_local_target(target.account)
+                else target.account.provider,
+                "node": str(node) if node else None,
+                "at": datetime.now(UTC).isoformat(),
+            }
+            _set_state(session, context=context)
     totals = TokenTotals.model_validate(session.state.get("usage") or {})
     if not totals.add(usage):
         if not session.state.get("turn_uncounted"):

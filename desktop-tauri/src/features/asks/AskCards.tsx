@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { api } from "../../api/client";
@@ -57,6 +57,9 @@ function AskCard({ ask, shown, place, setAt, onHide }: { ask: Ask; shown: Ask[];
   const now = useNow(!!ask.expires_at);
   const id = askId(ask);
   const p = ask.event.payload;
+  // a yes that was said to the card before it must not reach this one (useDeeds.ts)
+  const card = useRef<HTMLDivElement>(null);
+  useEffect(() => { card.current!.dataset["since"] = String(Date.now()); }, []);
   const voice = useVoice();
   const open = () => (ask.kind === "voice" ? voice.show(true) : nav.open({ kind: ask.kind, place_id: ask.place_id, session_id: ask.chat_id }));
   const decide = async (decision: "approve" | "reject", extra?: { remember: boolean }) => {
@@ -85,19 +88,19 @@ function AskCard({ ask, shown, place, setAt, onHide }: { ask: Ask; shown: Ask[];
   };
   const next = shown[place + 1];
   const steps = shown.length > 1 && <span className="corner-steps"><span className="small muted">{place + 1} of {shown.length}</span>
-    <IconButton icon="back" label="The question before" disabled={place === 0} onClick={() => setAt(askId(shown[place - 1]!))} />
-    <IconButton icon="next" label="The next question" disabled={place === shown.length - 1} onClick={() => setAt(askId(shown[place + 1]!))} /></span>;
-  return <div className={shown.length > 1 ? "corner-stack" : undefined} role="region" aria-label="Waiting for you" onKeyDown={onKey}>
+    <IconButton icon="back" label="The question before" data-opens disabled={place === 0} onClick={() => setAt(askId(shown[place - 1]!))} />
+    <IconButton icon="next" label="The next question" data-opens disabled={place === shown.length - 1} onClick={() => setAt(askId(shown[place + 1]!))} /></span>;
+  return <div ref={card} className={shown.length > 1 ? "corner-stack" : undefined} role="region" aria-label="Waiting for you" onKeyDown={onKey}>
     {/* said once for each, and not again with every minute that passes */}
     <p className="unseen" aria-live="polite">{late ? null : `${ask.who} waits for you: ${question ? String(p["question"]) : CHANGES[String(p["tool"])] ?? toolName(p["tool"])}`}</p>
     <CornerCard icon={iconOf(ask.kind)} who={who} about={about} late={late} onClose={() => onHide(id)}
       actions={<>
         {late ? <Button variant="outlined" onClick={open}>Open the chat</Button>
-          : question ? <Button onClick={open}>Answer</Button>
+          : question ? <Button data-opens onClick={open}>Answer</Button>
           : <>
-            {whole ? <Button disabled={busy} onClick={() => void decide("approve")}>Yes<kbd aria-hidden="true">Ctrl ↵</kbd></Button> : <Button icon="view" onClick={open}>Look at it first</Button>}
-            <Button variant="outlined" disabled={busy} onClick={() => void decide("reject")}>No<kbd aria-hidden="true">Esc</kbd></Button>
-            {whole && always.length > 0 && <Button variant="outlined" disabled={busy} onClick={() => void decide("approve", { remember: true })}>Always for {always.map(ruleName).join(", ")}</Button>}
+            {whole ? <Button data-answer="yes" disabled={busy} onClick={() => void decide("approve")}>Yes<kbd aria-hidden="true">Ctrl ↵</kbd></Button> : <Button icon="view" onClick={open}>Look at it first</Button>}
+            <Button data-answer="no" variant="outlined" disabled={busy} onClick={() => void decide("reject")}>No<kbd aria-hidden="true">Esc</kbd></Button>
+            {whole && always.length > 0 && <Button data-answer="always" variant="outlined" disabled={busy} onClick={() => void decide("approve", { remember: true })}>Always for {always.map(ruleName).join(", ")}</Button>}
           </>}
         {steps}
       </>}>

@@ -46,8 +46,10 @@ function Overview({ nodes, here, scan, onAdd }: { nodes: ReturnType<typeof useNo
   const online = list.filter((n) => n.status === "online");
   const mine = list.find((n) => n.name === here) ?? (online.length === 1 ? online[0] : undefined);
   const running = online.reduce((sum, n) => sum + (Number(n.metrics?.["running_tasks"]) || 0), 0);
+  // the graph lies open under all of it, as the board of a workflow
+  const open = !asList && list.length > 0;
   return (
-    <div className="page-middle">
+    <div className={open ? "nodes-open" : "page-middle"}>
       <PageHeader title="Nodes" about="Every computer that runs Lycosa, and what it does right now.">
         <Segmented label="How to show them" value={asList ? "list" : "graph"} onChange={(to) => setAsList(to === "list")} options={[{ value: "graph", label: "Graph", icon: "hub" }, { value: "list", label: "List", icon: "list" }]} />
         <IconButton icon="radar" label="Find computers on the network" busy={scan.busy} onClick={() => void scan.start()} />

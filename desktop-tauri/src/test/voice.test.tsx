@@ -261,6 +261,77 @@ describe("the assistant inside Lycosa", () => {
     expect((await asked(fake, "press_in_lycosa", { button: "Approve", where: "bots", changes: true })).answer.error).toBe("Only the user presses Approve. Tell them where it is");
   }, 20_000);
 
+  const waiting = (id: string, more: object = {}) => ({ session_id: "g1", kind: "agent", place_id: "w1", chat_id: "a1", who: "Writer", place: "News", folder: "C:\\lab", computer: "pc", expires_at: null, event: { seq: 2, kind: "approval_requested", payload: { approval_id: id, tool: "run_command", risk: "command", arguments: { command: "curl x" }, cwd: ".", suggestions: ["curl *"], ...more }, created_at: "2027-01-01T00:00:00Z" } });
+
+  it.each([["Yes", "yes", { decision: "approve" }], ["No", "no", { decision: "reject" }], ["Always", "always", { decision: "approve", remember: true }]])("presses %s on the card of an agent, by the user's own word (ADR-103)", async (button, said, sent) => {
+    let asks = [waiting("p1")];
+    const fake = pressing().route("GET /api/v1/agent/asks", () => asks).route("POST /api/v1/agent/sessions/:id/approvals/:a", () => { asks = []; return {}; });
+    await talking(fake);
+    const card = await screen.findByRole("region", { name: "Waiting for you" });
+    const read = ((await asked(fake, "press_in_lycosa", { button: "Hide the list" })).answer.result as { now: { waits_for_the_user: { says: string; buttons: string[] } } }).now;
+    expect(read.waits_for_the_user.says).toContain("Writer needs your yes");
+    expect(read.waits_for_the_user.buttons).toEqual(expect.arrayContaining(["Yes", "No", "Always for curl *", "Hide this card"]));
+    const posts = () => fake.apiCalls.filter((c) => c.method === "POST" && c.path.includes("/approvals/"));
+    // one that has only just come was not what he said it to
+    expect((await asked(fake, "press_in_lycosa", { button, said })).answer.error).toContain("has only just come");
+    card.dataset["since"] = "1";
+    // without his word, and with another one, nothing is pressed
+    expect((await asked(fake, "press_in_lycosa", { button: read.waits_for_the_user.buttons.find((b) => b.startsWith(button))!, changes: true, where: "nodes" })).answer.error).toBe("Only the user's own words press this");
+    expect(posts()).toHaveLength(0);
+    expect((await asked(fake, "press_in_lycosa", { button, said })).answer.status).toBe("succeeded");
+    await waitFor(() => expect(posts().map((c) => c.body)).toEqual([expect.objectContaining(sent)]));
+  }, 20_000);
+
+  it("presses what only opens on that card, and hides it", async () => {
+    const fake = pressing().route("GET /api/v1/agent/asks", [waiting("p1"), waiting("p2")]);
+    await talking(fake);
+    await screen.findByRole("region", { name: "Waiting for you" });
+    expect((await asked(fake, "press_in_lycosa", { button: "The next question" })).answer.status).toBe("succeeded");
+    expect(screen.getByRole("region", { name: "Waiting for you" })).toHaveTextContent("2 of 2");
+    await asked(fake, "press_in_lycosa", { button: "Hide this card" });
+    await asked(fake, "press_in_lycosa", { button: "Hide this card" });
+    expect(screen.queryByRole("region", { name: "Waiting for you" })).toBeNull();
+    expect((await asked(fake, "press_in_lycosa", { button: "Yes", said: "yes" })).answer.error).toBe("No card waits for the user now");
+  }, 20_000);
+
+  it("knows the buttons of a workflow: its list, its agents and a new node", async () => {
+    const fake = withWorkflow();
+    await talking(fake);
+    await asked(fake, "open_in_lycosa", { page: "workflows" });
+    await screen.findByRole("article", { name: "Writer" });
+    // an agent opens, and the list by the words of its title; neither changes anything
+    expect((await asked(fake, "press_in_lycosa", { button: "Writer" })).answer.status).toBe("succeeded");
+    expect(await screen.findByRole("complementary", { name: "Agent: Writer" })).toBeInTheDocument();
+    expect((await asked(fake, "press_in_lycosa", { button: "another workflow" })).answer.status).toBe("succeeded");
+    expect(screen.getByRole("menu", { name: "Workflow: News" })).toBeInTheDocument();
+    expect((await asked(fake, "press_in_lycosa", { button: "News" })).answer.status).toBe("succeeded");
+    expect((await asked(fake, "press_in_lycosa", { button: "Node" })).answer.status).toBe("succeeded");
+    const dialog = await screen.findByRole("dialog");
+    // its boxes have names too; nothing is saved by writing
+    const named = (await asked(fake, "type_in_lycosa", { box: "Name", text: "Checker" })).answer as unknown as { status: string; result: { now: { boxes: string[] } } };
+    expect(named.status).toBe("succeeded");
+    expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue("Checker");
+    expect((await asked(fake, "type_in_lycosa", { box: "Price", text: "1" })).answer.error).toContain("There is no box called Price");
+    expect(fake.apiCalls.filter((c) => c.method !== "GET" && c.path.includes("/cli/"))).toHaveLength(0);
+  }, 20_000);
+
+  it("adds an agent to the open workflow, and writes to one", async () => {
+    const made: { body?: unknown }[] = [];
+    const writer = { id: "a1", workspace_id: "w1", name: "Writer", archived: false, node_id: null, settings: { ...DEFAULT_CLI_SETTINGS, route: "default", model: "m1" }, tasks: [], agent: null, created_at: "2027-01-01T00:00:00Z", purpose: null, color: null, depends_on: [], position: null };
+    const fake = withWorkflow()
+      .route("GET /api/v1/cli/workspaces/:id/board", () => ({ run: null, agents: [writer, ...made.map((m) => ({ ...writer, ...(m.body as object), id: "a2" }))] }))
+      .route("POST /api/v1/cli/workspaces/:id/sessions", (call: { body?: unknown }) => { made.push(call); return { ...writer, ...(call.body as object), id: "a2" }; })
+      .route("POST /api/v1/cli/sessions/:id/tasks", { id: "t1", status: "succeeded", result: { output: "Done so" }, queued_at: "2027-01-01T00:00:00Z", payload: {} });
+    await talking(fake);
+    const added = (await asked(fake, "create_in_lycosa", { what: "agent", name: "Checker", about: "Checks it", after: "writer" })).answer;
+    expect(added.result).toContain("Checker is on the canvas of News and open");
+    expect(made[0]!.body).toMatchObject({ name: "Checker", purpose: "Checks it", depends_on: ["a1"], settings: { route: "default", model: "m1", agent: { mode: "chat" } } });
+    expect(await screen.findByRole("complementary", { name: "Agent: Checker" })).toBeInTheDocument();
+    expect((await asked(fake, "write_to", { what: "agent", name: "writer", text: "Go" })).answer.result).toEqual({ answer: "Done so" });
+    expect(await screen.findByRole("complementary", { name: "Agent: Writer" })).toBeInTheDocument();
+    expect((await asked(fake, "write_to", { what: "agent", name: "Cook", text: "Go" })).answer.error).toContain("There is no agent called Cook. There are: Writer, Checker");
+  }, 20_000);
+
   it("calls the hidden left bar with the mouse at its edge", async () => {
     const box = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
       const at = this.classList.contains("bar-edge") ? 0 : this.getAttribute("data-page") === "knowledge" ? 50 : 300;

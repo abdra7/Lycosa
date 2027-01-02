@@ -474,7 +474,7 @@ details.expander > .expander-body { padding: 12px 14px; }
 /* the cards at the bottom right (components/Corner) */
 .corner { position: fixed; right: 18px; z-index: 30; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; width: min(420px, calc(100vw - 36px)); pointer-events: none; }
 .corner > * { width: 100%; pointer-events: auto; }
-.corner-card { position: relative; display: grid; gap: 11px; padding: 14px 15px 15px; border: 1px solid color-mix(in srgb, var(--warning) 60%, var(--line)); border-radius: 18px; background: var(--popup); box-shadow: var(--float); font-size: 13.5px; animation: corner-in var(--base) var(--ease); }
+.corner-card { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; padding: 14px 15px 15px; border: 1px solid color-mix(in srgb, var(--warning) 60%, var(--line)); border-radius: 18px; background: var(--popup); box-shadow: var(--float); font-size: 13.5px; animation: corner-in var(--base) var(--ease); }
 .corner-card > header { display: flex; align-items: center; gap: 11px; min-width: 0; }
 .corner-card > header p { margin: 0; }
 .corner-card > header .grow { min-width: 0; }
@@ -496,7 +496,8 @@ details.expander > .expander-body { padding: 12px 14px; }
 .corner-actions { flex-wrap: wrap; gap: 7px; }
 .corner-steps { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; }
 .corner-actions .icon-btn { width: 28px; height: 28px; }
-.corner-actions .btn { max-width: 100%; overflow-wrap: anywhere; text-align: start; }
+.corner-actions .btn { max-width: 100%; padding-block: 6px; white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.corner-card p { overflow-wrap: anywhere; }
 /* more of them wait behind the first */
 @keyframes corner-in { from { opacity: 0; transform: translateX(24px); } }
 .waiting-chip { cursor: pointer; color: var(--warning-text); border-color: color-mix(in srgb, var(--warning) 55%, var(--border)); }

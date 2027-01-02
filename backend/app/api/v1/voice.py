@@ -205,7 +205,7 @@ async def call(talk: str, body: CallIn, principal: OperatorDep, db: DbDep) -> Ca
     session = await _talk(db, actor, talk)
     wanted = ToolCall(id=f"talk-{uuid.uuid4().hex[:12]}", name=body.name, arguments=body.arguments)
     try:
-        answer = await voice.act(db, session, actor, wanted, body.heard)
+        answer = await voice.act(db, session, actor, wanted, body.heard, body.lately)
     except runtime.RuntimeError_ as exc:
         raise HTTPException(exc.status, str(exc)) from None
     if (app := answer.get("app")) is not None:

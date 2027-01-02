@@ -5,7 +5,7 @@ import { Icon } from "./icons";
 import { IconButton } from "./ui";
 import { useFloating } from "./useFloating";
 
-export interface MenuItem { icon: string; label: string; run: () => void; disabled?: boolean; danger?: boolean; /** The one that counts now. */ chosen?: boolean; /** Its icon upside down. */ turned?: boolean }
+export interface MenuItem { icon: string; label: string; run: () => void; disabled?: boolean; danger?: boolean; /** The one that counts now. */ chosen?: boolean; /** Its icon upside down. */ turned?: boolean; /** It only opens something: the assistant presses it without a question. */ opens?: boolean }
 /** Groups stand apart, with a name when they have one. */
 export type MenuGroup = MenuItem[] | { title: string; items: MenuItem[] };
 
@@ -34,7 +34,7 @@ export function MenuButton({ label, icon = "more", busy, groups, children, class
         const { title: name, items } = Array.isArray(g) ? { title: null, items: g } : g;
         return <div key={n} role="group" aria-label={name ?? undefined}>
           {name && <p className="menu-group" aria-hidden="true">{name}</p>}
-          {items.map((i) => <button key={i.label} type="button" role={i.chosen === undefined ? "menuitem" : "menuitemradio"} aria-checked={i.chosen} autoFocus={i === first} disabled={i.disabled} className={i.danger ? "error-text" : undefined} onClick={() => { setOpen(false); back(); i.run(); }}>
+          {items.map((i) => <button key={i.label} type="button" data-opens={i.opens || undefined} role={i.chosen === undefined ? "menuitem" : "menuitemradio"} aria-checked={i.chosen} autoFocus={i === first} disabled={i.disabled} className={i.danger ? "error-text" : undefined} onClick={() => { setOpen(false); back(); i.run(); }}>
               {i.turned ? <span className="turned"><Icon name={i.icon} size={16} /></span> : <Icon name={i.icon} size={16} />}<span className="grow ellipsis">{i.label}</span>{i.chosen && <Icon name="check" size={16} />}
             </button>)}
         </div>;

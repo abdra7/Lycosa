@@ -6,6 +6,7 @@ pub mod appearance;
 pub mod commands;
 pub mod controller;
 pub mod discovery;
+pub mod edge;
 pub mod error;
 pub mod firewall;
 pub mod links;
@@ -247,6 +248,7 @@ pub fn run() {
                 });
             }
         }
+        RunEvent::WindowEvent { event, .. } if edge::may_change(&event) => edge::cover(handle),
         _ => {}
     });
 }

@@ -13,14 +13,17 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.llm.adapters.base import as_count
+from app.llm.spent import held
 from app.llm.types import TokenTotals, Usage
 from app.models import CliSession, CliWorkspace, Task, TaskStatus
 from app.models.agent_session import AgentSession
 
+_COUNTS = ("prompt_tokens", "completion_tokens", "total_tokens")
 MAX_MARKS = 50  # in the chat's history; the older ones are only lines in it
 # what an agent keeps of a conversation. All else in its state is about where and how it works
 _CONVERSATION = (
     "messages",
+    "context",
     "short",
     "plan",
     "answers_seen",
@@ -87,6 +90,35 @@ def used(session: CliSession, tasks: Sequence[Task], agent: AgentSession | None)
     totals = tokens(since(session, tasks), agent) or TokenTotals()
     totals.total = max(0, totals.total - int(_mark(session).get("agent_tokens") or 0))
     return totals
+
+
+def context(
+    session: CliSession, tasks: Sequence[Task], agent: AgentSession | None
+) -> dict[str, Any] | None:
+    """How full its model's memory is: by its last answer, plain or with tools."""
+    of_agent = (agent.state or {}).get("context") if agent else None
+    last = next(
+        (t for t in reversed(since(session, tasks)) if t.status == TaskStatus.SUCCEEDED), None
+    )
+    result = (last.result or {}) if last else {}
+    counts, model = result.get("usage"), str(result.get("model") or "")
+    if last is None or last.finished_at is None or not model or not isinstance(counts, dict):
+        return of_agent
+    # a computer's own model has its plain name there, and an account's its provider before it
+    of_node = "node_name" in result
+    provider, _, name = ("", "", model) if of_node else model.partition(":")
+    if of_agent and datetime.fromisoformat(of_agent["at"]) > _aware(last.finished_at):
+        return of_agent
+    used = held(Usage(**{k: as_count(counts.get(k)) for k in _COUNTS}))
+    if used is None:
+        return of_agent
+    return {
+        "used": used,
+        "estimated": counts.get("estimated") is True,
+        "provider": provider,
+        "model": name,
+        "node": result.get("node"),
+    }
 
 
 def limit_of(session: CliSession, place: CliWorkspace | None) -> int | None:

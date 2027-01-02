@@ -22,6 +22,7 @@ import { useEnd } from "../../components/useEnd";
 import { useToast } from "../../state/toast";
 import { clearedRows } from "../commands/Memory";
 import { ModelPicker } from "../commands/ModelPicker";
+import { UsageRing } from "../commands/Usage";
 import { useCommands } from "../commands/useCommands";
 import { useAgentTalk, Working } from "../tasks/Activity";
 import { TaskList } from "../tasks/AgentAsks";
@@ -109,7 +110,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
         </div>
         {bot.stopped ? (
           <div className="bots-off" role="status"><p className="grow">This bot is off. It takes no messages until you start it.</p><Button icon="play" busy={starting} onClick={onStart}>Start</Button></div>
-        ) : <Composer key={open} menu={commands.menu} place={chat?.id ?? bot.id} name={bot.name} value={draft} onChange={setDraft} busy={busy} locked={busy && !chat} steers={usesTools(session)} picker={<ModelPicker place={commands.model!} label={`Model of ${bot.name}`} disabled={busy}>{modelLabel(bot.settings)}</ModelPicker>} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
+        ) : <Composer key={open} menu={commands.menu} place={chat?.id ?? bot.id} name={bot.name} value={draft} onChange={setDraft} busy={busy} locked={busy && !chat} steers={usesTools(session)} usage={chat && <UsageRing chat={chat} />} picker={<ModelPicker place={commands.model!} label={`Model of ${bot.name}`} disabled={busy}>{modelLabel(bot.settings)}</ModelPicker>} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
       </section>
       {element}
       {commands.windows}
@@ -118,7 +119,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
 }
 
 /** `locked`: a new chat is being made, and nothing can wait for it yet. */
-function Composer({ menu, picker, place, name, value, onChange, busy, locked, steers, hint, onSend }: { menu: ComponentProps<typeof MessageBox>["menu"]; /** Its model, in all its chats. */ picker: ReactNode; place?: string; name: string; value: Message; onChange: (message: Message) => void; busy: boolean; locked: boolean; steers: boolean; hint: string; onSend: (message: Message, now: boolean) => void }) {
+function Composer({ menu, usage, picker, place, name, value, onChange, busy, locked, steers, hint, onSend }: { menu: ComponentProps<typeof MessageBox>["menu"]; /** Its model, in all its chats. */ usage: ReactNode; picker: ReactNode; place?: string; name: string; value: Message; onChange: (message: Message) => void; busy: boolean; locked: boolean; steers: boolean; hint: string; onSend: (message: Message, now: boolean) => void }) {
   const message = useReady(place, value);
   const submit = (now: boolean) => { if (message && !locked) onSend(message, now); };
   return (
@@ -127,7 +128,7 @@ function Composer({ menu, picker, place, name, value, onChange, busy, locked, st
       <div className="row">
         <AttachButton value={value} onChange={onChange} disabled={locked} />
         <BoxHint busy={busy} steers={steers} />
-        {picker}
+        {usage}{picker}
         <button type="submit" className="wf-send" aria-label="Send" title="Send" disabled={locked || !message}>{busy && !message ? <Spinner small /> : <Icon name="send" size={18} />}</button>
       </div>
     </form>

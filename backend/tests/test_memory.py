@@ -91,10 +91,13 @@ async def test_after_a_clear_the_model_knows_nothing_and_the_user_sees_all(
 
     await ask("My word is BLUE")
     await ask("Which word?")
+    held = (await page_of(lab, "One", chat))["context"]
+    assert held["used"] > 0 and held["model"] == "m"
     assert "BLUE" in models.seen("One")
     before = await page_of(lab, "One", chat)
     cleared = await lab.call("POST", f"{chat}/clear")
     assert [(c["by"], c["limit"]) for c in cleared["clears"]] == [("user", None)]
+    assert cleared["context"] is None
     await ask("And now?")
     assert "BLUE" not in models.seen("One") and "Which word" not in models.seen("One")
     assert "And now?" in models.seen("One")

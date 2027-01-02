@@ -35,9 +35,14 @@ NAME = "Prince"
 OPEN, READ, BOT, END = "open_in_lycosa", "read_lycosa", "prepare_bot", "end_talk"
 ANSWERED, UNDO = "user_answered", "undo_last_change"
 MAKE, WRITE_TO, TO_KNOWLEDGE = "create_in_lycosa", "write_to", "add_to_knowledge"
-PRESS = "press_in_lycosa"
+PRESS, TYPE = "press_in_lycosa", "type_in_lycosa"
+# the answers on a card of an agent that waits (AskCards.tsx)
+A_CARDS = re.compile(r"(yes|no|always)\b", re.IGNORECASE)
 # the app runs these itself, on its own pages and with the user's own rights
-OF_THE_APP = (OPEN, READ, PRESS, BOT, own_tools.PROPOSE, END, MAKE, WRITE_TO, TO_KNOWLEDGE)
+OF_THE_APP = (
+    *(OPEN, READ, PRESS, TYPE, BOT, own_tools.PROPOSE, END),
+    *(MAKE, WRITE_TO, TO_KNOWLEDGE),
+)
 CHANGES_LYCOSA = (MAKE, TO_KNOWLEDGE)  # these ask when the user wants a question before each change
 MAX_TEXT_PARTS = 120
 MAX_FILES = 10  # into the knowledge base at once
@@ -55,7 +60,8 @@ in workspaces. Ctrl + N makes one. Old sessions are archived and restored here.
 Templates. A bot has the tabs Chat, Overview and Settings: its name, instructions, model, \
 collection, tools and permissions.
 - workflows: the views Canvas, Agents and Steps. The canvas is a board of agents that work after \
-each other, with blocks If, HTTP, Schedule and Webhook, its runs, a log and the work of each agent.
+each other, with blocks If, HTTP, Schedule and Webhook, its runs, a log and the work of \
+each agent. A card on it opens by its name, with the agent's chat. Node adds one.
 - knowledge: collections of documents that bots, agents and chats read. Each has the tabs \
 Documents and Try a question.
 - Settings, at the bottom of the bar, has these pages: voice_assistant (you: the tabs Voice and \
@@ -93,15 +99,18 @@ OWN = (
     ),
     _spec(
         READ,
-        "What the page of Lycosa that is open now shows, as text, and the names of its buttons.",
+        "What the page of Lycosa that is open now shows, as text, and the names of its buttons and "
+        "boxes. Also the card of an agent that waits for the user's yes, when there is one.",
         [],
     ),
     _spec(
         PRESS,
         "Press a button of Lycosa by its name: on the open page, in the bars around it, or in the "
         "window or menu that is open over it. The names are in English, such as Add Bot, Group "
-        "Settings, Hide the list or Go back. When none has this name, the answer says which ones "
-        "there are. Lycosa's own window can't be clicked with click_screen.",
+        "Settings, Hide the list, Go back or the name of an agent's card. When none has this name, "
+        "the answer says which ones there are. On the card of an agent that waits, the buttons "
+        "are Yes, No and Always: press one only when the user just said so, and Lycosa checks "
+        "their words. Lycosa's own window can't be clicked with click_screen.",
         ["button"],
         button={**_TEXT, "minLength": 1, "maxLength": 100},
         where={**_TEXT, "maxLength": 100, "description": "Only as an answer said it"},
@@ -109,6 +118,15 @@ OWN = (
             "type": "boolean",
             "description": "Only when an answer said so: Lycosa asks the user first",
         },
+    ),
+    _spec(
+        TYPE,
+        "Write into a box of the open page or window of Lycosa, or choose in a list of it, such "
+        "as Name in a new agent. Nothing is sent or saved by it: then press the button. For a "
+        "message to an agent, a bot or a session use write_to.",
+        ["box", "text"],
+        box={**_TEXT, "minLength": 1, "maxLength": 100, "description": "Its name"},
+        text={**_TEXT, "maxLength": 8_000},
     ),
     _spec(
         BOT,
@@ -119,22 +137,26 @@ OWN = (
     ),
     _spec(
         MAKE,
-        "Create a session of the CLI, a group of bots or a collection of the knowledge base, and "
-        "open it. A group needs the names of its bots.",
+        "Create a session of the CLI, a group of bots, a collection of the knowledge base or an "
+        "agent on the canvas of a workflow, and open it. A group needs the names of its bots.",
         ["what", "name"],
-        what={"type": "string", "enum": ["session", "group", "collection"]},
+        what={"type": "string", "enum": ["session", "group", "collection", "agent"]},
         name={**_TEXT, "minLength": 1, "maxLength": 60},
-        about={**_TEXT, "maxLength": 300, "description": "What a collection is for"},
+        about={**_TEXT, "maxLength": 2_000, "description": "What it is for, or an agent's job"},
         bots={"type": "array", "items": {**_TEXT, "maxLength": 60}},
+        workflow={**_TEXT, "maxLength": 60, "description": "Of an agent; else the open one"},
+        after={**_TEXT, "maxLength": 60, "description": "The agent that it works after"},
     ),
     _spec(
         WRITE_TO,
-        "Write a message into a chat with a bot, a group of bots or a session of the CLI, in the "
-        "user's words, and get the answer. So their own models and tools do the work.",
+        "Write a message into a chat with a bot, a group of bots, a session of the CLI or an "
+        "agent of a workflow, in the user's words, and get the answer. So "
+        "their own models and tools do the work.",
         ["what", "name", "text"],
-        what={"type": "string", "enum": ["bot", "group", "session"]},
+        what={"type": "string", "enum": ["bot", "group", "session", "agent"]},
         name={**_TEXT, "minLength": 1, "maxLength": 60},
         text={**_TEXT, "minLength": 1, "maxLength": 8_000},
+        workflow={**_TEXT, "maxLength": 60, "description": "Of an agent; else the open one"},
     ),
     _spec(
         TO_KNOWLEDGE,
@@ -196,6 +218,10 @@ NEEDS_YES = {
 UNCLEAR = (
     "Lycosa heard no clear yes or no. Ask once more, and say that a click on the question in "
     "Lycosa works too."
+)
+NOT_THEIRS = (
+    "Lycosa didn't hear the user ask for this answer. Say in one sentence what the card wants, and "
+    "ask them: yes, no or always? Then press what they say."
 )
 NOTHING_WAITS = "Nothing waits for an answer of the user"
 
@@ -368,10 +394,11 @@ async def end(
 
 
 async def act(
-    db: AsyncSession, session: AgentSession, actor: Actor, call: ToolCall, heard: str
+    db: AsyncSession, session: AgentSession, actor: Actor, call: ToolCall, heard: str, lately: str
 ) -> dict[str, Any]:
     """Run one call, or say that it needs the user's yes. `heard`: what the user said since
-    the open question was asked aloud. The call keeps its id: a picture is held under it."""
+    the open question was asked aloud. `lately`: their last words, when none was.
+    The call keeps its id: a picture is held under it."""
     if session.status == "running":
         raise RuntimeError_(409, "The action before this one is still running")
     waiting = session.state.get("pending") or []
@@ -381,12 +408,23 @@ async def act(
         return _failed(NOTHING_WAITS)
     if asked is not None and (call.name == ANSWERED or _same(session, asked, call)):
         return await _answered(db, session, actor, asked, heard)
+    answers = A_CARDS.match(str(call.arguments.get("button"))) if call.name == PRESS else None
+    if asked is not None and answers:  # its own card: the same question
+        always = answers[1].lower() == "always"
+        return await _answered(db, session, actor, asked, heard, always=always)
     if asked is not None:
         await _withdrawn(db, session)
     if call.name in OF_THE_APP:
         call, wrong = _checked(call)
         if wrong:
             return _failed(wrong)
+        if answers:
+            said = spoken.button_of(lately)
+            if said != answers[1].lower():
+                return _failed(NOT_THEIRS)
+            # the app presses an answer only with this (useDeeds.ts)
+            call = call.model_copy(update={"arguments": {**call.arguments, "said": said}})
+            return await _in_lycosa(db, session, actor, call)
         asks_first = call.name in CHANGES_LYCOSA and session.mode == "agent"
         # the page presses nothing that may change something without `changes` (places.ts)
         sure = call.name == PRESS and call.arguments.get("changes") is True
@@ -458,17 +496,24 @@ async def _withdrawn(db: AsyncSession, session: AgentSession) -> None:
 
 
 async def _answered(
-    db: AsyncSession, session: AgentSession, actor: Actor, asked: ToolCall, heard: str
+    db: AsyncSession,
+    session: AgentSession,
+    actor: Actor,
+    asked: ToolCall,
+    heard: str,
+    *,
+    always: bool = False,
 ) -> dict[str, Any]:
     approval = await _approval(db, session, asked.id)
     if approval is None:
         await _withdrawn(db, session)
         return _failed(NOTHING_WAITS)
     if approval.status == "pending":  # nobody clicked: what was said decides
-        yes = spoken.yes_or_no(heard)
+        always = always and spoken.button_of(heard) == "always"
+        yes = True if always else spoken.yes_or_no(heard)
         if yes is None:
             return {**NEEDS_YES, "error": UNCLEAR}
-        await runtime.decide(db, session, actor, approval.id, yes)
+        await runtime.decide(db, session, actor, approval.id, yes, remember=always)
         await db.refresh(approval)
     if approval.status == "expired":
         await _withdrawn(db, session)

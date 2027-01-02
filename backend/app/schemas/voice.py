@@ -90,7 +90,8 @@ class CallIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     name: str = Field(min_length=1, max_length=64)
     arguments: dict[str, Any] = Field(default_factory=dict)
-    heard: str = Field(default="", max_length=4_000)
+    heard: str = Field(default="", max_length=4_000)  # since a question was asked aloud
+    lately: str = Field(default="", max_length=4_000)  # the user's last words, with no question
 
 
 class CallOut(BaseModel):

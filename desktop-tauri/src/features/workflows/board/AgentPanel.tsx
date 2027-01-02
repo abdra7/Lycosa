@@ -24,6 +24,7 @@ import { Button, IconButton, SelectField, Spinner, TextField } from "../../../co
 import { useToast } from "../../../state/toast";
 import { clearedRows, ClearDialog, LimitBar, LimitChoice } from "../../commands/Memory";
 import { ModelPicker } from "../../commands/ModelPicker";
+import { UsageRing } from "../../commands/Usage";
 import { useCommands } from "../../commands/useCommands";
 import { useAgentTalk, Working } from "../../tasks/Activity";
 import { TaskList } from "../../tasks/AgentAsks";
@@ -170,6 +171,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
           <div className="row">
             <AttachButton value={draft} onChange={setDraft} />
             <BoxHint busy={busy} steers={usesTools(agent)} idle={before.length ? `Also gets the latest answers of ${before.map((b) => b.name).join(", ")}.` : undefined} />
+            <UsageRing chat={agent} />
             <button type="submit" className="wf-send" aria-label={`Send message to ${agent.name}`} disabled={!prompt}>{busy && !prompt ? <Spinner small /> : <Icon name="send" size={18} />}</button>
           </div>
         </form>

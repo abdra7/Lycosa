@@ -148,8 +148,8 @@ fn size_at((x, y): (i32, i32)) -> i32 {
 }
 
 /// A picture in memory that Windows can draw in, four bytes for each point.
-struct Canvas {
-    memory: HDC,
+pub(crate) struct Canvas {
+    pub(crate) memory: HDC,
     bitmap: HBITMAP,
     before: HGDIOBJ,
     bytes: *mut u8,
@@ -157,12 +157,12 @@ struct Canvas {
 }
 
 impl Canvas {
-    fn new(side: i32) -> Option<Self> {
+    pub(crate) fn new(wide: i32, high: i32) -> Option<Self> {
         let about = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: side,
-                biHeight: -side, // the first line is the one at the top
+                biWidth: wide,
+                biHeight: -high, // the first line is the one at the top
                 biPlanes: 1,
                 biBitCount: 32,
                 ..Default::default()
@@ -179,12 +179,12 @@ impl Canvas {
                 bitmap,
                 before: SelectObject(memory, bitmap.into()),
                 bytes: bytes.cast(),
-                length: (side * side * 4) as usize,
+                length: (wide * high * 4) as usize,
             })
         }
     }
 
-    fn points(&mut self) -> &mut [u8] {
+    pub(crate) fn points(&mut self) -> &mut [u8] {
         // Windows made it with this length, and it lives as long as the canvas
         unsafe { std::slice::from_raw_parts_mut(self.bytes, self.length) }
     }
@@ -208,7 +208,7 @@ fn draw(window: HWND, mouse: HCURSOR, size: i32, place: (i32, i32)) -> Option<(i
     let side = size + 2 * edge;
     let (hot, natural) = points_at(mouse.into())?;
     let point = (edge + hot.0 * size / natural, edge + hot.1 * size / natural);
-    let mut canvas = Canvas::new(side)?;
+    let mut canvas = Canvas::new(side, side)?;
     // drawn on black and on white, the two tell what the mouse covers
     let mut on = |ground: u8| {
         canvas.points().fill(ground);

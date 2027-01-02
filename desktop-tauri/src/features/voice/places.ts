@@ -16,8 +16,9 @@ function textOf(e: Element): string {
   return (copy.querySelector("bdi") ?? copy.querySelector("strong") ?? copy).textContent ?? "";
 }
 function nameOf(e: HTMLElement): string {
-  const label = e instanceof HTMLInputElement ? e.labels?.[0] : null;
-  return ((label ?? e).getAttribute("aria-label") ?? textOf(label ?? e)).replace(/ \(Ctrl .*\)$/, "").trim();
+  const label = "labels" in e ? (e as HTMLInputElement).labels?.[0] : null;
+  const given = e.getAttribute("aria-label") ?? label?.getAttribute("aria-label");
+  return (given ?? (label ? textOf(label) : e.getAttribute("placeholder") ?? textOf(e))).replace(/ \(Ctrl .*\)$/, "").trim();
 }
 const named = (where: string, within: ParentNode = document) => [...within.querySelectorAll<HTMLElement>(where)].map((e) => ({ name: nameOf(e), e })).filter((p) => p.name);
 
@@ -29,10 +30,37 @@ const PRESSED = "button:not(.spider-button), summary, [role=tab], input[type=che
 const WINDOW = "[aria-modal=true]";
 /** The window or menu that lies over the page: then nothing behind it can be pressed. */
 const over = () => [...document.querySelectorAll(`${WINDOW}, .menu`)].at(-1);
-/** What can be pressed now. Not the title bar, the talk, or the questions that wait for the user. */
-export function buttons(): Place[] {
+/** These on the open page and around it, or in what lies over it. */
+function here(what: string): Place[] {
   const top = over();
-  return top ? named(PRESSED, top) : named([".top-bar", ".left-bar", ".second-panel", "main", ".right-cards"].flatMap((area) => PRESSED.split(", ").map((one) => `${area} ${one}`)).join(","));
+  return top ? named(what, top) : named([".top-bar", ".left-bar", ".second-panel", "main", ".right-cards"].flatMap((area) => what.split(", ").map((one) => `${area} ${one}`)).join(","));
+}
+/** What can be pressed now. Not the title bar or the talk; the card of a question is `card()`. */
+export const buttons = () => here(PRESSED);
+const WRITTEN = "textarea, input:not([type]), input[type=text], input[type=search], input[type=url], input[type=number], select";
+/** What one can write or choose in. Never a password or a key. */
+export const boxes = () => here(WRITTEN).filter(({ e }) => !e.matches("[autocomplete*=password], [readonly], :disabled"));
+
+/** The card of an agent that waits for the user, at the bottom right (AskCards.tsx). A window
+ * lies over it. `since`: when it came. */
+export function card(): { says: string; buttons: Place[]; since: number } | null {
+  const e = document.querySelector<HTMLElement>(".corner [data-since]");
+  if (!e || document.querySelector(WINDOW)) return null;
+  return { says: [...e.querySelectorAll("header .grow, .corner-what")].map((p) => p.textContent!.trim()).join(": ").slice(0, 600), buttons: named(PRESSED, e), since: Number(e.dataset["since"]) };
+}
+/** Write in a box as if the user typed it, so that the page knows. */
+export function fill(e: HTMLElement, text: string): boolean {
+  const box = e as HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+  let value = text;
+  if (box instanceof HTMLSelectElement) {
+    const option = [...box.options].find((o) => !o.disabled && [o.text, o.value].some((t) => t.trim().toLowerCase() === text.trim().toLowerCase()));
+    if (!option) return false;
+    value = option.value;
+  }
+  // React looks at the field's own setter, which an assignment would go around
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(box) as object, "value")!.set!.call(box, value);
+  box.dispatchEvent(new Event(box instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }));
+  return true;
 }
 /** The name of that window or menu. Null: the page itself. */
 export function overName(): string | null {
@@ -43,8 +71,8 @@ export function overName(): string | null {
 /** An answer to a question of an agent, and a form that the assistant filled in itself. */
 export const onlyTheUser = (e: Element) => !!e.closest("[data-only-user], .cli-approval");
 /** A way to another place, which changes nothing. */
-export const isWay = (e: Element) => e.matches("[role=tab], .panel-row, .bar-item, .panel-back, summary, .top-bar > button");
-const OPENS = /^(add|browse|collapse|create an?|expand|find|fit|fold|go|hide|look|more|new|next|open|previous|refresh|search|show|stop|tidy|view|zoom|dark mode|light mode)\b|\b(settings|log|node)$/i;
+export const isWay = (e: Element) => e.matches("[role=tab], .panel-row, .bar-item, .panel-back, summary, .top-bar > button, button.wf-name, .wf-disc, [data-opens]");
+const OPENS = /^(add|browse|collapse|create an?|expand|find|fit|fold|go|hide|look|more|new|next|open|previous|refresh|search|show|stop|tidy|view|zoom|dark mode|light mode)\b|\b(settings|log|node|log)$|…$/i;
 /** It only opens or shows something, by what it is or by its name. Everything else may change
  * something, so the user says yes first, whatever the model thinks of it. */
 export function onlyOpens({ name, e }: Place): boolean {

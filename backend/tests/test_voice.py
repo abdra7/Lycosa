@@ -14,7 +14,7 @@ import respx
 from sqlalchemy import select
 
 from app.agent_runtime import runtime, screen, voice
-from app.agent_runtime.spoken import yes_or_no
+from app.agent_runtime.spoken import button_of, yes_or_no
 from app.llm.live import setup_of
 from app.llm.types import ToolSpec
 from app.models.agent_session import AgentSession
@@ -107,8 +107,9 @@ async def talk(client, users, db_session, setup, monkeypatch):  # noqa: F811
                 f"/api/v1/voice/talks/{self.id}/{what}", headers=setup.headers, json=body
             )
 
-        async def call(self, tool, heard="", **arguments):
-            response = await self.post("calls", name=tool, arguments=arguments, heard=heard)
+        async def call(self, tool, heard="", lately="", **arguments):
+            words = {"heard": heard, "lately": lately}
+            response = await self.post("calls", name=tool, arguments=arguments, **words)
             assert response.status_code == 200, response.text
             return response.json()
 
@@ -486,6 +487,45 @@ async def test_a_button_that_changes_something_asks_first(talk):
     assert other["answer"]["status"] == "needs_yes"
     await talk.begin(asks="never")
     assert (await talk.call("press_in_lycosa", **sure))["app"]
+
+
+@pytest.mark.parametrize(
+    ("words", "answer"),
+    [
+        *(("اضغط يس", "yes"), ("اضغط على زر نعم في التنبيه", "yes"), ("press yes", "yes")),
+        *(("اضغط نو", "no"), ("لا ارفضه", "no"), ("press no", "no")),
+        *(("دائما", "always"), ("yes, always", "always"), ("وافق عليه دايم", "always")),
+        *(("don't press yes", None), ("yes or no?", None), ("yes but first show it", None)),
+        *(("open the bots", None), ("", None), ("yes " * 15, None)),
+    ],
+)
+def test_an_answer_for_a_card_is_in_the_users_own_words(words, answer):
+    assert button_of(words) == answer
+
+
+async def test_the_card_of_an_agent_gets_only_the_users_own_answer(talk):
+    """He asked that it presses these too; the model alone never does (ADR-103)."""
+    await talk.begin()
+    yes = (await talk.call("press_in_lycosa", button="Yes", lately="اضغط يس"))["app"]
+    assert yes["arguments"] == {"button": "Yes", "said": "yes"}
+    always = await talk.call("press_in_lycosa", button="Always for npm *", lately="always")
+    assert always["app"]["arguments"]["said"] == "always"
+    for button, words in (("Yes", ""), ("Yes", "no"), ("No", "yes"), ("Always", "yes")):
+        refused = (await talk.call("press_in_lycosa", button=button, lately=words))["answer"]
+        assert refused["status"] == "failed", (button, words)
+    forged = await talk.call("press_in_lycosa", button="Yes", said="yes")
+    assert forged["answer"]["status"] == "failed"
+    await talk.begin(asks="never")
+    assert (await talk.call("press_in_lycosa", button="Yes"))["answer"]["status"] == "failed"
+
+
+async def test_its_own_card_is_the_question_that_it_asked(talk):
+    await talk.begin()
+    await talk.call("delete_file", path="x.txt")
+    unheard = (await talk.call("press_in_lycosa", button="Yes", lately="yes"))["answer"]
+    assert unheard["status"] == "needs_yes" and not talk.done()
+    done = (await talk.call("press_in_lycosa", button="Yes", heard="press yes"))["answer"]
+    assert done["status"] == "succeeded" and len(talk.done()) == 1
 
 
 def test_a_look_at_lycosa_itself_says_what_works_there():

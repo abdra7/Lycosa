@@ -1,6 +1,7 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { expect } from "vitest";
 
 import { Root } from "../App";
@@ -17,6 +18,12 @@ export function renderApp(fake: FakeTransport) {
   setTransport(fake);
   const client = newClient();
   return { ...render(<Root client={client} />), client };
+}
+
+/** One part of the app alone. */
+export function renderWith(fake: FakeTransport, part: ReactNode) {
+  setTransport(fake);
+  return render(<QueryClientProvider client={newClient()}>{part}</QueryClientProvider>);
 }
 
 /** What an agent did stands in one line: open it, and every step in it. */

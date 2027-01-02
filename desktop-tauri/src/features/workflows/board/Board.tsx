@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { agentState, agentWorkflowApi, isTrigger, type AgentFields, type Point, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
 import { again } from "../../../api/attachments";
-import { agentIsBusy, DEFAULT_CLI_SETTINGS, sessionIsRunning, usesTools, type CliAgentSettings, type CliSettings } from "../../../api/cli";
+import { agentIsBusy, DEFAULT_CLI_SETTINGS, sessionIsRunning, usesTools, type CliAgentSettings } from "../../../api/cli";
 import { api } from "../../../api/client";
 import { friendly } from "../../../api/errors";
 import { heartbeatAge } from "../../../api/format";
@@ -21,6 +21,7 @@ import { openedKey, remember, remembered, rememberedFolds, rememberFolds, type W
 import { StepWorkflows } from "../StepWorkflows";
 import { AgentCard, BlockCard } from "./AgentCard";
 import { AgentPanel, type PanelTab } from "./AgentPanel";
+import { agentBefore, thinksLike } from "./newAgent";
 import { AgentsView } from "./AgentsView";
 import { triggerText } from "./blocks";
 import { BlockPanel } from "./BlockPanel";
@@ -112,18 +113,8 @@ export function Board({ scope, view, onView }: { scope: string; view: WorkflowVi
   /** What a new agent thinks with: the same as the one before it. Its mode and its folder
    * are offered too, but whether what is in the folder may go to a provider is asked for
    * each agent. */
-  const before = (id: string | null) => {
-    // a block has no model: look at what comes before it
-    let after = id ? byId.get(id) ?? null : null;
-    while (after?.block) after = byId.get(after.depends_on[0] ?? "") ?? null;
-    return after;
-  };
-  const inferenceFor = async (after: WorkflowAgent | null): Promise<{ settings: CliSettings; node_id: string | null }> => {
-    if (after) return { settings: { ...DEFAULT_CLI_SETTINGS, provider: after.settings.provider, route: after.settings.route, llm_account_id: after.settings.llm_account_id, model: after.settings.model, model_runtime: after.settings.model_runtime ?? null, reasoning_effort: after.settings.reasoning_effort ?? null }, node_id: after.node_id };
-    const current = routing.isSuccess ? routing.data : (await routing.refetch({ throwOnError: true })).data;
-    const set = [routeFor(current, "default", "personal"), routeFor(current, "default", "deployment")].some((r) => r && r.chain.length > 0);
-    return { settings: { ...DEFAULT_CLI_SETTINGS, route: set ? "default" : null }, node_id: null };
-  };
+  const before = (id: string | null) => agentBefore(byId, id);
+  const inferenceFor = (after: WorkflowAgent | null) => thinksLike(after, async () => (routing.isSuccess ? routing.data : (await routing.refetch({ throwOnError: true })).data));
   const withTools = async (after: WorkflowAgent | null, agent: CliAgentSettings) => {
     const { settings, node_id } = await inferenceFor(after);
     return { settings: { ...settings, agent }, node_id };
@@ -239,7 +230,7 @@ export function Board({ scope, view, onView }: { scope: string; view: WorkflowVi
   ];
   const state = run && <span className={`wf-state ${run.status === "succeeded" ? "done" : run.status}`} title={`${run.started_by ? `Started by ${run.started_by}. ` : ""}${run.error ?? run.input}`}><i aria-hidden="true" />{running ? `Running · ${finished} of ${steps.length} finished` : `Last run: ${runLabel(run).toLowerCase()} ${heartbeatAge(run.finished_at ?? run.started_at)}`}</span>;
   const title = <TopTitle><MenuButton className="title-pill" label={`Workflow: ${flow.name}`} title="Another workflow" groups={[
-    { title: "Workflows", items: [...flows.data.map((f) => ({ icon: "workflows", label: f.name, chosen: f.id === flow.id, run: () => choose(f.id) })), { icon: "add", label: "New workflow…", run: () => open({ kind: "workflow" }) }] },
+    { title: "Workflows", items: [...flows.data.map((f) => ({ icon: "workflows", label: f.name, chosen: f.id === flow.id, opens: true, run: () => choose(f.id) })), { icon: "add", label: "New workflow…", run: () => open({ kind: "workflow" }) }] },
     { title: flow.name, items: deeds.slice(1) },
   ]}><Icon name="workflows" size={15} /><strong className="ellipsis">{flow.name}</strong><span className="muted">workflow</span><Icon name="chevron" size={13} /></MenuButton></TopTitle>;
   const inspector = selected && <Inspector>{selected.block

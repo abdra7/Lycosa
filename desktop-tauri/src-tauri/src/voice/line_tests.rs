@@ -356,6 +356,35 @@ async fn only_words_after_the_question_was_asked_aloud_go_with_the_answer() {
     room.over().await;
 }
 
+/// The user says yes to the card of another agent: no question of the assistant is open.
+#[tokio::test]
+async fn the_words_of_this_turn_go_with_an_answer_for_a_card() {
+    let done = json!({ "answer": { "status": "succeeded" } });
+    let room = room(false, vec![done.clone(), done.clone(), done], || false).await;
+    let mut ws = room.line().await;
+    let press = |id: &str| {
+        json!({ "toolCall": { "functionCalls": [
+            { "id": id, "name": "press_in_lycosa", "args": { "button": "Yes" } }] } })
+    };
+    say(&mut ws, heard("yes, open the bots")).await;
+    say(&mut ws, spoken("They are open.")).await;
+    say(&mut ws, turn_over(1)).await;
+    // the model reacts before the words are written down
+    say(&mut ws, press("c1")).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    say(&mut ws, heard("press yes")).await;
+    next_but_sound(&mut ws).await;
+    // one yes is for one card
+    say(&mut ws, press("c2")).await;
+    next_but_sound(&mut ws).await;
+    let calls = room.posts("calls");
+    assert_eq!(calls[0]["lately"], "press yes");
+    assert_eq!(calls[0]["heard"], "");
+    assert_eq!(calls[1]["lately"], "");
+    room.wish.send(Wish::Stop).unwrap();
+    room.over().await;
+}
+
 #[tokio::test]
 async fn a_click_answers_the_question_on_the_line() {
     let yes = json!({ "answer": { "status": "needs_yes" } });

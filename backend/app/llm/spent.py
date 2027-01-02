@@ -38,6 +38,14 @@ def of_answer(
     }
 
 
+def held(usage: Usage) -> int | None:
+    """How full the model's memory was with its last answer: what it was asked with, and what it
+    wrote. Each call sends the whole conversation, so the last one says it alone."""
+    if usage.prompt_tokens is None:
+        return None
+    return max(usage.prompt_tokens + (usage.completion_tokens or 0), usage.total_tokens or 0)
+
+
 def together(before: dict[str, Any] | None, now: dict[str, Any]) -> dict[str, Any]:
     """An agent asks its model several times for one answer. What one step doesn't say isn't
     known of the sum either."""

@@ -202,6 +202,17 @@ class MemoryOut(BaseModel):
     since: datetime | None
 
 
+class ContextOut(BaseModel):
+    """How much its model held with its last answer. How much it can hold, its provider or its
+    computer says with its models."""
+
+    used: int
+    estimated: bool = False
+    model: str
+    provider: str = ""  # empty: a program on a computer
+    node: uuid.UUID | None = None
+
+
 class NextModelOut(BaseModel):
     """It takes these when its work is done."""
 
@@ -230,6 +241,7 @@ class SessionOut(BaseModel):
     waiting: list[WaitingOut] = Field(default_factory=list)
     token_limit: int | None = None
     memory: MemoryOut | None = None
+    context: ContextOut | None = None
     clears: list[ClearOut] = Field(default_factory=list)
     next_model: NextModelOut | None = None
     created_at: datetime

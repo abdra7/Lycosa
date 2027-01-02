@@ -513,6 +513,7 @@ def _session_out(
             limit=memory.limit_of(session, place),
             since=memory.cleared_at(session),
         ),
+        context=memory.context(session, tasks, agent),
         clears=[ClearOut.model_validate(c) for c in session.clears or []],
         next_model=after
         and NextModelOut(model=after["settings"]["model"], mode=after["agent"]["mode"]),
