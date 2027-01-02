@@ -32,5 +32,8 @@ describe("how it looks", () => {
   it("shows the computers on an open canvas, as a workflow", () => {
     for (const [file, name] of [["nodes", "graph-canvas"], ["workflows", "wf-canvas"]] as const) expect(styles(file)).toMatch(new RegExp(`\\.${name} \\{ position: fixed; inset: 0;`));
     expect(styles("nodes")).not.toMatch(/\.graph-canvas \{[^}]*border:/);
+    // only the canvas is open: the numbers stay in their cards
+    expect(styles("nodes")).toMatch(/\.numbers > div \{[^}]*border: 1px solid var\(--line\)/);
+    expect(styles("nodes")).not.toMatch(/\.numbers > div \{[^}]*(border: 0|background: none)/);
   });
 });
