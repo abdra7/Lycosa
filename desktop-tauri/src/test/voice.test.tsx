@@ -123,7 +123,7 @@ describe("a talk", () => {
     await talking(fake);
     await says(fake, { kind: "state", state: "asks" });
     const card = await screen.findByRole("region", { name: "Waiting for you" });
-    expect(card).toHaveTextContent("Prince needs your yesvoice assistant");
+    expect(card).toHaveTextContent("Prince · الأمير needs your yesvoice assistant");
     expect(fake.called("voice_clicked")).toHaveLength(0);
     await userEvent.click(within(card).getByRole("button", { name: "Yes" }));
     await waitFor(() => expect(fake.called("voice_clicked")).toHaveLength(1));
@@ -203,6 +203,84 @@ describe("the assistant inside Lycosa", () => {
     } finally { box.mockRestore(); }
   });
 
+  const pressing = () => ready().route("GET /api/v1/bots", [bot("b1", "News")]).route("GET /api/v1/bots/groups", []).route("GET /api/v1/knowledge/collections", []);
+
+  it("presses a button by its name, and says what it opened (F-70)", async () => {
+    const fake = pressing();
+    await talking(fake);
+    await asked(fake, "open_in_lycosa", { page: "bots", place: "Group Chat" });
+    const opened = (await asked(fake, "press_in_lycosa", { button: "new group chat" })).answer as unknown as { status: string; result: { pressed: string; now: { where: string; buttons: string[] } } };
+    expect(opened.status).toBe("succeeded");
+    expect(opened.result.now.where).toBe("New Group Chat");
+    expect(opened.result.now.buttons).toContain("Cancel");
+    // the window lies over the page: nothing behind it can be pressed
+    const behind = (await asked(fake, "press_in_lycosa", { button: "Go back" })).answer;
+    expect(behind.error).toContain("There is no button called Go back in New Group Chat. There are: ");
+    await asked(fake, "press_in_lycosa", { button: "Cancel" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // the bars around the page, without the keys in their names
+    expect((await asked(fake, "press_in_lycosa", { button: "Hide the list" })).answer.status).toBe("succeeded");
+    expect(screen.getByRole("button", { name: "Show the list" })).toBeInTheDocument();
+    expect((await asked(fake, "press_in_lycosa", { button: "Go back" })).answer.status).toBe("succeeded");
+    // also when it takes the button for a place
+    expect((await asked(fake, "open_in_lycosa", { page: "bots", place: "Create a bot" })).answer.status).toBe("succeeded");
+    expect(screen.getByRole("dialog", { name: "New Bot" })).toBeInTheDocument();
+  }, 20_000);
+
+  it("presses what may change something only after the user's yes to exactly that", async () => {
+    const fake = pressing();
+    await talking(fake);
+    await userEvent.click(screen.getByRole("button", { name: "Account and controllers" }));
+    const first = (await asked(fake, "press_in_lycosa", { button: "Sign out" })).answer;
+    expect(first.error).toContain('button "Sign out", where "Account and controllers" and changes true');
+    expect((await asked(fake, "press_in_lycosa", { button: "Sign out", where: "bots", changes: true })).answer.status).toBe("failed");
+    expect(fake.called("session_logout")).toHaveLength(0);
+    expect((await asked(fake, "press_in_lycosa", { button: "Sign out", where: "Account and controllers", changes: true })).answer.status).toBe("succeeded");
+    expect(fake.called("session_logout")).toHaveLength(1);
+  });
+
+  it("never answers a question for the user, creates what it prepared, or changes its own rights", async () => {
+    const fake = pressing();
+    await talking(fake);
+    await asked(fake, "prepare_bot", { name: "News", job: "Find the news" });
+    const dialog = await screen.findByRole("dialog", { name: "New Bot" });
+    const create = within(dialog).getAllByRole("button").map((b) => b.textContent!).find((name) => /^create/i.test(name))!;
+    expect((await asked(fake, "press_in_lycosa", { button: create, where: "New Bot", changes: true })).answer.error).toContain("Only the user presses");
+    expect(fake.apiCall("POST", "/api/v1/bots")).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+
+    await asked(fake, "open_in_lycosa", { page: "voice_assistant", place: "On this computer" });
+    const right = (await asked(fake, "press_in_lycosa", { button: screen.getByRole("radio", { name: /^Never/ }).closest("label")!.textContent!, where: "voice_assistant", changes: true })).answer;
+    expect(right.status).toBe("failed");
+    expect(screen.getByRole("radio", { name: /^Never/ })).not.toBeChecked();
+
+    const rows = document.createElement("div");
+    rows.innerHTML = '<div class="cli-approval"><button>Approve</button></div>';
+    await openPage("Bots");
+    document.querySelector("main")!.append(rows);
+    expect((await asked(fake, "press_in_lycosa", { button: "Approve", where: "bots", changes: true })).answer.error).toBe("Only the user presses Approve. Tell them where it is");
+  }, 20_000);
+
+  it("calls the hidden left bar with the mouse at its edge", async () => {
+    const box = vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const at = this.classList.contains("bar-edge") ? 0 : this.getAttribute("data-page") === "knowledge" ? 50 : 300;
+      return new DOMRect(at, 100, 8, 20);
+    });
+    try {
+      localStorage.setItem("lycosa_left_bar", JSON.stringify({ state: "hidden" }));
+      const fake = pressing().route("GET /api/v1/agent/nodes/:id/workspaces", { workspaces: ["C:\\lab"], tools: [{ id: "open_program", risk: "pc" }], browser: { available: false }, commands: {} })
+        .on("voice_lead", ({ place }: Record<string, unknown>) => { if (place && (place as number[])[0] === 4) fireEvent.mouseEnter(document.querySelector(".bar-edge")!); });
+      await talking(fake);
+      await asked(fake, "open_in_lycosa", { page: "knowledge" });
+      expect(fake.called("voice_lead").map((c) => c.args["place"])).toEqual([[4, 110], [54, 110]]);
+    } finally { box.mockRestore(); }
+  });
+
+  it("has an Arabic name too", async () => {
+    await talking(ready());
+    expect((await spider()).title).toMatch(/^Prince · الأمير, the voice assistant/);
+  });
+
   it("makes a collection with a name that Lycosa can use, and opens it", async () => {
     const made: unknown[] = [];
     const fake = ready().route("GET /api/v1/knowledge/collections", () => made)
@@ -252,7 +330,7 @@ describe("the assistant inside Lycosa", () => {
     await talking(fake);
     Object.defineProperty(document.querySelector("main")!, "innerText", { configurable: true, value: "Nodes\npc online" });
     const { answer } = await asked(fake, "read_lycosa", {});
-    expect(answer.result).toEqual({ page: "nodes", shows: "Nodes\npc online" });
+    expect(answer.result).toMatchObject({ page: "nodes", shows: "Nodes\npc online", buttons: expect.arrayContaining(["Hide the list", "Add node", "Settings"]) });
   });
 });
 

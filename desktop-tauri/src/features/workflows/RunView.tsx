@@ -109,7 +109,7 @@ function ApprovalBar({ workflowId, runId }: { workflowId: string; runId: string 
     }
   };
   return (
-    <div className="card surface-2 row">
+    <div className="card surface-2 row" data-only-user>
       <span style={{ color: "var(--warning)" }}>
         <Icon name="pause" />
       </span>

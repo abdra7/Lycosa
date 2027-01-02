@@ -12,7 +12,7 @@ import { useStandalone } from "../../state/standalone";
 import { useToast } from "../../state/toast";
 import { ModelPicker } from "../commands/ModelPicker";
 import { useAgentTalk } from "../tasks/Activity";
-import { KEYS, languageName, setVoice, useVoiceSettings, type Way } from "./settings";
+import { KEYS, languageName, PRINCE, setVoice, useVoiceSettings, type Way } from "./settings";
 import { useHere } from "./useHere";
 import { CHAT, useSoundDevices, useVoiceChat, useVoiceModels, type VoiceModel } from "./useModels";
 import { useVoice } from "./useVoice";
@@ -27,7 +27,7 @@ const SYSTEM = "system";
 export function VoiceScreen() {
   const [tab, setTab] = useState<Tab>("voice");
   return <div className="page-middle">
-    <PageHeader title="Voice assistant" about="Talking to Prince, the spider in the left bar, and what it may do on this computer." />
+    <PageHeader title="Voice assistant" about={`Talking to ${PRINCE}, the spider in the left bar, and what it may do on this computer.`} />
     <Tabs label="Voice assistant" tabs={TABS} value={tab} onChange={setTab}>{tab === "voice" ? <VoiceTab /> : <ComputerTab />}</Tabs>
   </div>;
 }
@@ -46,7 +46,7 @@ function VoiceTab() {
   return <>
     <Missing all={all} />
     <SettingsGroup title="Talk">
-      <SettingsRow title="Talk to Prince" help="Click the spider above Settings in the left bar. A talk needs the internet, and Lycosa has to be open.">
+      <SettingsRow title={`Talk to ${PRINCE}`} help="Click the spider above Settings in the left bar. A talk needs the internet, and Lycosa has to be open.">
         {voice.on ? <Button variant="outlined" icon="stop" onClick={voice.stop}>End the talk</Button> : <Button icon="microphone" disabled={!all.ready} onClick={voice.start}>Talk now</Button>}
       </SettingsRow>
       <Starts />
@@ -188,7 +188,7 @@ function Kept({ session }: { session: string | null }) {
     if (!(await confirm({ title: "Delete all talks?", message: "Everything that was said and done in your talks is deleted. What they used stays counted.", confirmLabel: "Delete", danger: true }))) return;
     try { await voiceApi.forget(); await queries.invalidateQueries({ queryKey: CHAT }); setOpen(false); } catch (e) { toast.show(friendly(e), "error"); }
   };
-  const rows = useAgentTalk({ session: { agent: session ? { session_id: session, status: "idle" } as never : null }, name: "Prince", events: events.data, disabled: true, act: () => {},
+  const rows = useAgentTalk({ session: { agent: session ? { session_id: session, status: "idle" } as never : null }, name: PRINCE, events: events.data, disabled: true, act: () => {},
     own: (e) => <p className="own-direction">{String(e.payload["text"])}</p>, said: (e) => <p className="own-direction">{String(e.payload["text"])}</p> });
   const day = new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" });
   const begins = (events.data ?? []).filter((e) => e.kind === "talk").map((e) => ({ at: Date.parse(e.created_at), key: `t:${e.seq}`, who: "note" as const, node: <p className="small muted">{day.format(new Date(e.created_at))}</p> }));

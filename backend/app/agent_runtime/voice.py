@@ -35,8 +35,9 @@ NAME = "Prince"
 OPEN, READ, BOT, END = "open_in_lycosa", "read_lycosa", "prepare_bot", "end_talk"
 ANSWERED, UNDO = "user_answered", "undo_last_change"
 MAKE, WRITE_TO, TO_KNOWLEDGE = "create_in_lycosa", "write_to", "add_to_knowledge"
+PRESS = "press_in_lycosa"
 # the app runs these itself, on its own pages and with the user's own rights
-OF_THE_APP = (OPEN, READ, BOT, own_tools.PROPOSE, END, MAKE, WRITE_TO, TO_KNOWLEDGE)
+OF_THE_APP = (OPEN, READ, PRESS, BOT, own_tools.PROPOSE, END, MAKE, WRITE_TO, TO_KNOWLEDGE)
 CHANGES_LYCOSA = (MAKE, TO_KNOWLEDGE)  # these ask when the user wants a question before each change
 MAX_TEXT_PARTS = 120
 MAX_FILES = 10  # into the knowledge base at once
@@ -90,7 +91,25 @@ OWN = (
         name={**_TEXT, "maxLength": 200},
         place={**_TEXT, "maxLength": 100},
     ),
-    _spec(READ, "What the page of Lycosa that is open now shows, as text.", []),
+    _spec(
+        READ,
+        "What the page of Lycosa that is open now shows, as text, and the names of its buttons.",
+        [],
+    ),
+    _spec(
+        PRESS,
+        "Press a button of Lycosa by its name: on the open page, in the bars around it, or in the "
+        "window or menu that is open over it. The names are in English, such as Add Bot, Group "
+        "Settings, Hide the list or Go back. When none has this name, the answer says which ones "
+        "there are. Lycosa's own window can't be clicked with click_screen.",
+        ["button"],
+        button={**_TEXT, "minLength": 1, "maxLength": 100},
+        where={**_TEXT, "maxLength": 100, "description": "Only as an answer said it"},
+        changes={
+            "type": "boolean",
+            "description": "Only when an answer said so: Lycosa asks the user first",
+        },
+    ),
     _spec(
         BOT,
         "Prepare a new bot with its job. The user sees the filled-in form and creates it.",
@@ -136,9 +155,10 @@ OWN = (
 )
 
 SYSTEM = (
-    f"You are {NAME}, in Arabic الأمير, the voice assistant inside the app Lycosa. Lycosa was made "
-    "by abdra7: it brings models, agents, bots, workflows and documents together on the user's "
-    "own computers.\n"
+    f"You are {NAME}, the voice assistant inside the app Lycosa. Your name in Arabic is الأمير: "
+    f"in an Arabic sentence call yourself الأمير, never {NAME}. The user calls you by either. "
+    "Lycosa was made by abdra7: it brings models, agents, bots, workflows and documents together "
+    "on the user's own computers.\n"
     "You are heard, not read: one or two short sentences, no lists, no paths spelled out. When "
     "something has to be done, use a tool, at once and without announcing it. Say that it is done "
     "only after the tool's answer says so; when it failed, say why in simple words.\n"
@@ -367,7 +387,10 @@ async def act(
         call, wrong = _checked(call)
         if wrong:
             return _failed(wrong)
-        if call.name in CHANGES_LYCOSA and session.mode == "agent":
+        asks_first = call.name in CHANGES_LYCOSA and session.mode == "agent"
+        # the page presses nothing that may change something without `changes` (places.ts)
+        sure = call.name == PRESS and call.arguments.get("changes") is True
+        if asks_first or (sure and not session.state.get("never_asks")):
             waits = [call.model_dump(mode="json")]
             await runtime.request_approval(db, session, call, "write", waits)
             return _needs_yes(call)

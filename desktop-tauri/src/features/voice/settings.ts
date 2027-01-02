@@ -6,6 +6,9 @@ import type { Effort } from "../../api/types";
 import type { Asks } from "../../api/voice";
 
 /** One model for everything, or an ear, a model and a voice on their own (ADR-099). */
+/** Its two names, as the owner gave them. */
+export const PRINCE = "Prince · الأمير";
+
 export type Way = "live" | "parts";
 
 export interface VoiceSettings {

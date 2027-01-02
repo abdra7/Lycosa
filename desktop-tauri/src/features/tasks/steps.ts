@@ -58,7 +58,7 @@ const TOOLS: Record<string, KindName> = {
   run_command: "command", read_command_output: "output", stop_command: "output",
   open_program: "program", open_website: "page", list_windows: "window", use_window: "window", set_sound: "sound", media_key: "sound", look_at_screen: "screen",
   click_screen: "hand", type_text: "hand", press_keys: "hand", scroll_screen: "hand",
-  open_in_lycosa: "lycosa", create_in_lycosa: "lycosa", write_to: "lycosa", add_to_knowledge: "lycosa", prepare_bot: "lycosa", propose_workflow: "lycosa", end_talk: "lycosa",
+  open_in_lycosa: "lycosa", press_in_lycosa: "lycosa", create_in_lycosa: "lycosa", write_to: "lycosa", add_to_knowledge: "lycosa", prepare_bot: "lycosa", propose_workflow: "lycosa", end_talk: "lycosa",
   mcp__lycosa_web__web_search: "web", mcp__lycosa_web__web_fetch: "page", browser_open: "page",
 };
 /** What a tool does now, in two or three words. */

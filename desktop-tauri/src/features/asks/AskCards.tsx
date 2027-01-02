@@ -12,6 +12,7 @@ import { CHAT_KINDS, useNav } from "../../state/nav";
 import { useToast } from "../../state/toast";
 import { Asked, callText, CHANGES, toolName } from "../tasks/AgentTimeline";
 import { fieldsOf, ruleName } from "../tasks/browserWords";
+import { PRINCE } from "../voice/settings";
 import { useVoice } from "../voice/useVoice";
 import { askId, ASKS, useNow } from "./useAsks";
 
@@ -74,7 +75,7 @@ function AskCard({ ask, shown, place, setAt, onHide }: { ask: Ask; shown: Ask[];
   const question = ask.event.kind === "question";
   const whole = question || fits(p);
   const always = (p["suggestions"] as string[] | undefined) ?? [];
-  const who = <><b>{ask.who}</b> {question ? "asks you" : "needs your yes"}</>;
+  const who = <><b>{ask.kind === "voice" ? PRINCE : ask.who}</b> {question ? "asks you" : "needs your yes"}</>;
   const about = [ask.place, KINDS[ask.kind], late ? "ended" : left === null ? null : `${Math.ceil(left / 60_000)} min left`].filter(Boolean).join(" · ");
   // only while the focus is in the card: in a box to write these keys mean something else
   const onKey = (e: KeyboardEvent) => {

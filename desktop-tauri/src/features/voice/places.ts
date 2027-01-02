@@ -9,12 +9,49 @@ import { isSettings } from "../settings/pages";
 const ON_THE_PAGE = ["[role=tab]", "h1", "h2", "h3", "summary", ".card-title", "button.wf-name", ".wf-disc", ".wf-tools button:not(.wf-go)"].map((one) => `main ${one}`).join(",");
 const IN_THE_LIST = ".second-panel .panel-row";
 
-const nameOf = (e: Element) => ((e.closest("[data-card]") ?? e).getAttribute("aria-label") ?? e.querySelector("bdi")?.textContent ?? e.textContent ?? "").trim();
-const named = (where: string) => [...document.querySelectorAll<HTMLElement>(where)].map((e) => ({ name: nameOf(e), e })).filter((p) => p.name);
+/** As one reads it: without its keys, such as Ctrl + K, and for a card only its name. */
+function textOf(e: Element): string {
+  const copy = e.cloneNode(true) as Element;
+  copy.querySelectorAll("kbd, [aria-hidden=true]").forEach((one) => one.remove());
+  return (copy.querySelector("bdi") ?? copy.querySelector("strong") ?? copy).textContent ?? "";
+}
+function nameOf(e: HTMLElement): string {
+  const label = e instanceof HTMLInputElement ? e.labels?.[0] : null;
+  return ((label ?? e).getAttribute("aria-label") ?? textOf(label ?? e)).replace(/ \(Ctrl .*\)$/, "").trim();
+}
+const named = (where: string, within: ParentNode = document) => [...within.querySelectorAll<HTMLElement>(where)].map((e) => ({ name: nameOf(e), e })).filter((p) => p.name);
 
 export type Place = ReturnType<typeof named>[number];
 /** What the open page has with a name: on it, and in its list beside the left bar. */
-export const places = (): Place[] => [...named(ON_THE_PAGE), ...named(IN_THE_LIST)];
+export const places = (): Place[] => [...named(ON_THE_PAGE).map((p) => ({ ...p, name: p.e.closest("[data-card]")?.getAttribute("aria-label") ?? p.name })), ...named(IN_THE_LIST)];
+
+const PRESSED = "button:not(.spider-button), summary, [role=tab], input[type=checkbox], input[type=radio]";
+const WINDOW = "[aria-modal=true]";
+/** The window or menu that lies over the page: then nothing behind it can be pressed. */
+const over = () => [...document.querySelectorAll(`${WINDOW}, .menu`)].at(-1);
+/** What can be pressed now. Not the title bar, the talk, or the questions that wait for the user. */
+export function buttons(): Place[] {
+  const top = over();
+  return top ? named(PRESSED, top) : named([".top-bar", ".left-bar", ".second-panel", "main", ".right-cards"].flatMap((area) => PRESSED.split(", ").map((one) => `${area} ${one}`)).join(","));
+}
+/** The name of that window or menu. Null: the page itself. */
+export function overName(): string | null {
+  const top = over();
+  return top ? top.getAttribute("aria-label") ?? document.getElementById(top.getAttribute("aria-labelledby") ?? "")?.textContent ?? "a window" : null;
+}
+
+/** An answer to a question of an agent, and a form that the assistant filled in itself. */
+export const onlyTheUser = (e: Element) => !!e.closest("[data-only-user], .cli-approval");
+/** A way to another place, which changes nothing. */
+export const isWay = (e: Element) => e.matches("[role=tab], .panel-row, .bar-item, .panel-back, summary, .top-bar > button");
+const OPENS = /^(add|browse|collapse|create an?|expand|find|fit|fold|go|hide|look|more|new|next|open|previous|refresh|search|show|stop|tidy|view|zoom|dark mode|light mode)\b|\b(settings|log|node)$/i;
+/** It only opens or shows something, by what it is or by its name. Everything else may change
+ * something, so the user says yes first, whatever the model thinks of it. */
+export function onlyOpens({ name, e }: Place): boolean {
+  if (/^(cancel|close|back)\b/i.test(name) || isWay(e) || e.matches("[aria-haspopup], [aria-expanded]")) return true;
+  return !e.closest(WINDOW) && !e.matches("input") && [name, e.title].some((said) => OPENS.test(said));
+}
+export const isSeen = (e: Element) => middle(e) !== null;
 
 export const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

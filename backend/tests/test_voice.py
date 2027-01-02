@@ -470,6 +470,38 @@ async def test_before_every_change_asks_before_something_is_made_in_lycosa(talk)
     assert (await talk.call("user_answered", heard="yes"))["app"]["arguments"] == made
 
 
+async def test_a_button_that_changes_something_asks_first(talk):
+    """The page knows what a button does and presses nothing else without `changes` (F-70)."""
+    sure = {"button": "Delete", "where": "News team", "changes": True}
+    await talk.begin()
+    assert (await talk.call("press_in_lycosa", button="Add Bot"))["app"]
+    asked = (await talk.call("press_in_lycosa", **sure))["answer"]
+    assert asked["status"] == "needs_yes" and asked["action"]["arguments"] == sure
+    assert (await talk.call("user_answered", heard="no"))["answer"]["status"] == "denied"
+    await talk.call("press_in_lycosa", **sure)
+    assert (await talk.call("user_answered", heard="ايوه"))["app"]["arguments"] == sure
+    # a yes to one button is none to another
+    await talk.call("press_in_lycosa", **sure)
+    other = await talk.call("press_in_lycosa", heard="yes", **{**sure, "where": "News"})
+    assert other["answer"]["status"] == "needs_yes"
+    await talk.begin(asks="never")
+    assert (await talk.call("press_in_lycosa", **sure))["app"]
+
+
+def test_a_look_at_lycosa_itself_says_what_works_there():
+    """Its own window can't be clicked, so the model went on without an action (F-70)."""
+    for program, says in (("lycosa-desktop.exe", True), ("notepad.exe", False)):
+        answer = {"status": "succeeded", "result": {**SEEN, "program": program}}
+        told, _ = screen.taken(uuid.uuid4(), "c1", answer)
+        assert ("press_in_lycosa" in told["result"]["content"]) is says
+
+
+async def test_its_name_in_arabic_is_its_own(talk):
+    await talk.begin()
+    told = talk.line["setup"]["setup"]["systemInstruction"]["parts"][0]["text"]
+    assert "in an Arabic sentence call yourself الأمير, never Prince" in told
+
+
 async def test_the_last_change_is_taken_back(talk):
     await talk.begin()
     undone = talk.mock.post(f"{AGENT}/tools/rollback").mock(

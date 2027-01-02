@@ -1,4 +1,4 @@
-# Prince, the voice assistant
+# Prince (الأمير), the voice assistant
 
 Click the spider at the bottom of the left bar and say what you need. Prince answers aloud,
 opens pages of Lycosa, makes bots, workflows, sessions and collections, and, when you allow it,
@@ -59,6 +59,9 @@ computer that runs Lycosa. It is off until you turn it on, and **no other agent 
 way to each place before it clicks, with a blue frame as long as Prince leads it. Websites that you
 want to see open in your own browser. On Lycosa's own pages the mouse goes to what Prince opens,
 and Lycosa opens it itself: there the assistant clicks nothing. That needs *Use this computer* too.
+It presses the buttons there too, by their names. What may change something, such as *Delete*, waits
+for your yes, and some things only you press: the answers to an agent's question, a form that Prince
+filled in, and its own rights in the settings.
 To read a page or work on it, Prince has a browser of its own, without your sign-ins. In a talk that
 one always has a window, also when *Show its window* is off.
 

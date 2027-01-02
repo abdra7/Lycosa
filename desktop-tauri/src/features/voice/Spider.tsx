@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from "react";
 
 import type { TalkState } from "../../api/voice";
-import { useVoiceSettings } from "./settings";
+import { PRINCE, useVoiceSettings } from "./settings";
 import { useVoice } from "./useVoice";
 import "../../styles/spider.css";
 
@@ -48,7 +48,7 @@ export function Spider({ className = "" }: { className?: string }) {
   const { wake } = useVoiceSettings();
   const label = `Prince, the voice assistant${says && `, ${says}`}`;
   return (
-    <button type="button" className={`spider-button ${className}`} data-talk={voice.state} title={`${label}. ${click} (Ctrl + Shift + Space)${wake && !voice.on ? ", or say “Hey Prince”" : ""}`} aria-label={label} aria-pressed={voice.on} onClick={voice.click}>
+    <button type="button" className={`spider-button ${className}`} data-talk={voice.state} title={`${label.replace("Prince", PRINCE)}. ${click} (Ctrl + Shift + Space)${wake && !voice.on ? ", or say “Hey Prince”" : ""}`} aria-label={label} aria-pressed={voice.on} onClick={voice.click}>
       <span
         className="spider"
         data-motion={motion}

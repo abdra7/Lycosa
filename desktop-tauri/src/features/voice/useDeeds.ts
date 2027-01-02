@@ -18,7 +18,7 @@ import { BOTS } from "../bots/useBots";
 import { isSettings, SETTINGS } from "../settings/pages";
 import { useCallList, useChosen } from "../shell/slots";
 import { newSession } from "../tasks/newSession";
-import { buttonOf, lead, lineOf, places, wait } from "./places";
+import { buttonOf, buttons, isSeen, isWay, lead, lineOf, onlyOpens, onlyTheUser, overName, places, wait } from "./places";
 import { Prepared, type Wish } from "./Prepared";
 import type { WorkflowPlan } from "./PreparedWorkflow";
 
@@ -31,6 +31,7 @@ export const PAGES: Record<string, Section> = {
 const PATIENCE = 160_000;
 const ANSWER = 5_000; // characters: it is read out
 const READS = 7_000;
+const NAMES = 60; // of buttons, in one answer
 const done = (result: unknown) => ({ status: "succeeded", result });
 const failed = (error: string) => ({ status: "failed", error });
 const LATER = "It still works on it. The chat is open, and the user sees the answer there";
@@ -100,12 +101,24 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
   const run = useCallback(async (name: string, args: Record<string, unknown>) => {
     const given = (key: string) => (typeof args[key] === "string" ? args[key].trim() : "");
     const point = (to: Element | null) => lead(to, mouse);
-    /** The mouse to a line of the list. */
-    const toLine = async (called: string) => { const line = mouse && (await lineOf(called)); if (line) await point(line); };
+    /** The mouse to a line of the list, which shows itself for it when the user hid it. */
+    const toLine = async (called: string) => {
+      if (!mouse) return;
+      if (!document.querySelector(".second-panel")) callList();
+      const line = await lineOf(called);
+      if (line) await point(line);
+    };
+    /** The button of a page. The hidden left bar comes when the mouse is at its edge. */
+    const wayTo = async (page: Section) => {
+      const edge = mouse && !buttonOf(page) && document.querySelector(".bar-edge");
+      if (edge) await point(edge);
+      for (let tries = 0; edge && !buttonOf(page) && tries < 6; tries++) await wait(100);
+      return buttonOf(page);
+    };
     /** Open a page, with the mouse on the button for it. */
     const go = async (page: Section) => {
       const there = nav.section === page && !nav.view;
-      await point(there ? null : buttonOf(page));
+      await point(there ? null : await wayTo(page));
       nav.go(page);
       const line = !there && isSettings(page) && SETTINGS.flatMap((g) => g.pages).find((p) => p.id === page);
       if (line) await toLine(line.label);
@@ -115,6 +128,24 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
       await go(SECTION_OF[kind]);
       await toLine(called);
       nav.open({ kind, place_id, session_id });
+      closeList();
+    };
+    /** What can be pressed now, for the answer. */
+    const now = () => ({ where: overName() ?? Object.keys(PAGES).find((p) => PAGES[p] === nav.section) ?? "Lycosa", buttons: [...new Set(buttons().filter((b) => !onlyTheUser(b.e)).map((b) => b.name.slice(0, 60)))].slice(0, NAMES) });
+    /** Press a button by its whole name. `sure`: the user said yes to this one, in this place. */
+    const press = async (said: string, sure: boolean, where: string) => {
+      const same = buttons().filter((b) => plain(b.name) === plain(said));
+      const one = same.find((b) => isSeen(b.e)) ?? same[0];
+      const here = now();
+      if (!one) return failed(`There is no button called ${said} in ${here.where}. There are: ${here.buttons.join(", ") || "none"}`);
+      if (onlyTheUser(one.e) || (isSettings(nav.section) && nav.section !== "appearance" && !isWay(one.e) && !one.e.closest(".left-bar, .top-bar"))) return failed(`Only the user presses ${one.name}. Tell them where it is`);
+      if ((one.e as HTMLButtonElement).disabled) return failed(`${one.name} can't be pressed now: it is greyed out`);
+      if (!onlyOpens(one) && !(sure && plain(where) === plain(here.where))) return failed(`${one.name} may change something, so the user decides. Call press_in_lycosa again with button ${JSON.stringify(one.name)}, where ${JSON.stringify(here.where)} and changes true: Lycosa asks them then`);
+      one.e.scrollIntoView?.({ block: "nearest" });
+      await point(one.e);
+      one.e.click();
+      await wait(300); // what it opens
+      return done({ pressed: one.name, now: now() });
     };
     /** A tab, a view, a card or a heading of the page that just opened, which may still be loading. */
     const goTo = async (said: string, tries = 12) => {
@@ -129,6 +160,9 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
         if (n === 1) callList(); // the user may have hidden it
         await wait(200);
       }
+      // a button that opens something, such as Group Settings
+      const button = buttons().find((b) => plain(b.name) === plain(said) && onlyOpens(b) && !onlyTheUser(b.e));
+      if (button) return press(said, false, "");
       const all = [...new Set(places().map((p) => p.name.slice(0, 60)))];
       closeList();
       return failed(`The page is open and has no place called ${said}. It has: ${all.slice(0, 40).join(", ") || "none with a name"}`);
@@ -143,7 +177,7 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
           return [...groups.map((g) => ({ name: g.name, open: at("group", g.name, g.id) })), ...bots.map((b) => ({ name: b.name, open: at("bot", b.name, b.id) }))];
         }
         case "workflows": return (await agentWorkflowApi.list()).map((f) => ({ name: f.name, open: at("agent", f.name, f.id) }));
-        case "nodes": return (await api.listNodes()).map((n) => ({ name: n.name, open: async () => { await go("nodes"); await toLine(n.name); nav.push({ kind: "node", nodeId: n.id }); } }));
+        case "nodes": return (await api.listNodes()).map((n) => ({ name: n.name, open: async () => { await go("nodes"); await toLine(n.name); nav.push({ kind: "node", nodeId: n.id }); closeList(); } }));
         case "knowledge": return (await api.listCollections()).map((c) => ({ name: c.name, open: at("collection", c.name, c.id) }));
         case "cli": return (await sessions()).map((s) => ({ name: s.name, open: at("session", s.name, s.place, s.id) }));
         default: return [];
@@ -227,7 +261,11 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
         }
         case "read_lycosa": {
           const shown = text("main").slice(0, READS);
-          return shown ? done({ page: Object.keys(PAGES).find((p) => PAGES[p] === nav.section), shows: shown, list: text(".second-panel").slice(0, READS) || undefined }) : failed("The page shows nothing yet");
+          return shown ? done({ page: Object.keys(PAGES).find((p) => PAGES[p] === nav.section), shows: shown, list: text(".second-panel").slice(0, READS) || undefined, ...now() }) : failed("The page shows nothing yet");
+        }
+        case "press_in_lycosa": {
+          await point(null);
+          return await press(given("button"), args["changes"] === true, given("where"));
         }
         case "create_in_lycosa": return await create();
         case "write_to": return await write().finally(() => void queries.invalidateQueries({ queryKey: ["cli"] }));

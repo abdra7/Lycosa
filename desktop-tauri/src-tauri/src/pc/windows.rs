@@ -70,7 +70,7 @@ const SHIFT: u16 = 0x10;
 const ENTER: u16 = 0x0D;
 const MAX_NAMES: usize = 120;
 /// How long a program may take to say what stands in its window.
-const NAMES_WITHIN: Duration = Duration::from_secs(4);
+const NAMES_WITHIN: Duration = Duration::from_secs(7);
 /// One step of the mouse: its whole way takes 0.4 seconds.
 const MOUSE_STEP: Duration = Duration::from_millis(16);
 /// How long its frame is seen after a click.
@@ -586,7 +586,7 @@ fn send(inputs: &[INPUT]) -> Result<(), String> {
 /// Why this window may not be clicked or typed into.
 fn refused(handle: HWND) -> Option<String> {
     if is_lycosa(handle) {
-        return Some("This is Lycosa's own window. Only the user clicks and types there. open_in_lycosa opens what is on its pages".into());
+        return Some("This is Lycosa's own window. Only the user clicks and types there. open_in_lycosa and press_in_lycosa work there".into());
     }
     None
 }

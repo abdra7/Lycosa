@@ -17,6 +17,7 @@ import { useAgentTalk } from "../tasks/Activity";
 import { doingNow } from "../tasks/steps";
 import { useVoiceChat } from "./useModels";
 import { useLastTalk, useVoice } from "./useVoice";
+import { PRINCE } from "./settings";
 import "../../styles/voice.css";
 
 const SAYS: Record<TalkState, string> = {
@@ -64,7 +65,7 @@ function Panel({ left }: { left: number }) {
   };
   const status = voice.state === "asks" ? "awaiting_approval" : voice.state === "working" ? "running" : "idle";
   const rows = useAgentTalk({
-    session: { agent: session ? { session_id: session, status } as never : null }, name: "Prince", events: talk, disabled: acting, act,
+    session: { agent: session ? { session_id: session, status } as never : null }, name: PRINCE, events: talk, disabled: acting, act,
     own: (e) => <p className="own-direction">{String(e.payload["text"])}</p>, said: (e) => <p className="own-direction">{String(e.payload["text"])}</p>,
   });
   const { log, end } = useEnd();

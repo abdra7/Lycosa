@@ -165,7 +165,7 @@ export const CHANGES: Record<string, string> = {
 const DEEDS: Record<string, string> = {
   open_program: "Open this program?", open_website: "Open this address in your browser?", use_window: "Do this with a window?", set_sound: "Change the sound?",
   media_key: "Press this media key?", click_screen: "Click this on your screen?", type_text: "Type this in the window in front?", press_keys: "Press these keys?",
-  scroll_screen: "Scroll there?", create_in_lycosa: "Create this in Lycosa?", add_to_knowledge: "Add this to Knowledge?",
+  scroll_screen: "Scroll there?", create_in_lycosa: "Create this in Lycosa?", press_in_lycosa: "Press this button in Lycosa?", add_to_knowledge: "Add this to Knowledge?",
 };
 
 /** What a file tool wants to do, with all that it would write. */
