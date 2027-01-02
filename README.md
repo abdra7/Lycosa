@@ -27,6 +27,7 @@
   <a href="#-why-lycosa">Why</a> •
   <a href="#-everything-in-one-app">Overview</a> •
   <a href="#-see-it-in-action">Video</a> •
+  <a href="#prince-the-voice-assistant">Prince</a> •
   <a href="#supported-providers">Providers</a> •
   <a href="#cli-sessions-and-agents">Agents</a> •
   <a href="#bots">Bots</a> •
@@ -84,24 +85,24 @@ You have an AI plan in one window, an API key in another, a model on the compute
 ## 📸 See it in action
 
 <div align="center">
-  <img src="docs/assets/readme/showreel.gif" width="100%" alt="Lycosa in 52 seconds: your devices, the providers, four CLI sessions, a search in your files, a workflow, an agent with knowledge, a bot, and Windows, macOS and Linux" />
+  <img src="docs/assets/readme/showreel.gif" width="100%" alt="Lycosa in 35 seconds: your computers on a canvas, a CLI session, your bots, your documents, a workflow that Prince opens by voice, and one of its agents" />
   <br />
-  <sub><b>Lycosa in 52 seconds</b></sub>
+  <sub><b>Lycosa in 35 seconds</b></sub>
   <br /><br />
   <table>
     <tr>
       <td width="50%" align="center">
-        <img src="docs/assets/readme/screen-cli.webp" alt="The CLI page with a session" />
+        <img src="docs/assets/readme/screen-cli.webp" alt="A CLI session with its list beside it" />
         <br /><sub><b>CLI sessions</b></sub>
       </td>
       <td width="50%" align="center">
-        <img src="docs/assets/readme/screen-workflows.webp" alt="The Workflows page with agents on a board" />
-        <br /><sub><b>Agents on a board</b></sub>
+        <img src="docs/assets/readme/screen-workflows.webp" alt="The Workflows page while a run works: agents on an open canvas" />
+        <br /><sub><b>Agents on a canvas</b></sub>
       </td>
     </tr>
     <tr>
       <td width="50%" align="center">
-        <img src="docs/assets/readme/screen-bots.webp" alt="The Bot page with four bots" />
+        <img src="docs/assets/readme/screen-bots.webp" alt="The Bots page with five bots" />
         <br /><sub><b>Your bots</b></sub>
       </td>
       <td width="50%" align="center">
@@ -109,9 +110,38 @@ You have an AI plan in one window, an API key in another, a model on the compute
         <br /><sub><b>Your documents</b></sub>
       </td>
     </tr>
+    <tr>
+      <td width="50%" align="center">
+        <img src="docs/assets/readme/screen-nodes.webp" alt="The Nodes page with three computers around the controller" />
+        <br /><sub><b>Your computers</b></sub>
+      </td>
+      <td width="50%" align="center">
+        <img src="docs/assets/readme/screen-light.webp" alt="A session in the light theme, with the steps of its agent in one line" />
+        <br /><sub><b>Light theme, too</b></sub>
+      </td>
+    </tr>
   </table>
-  <sub>The real app pages, with example data and a stand-in model.</sub>
+  <sub>The real app pages, with example data.</sub>
 </div>
+
+---
+
+## Prince, the voice assistant
+
+<div align="center">
+  <img src="docs/assets/readme/screen-prince.webp" width="100%" alt="A talk with Prince beside a workflow: it opened a program, turned the sound down, and asks before it deletes a file" />
+</div>
+
+<br />
+
+Click the spider, press *Ctrl + Shift + Space* in any program, or say *"Hey Prince"*. Then say what you need, in your language.
+
+- 🗣️ **It uses Lycosa for you**: it opens pages, presses buttons, prepares bots and workflows, and writes to your agents.
+- 🖥️ **It can use your Windows computer**, off until you turn it on: programs, websites, sound, the screen, mouse and keyboard. A blue frame around the mouse shows when it leads.
+- 🛡️ **Your yes, in your words**: it asks aloud before it deletes, overwrites or runs a command. Lycosa checks what you said, never what the model says.
+- 🆓 **With a free key**: one Google Gemini model that hears and speaks, or three parts of your choice, with the voices of Windows.
+
+See [Prince](docs/VOICE.md) for the setup, what it asks and its limits.
 
 ---
 
@@ -172,7 +202,7 @@ See [the provider part of the guide](docs/GUIDE.md#universal-llm-layer) for defa
 
 ## CLI sessions and agents
 
-A session is a chat that can also work. Choose a model, a folder and how much it may do, then type the task. Open more sessions next to it and let them run at the same time.
+A session is a chat that can also work. Choose a model, a folder and how much it may do, then type the task. Open as many as you like: the others go on working, and the list says which one needs you.
 
 | Mode | What it may do |
 | :--- | :--- |
@@ -190,6 +220,7 @@ A session is a chat that can also work. Choose a model, a folder and how much it
 - 📄 **Reads Word, Excel, PowerPoint and PDF files** in its folder, on Windows scanned PDFs too, and names the file it used.
 - 💬 **Asks you when it needs a choice**, and shows its task list during longer work.
 - 🧰 **Your own MCP servers**: each call asks first, like a command.
+- 📊 **How full the model's memory is**: a small ring in each chat, and with a Claude plan how much of its limits is used.
 - 📎 **Long pasted texts as small files**, [diagrams, code in colors, and what each answer cost](docs/GUIDE.md#messages-and-answers), in every chat.
 
 See [what an agent may do](docs/AGENT_PERMISSIONS.md) and [which models work](docs/SUPPORTED_MODELS.md).
@@ -225,7 +256,7 @@ See [bots and web search](docs/BOTS.md).
 
 <br />
 
-Put agents on a board, connect them and press **Run**.
+Put agents on an open canvas, connect them and press **Run**. A bar below shows who worked when.
 
 - 🔗 **Answers move on**: each agent gets the answers of the agents before it.
 - 🎨 **Each card is its own agent**: its own chat, model, computer, color and permissions.
