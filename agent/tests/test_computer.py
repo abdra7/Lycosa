@@ -4,6 +4,7 @@ is offered, what is signed, and what the helper gets and says."""
 import base64
 import hashlib
 import json
+import os
 import stat
 import sys
 import time
@@ -43,6 +44,9 @@ def pc(tmp_path, monkeypatch):
     program = tmp_path / "lycosa"
     program.write_text(HELPER.format(python=sys.executable, picture=JPEG))
     program.chmod(program.stat().st_mode | stat.S_IXUSR)
+    if os.name == "nt":  # Windows starts no file by its first line
+        script, program = program, tmp_path / "lycosa.cmd"
+        program.write_text(f'@"{sys.executable}" "{script}" %*\n')
     monkeypatch.setattr(computers.sys, "platform", "win32")
     folder = tmp_path / "lab"
     folder.mkdir()
