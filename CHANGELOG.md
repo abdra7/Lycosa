@@ -6,6 +6,8 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-02
+
 **Talk to Lycosa, and a new look.** Prince, the spider in the left bar, hears you, answers aloud,
 uses Lycosa for you and, when you allow it, your computer. Every page has a new design. No change of
 the tables: your data stays as it is. (Sprint 26)
@@ -28,6 +30,12 @@ the tables: your data stays as it is. (Sprint 26)
 - **Ctrl + N** makes a new session of the CLI from every page.
 - **One way to choose a model** in every chat: a list with a search, and how much the model thinks.
 - **Run a workflow from the search** (*Ctrl + K*).
+- **Prince presses the buttons of Lycosa** by their names, writes into boxes, opens the agents of a
+  workflow, adds one and writes to it. What may change something waits for your yes.
+- **Answer an agent by voice:** say *yes*, *no* or *always* to the card of an agent that waits. Only
+  your own words count, never the model's.
+- **A ring in the chats** shows how full the memory of the model is, and with a Claude plan how much
+  of its limits is used.
 - **An orange dot and a notice** when an agent waits for you on another page.
 
 ### Changed
@@ -38,6 +46,7 @@ the tables: your data stays as it is. (Sprint 26)
 - **The steps of an agent are one line** in every chat, which opens with a click.
 - **Workflows:** the board takes the whole window, cards fold to circles, and a bar below it shows
   the run on a line of time. A list shows all agents as a page.
+- **Nodes:** the computers stand on an open canvas, which you can move and zoom.
 - **Settings have their own pages:** Providers with plans first, Usage as bars, This computer with
   tabs, Appearance, Admin and About.
 
@@ -45,6 +54,7 @@ the tables: your data stays as it is. (Sprint 26)
 
 - What you typed and didn't send stays in every chat, also after Lycosa was closed (F-67).
 - Lists of models no longer offer those that can't chat (F-66).
+- A long command stays inside the card that asks for your yes (F-73).
 
 ## [0.11.0] - 2027-01-01
 
@@ -1386,7 +1396,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/abdra7/Lycosa/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/abdra7/Lycosa/compare/v0.10.5...v0.11.0
 [0.10.5]: https://github.com/abdra7/Lycosa/compare/v0.10.2...v0.10.5
 [0.10.2]: https://github.com/abdra7/Lycosa/compare/v0.10.1...v0.10.2

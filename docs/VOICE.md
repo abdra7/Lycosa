@@ -44,7 +44,12 @@ It knows every page and opens it, with one thing on it: a bot, a group, a sessio
 collection, a computer. It reads what the open page shows. It **prepares** a bot with its job or a
 workflow with its steps and times, and you see it before it is made. It makes sessions, groups of
 bots and collections, adds files of your folder to a collection, and writes a message for you to a
-bot, a group or a session, so that their own models do the work.
+bot, a group, a session or an agent of a workflow, so that their own models do the work. It adds an
+agent to a workflow too, which only writes until you give it tools in its settings.
+
+**When an agent waits for your yes,** its card stands at the bottom right. Say *"press yes"*, *"press
+no"* or *"always"*. Lycosa looks for that word in what you just said; without it nothing is pressed,
+whatever Prince thinks. It also ticks the consent of a planned workflow, and asks you each time.
 
 ## What it can do on your computer
 
@@ -58,10 +63,10 @@ computer that runs Lycosa. It is off until you turn it on, and **no other agent 
 **You see what it does.** A program or a website that it opens comes to the front. Your mouse goes its
 way to each place before it clicks, with a blue frame as long as Prince leads it. Websites that you
 want to see open in your own browser. On Lycosa's own pages the mouse goes to what Prince opens,
-and Lycosa opens it itself: there the assistant clicks nothing. That needs *Use this computer* too.
+and Lycosa opens it itself: there the assistant clicks nothing itself. That needs *Use this computer* too.
 It presses the buttons there too, by their names. What may change something, such as *Delete*, waits
-for your yes, and some things only you press: the answers to an agent's question, a form that Prince
-filled in, and its own rights in the settings.
+for your yes. Some things only you press: a question inside a chat, the form of a bot that Prince
+prepared, and its own rights in the settings.
 To read a page or work on it, Prince has a browser of its own, without your sign-ins. In a talk that
 one always has a window, also when *Show its window* is off.
 

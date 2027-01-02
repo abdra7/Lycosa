@@ -573,6 +573,15 @@ and the [Agent capability/MCP guide](../agent/CAPABILITIES.md).
 
 ## Roadmap
 
+**Sprint 26 — a voice assistant and a new design** (v0.12.0):
+
+- ✅ Prince hears you, answers aloud and uses Lycosa. On Windows it can use the computer too, off
+  until you turn it on. Lycosa itself checks your spoken yes. See [Prince](VOICE.md).
+- ✅ With one model that hears and speaks, or three parts of your choice, also with the free voices
+  of Windows.
+- ✅ A new design for every page, a search for everything, and the steps of an agent in one line.
+- ✅ A ring in the chats for the memory of the model and the limits of a Claude plan.
+
 **Sprint 25 — chat, workflow control, approvals everywhere, updates** (v0.11.0):
 
 - ✅ Write while it works: a queue, a word in between, and a stash for drafts. Pictures, diagrams,
