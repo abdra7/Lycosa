@@ -2,8 +2,9 @@ import { useState } from "react";
 
 import { friendly } from "../../api/errors";
 import { useControllerVersion } from "../../api/queries";
-import { Icon } from "../../components/icons";
-import { Button, Card } from "../../components/ui";
+import { PageHeader } from "../../components/page";
+import { SettingsGroup, SettingsLink, SettingsSwitch } from "../../components/settings";
+import { Button } from "../../components/ui";
 import { LYCOSA_PAGES, openLycosaPage } from "../../ipc/links";
 import { useStandalone } from "../../state/standalone";
 import { useToast } from "../../state/toast";
@@ -34,40 +35,21 @@ export function AboutScreen() {
       toast.show(friendly(e), "error");
     }
   };
-  return (
-    <div className="page stack-12" style={{ maxWidth: 760 }}>
-      <h1>About</h1>
-      <Card>
-        <div className="row" style={{ gap: 14 }}>
-          <img src="/lycosa_logo.png" alt="" width={56} height={56} />
-          <div className="grow">
-            <h2 style={{ fontSize: 20 }}>Lycosa</h2>
-            <p className="muted">
-              Version {info?.version ?? "…"}
-              {controller.data && ` · controller ${controller.data}`}
-              {status.lookedAt && ` · ${status.version ? `${status.version} is here` : "you have the newest one"} · looked at ${new Date(status.lookedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`}
-            </p>
-          </div>
-          <Button variant="outlined" icon="refresh" busy={looking} onClick={() => void check()}>Check for updates</Button>
+  const news = status.version ? `${status.version} is here` : status.lookedAt ? "You have the newest one" : null;
+  return <div className="page-middle">
+    <PageHeader title="About" about="One place for your models, agents, files and computers." />
+    <SettingsGroup title="Lycosa">
+      <div className="set-row">
+        <img src="/lycosa_logo.png" alt="" width={48} height={48} />
+        <div className="set-what">
+          <p className="set-name">Version {info?.version ?? "…"}</p>
+          <p className="small muted">{[controller.data && `controller ${controller.data}`, news, status.lookedAt && `looked at ${new Date(status.lookedAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`].filter(Boolean).join(" · ") || "Open source, under the MIT license"}</p>
         </div>
-        <div className="stack-8" style={{ marginTop: 14 }}>
-          <label className="row"><input type="checkbox" checked={settings.look} onChange={(e) => setSettings({ ...settings, look: e.target.checked })} />Look for updates by itself</label>
-          <label className="row"><input type="checkbox" checked={settings.look && settings.get} disabled={!settings.look} onChange={(e) => setSettings({ ...settings, get: e.target.checked })} />Get them by itself. Installing still asks.</label>
-        </div>
-      </Card>
-      <Card title="Links" icon="link">
-        <div className="about-links">
-          {LINKS.map((l) => (
-            <button key={l.page} type="button" className="settings-row" onClick={() => void open(LYCOSA_PAGES[l.page])}>
-              <span className="grow">
-                <span className="settings-name">{l.label}</span>
-                <span className="settings-help">{l.help}</span>
-              </span>
-              <Icon name="arrow" size={16} />
-            </button>
-          ))}
-        </div>
-      </Card>
-    </div>
-  );
+        <div className="set-choice"><Button variant="outlined" icon="refresh" busy={looking} onClick={() => void check()}>Check for updates</Button></div>
+      </div>
+      <SettingsSwitch title="Look for updates by itself" on={settings.look} onChange={(look) => setSettings({ ...settings, look })} />
+      <SettingsSwitch title="Get them by itself" on={settings.look && settings.get} disabled={!settings.look} onChange={(get) => setSettings({ ...settings, get })} help="Installing still asks." />
+    </SettingsGroup>
+    <SettingsGroup title="Links">{LINKS.map((l) => <SettingsLink key={l.page} title={l.label} help={l.help} onClick={() => void open(LYCOSA_PAGES[l.page])} />)}</SettingsGroup>
+  </div>;
 }

@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 
 import { agentWorkflowApi } from "../../api/agentWorkflows";
@@ -9,7 +8,8 @@ import { useAccountModels, useLlmAccounts } from "../../api/queries";
 import type { Effort, LlmAccount } from "../../api/types";
 import { ChoiceMenu, type Choice, type ChoiceGroup, type MenuApi } from "../../components/message/ChoiceMenu";
 import { fitting, type Typed } from "../../components/message/typing";
-import { useNav } from "../../state/nav";
+import { useLater } from "../../state/later";
+import { CHAT_KINDS, useNav } from "../../state/nav";
 import { EFFORT_LABELS } from "../tasks/SessionSettings";
 import { accountName, useModelGroups, type ModelChoice } from "./models";
 
@@ -104,8 +104,6 @@ function RoutineList({ api, rest, place }: ListProps) {
   }]} />;
 }
 
-const KINDS = { session: "CLI", bot: "Bot", agent: "Workflow", group: "Group" };
-
 function SearchList({ api, rest }: ListProps) {
   const nav = useNav();
   const words = useLater(rest.trim());
@@ -113,15 +111,8 @@ function SearchList({ api, rest }: ListProps) {
   const found = useQuery({ queryKey: ["cli", "search", words], queryFn: () => searchChats(words), enabled: enough, staleTime: 10_000, retry: false });
   return <List api={api} name="Messages" busy={enough && found.isPending} empty={found.isError ? friendly(found.error) : enough ? "No message has these words." : "Write at least two letters."} groups={[{
     choices: (found.data ?? []).map((m, i) => ({
-      key: `${m.session_id ?? m.place_id} ${m.at} ${i}`, icon: { session: "terminal", bot: "bot", agent: "workflows", group: "chat" }[m.kind],
-      label: m.kind === "group" ? m.place : `${m.place} · ${m.chat}`, hint: `${KINDS[m.kind]}, ${heartbeatAge(m.at)}. ${m.mine ? "You: " : ""}${m.text}`, pick: () => { api.done(); nav.open(m); },
+      key: `${m.session_id ?? m.place_id} ${m.at} ${i}`, icon: CHAT_KINDS[m.kind].icon,
+      label: m.kind === "group" ? m.place : `${m.place} · ${m.chat}`, hint: `${CHAT_KINDS[m.kind].label}, ${heartbeatAge(m.at)}. ${m.mine ? "You: " : ""}${m.text}`, pick: () => { api.done(); nav.open(m); },
     })),
   }]} />;
-}
-
-/** Asked when the typing rests for a moment, not with every letter. */
-function useLater(text: string) {
-  const [later, setLater] = useState(text);
-  useEffect(() => { const wait = setTimeout(() => setLater(text), 250); return () => clearTimeout(wait); }, [text]);
-  return later;
 }

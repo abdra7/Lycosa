@@ -1,6 +1,6 @@
 // The local controller's status, pushed by the Rust supervisor.
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { transport } from "../ipc/transport";
 
@@ -20,6 +20,8 @@ export interface ServiceStatus {
 export interface StandaloneStatus {
   phase: Phase;
   stage: string | null;
+  /** How far the start is, in percent. */
+  progress?: number | null;
   message: string | null;
   services: ServiceStatus[];
   apiUrl: string | null;
@@ -38,6 +40,8 @@ export interface StandaloneStatus {
   webSearch?: { engines: string; searxngUrl: string | null } | null;
   /** A browser for agents on this computer (ADR-075); null is off. */
   browser?: { sites: string; visible: boolean; app?: string } | null;
+  /** The voice assistant may use programs, sound, screen and mouse here (ADR-096). */
+  computerControl?: boolean;
   dataDir: string;
   runtime: { target: string; python: string; postgres: string; qdrant: string; backend: string } | null;
   adminEmail: string;
@@ -52,25 +56,44 @@ export interface AppInfo {
 interface StandaloneContextValue {
   status: StandaloneStatus | null;
   info: AppInfo | null;
+  /** The app starts it by itself once. After a *Stop* it stays off until the user says so. */
+  tried: boolean;
+  /** It was there since the app is open. */
+  wasUp: boolean;
+  /** Start it, and with every start of the app from now on. */
+  enable: () => Promise<void>;
 }
 
-const StandaloneContext = createContext<StandaloneContextValue>({ status: null, info: null });
+const StandaloneContext = createContext<StandaloneContextValue>({ status: null, info: null, tried: false, wasUp: false, enable: async () => {} });
 
 export function StandaloneProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<StandaloneStatus | null>(null);
   const [info, setInfo] = useState<AppInfo | null>(null);
+  const [tried, setTried] = useState(false);
+  const [wasUp, setWasUp] = useState(false);
+  const enable = useCallback(async () => {
+    setTried(true);
+    await transport().invoke("standalone_enable");
+  }, []);
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;
     void transport()
-      .listen<StandaloneStatus>("lycosa://standalone", (s) => setStatus(s))
+      .listen<StandaloneStatus>("lycosa://standalone", (s) => {
+        setStatus(s);
+        if (s.phase !== "off" && s.phase !== "unavailable") setWasUp(true);
+      })
       .then((fn) => {
         if (cancelled) fn();
         else unlisten = fn;
       });
     void transport()
       .invoke<StandaloneStatus>("standalone_status")
-      .then((s) => !cancelled && setStatus((current) => current ?? s))
+      .then((s) => {
+        if (cancelled || !s) return;
+        setStatus((current) => current ?? s);
+        if (s.phase !== "off" && s.phase !== "unavailable") setWasUp(true);
+      })
       .catch(() => {});
     void transport()
       .invoke<AppInfo>("app_info")
@@ -81,7 +104,8 @@ export function StandaloneProvider({ children }: { children: ReactNode }) {
       unlisten?.();
     };
   }, []);
-  return <StandaloneContext.Provider value={{ status, info }}>{children}</StandaloneContext.Provider>;
+  const value = useMemo(() => ({ status, info, tried: tried || wasUp, wasUp, enable }), [status, info, tried, wasUp, enable]);
+  return <StandaloneContext.Provider value={value}>{children}</StandaloneContext.Provider>;
 }
 
 export const useStandalone = () => useContext(StandaloneContext);

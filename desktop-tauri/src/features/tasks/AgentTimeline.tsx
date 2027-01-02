@@ -27,9 +27,9 @@ export const AGENT_MODES = [
 
 /** The agent's timeline for a CLI session (Sprint 17 §13). Polls while the
  * agent works or waits for you; otherwise refreshes when its status changes, or there is more of it.
- * `atWork`: the agents on this page that do. They share one request a second,
- * because the controller takes 120 a minute from this computer (F-19). */
-export function useAgentEvents(session: CliSession, atWork = 1) {
+ * The controller takes 120 requests a minute from this computer, so a page shows
+ * one timeline at a time (F-19). */
+export function useAgentEvents(session: CliSession) {
   const id = session.agent?.session_id;
   const busy = agentIsBusy(session);
   const queries = useQueryClient();
@@ -38,7 +38,7 @@ export function useAgentEvents(session: CliSession, atWork = 1) {
     queryFn: () => api.agentEvents(id!, queries.getQueryData<AgentEvent[]>(["agent", "events", id])),
     enabled: !!id,
     // while it waits for the user, nothing new comes before his answer (F-38)
-    refetchInterval: busy ? Math.max(session.agent?.status === "awaiting_approval" ? 4000 : 0, 1000 * Math.max(1, atWork)) : false,
+    refetchInterval: busy ? (session.agent?.status === "awaiting_approval" ? 4000 : 1000) : false,
   });
   const { refetch } = events;
   // a message that waited can begin and end between two looks at the page: idle, and idle again
@@ -73,30 +73,27 @@ export function Around({ payload: p, children }: { payload: Record<string, unkno
 }
 export const AgentAnswer = ({ event, className }: { event: AgentEvent; className: string }) => <Around payload={event.payload}><Answer className={className} text={String(event.payload["text"])} /></Around>;
 
-export function useDecidedApprovals(events: AgentEvent[] | undefined) {
-  return useMemo(() => new Set((events ?? []).filter((e) => e.kind === "approval_decided").map((e) => String(e.payload["approval_id"]))), [events]);
-}
+const idsIn = (events: AgentEvent[] | undefined, kind: string, field: string) => new Set((events ?? []).filter((e) => e.kind === kind).map((e) => String(e.payload[field])));
+export const decidedIn = (events: AgentEvent[] | undefined) => idsIn(events, "approval_decided", "approval_id");
 
 /** Checkpoints already undone: their Undo button goes away. */
-export function useUndoneCheckpoints(events: AgentEvent[] | undefined) {
-  return useMemo(() => new Set((events ?? []).filter((e) => e.kind === "rollback").map((e) => String(e.payload["checkpoint_id"]))), [events]);
-}
+export const undoneIn = (events: AgentEvent[] | undefined) => idsIn(events, "rollback", "checkpoint_id");
 
 const PREVIEW_LINES = 20;
 const SHELL_NAMES: Record<string, string> = { bash: "Git Bash", sh: "sh", powershell: "PowerShell" };
 const shellName = (shell: unknown) => SHELL_NAMES[String(shell)] ?? "the shell";
 
-type Decide = (approvalId: string, decision: "approve" | "reject", extra?: { remember?: boolean; feedback?: string }) => void;
+export type Decide = (approvalId: string, decision: "approve" | "reject", extra?: { remember?: boolean; feedback?: string }) => void;
 
 /** Background commands the session started, with Stop (ADR-049). */
-export function useBackgroundCommands(session: CliSession, events: AgentEvent[] | undefined, atWork = 1) {
+export function useBackgroundCommands(session: CliSession, events: AgentEvent[] | undefined) {
   const id = session.agent?.session_id;
   const started = useMemo(() => (events ?? []).some((e) => e.kind === "tool_result" && typeof (e.payload["command"] as Record<string, unknown> | undefined)?.["task_id"] === "string"), [events]);
   return useQuery({
     queryKey: ["agent", "commands", id],
     queryFn: () => api.agentBackgroundCommands(id!),
     enabled: !!id && started,
-    refetchInterval: (query) => (query.state.data ?? []).some((c) => c.status === "running") ? 3000 * Math.max(1, atWork) : false,
+    refetchInterval: (query) => (query.state.data ?? []).some((c) => c.status === "running") ? 3000 : false,
   });
 }
 
@@ -164,6 +161,13 @@ export const CHANGES: Record<string, string> = {
   delete_directory: "Delete this folder?",
 };
 
+/** On the computer itself and in Lycosa, for the voice assistant. */
+const DEEDS: Record<string, string> = {
+  open_program: "Open this program?", open_website: "Open this address in your browser?", use_window: "Do this with a window?", set_sound: "Change the sound?",
+  media_key: "Press this media key?", click_screen: "Click this on your screen?", type_text: "Type this in the window in front?", press_keys: "Press these keys?",
+  scroll_screen: "Scroll there?", create_in_lycosa: "Create this in Lycosa?", press_in_lycosa: "Press this button in Lycosa?", add_to_knowledge: "Add this to Knowledge?",
+};
+
 /** What a file tool wants to do, with all that it would write. */
 function FileChange({ p, folder }: { p: Record<string, unknown>; folder: string }) {
   const { path, overwrite, ...rest } = (p["arguments"] ?? {}) as Record<string, unknown>;
@@ -190,8 +194,9 @@ export function Asked({ p, folder, computer }: { p: Record<string, unknown>; fol
     <pre className="cli-command">$ {String(args["command"] ?? "")}</pre>
     <p className="small muted">in {folder ? displayPath(folder) : ""}{folder && p["cwd"] && p["cwd"] !== "." ? `, ${String(p["cwd"])}` : folder ? "" : String(p["cwd"] ?? ".")}{computer ? ` on ${computer}` : ""} · {shellName(p["shell"])}. Runs with your account's permissions. Not sandboxed. Can't be undone.</p>
   </>;
+  const title = DEEDS[tool] ?? CHANGES[tool];
   if (!isBrowser(p)) return <>
-    <p><Icon name="shield" size={14} /> <strong>Approve {toolName(tool)}?</strong> ({String(p["risk"])})</p>
+    <p><Icon name="shield" size={14} /> <strong>{title ?? `Approve ${toolName(tool)}?`}</strong>{!title && ` (${String(p["risk"])})`}</p>
     <Arguments args={args} />
   </>;
   const site = <strong>{String(args["site"] ?? p["site"] ?? "")}</strong>;

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 
 import { agentProblem, agentState, agentWorkflowApi, answersFrom, modelLabel, type AgentFields, type AgentRun, type Side, type WorkflowAgent } from "../../../api/agentWorkflows";
@@ -17,14 +17,18 @@ import { MessageBox } from "../../../components/message/MessageBox";
 import { OwnMessage } from "../../../components/message/OwnMessage";
 import { AttachButton, useReady } from "../../../components/message/Pictures";
 import { useReplace } from "../../../components/message/stash";
+import { useUnsent } from "../../../components/message/unsent";
 import { useWait, WaitingList } from "../../../components/message/WaitingList";
 import { useEnd } from "../../../components/useEnd";
 import { Button, IconButton, SelectField, Spinner, TextField } from "../../../components/ui";
 import { useToast } from "../../../state/toast";
 import { clearedRows, ClearDialog, LimitBar, LimitChoice } from "../../commands/Memory";
+import { ModelPicker } from "../../commands/ModelPicker";
+import { UsageRing } from "../../commands/Usage";
 import { useCommands } from "../../commands/useCommands";
-import { TaskList, useAnswers } from "../../tasks/AgentAsks";
-import { AGENT_MODES, AgentEventRow, BackgroundCommands, editsOf, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useUndoneCheckpoints, withThoughts } from "../../tasks/AgentTimeline";
+import { useAgentTalk, Working } from "../../tasks/Activity";
+import { TaskList } from "../../tasks/AgentAsks";
+import { AGENT_MODES, AgentAnswer, BackgroundCommands, editsOf, OwnPrompt, useAgentEvents, useBackgroundCommands } from "../../tasks/AgentTimeline";
 import { RunHere } from "../../tasks/RunHere";
 import { TaskAnswer } from "../../tasks/TaskAnswer";
 import { ruleName } from "../../tasks/browserWords";
@@ -116,24 +120,18 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
   agent: WorkflowAgent; agents: WorkflowAgent[]; run: AgentRun | null; computer: string | null; modelOn: string | null; events: Events; acting: boolean; act: Act;
   onSelect: (id: string) => void; onAddNext: () => void; onAgain: () => void; onConnect: (from: string, to: string, side?: Side) => void; onDisconnect: (from: string, to: string) => void; onModel: () => void; refresh: () => Promise<void>;
 }) {
-  const [draft, setDraft] = useState(EMPTY);
+  const [draft, setDraft] = useUnsent(agent.id);
   const { ask, pending, sent } = useAsk(agent, refresh);
   const busy = pending || sessionIsRunning(agent);
-  const decided = useDecidedApprovals(events.data);
-  const undone = useUndoneCheckpoints(events.data);
-  const answers = useAnswers(events.data);
   const background = useBackgroundCommands(agent, events.data);
   const agentId = agent.agent?.session_id;
   const waiting = agent.agent?.status === "awaiting_approval";
+  const done = useAgentTalk({ session: agent, name: agent.name, events: events.data, disabled: acting, act,
+    own: (e) => <OwnPrompt text={String(e.payload["text"])} payload={e.payload} />, said: (e) => <AgentAnswer className="cli-output" event={e} /> });
   // chat turns (tasks) and what an agent with tools did, in the order it happened
   const talk = [
-    ...agent.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn key={`t:${t.id}`} agent={agent} task={t} /> })),
-    ...withThoughts(agentId ? events.data : undefined).map((e) => ({ at: Date.parse(e.created_at), key: `e:${e.seq}`, node: (
-      <AgentEventRow key={`e:${e.seq}`} event={e} session={agentId!} name={agent.name} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
-        onDecide={(approval, decision, extra) => void act(() => api.decideAgentApproval(agentId!, approval, decision, extra))}
-        onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
-        onUndo={agentIsBusy(agent) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />
-    ) })),
+    ...agent.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn agent={agent} task={t} /> })),
+    ...done,
     ...clearedRows(agent),
   ].sort((a, b) => (a.at || 0) - (b.at || 0));
   const last = agent.tasks[agent.tasks.length - 1];
@@ -157,9 +155,8 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
         <TaskList key={agentId} events={agentId ? events.data : undefined} />
         <div className="wf-log" ref={log} role="log" aria-label={`Chat with ${agent.name}`} aria-live="polite">
           {!talk.length && !sent && <p className="muted small wf-empty-chat">Nothing here yet. Write to this agent below, or run the workflow.</p>}
-          <RunHere session={agent} act={act}>{talk.map((t) => t.node)}</RunHere>
+          <RunHere session={agent} act={act}>{talk.map((t) => <Fragment key={t.key}>{t.node}</Fragment>)}</RunHere>
           {sent && !(last && taskPrompt(last) === sent.text && !last.finished_at) && !usesTools(agent) && <OwnMessage className="wf-you" text={sent.text} pasted={sent.pasted} />}
-          {agent.agent?.status === "running" && <p className="wf-working"><Spinner small /> Working…</p>}
           {agentId && background.data && <BackgroundCommands commands={background.data} disabled={acting} onStop={(task) => void act(async () => { await api.stopAgentBackgroundCommand(agentId, task); await background.refetch(); })} />}
           <WaitingList list={agent.waiting} who="the agent" refresh={refresh} onEdit={edit} className="wf-you" />
           {events.isError && <p className="error-text small">Could not load what the agent did: {friendly(events.error)}</p>}
@@ -174,6 +171,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
           <div className="row">
             <AttachButton value={draft} onChange={setDraft} />
             <BoxHint busy={busy} steers={usesTools(agent)} idle={before.length ? `Also gets the latest answers of ${before.map((b) => b.name).join(", ")}.` : undefined} />
+            <UsageRing chat={agent} />
             <button type="submit" className="wf-send" aria-label={`Send message to ${agent.name}`} disabled={!prompt}>{busy && !prompt ? <Spinner small /> : <Icon name="send" size={18} />}</button>
           </div>
         </form>
@@ -184,7 +182,7 @@ function ChatTab({ agent, agents, run, computer, modelOn, events, acting, act, o
       <section>
         <h3>Works with</h3>
         <div className="wf-place">
-          <p className="row"><Icon name="memory" size={16} /><span className="grow wf-path">{modelLabel(agent.settings)}{modelOn ? ` on ${modelOn}` : ""}</span></p>
+          <div className="row"><Icon name="memory" size={16} /><ModelPicker place={commands.model!} label={`Model of ${agent.name}`} disabled={sessionIsRunning(agent)} more={{ label: "Computer, tools and the rest…", run: onModel }}>{modelLabel(agent.settings)}{modelOn ? ` on ${modelOn}` : ""}</ModelPicker></div>
           <p className="row"><Icon name="computer" size={16} /><span className="grow ellipsis">{modelOn ? `Tools run on ${computer ?? "no computer"}` : computer ?? "Lycosa chooses the computer"}</span></p>
           {usesTools(agent) && agent.settings.agent.workspace && <p className="row"><Icon name="folder" size={16} /><span className="grow wf-path">{agent.settings.agent.worktree ? "Its own copy of " : ""}{displayPath(agent.settings.agent.workspace)}</span></p>}
           <NextModel agent={agent} />
@@ -209,7 +207,7 @@ function Turn({ agent, task }: { agent: WorkflowAgent; task: TaskInfo }) {
         <span className="wf-avatar"><Icon name={agentIcon(agent)} size={16} /></span>
         <div className="grow">
           <p><strong>{agent.name}</strong> <span className="small muted">{clock(task.finished_at ?? task.queued_at)}</span></p>
-          {running && <p className="wf-working"><Spinner small /> Working…</p>}
+          {running && <Working since={task.queued_at} />}
           <TaskAnswer task={task} className="wf-text" />
         </div>
       </div>

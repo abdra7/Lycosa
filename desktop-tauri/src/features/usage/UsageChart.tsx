@@ -11,11 +11,11 @@ export interface Series {
   providers: string[];
 }
 
-const HEIGHT = 372;
+const HEIGHT = 236;
 const TOP = 12;
 const BOTTOM = 26;
-const LEFT = 56;
-const RIGHT = 10;
+const LEFT = 48;
+const RIGHT = 2;
 
 /** 0 and up to five round steps above it. */
 export function ticks(max: number): number[] {
@@ -29,7 +29,7 @@ export function ticks(max: number): number[] {
 const of = (day: UsageDay, series: Series) => day.providers.filter((p) => series.providers.includes(p.provider));
 const sum = (day: UsageDay, series: Series, measure: Measure) => of(day, series).reduce((n, p) => n + (p[measure] ?? 0), 0);
 
-/** Each day's tokens or cost, one provider upon the other. Read it with the mouse
+/** Each day's tokens or cost as a bar, one provider upon the other (mockup 12). Read it with the mouse
  * or the arrow keys; the table by day has the same numbers. */
 export function UsageChart({ days, series, measure }: { days: UsageDay[]; series: Series[]; measure: Measure }) {
   const box = useRef<HTMLDivElement>(null);
@@ -53,9 +53,10 @@ export function UsageChart({ days, series, measure }: { days: UsageDay[]; series
   const height = (i: number) => levels[i]?.[series.length - 1] ?? 0;
   const marks = ticks(Math.max(0, ...levels.map((_, i) => height(i))));
   const top = marks[marks.length - 1] || 1;
-  const x = (i: number) => LEFT + (i * (width - LEFT - RIGHT)) / Math.max(1, last);
+  const slot = (width - LEFT - RIGHT) / Math.max(1, days.length);
+  const thick = Math.max(2, Math.min(44, slot * 0.74));
+  const x = (i: number) => LEFT + slot * (i + 0.5);
   const y = (v: number) => TOP + (HEIGHT - TOP - BOTTOM) * (1 - v / top);
-  const line = (k: number) => days.map((_, i) => `${x(i).toFixed(1)},${y(k < 0 ? 0 : levels[i]![k]!).toFixed(1)}`);
   const decimals = marks[1] !== undefined && marks[1] % 1 ? (marks[1] < 0.1 ? 3 : 2) : 0;
   const tick = (v: number) =>
     measure === "cost" ? `$${v.toLocaleString("en-US", { minimumFractionDigits: v ? decimals : 0, maximumFractionDigits: 3 })}` : short(v).replace(/\.0+(?=\D)|(?<=\.\d)0(?=\D)/, "");
@@ -79,7 +80,7 @@ export function UsageChart({ days, series, measure }: { days: UsageDay[]; series
       }}
       onBlur={() => setAt(null)}
       onPointerLeave={() => setAt(null)}
-      onPointerMove={(e) => to(Math.round(((e.clientX - e.currentTarget.getBoundingClientRect().left - LEFT) / (width - LEFT - RIGHT)) * last))}
+      onPointerMove={(e) => to(Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left - LEFT) / slot))}
     >
       <svg width={width} height={HEIGHT} aria-hidden="true">
         <defs>
@@ -95,20 +96,18 @@ export function UsageChart({ days, series, measure }: { days: UsageDay[]; series
             </text>
           </g>
         ))}
-        {series.map((s, k) => (
-          <polygon key={s.id} points={[...line(k), ...line(k - 1).reverse()].join(" ")} className={`usage-fill s${k + 1}`} fill={k === 3 ? `url(#${pattern})` : undefined} />
-        ))}
-        {series.map((s, k) => (
-          <polyline key={s.id} points={line(k).join(" ")} className={`usage-line s${k + 1}`} />
-        ))}
-        {day && at !== null && (
-          <>
-            <line x1={x(at)} x2={x(at)} y1={TOP} y2={HEIGHT - BOTTOM} stroke="var(--text-2)" />
-            {series.map((s, k) => sum(day, s, measure) > 0 && <circle key={s.id} cx={x(at)} cy={y(levels[at]![k]!)} r="4.5" className={`usage-dot s${k + 1}`} />)}
-          </>
-        )}
+        {day && at !== null && <rect x={LEFT + slot * at} y={TOP} width={slot} height={HEIGHT - TOP - BOTTOM} fill="var(--chosen)" />}
+        {days.map((d, i) => series.map((s, k) => {
+          const [from, over] = [k ? levels[i]![k - 1]! : 0, levels[i]![k]!];
+          if (over <= from) return null;
+          const last = levels[i]!.slice(k + 1).every((l) => l <= over);
+          const [up, down] = [y(over), y(from)];
+          const round = last ? Math.min(4, thick / 2, down - up) : 0;
+          const [l, r] = [x(i) - thick / 2, x(i) + thick / 2];
+          return <path key={`${d.day} ${s.id}`} className={`usage-bar-part s${k + 1}`} fill={k === 3 ? `url(#${pattern})` : undefined} d={`M${l} ${down}V${up + round}Q${l} ${up} ${l + round} ${up}H${r - round}Q${r} ${up} ${r} ${up + round}V${down}Z`} />;
+        }))}
         {[0, Math.floor(last / 2), last].map((i, n) => (
-          <text key={n} x={x(i)} y={HEIGHT - 6} textAnchor={n === 0 ? "start" : n === 2 ? "end" : "middle"}>
+          <text key={n} x={x(i)} y={HEIGHT - 6} textAnchor={n === 0 ? "start" : n === 2 ? "end" : "middle"} dx={n === 0 ? -thick / 2 : n === 2 ? thick / 2 : 0}>
             {dayName(days[i]!.day)}
           </text>
         ))}

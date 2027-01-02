@@ -18,7 +18,7 @@ where its limits are.
 - [Roadmap](#roadmap)
 - [Development](#development)
 
-More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMISSIONS.md),
+More guides: [Prince, the voice assistant](VOICE.md), [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMISSIONS.md),
 [which models work](SUPPORTED_MODELS.md), [back up, update, go back](OPERATIONS.md),
 [architecture](ARCHITECTURE.md).
 
@@ -35,6 +35,9 @@ More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMIS
   per provider), keys are encrypted on the controller, models are discovered
   with their documented capabilities, and per-purpose routes give a default
   model with automatic fallback, retries, streaming and usage/cost tracking.
+- **Prince, the voice assistant** — talk to Lycosa. It opens pages, prepares bots and
+  workflows, and, when you allow it, uses your Windows computer. It asks aloud before it
+  deletes, overwrites or runs a command. See [Prince](VOICE.md).
 - **An agent inside your CLI sessions** — pick Plan, Agent or Autonomous in a
   session and the model reads, writes and edits files and runs terminal
   commands in a folder you allow, with Claude Code-style permissions,
@@ -70,8 +73,8 @@ More guides: [bots and web search](BOTS.md), [what an agent may do](AGENT_PERMIS
   Tool · Vision · Storage**, with a human-readable rationale and per-role
   confidence scores. Accept the recommendation or override it.
 - **CLI workspaces and sessions** — saved conversations with per-session
-  provider, model and node settings. One session fills the workspace;
-  additional sessions share it and can run concurrently.
+  provider, model and node settings. One is open at a time; the others can go
+  on working meanwhile.
 - **Task scheduling** — the scheduler places work by role and
   capacity and retries on the next best candidate when a node drops.
 - **Knowledge routing (RAG)** — upload documents into collections (PDF, Word,
@@ -377,8 +380,8 @@ The agent lives in your **CLI** sessions; there is no separate screen.
 1. Allow a folder on the computer that runs Lycosa. Agents use files and commands
    only there; on other computers they use the models, until the connection between
    two computers is encrypted (ADR-067):
-   - in the desktop app: **Settings → This computer → Local node → Agent workspace
-     folders → Add folder**, and tick **Let the agent run terminal commands
+   - in the desktop app: **Settings → This computer → Node → Folders for
+     agents → Add folder**, and turn on **Let agents run terminal commands
      in these folders** if you want commands too;
    - for a controller without the desktop app: on an agent of the same computer,
      `lycosa-agent run --workspace /path/to/folder` and, for commands,
@@ -508,7 +511,7 @@ Claude Code:
    (Anthropic's own sign-in; Lycosa is not involved).
 2. In the desktop app, open **Settings → Providers → Claude subscription → Connect**.
    On the computer that runs Lycosa, press **Use this computer**. It is off
-   until you do, and **Settings → This computer → Local node** turns it off again.
+   until you do, and **Settings → This computer → Node** turns it off again.
    On another computer, start its agent with
    `LYCOSA_CLAUDE_SUBSCRIPTION=true` and
    `LYCOSA_CLAUDE_SUBSCRIPTION_OWNER=<your Lycosa email>` instead.
@@ -569,6 +572,15 @@ and the [Agent capability/MCP guide](../agent/CAPABILITIES.md).
   a local Docker engine and preinstalled model, following its deployment guide.
 
 ## Roadmap
+
+**Sprint 26 — a voice assistant and a new design** (v0.12.0):
+
+- ✅ Prince hears you, answers aloud and uses Lycosa. On Windows it can use the computer too, off
+  until you turn it on. Lycosa itself checks your spoken yes. See [Prince](VOICE.md).
+- ✅ With one model that hears and speaks, or three parts of your choice, also with the free voices
+  of Windows.
+- ✅ A new design for every page, a search for everything, and the steps of an agent in one line.
+- ✅ A ring in the chats for the memory of the model and the limits of a Claude plan.
 
 **Sprint 25 — chat, workflow control, approvals everywhere, updates** (v0.11.0):
 

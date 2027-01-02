@@ -1,0 +1,38 @@
+/* The words of a talk, beside the spider (no mockup: made by the approved rules) */
+.voice-panel { position: fixed; z-index: 47; bottom: 14px; display: flex; flex-direction: column; width: min(380px, calc(100vw - 110px)); max-height: min(560px, calc(100vh - 90px)); border: 1px solid var(--line); border-radius: 18px; background: var(--popup); box-shadow: var(--float); animation: fade var(--fast) var(--ease); }
+.voice-panel header { display: flex; align-items: center; gap: 8px; padding: 9px 8px 9px 15px; border-bottom: 1px solid var(--line); font-size: 13.5px; }
+.voice-panel footer { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 8px; padding: 10px 12px 12px; }
+.voice-log { flex: 1; min-height: 64px; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 13px 15px 4px; font-size: 13.5px; line-height: 1.55; user-select: text; }
+.voice-log p { margin: 0; overflow-wrap: anywhere; }
+.voice-line { min-width: 0; }
+.voice-line.you { align-self: flex-end; max-width: 88%; padding: 7px 12px; border-radius: 14px 14px 4px 14px; background: var(--chosen); }
+.voice-why { padding: 9px 12px; border: 1px solid var(--warning); border-radius: 12px; }
+.voice-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--text-2); }
+.voice-level { flex: none; width: 54px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--chosen); }
+.voice-level.off { visibility: hidden; }
+.voice-level i { display: block; height: 100%; background: var(--success); transform: scaleX(0); transform-origin: left; transition: transform 90ms linear; }
+
+/* the same colors for the spider and its panel: it listens, works, asks */
+[data-talk="listening"] { --talk-color: var(--success); }
+:is([data-talk="connecting"], [data-talk="thinking"], [data-talk="working"], [data-talk="speaking"]) { --talk-color: var(--link); }
+[data-talk="asks"] { --talk-color: var(--warning); }
+.voice-panel .voice-dot { background: var(--talk-color, var(--text-2)); }
+.spider-button { position: relative; }
+.spider-button:not([data-talk="ended"])::after { content: ""; position: absolute; right: 1px; top: 24px; width: 10px; height: 10px; border: 2px solid var(--bg); border-radius: 50%; background: var(--talk-color); }
+.left-bar.open .spider-button:not([data-talk="ended"])::after { left: 36px; right: auto; top: 28px; }
+[data-talk="listening"]:is(.spider-button)::after, .voice-panel[data-talk="listening"] .voice-dot { animation: voice-hears 1.6s ease-in-out infinite; }
+@keyframes voice-hears { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--success) 28%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .spider-button::after, .voice-dot { animation: none !important; } }
+
+/* the settings */
+.voice-langs { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.voice-lang { display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 11px; border: 1px solid var(--line); border-radius: 999px; font-size: 13px; }
+.voice-lang .icon-btn { width: 24px; height: 24px; }
+.set-choice kbd { padding: 3px 8px; }
+.voice-asks { display: grid; gap: 4px; }
+.voice-asks label { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 10px; cursor: pointer; }
+.voice-asks label:hover { background: var(--chosen); }
+.voice-asks input { margin-top: 4px; }
+.voice-asks span { display: grid; }
+.voice-all { max-height: 420px; margin: 0 -6px 14px; padding: 4px 6px; border-top: 1px solid var(--line); }
+.voice-line.note { align-self: center; padding-top: 8px; }

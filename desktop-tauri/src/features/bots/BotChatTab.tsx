@@ -1,11 +1,12 @@
-import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
+import { Fragment, useEffect, useState, type ComponentProps, type ReactNode } from "react";
 
 import { attachmentsOf, EMPTY, type Message } from "../../api/attachments";
 import { botApi, type Bot, type BotChat } from "../../api/bots";
-import { agentIsBusy, cliApi, sessionIsRunning, stopOf, usesTools, waitsFor, type CliSession } from "../../api/cli";
+import { cliApi, sessionIsRunning, stopOf, usesTools, waitsFor, type CliSession } from "../../api/cli";
+import { modelLabel } from "../../api/agentWorkflows";
 import { api } from "../../api/client";
 import { friendly } from "../../api/errors";
-import { heartbeatAge, localTime } from "../../api/format";
+import { localTime } from "../../api/format";
 import { taskPrompt, type TaskInfo } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { BoxHint } from "../../components/message/BoxHint";
@@ -14,21 +15,25 @@ import { MessageBox } from "../../components/message/MessageBox";
 import { OwnMessage, type Added } from "../../components/message/OwnMessage";
 import { AttachButton, useReady } from "../../components/message/Pictures";
 import { useReplace } from "../../components/message/stash";
+import { useUnsent } from "../../components/message/unsent";
 import { useWait, WaitingList } from "../../components/message/WaitingList";
 import { Button, IconButton, Spinner, useConfirm } from "../../components/ui";
 import { useEnd } from "../../components/useEnd";
 import { useToast } from "../../state/toast";
 import { clearedRows } from "../commands/Memory";
+import { ModelPicker } from "../commands/ModelPicker";
+import { UsageRing } from "../commands/Usage";
 import { useCommands } from "../commands/useCommands";
-import { TaskList, useAnswers } from "../tasks/AgentAsks";
-import { AgentAnswer, AgentEventRow, BackgroundCommands, useAgentEvents, useBackgroundCommands, useDecidedApprovals, useTurn, useUndoneCheckpoints, withThoughts } from "../tasks/AgentTimeline";
+import { useAgentTalk, Working } from "../tasks/Activity";
+import { TaskList } from "../tasks/AgentAsks";
+import { AgentAnswer, BackgroundCommands, useAgentEvents, useBackgroundCommands, useTurn } from "../tasks/AgentTimeline";
 import { RunHere } from "../tasks/RunHere";
 import { TaskAnswer } from "../tasks/TaskAnswer";
 import { asSession, botIcon } from "./look";
 import { NEW } from "./text";
-import type { Sending } from "./useSending";
+import { boxOf, type Sending } from "./useSending";
 
-/** The conversation, and the earlier ones beside it. */
+/** The open chat. Its other ones are in the list of the page (ChatsPanel). */
 export function BotChatTab({ bot, chats, chat, open, loading, sending, starting, onStart, onOpen, refresh }: {
   bot: Bot; chats: BotChat[]; chat: CliSession | null; open: string; loading: boolean; sending: Sending; starting: boolean;
   onStart: () => void; onOpen: (chat: string) => void; refresh: () => Promise<void>;
@@ -37,9 +42,6 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const { confirm, element } = useConfirm();
   const session = chat ?? asSession(bot);
   const events = useAgentEvents(session);
-  const decided = useDecidedApprovals(events.data);
-  const undone = useUndoneCheckpoints(events.data);
-  const answers = useAnswers(events.data);
   const background = useBackgroundCommands(session, events.data);
   const [acting, setActing] = useState(false);
   const agentId = chat?.agent?.session_id;
@@ -53,15 +55,13 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
       if (agentId) void events.refetch();
     }
   };
+  const done = useAgentTalk({ session, name: bot.name, events: events.data, disabled: acting, act,
+    own: (e) => <You text={String(e.payload["text"])} pasted={attachmentsOf(e.payload)} at={e.created_at} />,
+    said: (e) => <Said bot={bot}><AgentAnswer className="wf-text" event={e} /></Said> });
   // plain answers and what the bot did with tools, in the order it happened
   const talk = [
-    ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn key={`t:${t.id}`} bot={bot} task={t} /> })),
-    ...withThoughts(agentId ? events.data : undefined).map((e) => ({ at: Date.parse(e.created_at), key: `e:${e.seq}`, node: e.kind === "user" ? <You key={`e:${e.seq}`} text={String(e.payload["text"])} pasted={attachmentsOf(e.payload)} at={e.created_at} /> : e.kind === "assistant" ? <Said key={`e:${e.seq}`} bot={bot}><AgentAnswer className="wf-text" event={e} /></Said> : (
-      <AgentEventRow key={`e:${e.seq}`} event={e} session={agentId!} name={bot.name} decided={decided.has(String(e.payload["approval_id"]))} waiting={waiting} answers={answers} undone={undone.has(String(e.payload["checkpoint_id"]))} disabled={acting}
-        onDecide={(approval, decision, extra) => void act(() => api.decideAgentApproval(agentId!, approval, decision, extra))}
-        onAnswer={(question, text) => void act(() => api.answerAgentQuestion(agentId!, question, text))}
-        onUndo={agentIsBusy(session) ? undefined : (checkpoint) => void act(() => api.rollbackAgentChange(agentId!, checkpoint))} />
-    ) })),
+    ...session.tasks.map((t) => ({ at: Date.parse(t.queued_at), key: `t:${t.id}`, node: <Turn bot={bot} task={t} /> })),
+    ...done,
     ...clearedRows(session),
   ].sort((a, b) => (a.at || 0) - (b.at || 0));
   const sent = sending.sent[open] ?? null;
@@ -71,12 +71,12 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
   const stop = chat && stopOf(chat, sent !== null);
   const { log, end } = useEnd();
   useEffect(end, [end, open, sent]);
-  const draft = sending.drafts[open] ?? EMPTY;
-  const edit = useReplace(draft, (message) => sending.draft(open, message));
-  const wait = useWait({ session_id: session.id }, refresh, (message) => sending.draft(open, unless(draft, message)));
+  const [draft, setDraft] = useUnsent(boxOf(bot.id, open));
+  const edit = useReplace(draft, setDraft);
+  const wait = useWait({ session_id: session.id }, refresh, (message) => setDraft((now) => unless(now, message)));
   const submit = (message: Message, now: boolean) => {
     if (!busy) return void sending.send(bot, open, message);
-    sending.draft(open, EMPTY);
+    setDraft(EMPTY);
     void wait(message, now);
   };
   const commands = useCommands({ session, save: (changes) => botApi.update(bot.id, changes), refresh, ofBot: true, place: { onNew: () => onOpen(NEW), clear: !!chat } });
@@ -87,17 +87,6 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
 
   return (
     <div className="bots-chat">
-      <nav className="bots-chats" aria-label="Chats">
-        <Button variant="outlined" icon="add" onClick={() => onOpen(NEW)}>New chat</Button>
-        <ul>
-          {chats.map((c) => (
-            <li key={c.id}><button type="button" aria-current={c.id === open ? "true" : undefined} title={`${c.name} · ${localTime(c.used_at)}`} onClick={() => onOpen(c.id)}>
-              <span className="ellipsis own-direction">{c.name}</span>
-              <span className="small muted">{c.waiting ? "Waiting for you" : c.working ? "Working" : heartbeatAge(c.used_at)}</span>
-            </button></li>
-          ))}
-        </ul>
-      </nav>
       <section className="bots-talk" aria-label={open === NEW ? "New chat" : session.name}>
         <header>
           <h2 className="grow ellipsis own-direction" title={open === NEW ? undefined : session.name}>{open === NEW ? "New chat" : session.name}</h2>
@@ -113,16 +102,15 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
               <p className="muted">{bot.description || "Write your first message below."}</p>
             </div>
           )}
-          <RunHere session={session} act={act}>{talk.map((t) => t.node)}</RunHere>
-          {sent && !saved && <><You text={sent.text} pasted={sent.pasted} /><p className="wf-working"><Spinner small /> Working…</p></>}
-          {!sent && chat?.agent?.status === "running" && <p className="wf-working"><Spinner small /> Working…</p>}
+          <RunHere session={session} act={act}>{talk.map((t) => <Fragment key={t.key}>{t.node}</Fragment>)}</RunHere>
+          {sent && !saved && <><You text={sent.text} pasted={sent.pasted} /><Working /></>}
           {agentId && background.data && <BackgroundCommands commands={background.data} disabled={acting} onStop={(task) => void act(async () => { await api.stopAgentBackgroundCommand(agentId, task); await background.refetch(); })} />}
           <WaitingList list={chat?.waiting} who="the bot" refresh={refresh} onEdit={edit} className="wf-you" />
           {events.isError && <p className="error-text small">Could not load what the bot did: {friendly(events.error)}</p>}
         </div>
         {bot.stopped ? (
           <div className="bots-off" role="status"><p className="grow">This bot is off. It takes no messages until you start it.</p><Button icon="play" busy={starting} onClick={onStart}>Start</Button></div>
-        ) : <Composer key={open} menu={commands.menu} place={chat?.id ?? bot.id} name={bot.name} value={draft} onChange={(message) => sending.draft(open, message)} busy={busy} locked={busy && !chat} steers={usesTools(session)} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
+        ) : <Composer key={open} menu={commands.menu} place={chat?.id ?? bot.id} name={bot.name} value={draft} onChange={setDraft} busy={busy} locked={busy && !chat} steers={usesTools(session)} usage={chat && <UsageRing chat={chat} />} picker={<ModelPicker place={commands.model!} label={`Model of ${bot.name}`} disabled={busy}>{modelLabel(bot.settings)}</ModelPicker>} hint={waiting ? waitsFor(session) : busy ? "Write the next message…" : `Write to ${bot.name}…`} onSend={submit} />}
       </section>
       {element}
       {commands.windows}
@@ -131,7 +119,7 @@ export function BotChatTab({ bot, chats, chat, open, loading, sending, starting,
 }
 
 /** `locked`: a new chat is being made, and nothing can wait for it yet. */
-function Composer({ menu, place, name, value, onChange, busy, locked, steers, hint, onSend }: { menu: ComponentProps<typeof MessageBox>["menu"]; place?: string; name: string; value: Message; onChange: (message: Message) => void; busy: boolean; locked: boolean; steers: boolean; hint: string; onSend: (message: Message, now: boolean) => void }) {
+function Composer({ menu, usage, picker, place, name, value, onChange, busy, locked, steers, hint, onSend }: { menu: ComponentProps<typeof MessageBox>["menu"]; /** Its model, in all its chats. */ usage: ReactNode; picker: ReactNode; place?: string; name: string; value: Message; onChange: (message: Message) => void; busy: boolean; locked: boolean; steers: boolean; hint: string; onSend: (message: Message, now: boolean) => void }) {
   const message = useReady(place, value);
   const submit = (now: boolean) => { if (message && !locked) onSend(message, now); };
   return (
@@ -140,6 +128,7 @@ function Composer({ menu, place, name, value, onChange, busy, locked, steers, hi
       <div className="row">
         <AttachButton value={value} onChange={onChange} disabled={locked} />
         <BoxHint busy={busy} steers={steers} />
+        {usage}{picker}
         <button type="submit" className="wf-send" aria-label="Send" title="Send" disabled={locked || !message}>{busy && !message ? <Spinner small /> : <Icon name="send" size={18} />}</button>
       </div>
     </form>
@@ -160,7 +149,7 @@ const Turn = ({ bot, task }: { bot: Bot; task: TaskInfo }) => (
   <div className="wf-turn">
     <You text={taskPrompt(task)} pasted={attachmentsOf(task.payload)} at={task.queued_at} />
     <Said bot={bot}>
-      {!["succeeded", "failed"].includes(task.status) && <p className="wf-working"><Spinner small /> Working…</p>}
+      {!["succeeded", "failed"].includes(task.status) && <Working since={task.queued_at} />}
       <TaskAnswer task={task} className="wf-text" />
     </Said>
   </div>

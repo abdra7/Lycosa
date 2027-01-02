@@ -44,7 +44,7 @@ it("shows the question with its answers, and sends the one that was pressed", as
   expect(card).toHaveTextContent("12 rows");
   expect(within(card).queryByRole("button", { name: /Approve|Yes/ })).toBeNull();
   expect(screen.getByRole("combobox", { name: "Command for Prices" })).toHaveAttribute("placeholder", "Waiting for your answer…");
-  expect(screen.getByText(/waiting for your answer/)).toBeInTheDocument();
+  expect(screen.getByText("Waits for you")).toBeInTheDocument();
   await user.click(within(card).getByRole("button", { name: /^Drinks and cakes/ }));
   await waitFor(() => expect(fake.apiCall("POST", SENT).map((c) => c.body)).toEqual([{ answer: "Drinks and cakes" }]));
   const answered = await screen.findByRole("group", { name: "The agent asked you" });

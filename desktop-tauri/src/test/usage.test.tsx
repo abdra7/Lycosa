@@ -99,7 +99,7 @@ describe("the Usage page", () => {
     let answer: (v: UsageSummary) => void = () => {};
     const fake = usage((call) => (daysOf(call) === 30 ? page() : new Promise<UsageSummary>((r) => (answer = r))));
     await open(fake);
-    await userEvent.setup().click(screen.getByRole("button", { name: "7 days" }));
+    await userEvent.setup().click(screen.getByRole("tab", { name: "7 days" }));
     expect(screen.getByText("Nov 30 to Dec 29")).toBeInTheDocument();
     expect(document.querySelector(".usage-old")).toHaveAttribute("aria-busy", "true");
     answer(page(7));
@@ -121,7 +121,7 @@ describe("the Usage page", () => {
     await user.keyboard("{Home}");
     expect(screen.getByRole("status")).toHaveTextContent("Mon, Nov 30, 2026Nothing used");
     await user.keyboard("{End}");
-    await user.click(within(screen.getByText("Each day").closest("section")!).getByRole("button", { name: "Cost" }));
+    await user.click(screen.getByRole("button", { name: "Cost" }));
     fireEvent.keyDown(chart, { key: "End" });
     expect(screen.getByRole("status")).toHaveTextContent("$5.75");
     expect(screen.getByRole("status")).toHaveTextContent("Ollama—");
@@ -138,7 +138,7 @@ describe("the Usage page", () => {
     const color = (name: string) => screen.getByText(name, { selector: ".usage-legend > span" }).querySelector(".usage-key")!.className;
     const before = color("Google Gemini");
     expect(color("Ollama")).toBe("usage-key s3");
-    await userEvent.setup().click(screen.getByRole("button", { name: "7 days" }));
+    await userEvent.setup().click(screen.getByRole("tab", { name: "7 days" }));
     await screen.findByText("Dec 23 to Dec 29");
     expect(color("Google Gemini")).toBe(before);
     expect(color("Ollama")).toBe("usage-key s3");
@@ -170,7 +170,7 @@ describe("the Usage page", () => {
     renderApp(usage(empty));
     await openPage("Usage");
     expect(await screen.findByText("Nothing used in these 30 days")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "90 days" })).toBeEnabled();
+    expect(screen.getByRole("tab", { name: "90 days" })).toBeEnabled();
   });
 
   it("shows an error with Retry, and names a controller that is too old", async () => {

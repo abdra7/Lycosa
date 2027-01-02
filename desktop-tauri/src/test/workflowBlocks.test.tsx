@@ -105,7 +105,7 @@ describe("blocks on the board", () => {
   it("are added from the button in the head", async () => {
     const { fake } = controller([card("lead", "Lead")]);
     const user = await openBoard(fake);
-    await user.click(await screen.findByRole("button", { name: "Add block" }));
+    await user.click(await screen.findByRole("button", { name: "Add a node" }));
     // one button for agents and blocks, with the agent chosen first
     expect(screen.queryByRole("button", { name: "Create agent" })).toBe(within(screen.getByRole("dialog")).getByRole("button", { name: "Create agent" }));
     const dialog = screen.getByRole("dialog");
@@ -216,7 +216,8 @@ describe("blocks on the board", () => {
     const { fake } = controller([START, CHECK, FIX], latest);
     const user = await openBoard(fake);
     await article("Check");
-    await user.click(screen.getByRole("button", { name: "Runs" }));
+    await user.click(screen.getByRole("button", { name: /^Workflow: / }));
+    await user.click(screen.getByRole("menuitem", { name: "Earlier runs…" }));
     const dialog = screen.getByRole("dialog");
     expect(await within(dialog).findByText("Started by New order")).toBeInTheDocument();
     expect(dialog).toHaveTextContent("NoCheck");

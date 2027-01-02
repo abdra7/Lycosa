@@ -243,6 +243,22 @@ pub fn with_browser(cmd: &mut tokio::process::Command, browser: Option<&Browser>
             "LYCOSA_BROWSER_VISIBLE",
             if browser.visible { "true" } else { "false" },
         );
+        with_this_program(cmd); // it brings the window of that browser to the front in a talk
+    }
+}
+
+/// Where this program is, which the agent starts as a helper (pc/mod.rs).
+fn with_this_program(cmd: &mut tokio::process::Command) -> bool {
+    std::env::current_exe().is_ok_and(|own| {
+        cmd.env("LYCOSA_COMPUTER_PROGRAM", own);
+        true
+    })
+}
+
+/// Let the local agent use this computer for the voice assistant (ADR-096).
+pub fn with_computer_control(cmd: &mut tokio::process::Command, on: bool) {
+    if on && with_this_program(cmd) {
+        cmd.env("LYCOSA_COMPUTER_CONTROL", "true");
     }
 }
 
@@ -333,6 +349,31 @@ mod tests {
         );
     }
     #[test]
+    fn the_agent_gets_this_program_only_when_the_user_allowed_it() {
+        let given = |on: bool| {
+            let mut cmd = tokio::process::Command::new("agent");
+            with_computer_control(&mut cmd, on);
+            cmd.as_std()
+                .get_envs()
+                .filter_map(|(k, v)| {
+                    Some((
+                        k.to_string_lossy().into_owned(),
+                        v?.to_string_lossy().into_owned(),
+                    ))
+                })
+                .collect::<Vec<_>>()
+        };
+        assert!(given(false).is_empty());
+        let on = given(true);
+        let own = std::env::current_exe().unwrap();
+        assert!(on.contains(&("LYCOSA_COMPUTER_CONTROL".into(), "true".into())));
+        assert!(on.contains(&(
+            "LYCOSA_COMPUTER_PROGRAM".into(),
+            own.to_string_lossy().into_owned()
+        )));
+    }
+
+    #[test]
     fn the_browser_reaches_the_agent_only_when_it_is_on() {
         let given = |browser: Option<Browser>| {
             let mut cmd = tokio::process::Command::new("x");
@@ -353,6 +394,9 @@ mod tests {
         ] {
             assert!(on.contains(&(key.to_string(), value.to_string())), "{key}");
         }
+        // for the window of the browser alone: it is no leave to use the computer
+        let has = |name: &str| on.iter().any(|(key, _)| key == name);
+        assert!(has("LYCOSA_COMPUTER_PROGRAM") && !has("LYCOSA_COMPUTER_CONTROL"));
     }
 
     #[test]

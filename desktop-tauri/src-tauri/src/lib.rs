@@ -6,14 +6,18 @@ pub mod appearance;
 pub mod commands;
 pub mod controller;
 pub mod discovery;
+pub mod edge;
 pub mod error;
 pub mod firewall;
 pub mod links;
 pub mod netinfo;
 pub mod oauth;
+pub mod pc;
 pub mod smoke;
 pub mod supervisor;
 pub mod updates;
+pub mod voice;
+pub mod window;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -41,6 +45,10 @@ fn runtime_override() -> Option<std::path::PathBuf> {
 }
 
 pub fn run() {
+    // a helper of the local node that opens no window (pc/mod.rs)
+    if std::env::args().nth(1).as_deref() == Some("--pc") {
+        std::process::exit(pc::run_cli());
+    }
     // WebKitGTK's DMA-BUF renderer draws a blank window where no usable GPU
     // path exists (virtual machines, some NVIDIA drivers, Xvfb). Turn it off
     // unless the user chose otherwise; set before any thread starts.
@@ -67,8 +75,10 @@ pub fn run() {
     let exiting = Arc::new(AtomicBool::new(false));
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .setup(move |app| {
             let paths = app.path();
             let runtime = match runtime_override() {
@@ -131,6 +141,7 @@ pub fn run() {
                 }
             });
 
+            app.manage(voice::Voice::default());
             app.manage(AppState {
                 updates,
                 profiles,
@@ -144,6 +155,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             appearance::set_window_theme,
+            window::window_action,
+            window::window_frame,
+            window::notify_waiting,
             commands::app_info,
             commands::session_state,
             commands::session_restore,
@@ -193,6 +207,17 @@ pub fn run() {
             commands::update_stop,
             commands::update_work,
             commands::update_install,
+            commands::standalone_set_computer_control,
+            voice::voice_start,
+            voice::voice_stop,
+            voice::voice_hush,
+            voice::voice_answer,
+            voice::voice_clicked,
+            voice::voice_devices,
+            voice::voice_try,
+            voice::voice_shortcut,
+            voice::voice_wake,
+            voice::voice_lead,
         ])
         .build(context)
         .expect("failed to build the Lycosa desktop app");
@@ -201,6 +226,7 @@ pub fn run() {
         // closing the app stops the local services first: the API, Qdrant,
         // then PostgreSQL with a clean shutdown checkpoint
         RunEvent::ExitRequested { api, .. } => {
+            handle.state::<voice::Voice>().stop();
             let supervisor = handle.state::<AppState>().supervisor.clone();
             if matches!(supervisor.status().phase, Phase::Off | Phase::Unavailable) {
                 return;
@@ -222,6 +248,7 @@ pub fn run() {
                 });
             }
         }
+        RunEvent::WindowEvent { event, .. } if edge::may_change(&event) => edge::cover(handle),
         _ => {}
     });
 }

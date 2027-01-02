@@ -4,10 +4,12 @@ The API key travels in the `x-goog-api-key` header, never in the URL, so it
 cannot end up in an access log.
 """
 
+import base64
 import re
 from collections.abc import AsyncIterator
 from typing import Any
 
+from app.llm import speech
 from app.llm.adapters.base import LLMAdapter, as_bool, as_count, as_positive
 from app.llm.errors import (
     InvalidRequestError,
@@ -17,12 +19,14 @@ from app.llm.errors import (
     from_stream_payload,
 )
 from app.llm.http import Connection, iter_sse, loads_event, request_json, stream_lines
+from app.llm.speech import Sound
 from app.llm.types import (
     FinishReason,
     ImagePart,
     LLMCapabilities,
     LLMRequest,
     LLMResponse,
+    Message,
     ModelInfo,
     Role,
     StreamEvent,
@@ -41,6 +45,9 @@ _SEES = re.compile(r"gemini-(?!.*tts)")
 # Google's word for one that comes from another model (F-39)
 NOT_OURS = "skip_thought_signature_validator"
 _WITHOUT_SIGNATURES = re.compile(r"(models/)?gemini-[12]([.-]|$)")
+# one that only translates or writes down what it hears can't be talked to
+_NO_TALK = re.compile(r"translate|transcribe|robotics")
+_SPOKEN_RATE = 24_000  # when its answer doesn't say it
 _FILTERED = {"SAFETY", "RECITATION", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII", "IMAGE_SAFETY"}
 
 
@@ -247,14 +254,7 @@ class GeminiAdapter(LLMAdapter):
         )
 
     async def generate(self, conn: Connection, request: LLMRequest) -> LLMResponse:
-        self.require_credential(conn)
-        data = await request_json(
-            conn,
-            "POST",
-            f"{_model_path(request.model)}:generateContent",
-            headers=self.headers(conn),
-            json_body=self.build_payload(request),
-        )
+        data = await self._ask(conn, request.model, self.build_payload(request))
         return self.parse_response(data, request)
 
     async def stream(self, conn: Connection, request: LLMRequest) -> AsyncIterator[StreamEvent]:
@@ -316,8 +316,59 @@ class GeminiAdapter(LLMAdapter):
                 embeddings="embedContent" in methods if methods is not None else None,
                 reasoning=as_bool(item.get("thinking")),
                 vision=True if _SEES.match(item["name"].removeprefix("models/")) else None,
-            ),
+                live="bidiGenerateContent" in methods and not _NO_TALK.search(item["name"])
+                if methods is not None
+                else None,
+            ).model_copy(update=speech.known(self.provider, item["name"].removeprefix("models/"))),
         )
+
+    # --- sound (ADR-099) -------------------------------------------------------
+
+    async def _ask(self, conn: Connection, model: str, body: dict[str, Any]) -> Any:
+        self.require_credential(conn)
+        path = f"{_model_path(model)}:generateContent"
+        return await request_json(conn, "POST", path, headers=self.headers(conn), json_body=body)
+
+    async def write_down(
+        self, conn: Connection, model: str, sound: bytes, languages: list[str]
+    ) -> tuple[str, Usage]:
+        """It has no ear of its own in this way: a model is asked to write only."""
+        spoken = f" The speaker uses {' or '.join(languages)}, nothing else." if languages else ""
+        task = (
+            "Write down what is said in this recording, word for word and in the language that "
+            f"is spoken.{spoken} Only the words: don't answer them, don't translate them, add "
+            f"nothing. When nobody speaks, write only {speech.NOBODY}"
+        )
+        request = LLMRequest(
+            model=model, messages=[Message(role=Role.USER, content=task)], temperature=0
+        )
+        body = self.build_payload(request)
+        wav = {"mimeType": "audio/wav", "data": base64.b64encode(speech.as_wav(sound)).decode()}
+        body["contents"][0]["parts"].append({"inlineData": wav})
+        heard = self.parse_response(await self._ask(conn, model, body), request)
+        text = (heard.content or "").strip()
+        return ("" if text.strip(" .\"'") == speech.NOBODY else text), heard.usage
+
+    async def read_aloud(
+        self, conn: Connection, model: str, voice: str, text: str, manner: str
+    ) -> Sound:
+        speech.check_voice(self.provider, model, voice)
+        how = f" Speak like this: {manner.strip()}" if manner.strip() else ""
+        given = {"text": f"Read the text aloud, word for word.{how}\n\n{text}"}
+        voices = {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}
+        body = {
+            "contents": [{"parts": [given]}],
+            "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": voices},
+        }
+        answer = await self._ask(conn, model, body)
+        try:
+            part = answer["candidates"][0]["content"]["parts"][0]["inlineData"]
+            data = base64.b64decode(part["data"])
+        except (KeyError, IndexError, TypeError, ValueError):
+            raise MalformedResponseError(provider=self.provider) from None
+        rate = re.search(r"rate=(\d+)", str(part.get("mimeType") or ""))
+        usage = self._usage(answer.get("usageMetadata"))
+        return Sound(data, int(rate.group(1)) if rate else _SPOKEN_RATE, usage)
 
     async def list_models(self, conn: Connection) -> list[ModelInfo]:
         self.require_credential(conn)

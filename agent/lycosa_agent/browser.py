@@ -85,6 +85,10 @@ NO_DIRECT_WAYS = (
     "for (const n of ['RTCPeerConnection','webkitRTCPeerConnection','RTCDataChannel',"
     "'WebTransport']) { try { delete window[n]; } catch (e) {} }"
 )
+# what the user of a talk wants to see; reading a page needs no window in front
+_SEEN_BY_THE_USER = frozenset(
+    f"browser_{what}" for what in ("click", "fill", "point", "scroll", "download")
+)
 _YES, _NO = {"yes", "true", "on", "1"}, {"no", "false", "off", "0", ""}
 
 
@@ -555,18 +559,21 @@ def _end(process: psutil.Process | None) -> None:
     psutil.wait_procs([*family, process], timeout=5)
 
 
-def _profile_of(driver: psutil.Process | None) -> Path | None:
-    """The folder with the cookies of the browser that this driver started."""
+def _browser_of(driver: psutil.Process | None) -> tuple[int, Path] | None:
+    """The browser that this driver started: its number, and the folder with its cookies."""
     if driver is None:
         return None
     with contextlib.suppress(psutil.Error, OSError):
         for one in driver.children(recursive=True):
             with contextlib.suppress(psutil.Error, OSError):
-                for word in one.cmdline():
+                words = one.cmdline()
+                if any(word.startswith("--type=") for word in words):
+                    continue  # a part of the browser, without a window
+                for word in words:
                     path = Path(word.removeprefix("--user-data-dir="))
                     # only a folder that Playwright made for this browser is ever deleted
                     if str(path) != word and path.name.startswith("playwright_"):
-                        return path
+                        return one.pid, path
     return None
 
 
@@ -594,6 +601,8 @@ class Session:
         self.rests = False  # its agent has finished; it stays for the next message
         self._jobs: queue.Queue[_Job | None] = queue.Queue()
         self._driver: psutil.Process | None = None
+        self.process: int | None = None  # the browser itself, which has the window
+        self.watched = False  # in a talk, by the user
         self._folders: list[Path] = []  # what this browser writes, gone with it
         self._playwright: Any = None
         self._context: Any = None
@@ -699,7 +708,22 @@ class Session:
     def join(self, seconds: float) -> None:
         self._thread.join(seconds)
 
+    @property
+    def _shown(self) -> bool:
+        """The owner's switch is for agents that work alone. In a talk the user wants to see
+        what happens (F-68)."""
+        return self._owner.visible or self.watched
+
     # --- in the thread
+
+    def to_front(self) -> None:
+        """A window that a program in the background opens stays behind the others."""
+        if not self.watched or self._page is None or self.process is None:
+            return
+        with contextlib.suppress(Exception):  # behind the others it works too
+            self._page.bring_to_front()
+            if self._owner.front is not None:
+                self._owner.front(self.process)
 
     def _start(self) -> None:
         if self._page is not None:
@@ -723,7 +747,7 @@ class Session:
             executable_path=path,
             downloads_path=self._folders[0],
             artifacts_dir=self._folders[0],  # else a folder of its own stays after a Stop
-            headless=not self._owner.visible,
+            headless=not self._shown,
             chromium_sandbox=not root,
             proxy={"server": f"http://127.0.0.1:{proxy.port}"},
             args=[
@@ -736,8 +760,9 @@ class Session:
             ],
             timeout=OPEN_SECONDS * 1000,
         )
-        if profile := _profile_of(self._driver):
-            self._folders.append(profile)
+        if found := _browser_of(self._driver):
+            self.process = found[0]
+            self._folders.append(found[1])
         self._context = browser.new_context(
             service_workers="block",
             accept_downloads=True,
@@ -913,7 +938,7 @@ class Session:
 
     def _show_mouse(self, x: float | None = None, y: float | None = None) -> None:
         """Only for the user who watches the window. A page where it can't stand is no fault."""
-        if not self._owner.visible or self._page is None:
+        if not self._shown or self._page is None:
             return
         moves = x is not None and y is not None
         if x is not None and y is not None:
@@ -925,7 +950,7 @@ class Session:
                 self._page.wait_for_timeout(ms)
 
     def _mouse_to(self, place: Any) -> None:
-        if not self._owner.visible:
+        if not self._shown:
             return
         with contextlib.suppress(Exception):
             place.scroll_into_view_if_needed(timeout=2000)
@@ -1080,6 +1105,7 @@ class Session:
 
     def open(self, address: str, site: str) -> str:
         self._start()
+        self.to_front()
         self._seen = None
         self._leave_own_tab()
         self.sites.add(site)
@@ -1279,10 +1305,17 @@ class Browsers:
     """The browsers of all agents on this computer."""
 
     def __init__(
-        self, allowed: str = "", *, visible: bool = True, path: str | None = None, app: str = ""
+        self,
+        allowed: str = "",
+        *,
+        visible: bool = True,
+        path: str | None = None,
+        app: str = "",
+        front: Callable[[int], None] | None = None,
     ) -> None:
         self.allowed = sites_of(allowed)
         self.visible = visible
+        self.front = front  # brings the window of a program to the front, where that works
         self.app = known_browser(app)
         self._path = path
         self._sessions: dict[str, Session] = {}
@@ -1326,6 +1359,11 @@ class Browsers:
             if self._proxy is None:
                 self._proxy = Proxy()
             return self._proxy
+
+    def processes(self) -> list[int]:
+        """The browsers that Lycosa leads now."""
+        with self._lock:
+            return [s.process for s in self._sessions.values() if s.process is not None]
 
     def gone(self, session: Session) -> None:
         with self._lock:
@@ -1387,10 +1425,16 @@ class Browsers:
         return seen
 
     def act(
-        self, key: str, tool: str, arguments: dict[str, Any], name: str = ""
+        self,
+        key: str,
+        tool: str,
+        arguments: dict[str, Any],
+        name: str = "",
+        *,
+        watched: bool = False,
     ) -> str | Saved | Picture:
         """An action that the controller signed, with the website and the words that
-        the user saw. Both are compared with the page as it is now."""
+        the user saw. Both are compared with the page as it is now. `watched`: in a talk."""
         site, what = str(arguments.get("site") or ""), arguments.get("what")
         if tool == "browser_open":
             address = checked_address(arguments["url"])
@@ -1401,8 +1445,11 @@ class Browsers:
                 session.kill()
                 session = self._session(key, new=True)
             session.name = _one_line(name, 40) or session.name
+            session.watched = watched
             return session.do(lambda: session.open(address, site))
         session = self._session(key)
+        if tool in _SEEN_BY_THE_USER:
+            session.do(session.to_front)
         if tool == "browser_read":
             return session.do(lambda: session.read(arguments.get("part", 1)))
         if tool == "browser_look":

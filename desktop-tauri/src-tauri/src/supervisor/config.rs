@@ -75,6 +75,8 @@ pub struct StandaloneConfig {
     pub web_search: Option<WebSearch>,
     /// None, the default, keeps the browser off.
     pub browser: Option<Browser>,
+    /// Let the voice assistant use programs, sound, screen, mouse and keyboard (ADR-096).
+    pub computer_control: bool,
     pub ports: Ports,
     /// App version that last started these services; a change triggers a
     /// database backup before migrations run.
@@ -93,6 +95,7 @@ impl Default for StandaloneConfig {
             claude_owner: None,
             web_search: None,
             browser: None,
+            computer_control: false,
             ports: Ports::default(),
             last_app_version: None,
         }

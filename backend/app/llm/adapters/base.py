@@ -22,6 +22,7 @@ from app.llm.errors import (
 )
 from app.llm.http import Connection
 from app.llm.spec import ProviderSpec
+from app.llm.speech import Sound
 from app.llm.types import (
     Effort,
     FinishReason,
@@ -187,6 +188,18 @@ class LLMAdapter(ABC):
         return []
 
     async def run_command(self, conn: Connection, name: str) -> str:
+        raise UnsupportedCapabilityError(provider=self.provider)
+
+    async def write_down(
+        self, conn: Connection, model: str, sound: bytes, languages: list[str]
+    ) -> tuple[str, Usage]:
+        """What is said in a recording (16 bit, 16 kHz, one channel); empty when nobody
+        speaks (ADR-099)."""
+        raise UnsupportedCapabilityError(provider=self.provider)
+
+    async def read_aloud(
+        self, conn: Connection, model: str, voice: str, text: str, manner: str
+    ) -> Sound:
         raise UnsupportedCapabilityError(provider=self.provider)
 
     async def health_check(self, conn: Connection) -> HealthStatus:

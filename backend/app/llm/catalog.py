@@ -16,6 +16,7 @@ from app.llm.adapters.gemini import GeminiAdapter
 from app.llm.adapters.ollama import OllamaAdapter
 from app.llm.adapters.openai_compat import (
     DeepSeekAdapter,
+    GlmPlanAdapter,
     LMStudioAdapter,
     MistralAdapter,
     OpenAIAdapter,
@@ -39,6 +40,7 @@ _ADAPTER_CLASSES: dict[str, type[LLMAdapter]] = {
         DeepSeekAdapter,
         QwenAdapter,
         XAIAdapter,
+        GlmPlanAdapter,
         ZaiAdapter,
         MistralAdapter,
         OpenRouterAdapter,

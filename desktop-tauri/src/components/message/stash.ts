@@ -4,34 +4,14 @@
 import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 
 import type { Message } from "../../api/attachments";
-import { activeProfile, useSession } from "../../state/session";
 import { hasContent, named } from "./draft";
+import { canKeep, useOwner, work } from "./store";
 
 export interface Draft { id: string; at: number; message: Message }
 export const MAX_STASHED = 20;
 
-// IndexedDB, because twenty long texts don't fit in localStorage. Without it (a test, a
-// blocked storage) the list lasts as long as the window
-const DB = "lycosa-stash";
-const TABLE = "drafts";
-
-function work<T>(mode: IDBTransactionMode, what: (table: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  return new Promise((done, failed) => {
-    const open = indexedDB.open(DB, 1);
-    open.onupgradeneeded = () => open.result.createObjectStore(TABLE);
-    open.onerror = () => failed(open.error);
-    open.onsuccess = () => {
-      const db = open.result;
-      const go = db.transaction(TABLE, mode);
-      const request = what(go.objectStore(TABLE));
-      go.oncomplete = () => { db.close(); done(request.result); };
-      go.onabort = go.onerror = () => { db.close(); failed(go.error); };
-    };
-  });
-}
-const kept = typeof indexedDB !== "undefined";
-const load = async (scope: string): Promise<Draft[]> => (kept ? ((await work("readonly", (t) => t.get(scope))) as Draft[] | undefined) ?? [] : []);
-const save = async (scope: string, list: Draft[]) => { if (kept) await work("readwrite", (t) => t.put(list, scope)); };
+const load = async (scope: string): Promise<Draft[]> => (canKeep() ? (await work<Draft[] | undefined>("lycosa-stash", "readonly", (t) => t.get(scope))) ?? [] : []);
+const save = async (scope: string, list: Draft[]) => { if (canKeep()) await work("lycosa-stash", "readwrite", (t) => t.put(list, scope)); };
 
 const NONE: Draft[] = [];
 const lists = new Map<string, Draft[]>();
@@ -56,9 +36,7 @@ export interface Stash {
 }
 
 export function useStash(): Stash {
-  const session = useSession();
-  const who = session.status.phase === "ready" ? session.status.principal : null;
-  const scope = `${activeProfile(session.status)?.id}:${who?.type}:${who?.id}`;
+  const scope = useOwner();
   const list = useSyncExternalStore(subscribe, () => lists.get(scope) ?? NONE);
   useEffect(() => {
     if (loading.has(scope)) return;

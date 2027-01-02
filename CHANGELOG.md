@@ -6,6 +6,56 @@ adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.12.0] - 2027-01-02
+
+**Talk to Lycosa, and a new look.** Prince, the spider in the left bar, hears you, answers aloud,
+uses Lycosa for you and, when you allow it, your computer. Every page has a new design. No change of
+the tables: your data stays as it is. (Sprint 26)
+
+### Added
+
+- **Prince, the voice assistant.** It opens pages, prepares bots and workflows, makes sessions,
+  groups and collections, adds files to the knowledge base and writes to your bots. It asks aloud
+  before it deletes, overwrites or runs a command, and Lycosa itself checks your *yes*, never the
+  model. See [Prince](docs/VOICE.md).
+- **It can use your computer,** on Windows and only after you turn it on: programs, websites, sound,
+  music, the screen, mouse and keyboard. No other agent gets this.
+- **Two ways to talk:** one model that hears and speaks itself (Google Gemini, also with a free key),
+  or three parts of your choice: one that writes down what you say (Groq, OpenAI, Gemini), any model
+  that can use tools, and a voice. The voices of Windows are free and work without the internet.
+- ***Ctrl + Shift + Space*** starts and ends a talk in every program. ***"Hey Prince"*** starts one
+  too; it is off at first, and Windows itself listens for it on your computer.
+- **The GLM Coding Plan** of Z.ai as a plan under Providers, with its own key and a clear word about
+  what Z.ai allows it for.
+- **Ctrl + N** makes a new session of the CLI from every page.
+- **One way to choose a model** in every chat: a list with a search, and how much the model thinks.
+- **Run a workflow from the search** (*Ctrl + K*).
+- **Prince presses the buttons of Lycosa** by their names, writes into boxes, opens the agents of a
+  workflow, adds one and writes to it. What may change something waits for your yes.
+- **Answer an agent by voice:** say *yes*, *no* or *always* to the card of an agent that waits. Only
+  your own words count, never the model's.
+- **A ring in the chats** shows how full the memory of the model is, and with a Claude plan how much
+  of its limits is used.
+- **An orange dot and a notice** when an agent waits for you on another page.
+
+### Changed
+
+- **A new design for the whole app,** dark and light: a narrow left bar, a search for everything at
+  the top, lists beside the page, and Windows' own buttons for the window.
+- **The CLI shows one session at a time.** Others go on working, and the list says which.
+- **The steps of an agent are one line** in every chat, which opens with a click.
+- **Workflows:** the board takes the whole window, cards fold to circles, and a bar below it shows
+  the run on a line of time. A list shows all agents as a page.
+- **Nodes:** the computers stand on an open canvas, which you can move and zoom.
+- **Settings have their own pages:** Providers with plans first, Usage as bars, This computer with
+  tabs, Appearance, Admin and About.
+
+### Fixed
+
+- What you typed and didn't send stays in every chat, also after Lycosa was closed (F-67).
+- Lists of models no longer offer those that can't chat (F-66).
+- A long command stays inside the card that asks for your yes (F-73).
+
 ## [0.11.0] - 2027-01-01
 
 **Write while an agent works, send pictures, use commands, and update Lycosa from inside.** The
@@ -1346,7 +1396,8 @@ desktop dashboard.
   image, desktop installers (.dmg / .exe / .AppImage) built by a tagged
   release workflow, and an agent installer script.
 
-[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.11.0...HEAD
+[Unreleased]: https://github.com/abdra7/Lycosa/compare/v0.12.0...HEAD
+[0.12.0]: https://github.com/abdra7/Lycosa/compare/v0.11.0...v0.12.0
 [0.11.0]: https://github.com/abdra7/Lycosa/compare/v0.10.5...v0.11.0
 [0.10.5]: https://github.com/abdra7/Lycosa/compare/v0.10.2...v0.10.5
 [0.10.2]: https://github.com/abdra7/Lycosa/compare/v0.10.1...v0.10.2

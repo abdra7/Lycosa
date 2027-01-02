@@ -6,12 +6,12 @@ import { statusColor } from "../../api/format";
 import { useTasks } from "../../api/queries";
 import { taskPrompt, taskStopped } from "../../api/types";
 import { Button, Dialog, Spinner, StatusDot, TextField } from "../../components/ui";
-import { TaskTranscript } from "./TasksScreen";
+import { TaskTranscript } from "./TaskTranscript";
 
 export function NameDialog({ kind, onClose, onSave }: { kind: "Workspace" | "Session"; onClose: () => void; onSave: (name: string) => Promise<void> }) {
   const [name, setName] = useState("");
   const action = useMutation({ mutationFn: () => onSave(name.trim()) });
-  return <Dialog title={kind === "Workspace" ? "Add workspace" : "New session"} onClose={onClose} dismissable={!action.isPending} width={430} actions={<><Button variant="text" disabled={action.isPending} onClick={onClose}>Cancel</Button><Button busy={action.isPending} disabled={!name.trim()} onClick={() => action.mutate()}>Create</Button></>}><form onSubmit={(e) => { e.preventDefault(); if (name.trim() && !action.isPending) action.mutate(); }}><p className="muted small">{kind === "Workspace" ? "Group related sessions in a named workspace." : "Give this conversation a name. Its history is saved on your controller."}</p><div className="cli-dialog-field"><TextField label={`${kind} name`} value={name} onChange={setName} maxLength={60} autoFocus placeholder={kind === "Workspace" ? "e.g. my-project" : "e.g. Login component"} /></div>{action.isError && <p className="error-text" role="alert">{friendly(action.error)}</p>}</form></Dialog>;
+  return <Dialog title={kind === "Workspace" ? "Add workspace" : "New session"} onClose={onClose} dismissable={!action.isPending} width={430} actions={<><Button variant="text" disabled={action.isPending} onClick={onClose}>Cancel</Button><Button busy={action.isPending} disabled={!name.trim()} onClick={() => action.mutate()}>Create</Button></>}><form onSubmit={(e) => { e.preventDefault(); if (name.trim() && !action.isPending) action.mutate(); }}><p className="muted small">{kind === "Workspace" ? "Group related sessions in a named workspace." : "Give this conversation a name. Its history is saved on your controller."}</p><div className="cli-dialog-field"><TextField label={`${kind} name`} value={name} onChange={setName} maxLength={60} autoFocus /></div>{action.isError && <p className="error-text" role="alert">{friendly(action.error)}</p>}</form></Dialog>;
 }
 
 export function ArchiveDialog({ sessions, archived, scope, onClose, onSave }: { sessions: CliSession[]; archived: boolean; scope: string; onClose: () => void; onSave: (ids: string[]) => Promise<void> }) {

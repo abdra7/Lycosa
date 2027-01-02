@@ -4,6 +4,9 @@
 /// open by default.
 const COMMANDS: &[&str] = &[
     "set_window_theme",
+    "window_action",
+    "window_frame",
+    "notify_waiting",
     "app_info",
     "session_state",
     "session_restore",
@@ -53,6 +56,17 @@ const COMMANDS: &[&str] = &[
     "update_stop",
     "update_work",
     "update_install",
+    "standalone_set_computer_control",
+    "voice_start",
+    "voice_stop",
+    "voice_hush",
+    "voice_answer",
+    "voice_clicked",
+    "voice_devices",
+    "voice_try",
+    "voice_shortcut",
+    "voice_wake",
+    "voice_lead",
 ];
 
 fn main() {

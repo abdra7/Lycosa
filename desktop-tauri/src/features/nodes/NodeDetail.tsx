@@ -15,15 +15,15 @@ import { BestModelsCard } from "./BestModelsCard";
 import { HardwareCard } from "./HardwareCard";
 import { InstalledModelsCard } from "./InstalledModelsCard";
 import { NoModelNotice } from "./NoModelNotice";
-import { StatusChip, UnreachableNotice } from "./NodesScreen";
+import { StatusChip, UnreachableNotice } from "./NodeState";
 
 export function NodeDetail({ nodeId }: { nodeId: string }) {
   const nav = useNav();
   const node = useNode(nodeId);
   return (
-    <div className="page">
+    <div className="page-middle wide">
       <div className="page-head">
-        <IconButton icon="back" label="Back" onClick={nav.back} />
+        <IconButton icon="back" label="All nodes" onClick={() => nav.go("nodes")} />
         <h1>{node.data?.name ?? "Node"}</h1>
       </div>
       {node.isPending ? (
@@ -33,7 +33,7 @@ export function NodeDetail({ nodeId }: { nodeId: string }) {
       ) : node.isError ? (
         <p className="error-text">Failed to load node: {friendly(node.error)}</p>
       ) : (
-        <div className="stack-12" style={{ maxWidth: 1200 }}>
+        <div className="stack-12">
           <IdentityCard node={node.data} />
           {node.data.unreachable && <UnreachableNotice node={node.data} />}
           <NoModelNotice node={node.data} />
@@ -76,7 +76,7 @@ function IdentityCard({ node }: { node: NodeInfo }) {
     try {
       await api.deleteNode(node.id);
       await queries.invalidateQueries({ queryKey: ["nodes"] });
-      nav.back();
+      nav.go("nodes");
       toast.show(`${node.name} deleted`);
     } catch (e) {
       toast.show(friendly(e), "error");

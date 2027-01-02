@@ -8,11 +8,10 @@ import type { GroupPage } from "../api/botGroups";
 import { DEFAULT_CLI_SETTINGS, type CliSession } from "../api/cli";
 import type { Waiting } from "../api/waiting";
 import { forgetStash } from "../components/message/stash";
-import { drafts } from "../features/bots/groups/useGroup";
 import { apiError, signedIn, type FakeTransport } from "./fakeTransport";
 import { renderApp } from "./render";
 
-beforeEach(() => { forgetStash(); drafts.clear(); });
+beforeEach(() => { forgetStash(); });
 
 const NOW = "2027-01-01T03:00:00Z";
 const TOOLS = { ...DEFAULT_CLI_SETTINGS, llm_account_id: "a1", model: "m", agent: { mode: "agent" as const, node_id: "n1", workspace: "C:\\lab", cloud_consent: true } };
@@ -78,7 +77,7 @@ describe("writing while it works", () => {
     const fake = signedIn().route("GET /api/v1/bots/groups", [page.group]).route("GET /api/v1/bots", []).route("GET /api/v1/bots/groups/:id", page).route("POST /api/v1/waiting", waits());
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Bot" }));
+    await user.click(await screen.findByRole("button", { name: "Bots" }));
     await user.click(await screen.findByRole("tab", { name: /Group Chat/ }));
     expect(await screen.findByText("Next, when the group is done")).toBeInTheDocument();
     await user.type(screen.getByRole("combobox"), "only 2026{Control>}{Enter}{/Control}");

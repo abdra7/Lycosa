@@ -139,6 +139,8 @@ pub struct Status {
     pub phase: Phase,
     /// What startup is doing right now.
     pub stage: Option<String>,
+    /// How far the start is, in percent: the part of its stages that is behind it.
+    pub progress: Option<u8>,
     /// Why the last start failed or what went wrong while running.
     pub message: Option<String>,
     pub services: Vec<ServiceStatus>,
@@ -158,10 +160,26 @@ pub struct Status {
     /// Web search on this computer; None is off.
     pub web_search: Option<WebSearch>,
     pub browser: Option<Browser>,
+    pub computer_control: bool,
     pub data_dir: String,
     pub runtime: Option<RuntimeInfo>,
     pub admin_email: String,
 }
+
+/// The stages of a start, in their order. One can be left out: the backup
+/// before an upgrade, the local node.
+const STAGES: [&str; 10] = [
+    "Preparing the data folder",
+    "Cleaning up after the previous session",
+    "Preparing the database",
+    "Starting PostgreSQL",
+    "Starting Qdrant",
+    "Backing up the database before upgrading",
+    "Applying database migrations",
+    "Preparing the admin account",
+    "Starting the Lycosa API",
+    "Starting the local node",
+];
 
 /// How many ports PostgreSQL may be refused before the start gives up.
 const PORT_TRIES: usize = 5;
@@ -217,6 +235,7 @@ impl Supervisor {
                 Phase::Unavailable
             },
             stage: None,
+            progress: None,
             message: runtime_info.as_ref().err().cloned(),
             services: ServiceName::ALL
                 .iter()
@@ -241,6 +260,7 @@ impl Supervisor {
             claude_owner: config.claude_owner.clone(),
             web_search: config.web_search.clone(),
             browser: config.browser.clone(),
+            computer_control: config.computer_control,
             data_dir: data.root.to_string_lossy().into_owned(),
             runtime: runtime_info.as_ref().ok().cloned(),
             admin_email: config::ADMIN_EMAIL.to_string(),
@@ -313,7 +333,11 @@ impl Supervisor {
 
     fn set_stage(&self, stage: &str) {
         self.inner.logs.append("supervisor", stage);
-        self.update(|s| s.stage = Some(stage.to_string()));
+        let at = STAGES.iter().position(|s| *s == stage);
+        self.update(|s| {
+            s.stage = Some(stage.to_string());
+            s.progress = at.map(|i| (i * 100 / STAGES.len()) as u8);
+        });
     }
 
     fn set_service(
@@ -347,6 +371,7 @@ impl Supervisor {
             s.claude_owner = config.claude_owner.clone();
             s.web_search = config.web_search.clone();
             s.browser = config.browser.clone();
+            s.computer_control = config.computer_control;
         });
     }
 
@@ -501,6 +526,25 @@ impl Supervisor {
         Ok(self.status())
     }
 
+    /// Let the voice assistant use this computer's programs, sound and screen (ADR-096), or
+    /// not. It needs the local node too, which restarts.
+    pub async fn set_computer_control(&self, on: bool) -> Result<Status, String> {
+        std::fs::create_dir_all(&self.inner.data.root).map_err(|e| e.to_string())?;
+        let mut config = self.config();
+        config.local_node = config.local_node || on;
+        config.computer_control = on;
+        config
+            .save(&self.inner.data.config_file())
+            .map_err(|e| format!("cannot save settings: {e}"))?;
+        self.sync_config_flags(&config);
+        if self.status().phase == Phase::Running && config.local_node {
+            let _guard = self.inner.ops.lock().await;
+            self.stop_service(ServiceName::Agent).await;
+            self.start_agent().await?;
+        }
+        Ok(self.status())
+    }
+
     /// Start every service in dependency order. On failure, whatever had
     /// started is stopped again and the reason is in the status.
     pub async fn start(&self) -> Result<Status, String> {
@@ -511,6 +555,7 @@ impl Supervisor {
         let info = self.inner.runtime_info.clone()?;
         self.update(|s| {
             s.phase = Phase::Starting;
+            s.progress = Some(0);
             s.message = None;
             for svc in &mut s.services {
                 svc.restarts = 0;
@@ -522,6 +567,7 @@ impl Supervisor {
                 self.update(|s| {
                     s.phase = Phase::Running;
                     s.stage = None;
+                    s.progress = None;
                 });
                 self.spawn_monitor();
                 Ok(self.status())
@@ -539,6 +585,7 @@ impl Supervisor {
                 self.update(|s| {
                     s.phase = Phase::Error;
                     s.stage = None;
+                    s.progress = None;
                     s.message = Some(message.clone());
                 });
                 Err(message)
@@ -997,6 +1044,7 @@ impl Supervisor {
         );
         services::with_web_search(&mut cmd, config.web_search.as_ref());
         services::with_browser(&mut cmd, config.browser.as_ref());
+        services::with_computer_control(&mut cmd, config.computer_control);
         let proc = process::spawn_service(cmd, "agent", &inner.logs)
             .map_err(|e| format!("the local node could not start: {e}"))?;
         let pid = proc.pid;
@@ -1152,6 +1200,7 @@ impl Supervisor {
         self.update(|s| {
             s.phase = Phase::Off;
             s.stage = None;
+            s.progress = None;
             s.message = None;
         });
     }
@@ -1664,6 +1713,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn every_stage_of_a_start_moves_the_bar() {
+        let source = include_str!("mod.rs");
+        let start = source.find("async fn start_all").unwrap();
+        let named: Vec<&str> = source[start..]
+            .split("self.set_stage(\"")
+            .skip(1)
+            .filter_map(|rest| rest.split('"').next())
+            .take(STAGES.len())
+            .collect();
+        assert_eq!(named, STAGES);
+    }
 
     /// A stand-in for `pg_ctl start` that fails `times` times with this line in
     /// its log, and writes down the port of each try.

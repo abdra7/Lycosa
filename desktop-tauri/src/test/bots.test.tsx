@@ -36,37 +36,38 @@ function withBots(...list: Bot[]): FakeTransport & { bots: Bot[] } {
 async function openBots(fake: FakeTransport) {
   renderApp(fake);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Bot" }));
-  await screen.findByRole("heading", { name: "Bot", level: 1 });
+  await user.click(await screen.findByRole("button", { name: "Bots" }));
+  await screen.findByRole("heading", { name: "Bots", level: 1 });
   return user;
 }
 const card = (name: string) => screen.findByRole("article", { name });
+const useTemplate = async (user: ReturnType<typeof userEvent.setup>, name: string) => {
+  await user.click(await screen.findByRole("tab", { name: "Templates" }));
+  await user.click(await screen.findByRole("button", { name: `Use Template: ${name}` }));
+};
+/** From the menu of its card. */
+const openSettings = async (user: ReturnType<typeof userEvent.setup>) => {
+  await user.click(within(await card("Support")).getByRole("button", { name: "Actions for Support" }));
+  await user.click(screen.getByRole("menuitem", { name: "Settings" }));
+};
 
 describe("the menu", () => {
   it("has Bot between CLI and Workflows", async () => {
     renderApp(withBots());
     const sections = within(await screen.findByRole("navigation", { name: "Sections" })).getAllByRole("button").map((b) => b.textContent);
-    expect(sections.slice(0, 4)).toEqual(["Nodes", "CLI", "Bot", "Workflows"]);
+    expect(sections.slice(0, 4)).toEqual(["Nodes", "CLI", "Bots", "Workflows"]);
   });
 });
 
 describe("the Bot page", () => {
   it("shows no invented bots, and says what a bot is", async () => {
     const user = await openBots(withBots());
-    const mine = await screen.findByRole("region", { name: "My Bots" });
+    const mine = await screen.findByRole("tabpanel", { name: "My Bots" });
     expect(await within(mine).findByText(/A bot is/)).toBeInTheDocument();
     expect(within(mine).queryByRole("article")).toBeNull();
     expect(screen.queryByText("Support Assistant")).toBeNull();
-    await user.click(within(mine).getByRole("button", { name: "New Bot" }));
+    await user.click(within(mine).getByRole("button", { name: "Create a bot" }));
     expect(await screen.findByRole("dialog", { name: "New Bot" })).toBeInTheDocument();
-  });
-
-  it("has the texts of the owner's picture", async () => {
-    await openBots(withBots());
-    for (const text of ["Create, manage and run powerful AI bots with ease", "Lycosa Bot Platform", "Turn your ideas into smart bots that can chat, search, and automate tasks.", "Add instructions", "Choose tools", "Set permissions", "Run it any time"]) expect(screen.getByText(text)).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Build Your AI Bot" })).toBeInTheDocument();
-    expect(screen.queryByText(/share/i)).toBeNull(); // bots can't be shared
-    for (const t of TEMPLATES) expect(await card(t.name)).toBeInTheDocument();
   });
 
   it("shows on, off, and what the newest chat is doing", async () => {
@@ -100,14 +101,16 @@ describe("the Bot page", () => {
     expect(search).toHaveValue("");
   });
 
-  it("shows four at first, and all of them with View all", async () => {
-    const user = await openBots(withBots(...Array.from({ length: 6 }, (_, i) => bot({ id: `${i}`, name: `Bot ${i}` }))));
-    await card("Bot 3");
-    expect(screen.queryByRole("article", { name: "Bot 4" })).toBeNull();
-    await user.click(screen.getByRole("button", { name: "View all" }));
-    expect(await card("Bot 5")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Back" }));
-    expect(screen.queryByRole("article", { name: "Bot 5" })).toBeNull();
+  it("shows all bots first, and lists them with the groups beside it", async () => {
+    const fake = withBots(...Array.from({ length: 6 }, (_, i) => bot({ id: `${i}`, name: `Bot ${i}`, stopped: i === 5 })));
+    fake.route("GET /api/v1/bots/groups", [{ id: "g1", name: "Team", members: [1, 2, 3], run: null }]);
+    const user = await openBots(fake);
+    for (let i = 0; i < 6; i++) expect(await card(`Bot ${i}`)).toBeInTheDocument();
+    const list = within(screen.getByRole("navigation", { name: "Your bots" }));
+    expect(list.getByRole("button", { name: "Bot 5 off" })).toHaveAccessibleDescription("Stopped");
+    expect(await list.findByRole("button", { name: "Team 3" })).toBeInTheDocument();
+    await user.click(list.getByRole("button", { name: /^Bot 2/ }));
+    expect(await screen.findByRole("heading", { name: "Bot 2", level: 1 })).toBeInTheDocument();
   });
 });
 
@@ -117,7 +120,7 @@ describe("a new bot", () => {
   it("starts with the usual model and without tools, and opens its page", async () => {
     const fake = withBots().route("GET /api/v1/llm/routing", ROUTING);
     const user = await openBots(fake);
-    await user.click(screen.getByRole("button", { name: "Create New Bot" }));
+    await user.click((await screen.findAllByRole("button", { name: "New Bot" }))[0]!);
     const dialog = await screen.findByRole("dialog", { name: "New Bot" });
     expect(await within(dialog).findByText("Route: default")).toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "Create Bot" })).toBeDisabled();
@@ -143,7 +146,7 @@ describe("a new bot", () => {
 
   it("asks for a model when there is no usual one", async () => {
     const user = await openBots(withBots());
-    await user.click(screen.getByRole("button", { name: "Create New Bot" }));
+    await user.click((await screen.findAllByRole("button", { name: "New Bot" }))[0]!);
     const dialog = await screen.findByRole("dialog", { name: "New Bot" });
     await user.type(within(dialog).getByLabelText("Name"), "Helper");
     expect(await within(dialog).findByText("No model yet")).toBeInTheDocument();
@@ -153,7 +156,7 @@ describe("a new bot", () => {
   it("is filled in by a template, which says what it still needs", async () => {
     const fake = withBots(bot()).route("GET /api/v1/llm/routing", ROUTING);
     const user = await openBots(fake);
-    await user.click(within(await card("Document Q&A")).getByRole("button", { name: "Use Template: Document Q&A" }));
+    await useTemplate(user, "Document Q&A");
     const dialog = await screen.findByRole("dialog", { name: "New Bot" });
     expect(within(dialog).getByLabelText("Name")).toHaveValue("Document Q&A");
     await user.selectOptions(await within(dialog).findByLabelText("Collection in Knowledge"), "manuals");
@@ -164,7 +167,7 @@ describe("a new bot", () => {
   it("starts in Chat when a template's folder isn't chosen yet", async () => {
     const fake = withBots(bot()).route("GET /api/v1/llm/routing", ROUTING);
     const user = await openBots(fake);
-    await user.click(within(await card("Developer Assistant")).getByRole("button", { name: "Use Template: Developer Assistant" }));
+    await useTemplate(user, "Developer Assistant");
     const dialog = await screen.findByRole("dialog", { name: "New Bot" });
     expect(within(dialog).getByText(/Until you choose a folder/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole("button", { name: "Create Bot" }));
@@ -173,13 +176,9 @@ describe("a new bot", () => {
 
   it("can start from the list of all templates", async () => {
     const user = await openBots(withBots(bot()));
-    for (const name of ["Templates", "Explore Templates", "View all templates"]) {
-      await user.click(screen.getByRole("button", { name }));
-      const list = await screen.findByRole("tabpanel", { name: "Templates" }); // a tab since the groups (ADR-087)
-      for (const t of TEMPLATES) expect(within(list).getByText(t.examples[0]!)).toBeInTheDocument();
-      await user.click(screen.getByRole("tab", { name: "My Bots" }));
-    }
-    await user.click(screen.getByRole("button", { name: "Templates" }));
+    await user.click(await screen.findByRole("button", { name: "Browse templates" }));
+    const list = await screen.findByRole("tabpanel", { name: "Templates" }); // a tab since the groups (ADR-087)
+    for (const t of TEMPLATES) expect(within(list).getByText(t.examples[0]!)).toBeInTheDocument();
     await user.click(within(await screen.findByRole("tabpanel", { name: "Templates" })).getByRole("button", { name: "Use Template: Task Automator" }));
     expect(await screen.findByRole("dialog", { name: "New Bot" })).toHaveTextContent("Schedule");
   });
@@ -209,7 +208,7 @@ describe("a bot's card", () => {
     };
     await act("Stop");
     expect(await within(await card("Support")).findByText("Stopped")).toBeInTheDocument();
-    await user.click(within(await card("Support")).getByRole("button", { name: "Duplicate Support" }));
+    await act("Duplicate");
     expect(await card("Support copy")).toBeInTheDocument();
     await act("Delete…");
     const ask = await screen.findByRole("dialog", { name: "Delete Support?" });
@@ -218,15 +217,9 @@ describe("a bot's card", () => {
     await waitFor(() => expect(screen.queryByRole("article", { name: "Support" })).toBeNull());
   });
 
-  it("opens with its button too", async () => {
-    const user = await openBots(withBots(bot()));
-    await user.click(within(await card("Support")).getByRole("button", { name: "Open Support" }));
-    expect(await screen.findByRole("heading", { name: "Support", level: 1 })).toBeInTheDocument();
-  });
-
   it("opens its settings", async () => {
     const user = await openBots(withBots(bot()));
-    await user.click(within(await card("Support")).getByRole("button", { name: "Settings of Support" }));
+    await openSettings(user);
     expect(await screen.findByLabelText("Instructions")).toHaveValue("Be short.");
   });
 });
@@ -326,9 +319,9 @@ describe("web search", () => {
 
   it("is said to be off by the Research Bot, with the way to the switch", async () => {
     const user = await openBots(withBots(bot()).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", tools("read_file")));
-    await user.click(within(await card("Research Bot")).getByRole("button", { name: "Use Template: Research Bot" }));
+    await useTemplate(user, "Research Bot");
     const dialog = await screen.findByRole("dialog", { name: "New Bot" });
-    expect(await within(dialog).findByText(/Until you turn it on/)).toHaveTextContent("Settings → This computer → Local node → Web search");
+    expect(await within(dialog).findByText(/Until you turn it on/)).toHaveTextContent("Settings → This computer → Node → Web search");
     await user.click(within(dialog).getByRole("button", { name: "Turn on web search" }));
     expect(await screen.findByRole("heading", { name: "This computer" })).toBeInTheDocument();
   });
@@ -336,7 +329,7 @@ describe("web search", () => {
   it("is on when the computer's agent offers it, and only then in what a bot may do", async () => {
     const fake = withBots(bot({ settings: AGENT })).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", tools("mcp__lycosa_web__web_search"));
     const user = await openBots(fake);
-    await user.click(within(await card("Support")).getByRole("button", { name: "Settings of Support" }));
+    await openSettings(user);
     expect(await screen.findByText(/on for this computer/)).toBeInTheDocument();
     expect(screen.getByText(/asks you before each search and each page/)).toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Overview" }));
@@ -350,7 +343,7 @@ describe("web search", () => {
     renderApp(fake);
     const user = userEvent.setup();
     await openPage("This computer");
-    const box = await screen.findByRole("checkbox", { name: /search the web from this computer/ });
+    const box = await screen.findByRole("switch", { name: /search the web from this computer/ });
     expect(box).not.toBeChecked();
     expect(screen.queryByLabelText("Search engine")).toBeNull();
     await user.click(box);
@@ -365,7 +358,7 @@ describe("web search", () => {
     await user.type(screen.getByLabelText("Address of your SearXNG"), "http://127.0.0.1:8888");
     await user.click(screen.getByRole("button", { name: "Save address" }));
     expect(fake.called("standalone_set_web_search")[2]!.args).toEqual({ web: { engines: "searxng", searxngUrl: "http://127.0.0.1:8888" } });
-    await user.click(screen.getByRole("checkbox", { name: /search the web from this computer/ }));
+    await user.click(screen.getByRole("switch", { name: /search the web from this computer/ }));
     expect(fake.called("standalone_set_web_search")[3]!.args).toEqual({ web: null });
   });
 });
@@ -381,7 +374,7 @@ describe("the browser of a computer (ADR-075)", () => {
     renderApp(fake);
     const user = userEvent.setup();
     await openPage("This computer");
-    const box = await screen.findByRole("checkbox", { name: /use a browser on this computer/ });
+    const box = await screen.findByRole("switch", { name: /use a browser on this computer/ });
     expect(box).not.toBeChecked();
     expect(screen.queryByLabelText(/Websites to open/)).toBeNull();
     expect(screen.queryByText(/no Microsoft Edge/)).toBeNull();
@@ -391,8 +384,8 @@ describe("the browser of a computer (ADR-075)", () => {
     expect(await screen.findByText(/no Microsoft Edge and no Google Chrome/)).toBeInTheDocument();
     await user.type(await screen.findByLabelText(/Websites to open/), "github.com");
     await user.click(screen.getByRole("button", { name: "Save websites" }));
-    await user.click(await screen.findByRole("checkbox", { name: /Show its window/ }));
-    await user.click(screen.getByRole("checkbox", { name: /use a browser on this computer/ }));
+    await user.click(await screen.findByRole("switch", { name: /Show its window/ }));
+    await user.click(screen.getByRole("switch", { name: /use a browser on this computer/ }));
     expect(sent().slice(1)).toEqual([{ sites: "github.com", visible: true, app: "" }, { sites: "github.com", visible: false, app: "" }, null]);
   });
 
@@ -419,7 +412,7 @@ describe("the browser of a computer (ADR-075)", () => {
     const fake = withBots(bot({ settings: AGENT })).route("GET /api/v1/nodes", [PC]).route("GET /api/v1/agent/nodes/n1/workspaces", listing({ available: true }))
       .route("PATCH /api/v1/bots/:id", (request: { body?: unknown }) => { saved = request.body; return bot({ settings: AGENT }); });
     const user = await openBots(fake);
-    await user.click(within(await card("Support")).getByRole("button", { name: "Settings of Support" }));
+    await openSettings(user);
     expect(await screen.findByText(/It can use a browser/)).toBeInTheDocument();
     await user.click(screen.getByRole("checkbox", { name: /Let this bot use the browser/ }));
     await waitFor(() => expect(JSON.stringify(saved)).toContain('"browser":false'));

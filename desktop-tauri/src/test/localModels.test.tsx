@@ -7,7 +7,7 @@ import { DEFAULT_CLI_SETTINGS, type CliSettings } from "../api/cli";
 import type { NodeModel, NodeModels } from "../api/types";
 import { signedIn } from "./fakeTransport";
 import { HARDWARE, recommendations } from "./hwFixtures";
-import { renderApp } from "./render";
+import { openNode, renderApp } from "./render";
 
 const model = (name: string, more: Partial<NodeModel> = {}): NodeModel => ({ name, can_chat: true, tools: true, vision: false, thinking: false, remote: false, size_gb: null, context_length: null, parameters: null, quantization: null, ...more });
 const listing = (runtimes: NodeModels["runtimes"], more: Partial<NodeModels> = {}): NodeModels => ({ default_model: null, default_installed: false, used_when_blank: null, runtimes, ...more });
@@ -43,7 +43,7 @@ describe("what a model can do", () => {
         return listing([]);
       });
     const user = userEvent.setup();
-    await user.click(await screen.findByText("Laptop"));
+    await openNode("Laptop");
     const row = await screen.findByTestId("installed-qwen");
     expect(within(screen.getByTestId("installed-known")).queryByRole("button")).toBeNull(); // its program tells
     await user.click(within(row).getByRole("button", { name: "Set what qwen can do" }));
@@ -68,7 +68,7 @@ describe("what a model can do", () => {
       { name: "ollama", label: "Ollama", version: "1", answering: true, message: null, models: [model("small", { fit: "gpu" }), model("huge", { fit: "no" })] },
       { name: "lmstudio", label: "LM Studio", version: null, answering: false, message: closed, models: [] },
     ], { limited: true }));
-    await userEvent.setup().click(await screen.findByText("Laptop"));
+    await openNode("Laptop");
     expect(within(await screen.findByTestId("installed-small")).getByText("Fits on the GPU")).toBeInTheDocument();
     expect(within(screen.getByTestId("installed-huge")).getByText("Doesn't fit")).toBeInTheDocument();
     expect(screen.getByText(closed)).toBeInTheDocument();
@@ -86,7 +86,7 @@ describe("a computer without a model", () => {
     await user.click(screen.getByRole("button", { name: "See what to do" }));
     expect(await screen.findByText("Models on this computer")).toBeInTheDocument();
     fake.route("GET /api/v1/nodes", [LAPTOP]).route("GET /api/v1/nodes/:id", LAPTOP);
-    await user.click(screen.getByRole("button", { name: "Back" }));
+    await user.click(screen.getByRole("button", { name: "All nodes" }));
     await user.click(await screen.findByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(screen.queryByText(/has no local model/)).toBeNull());
   });

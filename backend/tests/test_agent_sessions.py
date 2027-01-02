@@ -188,7 +188,7 @@ async def test_tools_off_on_the_node_is_explained(client, setup):
             headers=setup.headers,
             json={"name": "Lab", "settings": agent_settings(setup)},
         )
-    assert response.status_code == 409 and "Agent workspace folders" in response.text
+    assert response.status_code == 409 and "Folders for agents" in response.text
 
 
 async def test_cloud_models_need_explicit_consent(client, users, db_session, setup):

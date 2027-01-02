@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { agentCommands } from "./AddNodeDialog";
 import { controllerUrlForOtherDevices, isLoopbackHost } from "./useControllerAddress";
-import { HUB_ID, NODE_RADIUS, clampZoom, hitTest, seed, step } from "./graphSim";
+import { hitTest, NODE_RADIUS, placed, zoomed } from "./graphPlaces";
 
 describe("add-node helpers", () => {
   it("recognizes loopback controller URLs", () => {
@@ -31,46 +31,34 @@ describe("add-node helpers", () => {
   });
 });
 
-describe("graph simulation", () => {
-  it("seeds a hub and keeps existing positions", () => {
-    const first = seed(new Map(), ["a", "b"], 600, 400);
-    expect(first.has(HUB_ID)).toBe(true);
-    first.get("a")!.x = 123;
-    const second = seed(first, ["a", "b", "c"], 600, 400);
-    expect(second.get("a")!.x).toBe(123);
-    expect(second.size).toBe(4);
-  });
+describe("the places in the graph", () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, i) => `n${i}`);
 
-  it("settles devices near the rest distance from the hub, inside the canvas", () => {
-    const bodies = seed(new Map(), ["a", "b", "c"], 800, 600);
-    for (let i = 0; i < 2000; i++) step(bodies, 800, 600, 0.016);
-    const hub = bodies.get(HUB_ID)!;
-    for (const id of ["a", "b", "c"]) {
-      const b = bodies.get(id)!;
-      const d = Math.hypot(b.x - hub.x, b.y - hub.y);
-      expect(d).toBeGreaterThan(100);
-      expect(d).toBeLessThan(220);
-      expect(b.x).toBeGreaterThanOrEqual(40);
-      expect(b.x).toBeLessThanOrEqual(760);
+  it("puts no computer on another one or on the controller, whatever the number", () => {
+    for (const n of [1, 2, 3, 5, 9]) {
+      const all = [{ x: 0, y: 0 }, ...placed(ids(n), 804, 322).spots.values()];
+      expect(all).toHaveLength(n + 1);
+      // the name and two lines are below a circle
+      all.forEach((a, i) => all.slice(i + 1).forEach((b) => expect(Math.abs(a.x - b.x) > 120 || Math.abs(a.y - b.y) >= 128).toBe(true)));
     }
   });
 
-  it("leaves pinned bodies where they are", () => {
-    const bodies = seed(new Map(), ["a"], 800, 600);
-    const a = bodies.get("a")!;
-    a.pinned = true;
-    a.x = 50;
-    a.y = 50;
-    step(bodies, 800, 600, 0.05);
-    expect([a.x, a.y]).toEqual([50, 50]);
+  it("shows all of them in a low window too", () => {
+    for (const n of [1, 4, 7]) {
+      const { spots, view } = placed(ids(n), 804, 322);
+      for (const p of spots.values()) {
+        expect(view.y + (p.y - NODE_RADIUS) * view.zoom).toBeGreaterThanOrEqual(0);
+        expect(view.y + (p.y + NODE_RADIUS + 52) * view.zoom).toBeLessThanOrEqual(322);
+      }
+    }
   });
 
-  it("hit-tests and clamps zoom", () => {
-    const bodies = seed(new Map(), ["a"], 800, 600);
-    const a = bodies.get("a")!;
-    expect(hitTest(bodies, a.x + NODE_RADIUS, a.y)?.id).toBe("a");
-    expect(hitTest(bodies, -500, -500)).toBeNull();
-    expect(clampZoom(10)).toBe(3);
-    expect(clampZoom(0.01)).toBe(0.4);
+  it("finds the computer under the mouse, and zooms around it", () => {
+    const { spots } = placed(["a"], 800, 600);
+    const a = spots.get("a")!;
+    expect(hitTest(spots, a.x + NODE_RADIUS, a.y)).toBe("a");
+    expect(hitTest(spots, 0, 0)).toBeNull(); // the controller has no page
+    expect(zoomed({ zoom: 1, x: 10, y: 20 }, 2, { x: 10, y: 20 })).toEqual({ zoom: 2, x: 10, y: 20 });
+    expect([zoomed({ zoom: 1, x: 0, y: 0 }, 99, a).zoom, zoomed({ zoom: 1, x: 0, y: 0 }, 0.01, a).zoom]).toEqual([3, 0.4]);
   });
 });

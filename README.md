@@ -39,7 +39,7 @@
 </div>
 
 > [!NOTE]
-> **Lycosa is under active development.** New in v0.11.0: **write while an agent works**, pictures in a message, commands after `/`, questions that find you on every page, and **updates from inside the app**. Ideas, bug reports and pull requests are welcome.
+> **Lycosa is under active development.** New in v0.12.0: **[Prince](docs/VOICE.md), a voice assistant** that uses Lycosa for you and, when you allow it, your Windows computer, and **a new design** of every page. Ideas, bug reports and pull requests are welcome.
 
 ---
 
@@ -51,7 +51,7 @@ You have an AI plan in one window, an API key in another, a model on the compute
 | :--- | :--- |
 | 🪟 One window for each AI | 🖥️ **One app** for 48 providers, plans and local models |
 | 💳 A new subscription for each tool | 🔑 **The keys and plans you already have**, where the provider allows it |
-| 🔁 One long chat for everything | 🎛️ **CLI sessions side by side**, each with its own model, folder and history |
+| 🔁 One long chat for everything | 🎛️ **Many CLI sessions**, each with its own model, folder and history |
 | 📋 Copying an answer from one agent to the next | 🕸️ **Workflows on a board** that hand the answers on |
 | 🤖 The same instructions typed again every day | 🧩 **Bots** with a name, a job and their own permissions |
 | 📚 Pasting documents into every chat | 📖 **Knowledge**: your files, searched in any language |
@@ -63,7 +63,7 @@ You have an AI plan in one window, an API key in another, a model on the compute
 ## 🧭 Everything in one app
 
 <div align="center">
-  <img src="docs/assets/readme/features.svg" width="100%" alt="CLI sessions side by side, bots, permissions, workflows on a board, knowledge, your computers and 48 providers" />
+  <img src="docs/assets/readme/features.svg" width="100%" alt="CLI sessions, bots, permissions, workflows on a board, knowledge, your computers and 48 providers" />
 </div>
 
 <br />

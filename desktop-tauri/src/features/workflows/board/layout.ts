@@ -3,13 +3,16 @@
 
 import type { Point, Side } from "../../../api/agentWorkflows";
 
-export const CARD_W = 228;
+export const CARD_W = 248;
 /** The first agent of a workflow, with others after it. */
 export const FIRST_W = 296;
-export const CARD_H = 172;
+export const CARD_H = 186;
 /** A block has no prompt of its own. */
-export const BLOCK_H = 126;
-export const FOLDED_H = 58;
+export const BLOCK_H = 132;
+/** A folded card is a circle with its name and its state under it. */
+export const CIRCLE = 72;
+export const FOLDED_W = 148;
+export const FOLDED_H = CIRCLE + 42;
 /** Where the lines leave an If block, as parts of its width. */
 export const SIDE_AT: Record<Side, number> = { yes: 0.28, no: 0.72 };
 const GAP_X = 16;
@@ -18,7 +21,7 @@ const INDENT = 26;
 const STACK_GAP = 16;
 
 export interface Item { id: string; depends_on: string[]; position: Point | null; branches?: Record<string, Side>; block?: { type: string } | null }
-export interface Box extends Point { w: number; h: number }
+export interface Box extends Point { w: number; h: number; /** Folded to a circle: so far right of where the open card stands. */ round?: number }
 export type Boxes = Map<string, Box>;
 /** A line leaves from under the card, or to its side when it hangs there. */
 export interface Line { from: string; to: string; path: string; end: Point; side: boolean }
@@ -74,12 +77,12 @@ function childrenOf(items: Item[]) {
 }
 
 /** `stack`: the last brothers stand below each other instead of side by side. */
-function autoLayout(items: Item[], height: (id: string) => number, cardW: (id: string) => number, stack: boolean): Boxes {
+function autoLayout(items: Item[], folded: ReadonlySet<string>, height: (id: string) => number, cardW: (id: string) => number, stack: boolean): Boxes {
   const { roots, children } = childrenOf(items);
   const boxes: Boxes = new Map();
   const kids = (id: string) => children.get(id)!;
   const ifs = new Set(items.filter((i) => i.block?.type === "if").map((i) => i.id));
-  const hangs = (id: string) => stack && !ifs.has(id) && kids(id).length > 1 && kids(id).every((k) => !kids(k).length);
+  const hangs = (id: string) => stack && !ifs.has(id) && kids(id).length > 1 && ![id, ...kids(id)].some((k) => folded.has(k)) && kids(id).every((k) => !kids(k).length);
   const width = (id: string): number => {
     if (!kids(id).length) return cardW(id);
     if (hangs(id)) return Math.max(cardW(id), CARD_W + INDENT);
@@ -129,19 +132,25 @@ export function layout(items: Item[], folded: ReadonlySet<string>, room = { w: 1
   const height = (id: string) => (folded.has(id) ? FOLDED_H : blocks.has(id) ? BLOCK_H : CARD_H);
   const leads = new Set(items.flatMap((i) => i.depends_on));
   const first = new Set(items.filter((i) => !i.depends_on.length && !i.block && leads.has(i.id)).map((i) => i.id));
-  const cardW = (id: string) => (first.has(id) ? FIRST_W : CARD_W);
+  const openW = (id: string) => (first.has(id) ? FIRST_W : CARD_W);
+  const cardW = (id: string) => (folded.has(id) ? FOLDED_W : openW(id));
+  // a circle stands in the middle of where its card would be
+  const shift = (id: string) => (openW(id) - FOLDED_W) / 2;
+  const drawn = (id: string, at: Point): Box => (folded.has(id) ? { x: at.x + shift(id), y: at.y, w: FOLDED_W, h: FOLDED_H, round: shift(id) } : { ...at, w: openW(id), h: height(id) });
   if (items.every((i) => !i.position)) {
     // the one that shows larger cards in this window
-    const [wide, stacked] = [autoLayout(items, height, cardW, false), autoLayout(items, height, cardW, true)];
-    return fit(boundsOf(stacked), room).zoom > fit(boundsOf(wide), room).zoom ? stacked : wide;
+    const [wide, stacked] = [autoLayout(items, folded, height, cardW, false), autoLayout(items, folded, height, cardW, true)];
+    const best = fit(boundsOf(stacked), room).zoom > fit(boundsOf(wide), room).zoom ? stacked : wide;
+    for (const id of folded) if (best.has(id)) best.get(id)!.round = shift(id);
+    return best;
   }
   const boxes: Boxes = new Map();
-  for (const i of items) if (i.position) boxes.set(i.id, { ...i.position, w: cardW(i.id), h: height(i.id) });
+  for (const i of items) if (i.position) boxes.set(i.id, drawn(i.id, i.position));
   const depth = depths(items);
   for (const i of items.filter((x) => !x.position).sort((a, b) => depth.get(a.id)! - depth.get(b.id)!)) {
     const above = i.depends_on.map((d) => boxes.get(d)).find(Boolean);
     const bounds = boundsOf(boxes);
-    const spot: Box = { x: above ? above.x : bounds.x, y: above ? above.y + CARD_H + GAP_Y : bounds.y + bounds.h + GAP_Y, w: cardW(i.id), h: height(i.id) };
+    const spot = drawn(i.id, { x: above ? above.x - (above.round ?? 0) : bounds.x, y: above ? above.y + CARD_H + GAP_Y : bounds.y + bounds.h + GAP_Y });
     while ([...boxes.values()].some((b) => overlaps(b, spot))) spot.x += CARD_W + GAP_X;
     boxes.set(i.id, spot);
   }
@@ -170,20 +179,23 @@ export function rounded(points: Point[], radius = 8): string {
   return `${d} L${last.x} ${last.y}`;
 }
 
+/** A soft way down, as steep at both ends as the distance allows. */
+export function curve(a: Point, b: Point): string {
+  const bend = Math.max(24, Math.min(110, (b.y - a.y) * 0.6));
+  return `M${a.x} ${a.y} C${a.x} ${a.y + bend} ${b.x} ${b.y - bend} ${b.x} ${b.y}`;
+}
+
 /** From under one box to the top of another; around when it isn't below. */
-export function route(a: Box, b: Point & { w: number; h: number }, side?: Side): { path: string; end: Point; side: boolean } {
+export function route(a: Box, b: Box, side?: Side): { path: string; end: Point; side: boolean } {
   const start = { x: a.x + a.w * (side ? SIDE_AT[side] : 0.5), y: a.y + a.h };
-  if (!side && b.x > a.x && b.x < a.x + a.w / 2 && b.y > start.y) {
+  if (!side && b.round === undefined && b.x > a.x && b.x < a.x + a.w / 2 && b.y > start.y) {
     // hangs under its parent: down the left side, then into the card's side
     const x = a.x + INDENT / 2;
     const end = { x: b.x, y: b.y + Math.min(b.h / 2, 28) };
     return { path: rounded([{ x, y: a.y + a.h }, { x, y: end.y }, end]), end, side: true };
   }
   const end = { x: b.x + b.w / 2, y: b.y };
-  if (end.y >= start.y + 24) {
-    const middle = Math.max(start.y + 12, end.y - GAP_Y / 2);
-    return { path: rounded([start, { x: start.x, y: middle }, { x: end.x, y: middle }, end]), end, side: false };
-  }
+  if (end.y >= start.y + 24) return { path: curve(start, end), end, side: false };
   const beside = end.x > start.x ? Math.max(a.x + a.w, b.x - GAP_X) + GAP_X / 2 - 2 : Math.min(a.x, b.x + b.w + GAP_X) - GAP_X / 2 + 2;
   return { path: rounded([start, { x: start.x, y: start.y + 14 }, { x: beside, y: start.y + 14 }, { x: beside, y: end.y - 18 }, { x: end.x, y: end.y - 18 }, end]), end, side: false };
 }
@@ -200,44 +212,13 @@ export interface View { zoom: number; x: number; y: number }
 export const clampZoom = (zoom: number) => Math.min(1.5, Math.max(0.3, zoom));
 
 /** The view that shows the whole workflow, never larger than life. */
-export function fit(bounds: Box, size: { w: number; h: number }, margin = 24): View {
+export function fit(bounds: Box, size: { w: number; h: number } & Partial<Point>, margin = 24): View {
   const zoom = clampZoom(Math.min(1, (size.w - margin * 2) / bounds.w, (size.h - margin * 2) / bounds.h));
-  return { zoom, x: (size.w - bounds.w * zoom) / 2 - bounds.x * zoom, y: Math.max(margin, (size.h - bounds.h * zoom) / 2) - bounds.y * zoom };
+  return { zoom, x: (size.x ?? 0) + (size.w - bounds.w * zoom) / 2 - bounds.x * zoom, y: (size.y ?? 0) + Math.max(margin, (size.h - bounds.h * zoom) / 2) - bounds.y * zoom };
 }
 
 /** Zoom while the point under the pointer stays where it is. */
 export function zoomAt(view: View, zoom: number, at: Point): View {
   const next = clampZoom(zoom);
   return { zoom: next, x: at.x - ((at.x - view.x) * next) / view.zoom, y: at.y - ((at.y - view.y) * next) / view.zoom };
-}
-
-/** The flow strip: a column for each step of the way, agents below each other.
- * Many agents take thinner rows, so that all of them stay in sight. */
-export const PILL_W = 176;
-export function flowLayout(items: Item[]): { boxes: Boxes; w: number; h: number } {
-  const depth = depths(items);
-  const columns: string[][] = [];
-  // brothers stay together, in the order of the ones before them
-  const order = new Map<string, number>();
-  for (const i of [...items].sort((a, b) => depth.get(a.id)! - depth.get(b.id)! || Math.min(...a.depends_on.map((d) => order.get(d) ?? 0), 1e6) - Math.min(...b.depends_on.map((d) => order.get(d) ?? 0), 1e6))) {
-    order.set(i.id, order.size);
-    (columns[depth.get(i.id)!] ??= []).push(i.id);
-  }
-  const tallest = Math.max(1, ...columns.map((c) => c.length));
-  const row = tallest <= 4 ? 34 : Math.max(22, Math.floor(176 / tallest));
-  const pill = Math.min(28, row - 3);
-  const h = tallest * row - (row - pill);
-  const boxes: Boxes = new Map();
-  columns.forEach((column, c) => {
-    const slot = h / column.length;
-    column.forEach((id, i) => boxes.set(id, { x: c * (PILL_W + 64), y: slot * i + (slot - pill) / 2, w: PILL_W, h: pill }));
-  });
-  return { boxes, w: Math.max(1, columns.length) * (PILL_W + 64) - 64, h };
-}
-
-/** Left to right, for the flow strip. */
-export function sideways(a: Box, b: Box): string {
-  const [x1, y1, x2, y2] = [a.x + a.w, a.y + a.h / 2, b.x, b.y + b.h / 2];
-  const bend = Math.max(20, (x2 - x1) / 2);
-  return `M${x1} ${y1} C${x1 + bend} ${y1} ${x2 - bend} ${y2} ${x2} ${y2}`;
 }

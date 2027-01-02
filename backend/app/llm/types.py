@@ -299,6 +299,9 @@ class LLMCapabilities(BaseModel):
     vision: bool | None = None
     reasoning: bool | None = None
     embeddings: bool | None = None
+    live: bool | None = None  # an open line: it hears and speaks itself (ADR-095)
+    hears: bool | None = None  # writes down what is said in a recording (ADR-099)
+    reads_aloud: bool | None = None
 
     def merged_with(self, model: "LLMCapabilities | None") -> "LLMCapabilities":
         """Model-level discovery overrides the provider-level declaration; a

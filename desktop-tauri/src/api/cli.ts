@@ -73,11 +73,15 @@ export interface CliSession {
   /** Its own limit: null is the workflow's, 0 none. */
   token_limit?: number | null;
   memory?: { used: number; estimated: boolean; limit: number | null; since: string | null } | null;
+  /** How much its model held with its last answer. `provider`: empty for a program on a computer. */
+  context?: { used: number; estimated: boolean; model: string; provider: string; node: string | null } | null;
   /** When its model began to remember anew. */
   clears?: { at: string; by: "user" | "limit"; limit: number | null }[];
   /** It takes these when its work is done. */
   next_model?: { model: string | null; mode: AgentMode } | null;
   created_at: string;
+  /** When something last happened in it. */
+  used_at?: string;
 }
 
 export const DEFAULT_CLI_SETTINGS: CliSettings = {
@@ -126,7 +130,7 @@ export const runAccountCommand = (id: string, name: string) => send<{ text: stri
 export const taskIsRunning = (task: TaskInfo) => ["queued", "assigned", "running"].includes(task.status);
 /** In a composer, while the agent waits for its user. */
 export const waitsFor = (session: Pick<CliSession, "agent">) => session.agent?.asks === "question" ? "Waiting for your answer…" : "Waiting for your approval…";
-export const agentIsBusy = (session: CliSession) => !!session.agent && ["running", "awaiting_approval"].includes(session.agent.status);
+export const agentIsBusy = (session: Pick<CliSession, "agent">) => !!session.agent && ["running", "awaiting_approval"].includes(session.agent.status);
 export const sessionIsRunning = (session: CliSession) => session.tasks.some(taskIsRunning) || agentIsBusy(session);
 export const usesTools = (session: CliSession) => (session.settings.agent?.mode ?? "chat") !== "chat";
 /** What Stop does now, or null while nothing works. `sent`: a prompt is on its

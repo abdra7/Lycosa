@@ -1,0 +1,10 @@
+/* The buttons of the window on Windows, where the page draws its title bar */
+.window-buttons { position: fixed; z-index: 80; top: 0; right: 0; height: 46px; display: flex; }
+.window-button { width: 46px; display: grid; place-items: center; border: 0; padding: 0; background: none; color: var(--text); }
+.window-button:hover { background: var(--chosen); }
+.window-button.close:hover { background: #c42b1c; color: #fff; }
+.window-button:focus-visible { outline-offset: -3px; }
+:root[data-frame="own"] .top-bar { padding-right: 144px; }
+/* their place stays free over a large picture and a tall dialog too */
+:root[data-frame="own"] .overlay { padding-top: 54px; }
+:root[data-frame="own"] .dialog { max-height: calc(100vh - 78px); }

@@ -1,5 +1,5 @@
 """All that waits for a yes or an answer of its user, wherever it works (ADR-093): sessions of
-the CLI, bots, bots in a group, and agents of a workflow."""
+the CLI, bots, bots in a group, agents of a workflow, and the voice assistant."""
 
 import uuid
 from datetime import datetime
@@ -27,7 +27,7 @@ EVENT = "asks.changed"
 class Ask(BaseModel):
     session_id: uuid.UUID  # of the agent, for its answer
     # the chat it stands in, as the app opens it
-    kind: Literal["session", "bot", "agent", "group"]
+    kind: Literal["session", "bot", "agent", "group", "voice"]
     place_id: uuid.UUID
     chat_id: uuid.UUID | None
     who: str  # the agent, the bot or the session
@@ -67,8 +67,8 @@ async def of(db: AsyncSession, user_id: uuid.UUID) -> list[Ask]:
     """The one that waits longest comes first."""
     rows = await db.execute(
         select(AgentSession, CliSession, CliWorkspace, Bot.workspace_id, BotGroup, Node.name)
-        .join(CliSession, CliSession.id == AgentSession.cli_session_id)
-        .join(CliWorkspace, CliWorkspace.id == CliSession.workspace_id)
+        .outerjoin(CliSession, CliSession.id == AgentSession.cli_session_id)
+        .outerjoin(CliWorkspace, CliWorkspace.id == CliSession.workspace_id)
         .outerjoin(Bot, Bot.workspace_id == CliWorkspace.id)
         .outerjoin(BotGroupMember, BotGroupMember.session_id == CliSession.id)
         .outerjoin(BotGroup, BotGroup.id == BotGroupMember.group_id)
@@ -77,6 +77,9 @@ async def of(db: AsyncSession, user_id: uuid.UUID) -> list[Ask]:
     )
     asks = []
     for agent, chat, place, bot, group, computer in rows.all():
+        talk = chat is None and bool((agent.state or {}).get("voice"))
+        if chat is None and not talk:
+            continue
         event = await event_of(db, agent)
         if event is None:
             continue
@@ -87,17 +90,17 @@ async def of(db: AsyncSession, user_id: uuid.UUID) -> list[Ask]:
             if approval is None or approval.status != "pending":
                 continue
             expires = aware(approval.expires_at)
-        kind = "group" if group else "bot" if bot else "agent"
+        kind = "voice" if talk else "group" if group else "bot" if bot else "agent"
         if kind == "agent" and place.kind != "workflow":
             kind = "session"
         asks.append(
             Ask(
                 session_id=agent.id,
                 kind=kind,
-                place_id=group.id if group else place.id,
-                chat_id=None if group else chat.id,
-                who=place.name if bot else chat.name,
-                place=group.name if group else "" if bot else place.name,
+                place_id=agent.id if talk else group.id if group else place.id,
+                chat_id=None if group or talk else chat.id,
+                who=agent.title if talk else place.name if bot else chat.name,
+                place=group.name if group else "" if bot or talk else place.name,
                 folder=agent.workspace,
                 computer=computer,
                 event=event,

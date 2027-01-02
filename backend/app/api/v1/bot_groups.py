@@ -6,7 +6,6 @@ the way of today, /agent/sessions/{id}/approvals and /questions. Groups are pers
 import asyncio
 import uuid
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
 from fastapi import APIRouter, HTTPException, Query, status
@@ -15,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime import runtime as agent_runtime
 from app.api.deps import DbDep, Principal
-from app.api.v1.agent_workflows import MODEL_KEYS, launch
+from app.api.v1.agent_workflows import MODEL_KEYS, build_plan, launch
 from app.api.v1.cli import (
     _AGENT_BUSY,
     _UNFINISHED,
@@ -27,8 +26,6 @@ from app.api.v1.cli import (
     _out_of_the_queue,
     _owned_workspaces,
     _stays_home,
-    add_session,
-    add_workspace,
     dispatch_prompt,
     start_agent_prompt,
 )
@@ -49,7 +46,6 @@ from app.models import (
 )
 from app.models.agent_session import AgentEvent, AgentSession
 from app.schemas.attachments import Given
-from app.schemas.blocks import ScheduleBlock
 from app.schemas.bot_groups import (
     GroupCreate,
     GroupMessageIn,
@@ -64,7 +60,7 @@ from app.schemas.bot_groups import (
     PlanApproval,
     PlanOut,
 )
-from app.schemas.cli import CliAgentSettings, CliSettings, SessionCreate, WorkspaceCreate
+from app.schemas.cli import CliSettings
 from app.schemas.waiting import WaitingOut
 from app.services import asks, attachments, bot_groups, group_turns, waiting
 from app.services.attachments import Pasted
@@ -509,8 +505,6 @@ async def _answer_of(db: AsyncSession, agent: AgentSession, begins: int, turn: G
 
 # --- a workflow that a bot proposes -----------------------------------------------------
 
-_MODES = {"none": "chat", "read": "plan", "change": "agent"}
-
 
 async def _planned(db: AsyncSession, bot_id: uuid.UUID, plan: dict[str, Any]) -> dict[str, Any]:
     """The plan with what its steps take from the bot, as it is now: its model, and its
@@ -576,44 +570,6 @@ async def _plan(
     return message
 
 
-async def _build(
-    db: AsyncSession, principal: Principal, action: dict[str, Any], body: PlanApproval
-) -> CliWorkspace:
-    """The workflow of a plan, in one piece: all of it, or nothing. It passes the checks that
-    a workflow made by hand passes."""
-    takes = action["takes"]
-    workflow = await add_workspace(
-        db, principal, WorkspaceCreate(name=action["name"], kind="workflow")
-    )
-    cards: list[CliSession] = []
-
-    async def add(**fields: Any) -> None:
-        body = SessionCreate(depends_on=[card.id for card in cards[-1:]], **fields)
-        card, _, _ = await add_session(db, principal, workflow, body)
-        # the database gives all of them one time, and lists go by it
-        card.created_at = now + timedelta(milliseconds=len(cards))
-        cards.append(card)
-
-    now = datetime.now(UTC)
-    if body.schedule is not None:
-        block = ScheduleBlock(type="schedule", text=action["text"], **body.schedule.model_dump())
-        await add(name="Schedule", block=block)
-    for step in action["steps"]:
-        agent = CliAgentSettings()
-        if step["folder"] != "none":
-            agent = CliAgentSettings(
-                mode=_MODES[step["folder"]],
-                node_id=takes["folder_node_id"],
-                workspace=action["folder"],
-                cloud_consent=body.cloud_consent,
-            )
-        settings = CliSettings(**takes["settings"], agent=agent)
-        await add(
-            name=step["name"], purpose=step["job"], node_id=takes["node_id"], settings=settings
-        )
-    return workflow
-
-
 @router.post("/{group_id}/actions/{action_id}/approve", response_model=GroupPage)
 async def approve_plan(
     group_id: uuid.UUID,
@@ -626,7 +582,17 @@ async def approve_plan(
     message = await _plan(db, group_id, action_id, principal, "approved")
     if message is not None and message.action is not None:
         action = message.action
-        workflow = await _build(db, principal, action, body)
+        takes = action["takes"]
+        workflow = await build_plan(
+            db,
+            principal,
+            action,
+            settings=takes["settings"],
+            node_id=takes["node_id"],
+            folder=(takes["folder_node_id"], action["folder"]),
+            schedule=body.schedule,
+            cloud_consent=body.cloud_consent,
+        )
         schedule = body.schedule.model_dump(mode="json") if body.schedule else None
         message.action = {**action, "schedule": schedule}
         message.action_workflow_id = workflow.id

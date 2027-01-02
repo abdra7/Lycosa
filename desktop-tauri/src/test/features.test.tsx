@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { displayPath } from "../api/format";
 import { OPERATOR, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
 import { HARDWARE, recommendations } from "./hwFixtures";
-import { openPage, renderApp } from "./render";
+import { openPage, openNode, renderApp } from "./render";
 
 const NODE = {
   id: "n1",
@@ -34,8 +34,9 @@ describe("nodes", () => {
       .route("GET /api/v1/nodes/:id", NODE)
       .route("GET /api/v1/nodes/:id/hardware", HARDWARE)
       .route("GET /api/v1/nodes/:id/recommendations", recommendations());
+    localStorage.setItem("lycosa_nodes_list", "1");
     renderApp(fake);
-    const row = (await screen.findByText("gpu-box")).closest("tr")!;
+    const row = (await screen.findByRole("cell", { name: "gpu-box" })).closest("tr")!;
     expect(within(row).getByText("ai_compute (82%)")).toBeInTheDocument();
     expect(within(row).getByText("12%")).toBeInTheDocument();
     await userEvent.setup().click(row);
@@ -58,7 +59,7 @@ describe("nodes", () => {
       .on("open_official_link", true);
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByText("gpu-box"));
+    await openNode("gpu-box");
     await user.click(await screen.findByRole("button", { name: "Save" }));
     await waitFor(() => expect(fake.apiCall("PATCH", "/api/v1/nodes/n1")[0]!.body).toEqual({ role: "ai_compute" }));
     expect(await screen.findByText("Role set to ai_compute")).toBeInTheDocument();
@@ -81,7 +82,7 @@ describe("nodes", () => {
       .route("DELETE /api/v1/nodes/:id", null);
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByText("gpu-box"));
+    await openNode("gpu-box");
     await user.click(await screen.findByRole("button", { name: "Delete node" }));
     expect(screen.getByRole("dialog", { name: "Delete gpu-box?" })).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Delete" }));
@@ -92,7 +93,7 @@ describe("nodes", () => {
   it("operators get no add or delete controls", async () => {
     const fake = signedIn(OPERATOR).route("GET /api/v1/nodes", [NODE]);
     renderApp(fake);
-    await screen.findByText("gpu-box");
+    await within(await screen.findByRole("navigation", { name: "Nodes" })).findByRole("button", { name: "gpu-box" });
     expect(screen.queryByRole("button", { name: "Add node" })).not.toBeInTheDocument();
   });
 
@@ -104,10 +105,12 @@ describe("nodes", () => {
         { name: "laptop", address: "10.0.0.9", port: 8010, version: null },
       ]);
     renderApp(fake);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Scan" }));
-    expect(await screen.findByText("registered — click for details & model setup")).toBeInTheDocument();
-    expect(screen.getByText("not registered — click to add a node key")).toBeInTheDocument();
-    expect(screen.getByText("10.0.0.7:8010 · v0.5.0")).toBeInTheDocument();
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Find on the network" }));
+    const found = await screen.findByRole("region", { name: "Found on the network" });
+    expect(within(found).getByText("10.0.0.7:8010 · v0.5.0 · is one of your nodes")).toBeInTheDocument();
+    expect(within(found).getByText("10.0.0.9:8010 · not registered")).toBeInTheDocument();
+    await userEvent.setup().click(within(found).getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
   });
 
   it("explains a failed scan", async () => {
@@ -115,7 +118,7 @@ describe("nodes", () => {
       throw { kind: "internal", message: "LAN scan failed: no interfaces" };
     });
     renderApp(fake);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Scan" }));
+    await userEvent.setup().click(await screen.findByRole("button", { name: "Find on the network" }));
     expect(await screen.findByText(/no interfaces — mDNS needs UDP 5353/)).toBeInTheDocument();
   });
 
@@ -192,6 +195,7 @@ describe("nodes", () => {
       .route("GET /api/v1/nodes/:id", cut)
       .route("GET /api/v1/nodes/:id/hardware", HARDWARE)
       .route("GET /api/v1/nodes/:id/recommendations", recommendations());
+    localStorage.setItem("lycosa_nodes_list", "1");
     renderApp(fake);
     expect(await screen.findByText(/online, but it can't receive tasks\. gpu-box refused the connection/)).toBeInTheDocument();
     const cell = await screen.findByRole("cell", { name: "gpu-box" });
@@ -218,7 +222,7 @@ describe("step workflows", () => {
     renderApp(fake);
     await openSteps();
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "New workflow" }));
+    await user.click(await screen.findByRole("button", { name: "New step workflow" }));
     const definition = screen.getByLabelText("Definition (JSON)");
     await user.clear(definition);
     await user.type(definition, "{{not json");
@@ -285,16 +289,16 @@ describe("knowledge", () => {
       .route("POST /api/v1/knowledge/retrieve", { chunks: [{ text: "Reset the router", source: "guide.pdf", collection: "docs", score: 0.91 }] });
     renderApp(fake);
     await go("Knowledge");
-    expect(await screen.findByText("Manuals · keyword search")).toBeInTheDocument();
+    expect(await screen.findByText("1 document · Manuals")).toBeInTheDocument();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "docs" }));
-    expect(await screen.findByText("4 chunks · 2.0 KB")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Upload documents" }));
+    expect(screen.getByText("2.0 KB · 4 chunks")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Add files" }));
     const results = await screen.findByRole("alert");
     expect(within(results).getByText("1 of 3 documents added")).toBeInTheDocument();
     expect(results).toHaveTextContent("sheet.xlsx: contained no extractable text");
     expect(results).toHaveTextContent("huge.pdf: the file is 90 MB; uploads are limited to 64 MB");
     expect(fake.called("knowledge_upload")[0]!.args).toEqual({ collectionId: "c1" });
+    await user.click(screen.getByRole("tab", { name: "Try a question" }));
     await user.type(screen.getByLabelText("Query"), "router");
     await user.click(screen.getByRole("button", { name: "Retrieve" }));
     expect(await screen.findByText("Reset the router")).toBeInTheDocument();
@@ -331,8 +335,8 @@ describe("upload results", () => {
     renderApp(fake);
     await go("Knowledge");
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "docs" }));
-    await user.click(screen.getByRole("button", { name: "Upload documents" }));
+    await screen.findByRole("heading", { name: "docs" });
+    await user.click(screen.getByRole("button", { name: "Add files" }));
     return user;
   };
 
@@ -352,7 +356,7 @@ describe("upload results", () => {
     expect(await screen.findByText("notes.md: embedded as 2 chunks")).toBeInTheDocument();
     cleanup();
     await open(null);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Upload documents" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add files" })).toBeEnabled());
     expect(screen.queryByRole("button", { name: "Dismiss upload results" })).not.toBeInTheDocument();
   });
 });
@@ -380,18 +384,28 @@ describe("providers", () => {
   const CLAUDE = { id: "claude_subscription", display_name: "Claude subscription", kind: "node", auth_methods: ["node_sign_in"], credential_required: false, base_url_mode: "fixed", default_base_url: "", capabilities: { streaming: true }, docs_url: "", notes: ["Runs Claude Code on your node"] };
   const ACCOUNT = { id: "a1", provider: "openai", provider_name: "OpenAI", label: "Work", scope: "personal", mine: true, usable: true, manageable: true, auth_method: "api_key", base_url: "https://api.openai.com/v1", is_local: false, status: "active", api_access: "unknown", credential_configured: true };
 
+  /** Open a provider on the Providers page, where its kind stands. */
+  const openProvider = async (kind: "API keys" | "Local" | null, name: string, button: "Manage" | "About" | "Connect" = "Manage") => {
+    await go("Providers");
+    const user = userEvent.setup();
+    if (kind) await user.click(await screen.findByRole("tab", { name: kind }));
+    const line = await screen.findByRole("region", { name });
+    await user.click(within(line).getByRole("button", { name: button === "Connect" ? "Connect" : `${button} ${name}` }));
+    return { user, line };
+  };
+
   it("lists providers with capability chips and tests an account", async () => {
     const fake = signedIn()
       .route("GET /api/v1/llm/providers", [OPENAI])
       .route("GET /api/v1/llm/accounts", [ACCOUNT])
       .route("POST /api/v1/llm/accounts/:id/test", { status: "unauthorized", api_access: "unavailable", detail: "key refused", subscription_note: "ChatGPT Plus is not API access" });
     renderApp(fake);
-    await go("Providers");
+    const { user } = await openProvider("API keys", "OpenAI");
     expect(await screen.findByText("✓ Streaming")).toBeInTheDocument();
     expect(screen.getByText("? Vision")).toBeInTheDocument();
     expect(screen.getByText("✗ Tools")).toBeInTheDocument();
     expect(screen.getByText(/Personal · API access: not tested yet/)).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole("button", { name: "Test" }));
+    await user.click(screen.getByRole("button", { name: "Test" }));
     const dialog = await screen.findByRole("dialog", { name: "Test · Work" });
     expect(dialog).toHaveTextContent("OpenAI rejected this key. Check that it was copied whole, or replace it with Update key.");
     expect(dialog).not.toHaveTextContent(/connected/i); // "Account connected" sat above the rejection
@@ -407,10 +421,10 @@ describe("providers", () => {
       .route("PATCH /api/v1/llm/accounts/:id", { ...REJECTED, credential_status: "untested" })
       .route("POST /api/v1/llm/accounts/:id/test", { status: "ready", models_available: 3, latency_ms: 40 });
     renderApp(fake);
-    await go("Providers");
-    expect((await screen.findAllByText("API key, billed by the provider")).length).toBeGreaterThan(0);
+    const { user, line } = await openProvider("API keys", "OpenAI");
+    expect(within(line).getByText("Needs a look")).toBeInTheDocument();
+    expect(line).toHaveTextContent("API key, billed by the provider");
     expect(screen.getByText("The provider rejected this key. Update the key.")).toBeInTheDocument();
-    const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Update key" }));
     const dialog = await screen.findByRole("dialog", { name: "Update key · Work" });
     expect(within(dialog).getByRole("button", { name: "Save key" })).toBeDisabled();
@@ -428,11 +442,12 @@ describe("providers", () => {
     const CHATGPT = { ...OPENAI, id: "chatgpt", display_name: "ChatGPT plan", group: "plans", auth_methods: ["oauth_subscription"], billing_label: "Plan sign-in (your subscription)" };
     const PLAN = { ...ACCOUNT, id: "c1", provider: "chatgpt", provider_name: "ChatGPT plan", label: "Plus", auth_method: "oauth_subscription", credential_status: "invalid", credential_fix: "sign_in_again" };
     renderApp(signedIn().route("GET /api/v1/llm/providers", [GEMINI, CHATGPT]).route("GET /api/v1/llm/accounts", [PLAN]));
-    await go("Providers");
-    expect(await screen.findByText("Free, may train on your data")).toBeInTheDocument();
-    expect(screen.getByText("Plan sign-in (your subscription)")).toBeInTheDocument();
+    const { user, line } = await openProvider(null, "ChatGPT plan");
+    expect(line).toHaveTextContent("Plan sign-in (your subscription)");
     expect(screen.getByText("The provider rejected this key. Sign in again.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Update key" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "API keys" }));
+    expect(await screen.findByText("Free, may train on your data")).toBeInTheDocument();
   });
 
   it("connects an account with a key sent as a secret", async () => {
@@ -440,6 +455,7 @@ describe("providers", () => {
     renderApp(fake);
     await go("Providers");
     const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "API keys" }));
     await user.click(await screen.findByRole("button", { name: "Connect" }));
     const dialog = screen.getByRole("dialog", { name: "Connect OpenAI" });
     await user.click(within(dialog).getByRole("button", { name: "Connect" }));
@@ -545,7 +561,7 @@ describe("providers", () => {
       .route("GET /api/v1/llm/accounts", [PLAN])
       .route("POST /api/v1/llm/accounts/:id/test", { status: "unauthorized", api_access: "unavailable", credential_rejected: false, detail: "The ChatGPT plan's usage limit is reached" });
     renderApp(fake);
-    await go("Providers");
+    await openProvider(null, "ChatGPT plan");
     expect(await screen.findByText(/Plan: not tested yet/)).toBeInTheDocument();
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Test" }));
@@ -584,26 +600,80 @@ describe("providers", () => {
     renderApp(fake);
     await go("Providers");
     const user = userEvent.setup();
-    const cloud = await screen.findByRole("region", { name: "Cloud" });
-    expect(within(cloud).getByText("Groq")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "On your network" })).getByText("SGLang")).toBeInTheDocument();
-    const plans = screen.getByRole("region", { name: "Subscription plans" });
-    expect(within(plans).getByText("Personal plan")).toBeInTheDocument();
-    expect(within(cloud).getByText(/Google uses your prompts/)).toBeInTheDocument();
-    expect(within(cloud).getByText(/checked against the provider's docs on 2026-12-20/)).toBeInTheDocument();
-    await user.click(within(cloud).getByRole("button", { name: "Get a key" }));
-    await user.click(within(cloud).getByRole("button", { name: "Provider's terms" }));
+    // nothing is connected: the plans stand there, the others behind their tabs
+    expect(await screen.findByRole("region", { name: "Alibaba Cloud Coding Plan" })).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Groq" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "API keys" }));
+    const groq = await screen.findByRole("region", { name: "Groq" });
+    await user.click(within(groq).getByRole("button", { name: "About Groq" }));
+    expect(within(groq).getByText(/checked against the provider's docs on 2026-12-20/)).toBeInTheDocument();
+    await user.click(within(groq).getByRole("button", { name: "Get a key" }));
+    const gemini = screen.getByRole("region", { name: "Google Gemini" });
+    await user.click(within(gemini).getByRole("button", { name: "About Google Gemini" }));
+    expect(within(gemini).getByText(/Google uses your prompts/)).toBeInTheDocument();
+    await user.click(within(gemini).getByRole("button", { name: "Provider's terms" }));
     await waitFor(() => expect(fake.called("open_provider_page").map((c) => c.args["url"])).toEqual(["https://console.groq.com/keys", "https://ai.google.dev/gemini-api/terms"]));
-    await user.type(screen.getByLabelText("Search providers"), "sgl");
-    expect(screen.queryByText("Groq")).toBeNull();
-    expect(screen.queryByRole("region", { name: "Cloud" })).toBeNull();
-    expect(screen.getByText("SGLang")).toBeInTheDocument();
-    await user.clear(screen.getByLabelText("Search providers"));
-    await user.type(screen.getByLabelText("Search providers"), "nothing-like-this");
+    // the search finds them in every tab
+    const search = screen.getByLabelText("Search all 4 providers");
+    await user.type(search, "sgl");
+    expect(screen.queryByRole("region", { name: "Groq" })).toBeNull();
+    expect(screen.getByRole("region", { name: "SGLang" })).toBeInTheDocument();
+    await user.clear(search);
+    await user.type(search, "nothing-like-this");
     expect(screen.getByText(/No provider matches “nothing-like-this”/)).toBeInTheDocument();
-    await user.clear(screen.getByLabelText("Search providers"));
-    await user.click(screen.getByLabelText("Connected only"));
-    expect(screen.getByText("No provider is connected yet. Untick Connected only to see them all.")).toBeInTheDocument();
+  });
+
+  it("puts his plans and what is connected first, and the others behind one button", async () => {
+    const plan = (id: string, name: string) => ({ ...OPENAI, id, display_name: name, group: "plans" });
+    const fake = signedIn().route("GET /api/v1/llm/providers", [plan("opencode_go", "OpenCode Go"), plan("zai_coding", "GLM plan"), plan("other", "Another plan"), plan("chatgpt", "ChatGPT plan"), plan("claude_subscription", "Claude plan")])
+      .route("GET /api/v1/llm/accounts", [{ ...ACCOUNT, provider: "other", label: "Mine" }]);
+    renderApp(fake);
+    await go("Providers");
+    const names = (at: HTMLElement) => within(at).getAllByRole("heading", { level: 3 }).map((h) => h.textContent);
+    const first = (await screen.findByRole("heading", { name: "Your subscriptions" })).parentElement!;
+    expect(names(first)).toEqual(["Claude plan", "ChatGPT plan", "GLM plan", "Another plan"]);
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Show more providers.*1 more/ }));
+    expect(names((await screen.findByRole("heading", { name: "More providers" })).parentElement!)).toEqual(["OpenCode Go"]);
+  });
+
+  describe("the GLM plan, which has a key and no sign-in", () => {
+    const GLM = { ...OPENAI, id: "zai_coding", display_name: "GLM plan", group: "plans", subscription_note: "Z.ai may refuse it here.", key_url: "https://z.ai/manage-apikey/apikey-list", docs_url: "https://docs.z.ai/devpack/faq" };
+    const start = async (answer: object) => {
+      const fake = signedIn().route("GET /api/v1/llm/providers", [GLM]).route("POST /api/v1/llm/accounts", { ...ACCOUNT, id: "z1", provider: "zai_coding", provider_name: "GLM plan", label: "GLM plan" })
+        .route("POST /api/v1/llm/accounts/:id/test", answer).route("DELETE /api/v1/llm/accounts/:id", null).on("open_provider_page", true);
+      renderApp(fake);
+      await go("Providers");
+      const line = await screen.findByRole("region", { name: "GLM plan" });
+      expect(within(line).getByText(/may refuse it here/)).toBeInTheDocument(); // before anything is sent
+      const user = userEvent.setup();
+      expect(within(line).getByRole("button", { name: "Connect" })).toBeDisabled();
+      await user.type(within(line).getByLabelText("Key of the GLM plan"), "  key-from-z-ai ");
+      await user.click(within(line).getByRole("button", { name: "Connect" }));
+      await waitFor(() => expect(fake.apiCall("POST", "/api/v1/llm/accounts/z1/test")).toHaveLength(1));
+      return { fake, line, user };
+    };
+
+    it("is connected and tried in its line, with the way to the key", async () => {
+      const { fake, line, user } = await start({ status: "ready", api_access: "available", models_available: 3 });
+      const sent = fake.apiCall("POST", "/api/v1/llm/accounts")[0]!;
+      expect(sent.body).toEqual({ provider: "zai_coding", label: "GLM plan", scope: "personal", api_key: "key-from-z-ai" });
+      expect(sent.secret).toBe(true);
+      await waitFor(() => expect(within(line).getByLabelText("Key of the GLM plan")).toHaveValue(""));
+      await user.click(within(line).getByRole("button", { name: "Get the key" }));
+      expect(fake.called("open_provider_page")[0]!.args["url"]).toBe("https://z.ai/manage-apikey/apikey-list");
+    });
+
+    it("doesn't keep a wrong key, and says that it is one", async () => {
+      const { fake, line } = await start({ status: "unauthorized", api_access: "unavailable", credential_rejected: true, detail: "refused" });
+      expect(await within(line).findByRole("alert")).toHaveTextContent("doesn't take this key");
+      expect(fake.apiCall("DELETE", "/api/v1/llm/accounts/z1")).toHaveLength(1);
+    });
+
+    it("keeps a right key of a plan that can't be used, and says why", async () => {
+      const { fake, line } = await start({ status: "unauthorized", api_access: "unavailable", credential_rejected: false, detail: "The plan isn't active." });
+      expect(await within(line).findByRole("alert")).toHaveTextContent("The plan isn't active.");
+      expect(fake.apiCall("DELETE", "/api/v1/llm/accounts/z1")).toHaveLength(0);
+    });
   });
 
   it("connects a personal plan at its regional endpoint without offering to share it", async () => {
@@ -686,7 +756,7 @@ describe("providers", () => {
     const fake = onThisComputer({ claudeOwner: "op@lycosa.local" }).on("standalone_set_claude_owner", STANDALONE_OFF);
     renderApp(fake);
     await go("This computer");
-    const toggle = await screen.findByRole("checkbox", { name: /Use the Claude plan of this computer/ });
+    const toggle = await screen.findByRole("switch", { name: /Use the Claude plan of this computer/ });
     expect(toggle).toBeChecked();
     await userEvent.setup().click(toggle);
     await waitFor(() => expect(fake.called("standalone_set_claude_owner")[0]!.args).toEqual({ owner: null }));
@@ -731,10 +801,12 @@ describe("admin", () => {
       .route("DELETE /api/v1/admin/api-keys/:id", null);
     renderApp(fake);
     await go("Admin");
-    expect(await screen.findByText("ci (ab12cd34…)")).toBeInTheDocument();
+    const user = userEvent.setup();
+    expect(await screen.findByText("ab12cd34… · never used")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Audit log" }));
     expect(await screen.findByText("auth.login")).toBeInTheDocument();
     expect(screen.getAllByText("admin@lycosa.local").length).toBeGreaterThan(0);
-    const user = userEvent.setup();
+    await user.click(screen.getByRole("tab", { name: "API keys" }));
     await user.click(screen.getByRole("button", { name: "Revoke" }));
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Revoke" }));
     expect(await screen.findByText("Revoked ci")).toBeInTheDocument();
@@ -762,7 +834,8 @@ describe("this computer", () => {
       .on("standalone_logs", [{ ts: "2026-10-20 14:00:00", line: "Starting PostgreSQL" }]);
     renderApp(fake);
     await go("This computer");
-    expect(await screen.findByRole("cell", { name: "PostgreSQL" })).toBeInTheDocument();
+    await userEvent.setup().click(await screen.findByRole("tab", { name: "Services" }));
+    expect(await screen.findByText("PostgreSQL", { selector: ".set-name" })).toBeInTheDocument();
     expect(await screen.findByText("2026-10-20 14:00:00 Starting PostgreSQL")).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Start" }));
     expect(fake.called("standalone_enable")).toHaveLength(1);
@@ -781,6 +854,7 @@ describe("this computer", () => {
     renderApp(fake);
     await go("This computer");
     const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Network" }));
     await user.click(await screen.findByLabelText(/Let other devices on my network connect/));
     const port = screen.getByLabelText("Port");
     await user.clear(port);
@@ -800,7 +874,7 @@ describe("this computer", () => {
     renderApp(fake);
     await go("This computer");
     const user = userEvent.setup();
-    const toggle = await screen.findByRole("checkbox", { name: /Let the agent run terminal commands/ });
+    const toggle = await screen.findByRole("switch", { name: /Let agents run terminal commands/ });
     expect(toggle).not.toBeChecked();
     expect(screen.getByText(/not a sandbox/)).toBeInTheDocument();
     await user.click(toggle);
@@ -810,7 +884,7 @@ describe("this computer", () => {
   it("keeps the terminal switch disabled without a workspace folder", async () => {
     renderApp(signedIn().on("standalone_status", { ...STANDALONE_OFF, localNode: true, workspaceFolders: [], agentCommands: false }));
     await go("This computer");
-    expect(await screen.findByRole("checkbox", { name: /Let the agent run terminal commands/ })).toBeDisabled();
+    expect(await screen.findByRole("switch", { name: /Let agents run terminal commands/ })).toBeDisabled();
   });
 
   it("says why the local node switched itself off, next to its switch", async () => {
@@ -818,10 +892,11 @@ describe("this computer", () => {
     const services = [{ name: "agent", label: "Local node", state: "stopped", pid: null, port: null, restarts: 0, detail: reason }];
     renderApp(signedIn().on("standalone_status", { ...STANDALONE_OFF, phase: "running", localNode: false, services }));
     await go("This computer");
-    const toggle = await screen.findByRole("checkbox", { name: /Also run a Lycosa node/ });
+    const toggle = await screen.findByRole("switch", { name: /Run a Lycosa node/ });
     expect(toggle).not.toBeChecked();
-    // in the services table, and where the user turns it on again
-    expect(screen.getAllByText(reason)).toHaveLength(2);
+    expect(screen.getByText(reason)).toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole("tab", { name: "Services" })); // and where its state is
+    expect(screen.getByText(reason)).toBeInTheDocument();
   });
 
   it("adds and removes agent workspace folders through the OS picker", async () => {

@@ -269,7 +269,7 @@ async def test_a_click_and_a_scroll_bring_the_next_picture(points, first):
     mouse = [e["payload"].get("mouse") for e in events if e["kind"] == "tool_result"]
     where = {"x": 640, "y": 360}
     assert mouse == [None, where if first == "browser_point" else None, where]
-    assert all(c["agent_name"] for c in points.run_there)
+    assert all(c["agent_name"] and "watched" not in c for c in points.run_there)
     assert "any more" in told(points.model.requests[-1])[1]
 
 

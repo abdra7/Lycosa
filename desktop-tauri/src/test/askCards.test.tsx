@@ -36,7 +36,7 @@ describe("the card of a question", () => {
   it("is there on a page that has nothing to do with it, and says what a yes covers", async () => {
     const { fake, user, region, card } = await open([COMMAND]);
     expect(screen.getByRole("button", { name: "Nodes" })).toHaveAttribute("aria-current", "page");
-    expect(region).toHaveTextContent("Writer · workflow Shop9 min left");
+    expect(region).toHaveTextContent("Writer needs your yesShop · workflow · 9 min left");
     expect(region).toHaveTextContent("$ npm run build");
     expect(region).toHaveTextContent("in C:\\Work\\site on ABD-PC · PowerShell.");
     await user.click(card().getByRole("button", { name: "Always for npm run *" }));
@@ -52,7 +52,7 @@ describe("the card of a question", () => {
       await act(() => vi.advanceTimersByTimeAsync(3 * 60 * 60_000));
       state.list = [{ ...COMMAND, expires_at: at(9.9) }];
       act(() => fake.emit("lycosa://events", { type: "event", event: { type: "asks.changed", ts: "", data: {} } }));
-      expect((await screen.findByText(/min left$/)).textContent).toBe("10 min left");
+      expect((await screen.findByText(/min left$/)).textContent).toBe("Shop · workflow · 10 min left");
     } finally { vi.useRealTimers(); }
   });
 
@@ -64,7 +64,7 @@ describe("the card of a question", () => {
     expect(screen.getByRole("button", { name: "2 wait for you" })).toBeInTheDocument();
     state.list = [SEND]; // a yes in the chat of the first one
     act(() => fake.emit("lycosa://events", { type: "event", event: { type: "asks.changed", ts: "", data: {} } }));
-    await waitFor(() => expect(card().getByText("Report Bot")).toBeInTheDocument());
+    await waitFor(() => expect(card().getByText("Report Bot", { selector: "b" })).toBeInTheDocument());
     expect(screen.queryByText("npm run build", { exact: false })).not.toBeInTheDocument();
   });
 
@@ -82,6 +82,18 @@ describe("the card of a question", () => {
     await user.click(screen.getByRole("button", { name: "2 wait for you" }));
     expect(card().getByText("1 of 2")).toBeInTheDocument();
     expect(answers(fake)).toHaveLength(1);
+  });
+
+  it("takes Ctrl + Enter and Esc only while the focus is in it", async () => {
+    const { fake, user, card } = await open([COMMAND, SEND]);
+    await user.keyboard("{Control>}{Enter}{/Control}{Escape}");
+    expect(answers(fake)).toHaveLength(0);
+    card().getByRole("button", { name: "Hide this card" }).focus();
+    await user.keyboard("{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(answers(fake)).toEqual([["p1", { decision: "approve" }]]));
+    (await card().findByRole("button", { name: "Hide this card" })).focus();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(answers(fake)[1]).toEqual(["p2", { decision: "reject" }]));
   });
 
   it("wants a look first when it says more than fits", async () => {

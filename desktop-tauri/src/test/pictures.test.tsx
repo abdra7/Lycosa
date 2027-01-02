@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DEFAULT_CLI_SETTINGS } from "../api/cli";
 import { apiError, signedIn } from "./fakeTransport";
-import { renderApp } from "./render";
+import { openSteps, renderApp } from "./render";
 
 const NOW = "2026-12-31T01:00:00Z";
 const LINE = (n: number) => `Picture of github.com, 1280 × 720, 04:0${n}`;
@@ -35,6 +35,7 @@ const src = (id: string) => `data:image/png;base64,${btoa(id)}`;
 describe("a picture of a web page in the chat", () => {
   it("stands under its line, and one that is gone is only its line", async () => {
     const { log, fake } = await chat(["p2"], saw(1), saw(2));
+    await openSteps(log);
     expect(await within(log).findByRole("img", { name: LINE(2) })).toHaveAttribute("src", src("p2"));
     expect(log).toHaveTextContent(LINE(1));
     expect(within(log).getAllByRole("img", { name: /Picture of/ })).toHaveLength(1);
@@ -45,11 +46,13 @@ describe("a picture of a web page in the chat", () => {
   it("shows the agent's mouse with its name where it clicked", async () => {
     const clicked = saw(2);
     const { log, user } = await chat(["p1", "p2"], saw(1), { ...clicked, payload: { ...clicked.payload, tool: "browser_point", mouse: { x: 320, y: 180 } } });
-    const picture = await within(log).findByRole("button", { name: `Open ${LINE(2)}` });
+    await openSteps(log);
+    const big = (n: number) => waitFor(() => { const found = log.querySelector<HTMLElement>(`.page-picture [aria-label="Open ${LINE(n)}"]`); expect(found).not.toBeNull(); return found!; });
+    const picture = await big(2);
     const mouse = picture.querySelector<HTMLElement>(".agent-mouse")!;
     expect(mouse).toHaveTextContent("Eyes");
     expect([mouse.style.left, mouse.style.top]).toEqual(["25%", "25%"]);
-    expect((await within(log).findByRole("button", { name: `Open ${LINE(1)}` })).querySelector(".agent-mouse")).toBeNull();
+    expect((await big(1)).querySelector(".agent-mouse")).toBeNull();
     await user.click(picture);
     await waitFor(() => expect(screen.getByRole("dialog").querySelector(".agent-mouse")).toHaveTextContent("Eyes"));
   });

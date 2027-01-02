@@ -6,9 +6,13 @@ import { botApi, type Bot } from "../../api/bots";
 import { cliApi } from "../../api/cli";
 import { friendly, isUnreachable } from "../../api/errors";
 import { unless } from "../../components/message/draft";
+import { useWriteUnsent } from "../../components/message/unsent";
 import { useToast } from "../../state/toast";
 import { chatName, NEW } from "./text";
 import { BOTS } from "./useBots";
+
+/** Where a message to a bot is typed: in a chat, or in the new one that it will begin. */
+export const boxOf = (botId: string, chat: string) => (chat === NEW ? `${botId} ${NEW}` : chat);
 
 /** The messages on their way, by chat. It belongs to the bot's page, so that
  * another tab or chat can be opened while an answer is being written. */
@@ -16,15 +20,13 @@ export function useSending(botId: string, onOpen: (chat: string) => void) {
   const queries = useQueryClient();
   const toast = useToast();
   const [sent, setSent] = useState<Record<string, Message>>({});
-  // what was typed and not sent, or came back refused
-  const [drafts, setDrafts] = useState<Record<string, Message>>({});
+  const write = useWriteUnsent();
   const put = (chat: string, prompt: Message | null) => setSent(({ [chat]: _, ...rest }) => (prompt === null ? rest : { ...rest, [chat]: prompt }));
-  const draft = (chat: string, message: Message) => setDrafts((old) => ({ ...old, [chat]: message }));
 
   const send = async (bot: Bot, chat: string, prompt: Message) => {
     let id = chat;
     put(chat, prompt);
-    draft(chat, EMPTY);
+    write(boxOf(botId, chat), EMPTY);
     try {
       if (chat === NEW) {
         id = (await botApi.newChat(botId, chatName(prompt.text))).id;
@@ -41,8 +43,7 @@ export function useSending(botId: string, onOpen: (chat: string) => void) {
       const maybe = isUnreachable(e); // it can still be working
       toast.show(`${friendly(e)}${maybe ? " It may still be working." : ""}`, "error");
       if (!maybe) {
-        const from = chat === NEW ? NEW : id;
-        setDrafts((old) => ({ ...old, [from]: unless(old[from] ?? EMPTY, prompt) }));
+        write(boxOf(botId, chat), (now) => unless(now, prompt));
         if (chat === NEW && id !== NEW) { // a chat that nothing was said in
           await cliApi.deleteSession(id).catch(() => {});
           onOpen(NEW);
@@ -54,6 +55,6 @@ export function useSending(botId: string, onOpen: (chat: string) => void) {
       if (id !== chat) put(chat, null);
     }
   };
-  return { sent, drafts, draft, send, any: Object.keys(sent).length > 0 };
+  return { sent, send, any: Object.keys(sent).length > 0 };
 }
 export type Sending = ReturnType<typeof useSending>;

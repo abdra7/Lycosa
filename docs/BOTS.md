@@ -114,7 +114,7 @@ whole text.
 
 ## Web search
 
-Off until you turn it on: *Settings → This computer → Local node → Web search*. With an agent you
+Off until you turn it on: *Settings → This computer → Node → Web search*. With an agent you
 start yourself: `LYCOSA_WEB_SEARCH=exa,parallel`. It counts for every agent and bot on
 this computer in the modes Agent and Autonomous, with an allowed folder.
 
@@ -141,6 +141,6 @@ an MCP server, for another program.
 ## The browser
 
 A bot with a folder can use the browser of its computer, once you turned it on under *This
-computer → Local node → Browser*. It opens the websites on your list, and asks before every
+computer → Node → Browser*. It opens the websites on your list, and asks before every
 other website, every click, text and download. You can take it from one bot in its *Settings*.
 More: [The browser of an agent](BROWSER.md).

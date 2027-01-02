@@ -5,11 +5,13 @@ run too: triggers.py."""
 import asyncio
 import uuid
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import ValidationError
 from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agent_runtime import runtime as agent_runtime
 from app.agent_runtime import worktrees
@@ -25,6 +27,8 @@ from app.api.v1.cli import (
     _stays_home,
     _validate_agent,
     _workflow,
+    add_session,
+    add_workspace,
     answers_before,
     dispatch_prompt,
     list_sessions,
@@ -47,11 +51,13 @@ from app.models import (
 from app.models.agent_session import AgentSession
 from app.models.user import ROLE_ADMIN
 from app.schemas.attachments import Given
-from app.schemas.blocks import TRIGGERS, BlockOut, HttpBlock, IfBlock
+from app.schemas.blocks import TRIGGERS, BlockOut, HttpBlock, IfBlock, Rhythm, ScheduleBlock
+from app.schemas.bot_groups import PlannedWorkflow
 from app.schemas.cli import (
     AgentRunOut,
     BoardOut,
     ClearedOut,
+    CliAgentSettings,
     CliSettings,
     CopyMerged,
     CopyOut,
@@ -60,6 +66,9 @@ from app.schemas.cli import (
     NeedsSetup,
     PositionsPut,
     RunStart,
+    SessionCreate,
+    WorkspaceCreate,
+    WorkspaceOut,
 )
 from app.services import agent_workflow, attachments, workflow_blocks
 from app.services.agent_workflow import Link, StepFailed, TryLater
@@ -373,6 +382,79 @@ async def start_run(
     workflow = await _workflow(db, workspace_id, principal)
     run = await launch(db, principal, workflow, body.input, body.start_at, given=body.attachments)
     return AgentRunOut.model_validate(run)
+
+
+_MODES = {"none": "chat", "read": "plan", "change": "agent"}
+
+
+async def build_plan(
+    db: AsyncSession,
+    principal: Principal,
+    plan: dict[str, Any],
+    *,
+    settings: dict[str, Any],
+    node_id: str | uuid.UUID | None,
+    folder: tuple[str | uuid.UUID | None, str | None],
+    schedule: Rhythm | None,
+    cloud_consent: bool,
+) -> CliWorkspace:
+    """The workflow of a plan that a model proposed, in one piece: all of it, or nothing. It
+    passes the checks that a workflow made by hand passes. `folder`: its computer and path."""
+    workflow = await add_workspace(
+        db, principal, WorkspaceCreate(name=plan["name"], kind="workflow")
+    )
+    cards: list[CliSession] = []
+    now = datetime.now(UTC)
+
+    async def add(**fields: Any) -> None:
+        body = SessionCreate(depends_on=[card.id for card in cards[-1:]], **fields)
+        card, _, _ = await add_session(db, principal, workflow, body)
+        # the database gives all of them one time, and lists go by it
+        card.created_at = now + timedelta(milliseconds=len(cards))
+        cards.append(card)
+
+    if schedule is not None:
+        block = ScheduleBlock(type="schedule", text=plan["text"], **schedule.model_dump())
+        await add(name="Schedule", block=block)
+    for step in plan["steps"]:
+        agent = CliAgentSettings()
+        if step["folder"] != "none":
+            agent = CliAgentSettings(
+                mode=_MODES[step["folder"]],
+                node_id=folder[0],
+                workspace=folder[1],
+                cloud_consent=cloud_consent,
+            )
+        await add(
+            name=step["name"],
+            purpose=step["job"],
+            node_id=node_id,
+            settings=CliSettings(**settings, agent=agent),
+        )
+    return workflow
+
+
+@router.post(
+    "/workspaces/from-plan", response_model=WorkspaceOut, status_code=status.HTTP_201_CREATED
+)
+async def from_plan(body: PlannedWorkflow, db: DbDep, principal: OperatorDep) -> CliWorkspace:
+    """A workflow that the voice assistant prepared and the user looked at (ADR-097)."""
+    settings = body.settings.model_dump(mode="json", include=set(MODEL_KEYS))
+    workflow = await build_plan(
+        db,
+        principal,
+        body.plan.model_dump(mode="json"),
+        settings=settings,
+        node_id=body.node_id,
+        folder=(body.folder_node_id, body.folder),
+        schedule=body.plan.schedule,
+        cloud_consent=body.cloud_consent,
+    )
+    await db.commit()
+    if body.run:
+        await launch(db, principal, workflow, body.plan.text, None)
+    await db.refresh(workflow)
+    return workflow
 
 
 async def launch(

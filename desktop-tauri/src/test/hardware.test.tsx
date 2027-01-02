@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { signedIn } from "./fakeTransport";
 import { HARDWARE, recommendations } from "./hwFixtures";
-import { renderApp } from "./render";
+import { openNode as openNamed, renderApp } from "./render";
 
 const NODE = {
   id: "n1",
@@ -39,7 +39,7 @@ function machine(extra: (f: ReturnType<typeof signedIn>) => void = () => {}) {
 }
 
 const openNode = async () => {
-  await userEvent.setup().click(await screen.findByText("gpu-box"));
+  await openNamed("gpu-box");
 };
 
 describe("hardware card", () => {

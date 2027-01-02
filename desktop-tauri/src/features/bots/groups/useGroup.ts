@@ -1,16 +1,12 @@
 import { useCallback, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 
-import type { Message } from "../../../api/attachments";
 import { groupApi, groupWorks, type GroupPage } from "../../../api/botGroups";
 import { friendly } from "../../../api/errors";
 import { useToast } from "../../../state/toast";
 
 export const GROUPS = ["bot-groups"];
 const pageKey = (id: string | null) => [...GROUPS, "page", id];
-
-/** What was typed and not sent, by group: it stays when another group or bot is opened. */
-export const drafts = new Map<string, Message>();
 
 /** When the controller last said that a group changed. */
 let told = 0;

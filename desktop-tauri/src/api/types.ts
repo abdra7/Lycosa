@@ -312,7 +312,7 @@ export const providerGroup = (p: LlmProvider): ProviderGroup =>
     ? p.group
     : p.kind === "local" || p.kind === "compatible"
       ? "network"
-      : p.kind === "node"
+      : p.kind === "node" || providerUsesSubscriptionSignIn(p)
         ? "plans"
         : "cloud";
 
@@ -363,7 +363,7 @@ export interface LlmAccount {
 export interface Ask {
   /** Of the agent, for the answer. */
   session_id: string;
-  kind: "session" | "bot" | "agent" | "group";
+  kind: "session" | "bot" | "agent" | "group" | "voice";
   place_id: string;
   chat_id: string | null;
   who: string;
@@ -431,6 +431,10 @@ export interface LlmModel {
   /** How much it can be told to think; empty when the provider doesn't say. */
   effort_levels?: Effort[];
 }
+
+/** Those that can answer in a chat (F-66): an account lists the ones that only hear, speak or
+ * measure texts too. One whose provider doesn't say stays. */
+export const chatModels = (models: readonly LlmModel[]) => models.filter((m) => m.capabilities?.["chat"] !== false);
 
 /** The model that is used when nobody chose one. An account's first model can be
  * a paid one, so a free one comes first: a message must not cost money by

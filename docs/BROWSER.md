@@ -8,14 +8,14 @@ that need a program to show anything, and for doing something on a page.
 
 ## Turn it on
 
-*Settings → This computer → Local node → Browser*. With an agent you start yourself: install it with
+*Settings → This computer → Node → Browser*. With an agent you start yourself: install it with
 `pip install "lycosa-agent[browser]"` (from this folder: `pip install -e "agent[browser]"`) and set
 
 | Setting | What it does |
 |---|---|
 | `LYCOSA_BROWSER=true` | turns it on |
 | `LYCOSA_BROWSER_SITES=github.com,*.example.com` | the websites on your list |
-| `LYCOSA_BROWSER_VISIBLE=false` | hides its window |
+| `LYCOSA_BROWSER_VISIBLE=false` | hides its window, but not in a talk with [Prince](VOICE.md) |
 | `LYCOSA_BROWSER_APP=brave` | which browser: `edge`, `chrome` or `brave`; without it the first that is there |
 
 It counts for the bots and CLI sessions of this computer that have a folder. In a bot's

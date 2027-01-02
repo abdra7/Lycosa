@@ -96,6 +96,8 @@ class ToolCallRequest(BaseModel):
     approval: ToolApproval | None = None
     # beside the agent's mouse in its browser; older controllers don't say it
     agent_name: str = Field(default="", max_length=200)
+    # a talk with the voice assistant: the user wants to see what its browser does (F-68)
+    watched: bool = False
 
 
 class RollbackRequest(BaseModel):
@@ -394,6 +396,7 @@ def create_app(
             workspace=body.workspace,
             approval=body.approval.model_dump() if body.approval else None,
             agent_name=body.agent_name,
+            watched=body.watched,
         )
         return result.public()
 

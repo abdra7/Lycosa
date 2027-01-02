@@ -41,6 +41,7 @@ from app.agent_runtime import (
     own_tools,
     pointing,
     prompt_tools,
+    screen,
 )
 from app.core.config import get_settings
 from app.db.base import storable
@@ -98,9 +99,14 @@ LOOK = "look"
 # a click at a place of that picture (ADR-082): asked and signed like BROWSER, and its
 # answer brings the next picture
 POINT = "point"
+# Only the voice assistant gets these (ADR-096). VIEW looks at the computer: its windows, its
+# screen. PC starts programs and changes the sound. SCREEN clicks and types in any program
+VIEW, PC, SCREEN = "view", "pc", "screen"
+OF_THE_VOICE = (VIEW, PC, SCREEN)
 EVERYTHING = {
     *(READ, DOCUMENT, LOOK, WRITE, DESTRUCTIVE, COMMAND, CONTROL, EXTERNAL),
     *(BROWSER, POINT),
+    *OF_THE_VOICE,
 }
 # which risks a mode exposes, and which of those need the user's approval
 ALLOWED = {
@@ -113,7 +119,7 @@ ALLOWED = {
 NEEDS_APPROVAL = {
     "chat": set(),
     "plan": set(),
-    "agent": {WRITE, DESTRUCTIVE, EXTERNAL},
+    "agent": {WRITE, DESTRUCTIVE, EXTERNAL, PC, SCREEN},
     "autonomous": {DESTRUCTIVE, EXTERNAL},
 }
 MAX_ITERATIONS = 24
@@ -160,13 +166,14 @@ MODE_NOTES = {
     "need the user's approval.",
 }
 
-WEB_SEARCH = "mcp__lycosa_web__web_search"  # Lycosa's own (ADR-071)
+LYCOSA_WEB = "mcp__lycosa_web__"  # Lycosa's own server (ADR-071)
+WEB_SEARCH = f"{LYCOSA_WEB}web_search"
 # its answer's second line, for the user: which engine gave the results
 SEARCH_ENGINE = re.compile(r'[^\n]*\nResults for "[^\n]*" from ([^"\n]{1,40})\.(?:\n|$)')
 WEB_OFF = (
     "Web search is off on this computer now. When the user asks you to search the web, "
     "don't run a command. Answer in text that web search is off, and that the user can turn "
-    "it on in Lycosa under: Settings → This computer → Local node → Web search."
+    "it on in Lycosa under: Settings → This computer → Node → Web search."
 )
 WEB_NOT_IN_PLAN = (
     "Web search doesn't work in the mode Plan. When the user asks you to search the web, "
@@ -363,7 +370,7 @@ async def node_tools(db: AsyncSession, node_id: uuid.UUID | None) -> dict[str, A
         raise RuntimeError_(
             409,
             f"No folder is allowed on {node.name} yet. In the Lycosa app: Settings → "
-            "This computer → Local node → Agent workspace folders. For an agent you started "
+            "This computer → Node → Folders for agents. For an agent you started "
             "yourself: `lycosa-agent run --workspace FOLDER`.",
         )
     if not response.is_success:
@@ -421,6 +428,17 @@ def _count_usage(session: AgentSession, result: Any) -> None:
             target.account.provider, target.model, usage, cost, result.cost_source
         )
         _set_state(session, spent=spent.together(session.state.get("spent"), now))
+        if held := spent.held(usage):
+            node = target.account.node_id
+            context = {
+                **{"used": held, "estimated": usage.estimated, "model": target.model},
+                "provider": ""
+                if node and is_local_target(target.account)
+                else target.account.provider,
+                "node": str(node) if node else None,
+                "at": datetime.now(UTC).isoformat(),
+            }
+            _set_state(session, context=context)
     totals = TokenTotals.model_validate(session.state.get("usage") or {})
     if not totals.add(usage):
         if not session.state.get("turn_uncounted"):
@@ -940,6 +958,8 @@ def _offered(
 ) -> list[dict[str, Any]]:
     """The computer's tools that this agent gets, in its mode."""
     tools = [t for t in listed if t.get("risk") in ALLOWED[session.mode]]
+    if not session.state.get("voice"):
+        tools = [t for t in tools if t.get("risk") not in OF_THE_VOICE]
     if sees is False:
         tools = [t for t in tools if t.get("risk") not in (LOOK, POINT)]
     way = session.state.get("points")
@@ -1588,6 +1608,8 @@ async def _process(
                 continue
             needs_approval = "allow" not in rules
             extra = {"suggestions": [call.name]}
+        if session.state.get("voice"):
+            needs_approval = _voice_asks(session, call, risk, needs_approval)
         if needs_approval and approval is None and risk not in (EXTERNAL, BROWSER, POINT):
             # no question about something that can't run: the model corrects it first
             wrong = prompt_tools.schema_error(tool.get("parameters"), call.arguments, "arguments")
@@ -1602,33 +1624,7 @@ async def _process(
         if session.state.get("group"):
             extra.pop("suggestions", None)  # nothing to offer: it asks each time
         if needs_approval and approval is None:
-            record = AgentApproval(
-                session_id=session.id,
-                call_id=call.id,
-                tool=call.name,
-                args_sha256=args_sha256(call.arguments),
-                arguments=call.arguments,
-                risk=risk,
-                status="pending",
-                expires_at=datetime.now(UTC) + APPROVAL_TTL,
-            )
-            db.add(record)
-            await db.flush()
-            _set_state(session, pending=calls[index:])
-            session.status = "awaiting_approval"
-            await emit(
-                db,
-                session,
-                "approval_requested",
-                approval_id=str(record.id),
-                call_id=call.id,
-                tool=call.name,
-                arguments=call.arguments,
-                risk=risk,
-                **extra,
-            )
-            await db.commit()
-            asks.changed()
+            await request_approval(db, session, call, risk, calls[index:], **extra)
             return False
         if approval is not None and approval.status != "approved":
             feedback = (session.state.get("feedback") or {}).get(call.id)
@@ -1640,6 +1636,53 @@ async def _process(
         await _execute(db, session, actor, call, risk)
     _set_state(session, pending=[])
     return True
+
+
+async def request_approval(
+    db: AsyncSession,
+    session: AgentSession,
+    call: ToolCall,
+    risk: str,
+    pending: list[dict[str, Any]],
+    **extra: Any,
+) -> None:
+    """Wait for the user's yes to this call, the first of `pending`."""
+    record = AgentApproval(
+        session_id=session.id,
+        call_id=call.id,
+        tool=call.name,
+        args_sha256=args_sha256(call.arguments),
+        arguments=call.arguments,
+        risk=risk,
+        status="pending",
+        expires_at=datetime.now(UTC) + APPROVAL_TTL,
+    )
+    db.add(record)
+    await db.flush()
+    _set_state(session, pending=pending)
+    session.status = "awaiting_approval"
+    await emit(
+        db,
+        session,
+        "approval_requested",
+        approval_id=str(record.id),
+        call_id=call.id,
+        tool=call.name,
+        arguments=call.arguments,
+        risk=risk,
+        **extra,
+    )
+    await db.commit()
+    asks.changed()
+
+
+def _voice_asks(session: AgentSession, call: ToolCall, risk: str, asks: bool) -> bool:
+    """When the voice assistant asks is a choice of its user that counts for it alone."""
+    if session.state.get("never_asks"):
+        return False
+    if call.name.startswith(LYCOSA_WEB):  # it reads, and there is no box to click in a talk
+        return False
+    return asks or (risk in (PC, SCREEN) and screen.goes_out(call.arguments))
 
 
 async def _propose(db: AsyncSession, session: AgentSession, call: ToolCall) -> None:
@@ -1819,8 +1862,10 @@ async def _execute(
         _set_state(session, browser_used=True)
         # beside its mouse in the browser; a computer from before doesn't read it
         body["agent_name"] = str(session.state.get("bot") or session.title or "")[:200]
+        if session.state.get("voice"):
+            body["watched"] = True  # its window shows, in front of the others (F-68)
         looks.acted(session.id)
-    if risk in (DESTRUCTIVE, COMMAND, EXTERNAL, BROWSER, POINT):
+    if risk in (DESTRUCTIVE, COMMAND, EXTERNAL, BROWSER, POINT, *OF_THE_VOICE):
         # the agent runs destructive actions, commands and MCP tools only with this
         # signature, bound to the exact arguments (cwd included) and workspace
         node = await _node_target(db, session.node_id)
@@ -1848,6 +1893,9 @@ async def _execute(
             result = await _read_out(session, call, result)
         if risk in (LOOK, POINT):
             result = looks.take(session.id, call.id, result, call.name)
+        if call.name == screen.LOOK:
+            result, seen = screen.taken(session.id, call.id, result)
+            _set_state(session, screen=seen)
     except RuntimeError_ as exc:
         result = _unreachable(exc)
     finally:
@@ -2125,9 +2173,13 @@ async def decide(
         resource_id=str(session.id),
         detail={"tool": approval.tool, "decision": approval.status, "saved_rules": saved},
     )
+    if session.state.get("voice"):
+        # its model hears of it on the open line, and the action runs then (voice.py)
+        session.status = "idle"
     await db.commit()
     asks.changed()
-    spawn_resume(session.id, actor, approval.id)
+    if not session.state.get("voice"):
+        spawn_resume(session.id, actor, approval.id)
 
 
 async def save_rules(

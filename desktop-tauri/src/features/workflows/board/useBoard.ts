@@ -7,7 +7,7 @@ import { usesTools } from "../../../api/cli";
 import { friendly, isUnreachable } from "../../../api/errors";
 import { useToast } from "../../../state/toast";
 
-const root = "agent-workflows";
+export const root = "agent-workflows";
 export const keys = {
   list: (scope: string) => [root, scope],
   board: (scope: string, id: string | undefined) => [root, scope, id, "board"],

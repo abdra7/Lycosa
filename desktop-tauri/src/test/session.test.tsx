@@ -1,6 +1,6 @@
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 
 import { ADMIN, FakeTransport, STANDALONE_OFF, apiError, session, signedIn } from "./fakeTransport";
 import { recommendations } from "./hwFixtures";
@@ -12,18 +12,41 @@ const firstRun = () =>
     .on("app_info", { version: "0.5.0", os: "windows", standaloneAvailable: true })
     .on("standalone_status", STANDALONE_OFF);
 
-describe("session-driven root (setup → login → shell)", () => {
-  it("first run offers this computer or a controller", async () => {
-    renderApp(firstRun());
-    expect(await screen.findByText("Run Lycosa on this computer")).toBeInTheDocument();
-    expect(screen.getByText("Connect to a controller")).toBeInTheDocument();
+const HERE = { id: "l", name: "This computer", baseUrl: "http://127.0.0.1:18000", kind: "local", signedIn: true };
+const elsewhere = async () => userEvent.setup().click(await screen.findByRole("button", { name: "Use another computer" }));
+
+describe("session-driven root (start or connection → shell)", () => {
+  beforeEach(() => localStorage.clear());
+
+  it("starts on this computer by itself, and another one is a small line", async () => {
+    const fake = firstRun();
+    renderApp(fake);
+    await waitFor(() => expect(fake.called("standalone_enable")).toHaveLength(1));
+    expect(screen.queryByText("Connect to a controller")).toBeNull();
+    await elsewhere();
     expect(screen.getByLabelText("Controller URL")).toHaveValue("http://localhost:8000");
+  });
+
+  it("starts nothing here for the Lycosa of another computer, also at the next start", async () => {
+    const fake = firstRun();
+    fake.on("standalone_enable", () => { fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "starting", enabled: true }); });
+    const first = renderApp(fake);
+    await elsewhere();
+    expect(fake.called("standalone_disable")).toHaveLength(1);
+    first.unmount();
+    const again = firstRun();
+    renderApp(again);
+    expect(await screen.findByText("Connect to a controller")).toBeInTheDocument();
+    expect(again.called("standalone_enable")).toHaveLength(0);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use this computer" }));
+    await waitFor(() => expect(again.called("standalone_enable")).toHaveLength(1));
   });
 
   it("validates the connection form before calling the controller", async () => {
     const fake = firstRun();
     renderApp(fake);
     const user = userEvent.setup();
+    await elsewhere();
     await user.clear(await screen.findByLabelText("Controller URL"));
     await user.type(screen.getByLabelText("Controller URL"), "not-a-url");
     await user.click(screen.getByRole("button", { name: "Connect" }));
@@ -39,10 +62,11 @@ describe("session-driven root (setup → login → shell)", () => {
       .route("GET /api/v1/nodes", []);
     renderApp(fake);
     const user = userEvent.setup();
+    await elsewhere();
     await user.type(await screen.findByLabelText("Email"), "admin@lycosa.local");
     await user.type(screen.getByLabelText("Password"), "pw");
     await user.click(screen.getByRole("button", { name: "Connect" }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
     expect(fake.called("session_add_profile")[0]!.args).toMatchObject({ baseUrl: "http://localhost:8000", email: "admin@lycosa.local", password: "pw" });
   });
 
@@ -52,25 +76,57 @@ describe("session-driven root (setup → login → shell)", () => {
     });
     renderApp(fake);
     const user = userEvent.setup();
+    await elsewhere();
     await user.type(await screen.findByLabelText("Email"), "a@b.c");
     await user.type(screen.getByLabelText("Password"), "wrong");
     await user.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Invalid email or password");
   });
 
-  it("runs the controller on this computer, then signs in automatically", async () => {
+  it("runs the controller on this computer, shows how far it is, and signs in", async () => {
     const fake = firstRun()
-      .on("standalone_enable", { ...STANDALONE_OFF, phase: "starting", stage: "Starting PostgreSQL" })
       .on("standalone_sign_in", ADMIN)
-      .on("session_state", session({ profiles: [{ id: "l", name: "This computer", baseUrl: "http://127.0.0.1:18000", kind: "local", signedIn: true }] }).session)
+      .on("session_state", session({ profiles: [HERE] }).session)
       .route("GET /api/v1/nodes", []);
     renderApp(fake);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Start on this computer" }));
-    act(() => fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "starting", stage: "Applying database migrations" }));
+    await waitFor(() => expect(fake.called("standalone_enable")).toHaveLength(1));
+    const web = document.querySelector(".waiting-web");
+    act(() => fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "starting", enabled: true, stage: "Applying database migrations", progress: 60 }));
     expect(await screen.findByText("Applying database migrations")).toBeInTheDocument();
-    act(() => fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "running", apiUrl: "http://127.0.0.1:18000" }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    expect(screen.getByRole("progressbar", { name: "Starting Lycosa" })).toHaveAttribute("aria-valuenow", "60");
+    expect(document.querySelector(".waiting-web")).toBe(web); // the same web, it doesn't begin again
+    act(() => fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "running", enabled: true, apiUrl: HERE.baseUrl }));
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
     expect(fake.called("standalone_sign_in")).toHaveLength(1);
+  });
+
+  it("says why it didn't start, and tries again", async () => {
+    const fake = firstRun();
+    renderApp(fake);
+    await waitFor(() => expect(fake.called("standalone_enable")).toHaveLength(1));
+    act(() => fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "error", enabled: true, message: "no free local port" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("no free local port");
+    await userEvent.setup().click(screen.getByRole("button", { name: "Try again" }));
+    expect(fake.called("standalone_enable")).toHaveLength(2);
+  });
+
+  it("doesn't start again what the user stopped", async () => {
+    const fake = signedIn().on("session_restore", session({ principal: null, profiles: [HERE], unreachable: true })).on("standalone_status", { ...STANDALONE_OFF, phase: "running", enabled: true }).on("standalone_sign_in", () => new Promise(() => {}));
+    renderApp(fake);
+    await screen.findByText("Signing in");
+    act(() => fake.emit("lycosa://standalone", STANDALONE_OFF));
+    expect(await screen.findByText("Lycosa is stopped on this computer.")).toBeInTheDocument();
+    expect(fake.called("standalone_enable")).toHaveLength(0);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Start" }));
+    expect(fake.called("standalone_enable")).toHaveLength(1);
+  });
+
+  it("shows the page to sign in when it doesn't work by itself", async () => {
+    const fake = signedIn().on("session_restore", session({ principal: null, profiles: [HERE] })).on("standalone_status", { ...STANDALONE_OFF, phase: "running", enabled: true })
+      .on("standalone_sign_in", () => { throw apiError(401, "Invalid email or password"); });
+    renderApp(fake);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent("Invalid email or password");
   });
 
   it("a saved profile without a session opens sign-in; signing in opens the shell", async () => {
@@ -79,12 +135,12 @@ describe("session-driven root (setup → login → shell)", () => {
       .on("session_login", ADMIN);
     renderApp(fake);
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
-    expect(screen.getByText("Home lab — http://10.0.0.5:8000")).toBeInTheDocument();
+    expect(screen.getByText("to Home lab")).toBeInTheDocument();
     const user = userEvent.setup();
     await user.type(screen.getByLabelText("Email"), "admin@lycosa.local");
     await user.type(screen.getByLabelText("Password"), "pw");
     await user.click(screen.getByRole("button", { name: "Sign in" }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
   });
 
   it("offers a retry when the saved controller is unreachable", async () => {
@@ -103,8 +159,8 @@ describe("session-driven root (setup → login → shell)", () => {
     const fake = signedIn().on("session_restore", session({ principal: null, profiles }));
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Switch controller" }));
-    await user.click(screen.getByRole("menuitem", { name: "Office — http://10.1.0.9:8000" }));
+    await user.click(await screen.findByRole("button", { name: /Switch controller$/ }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Office — http://10.1.0.9:8000" }));
     await waitFor(() => expect(fake.called("session_switch")[0]!.args).toEqual({ id: "b" }));
   });
 
@@ -117,19 +173,28 @@ describe("session-driven root (setup → login → shell)", () => {
     expect(await screen.findByText("Starting PostgreSQL")).toBeInTheDocument();
     fake.on("session_restore", session({ profiles: local }));
     act(() => fake.emit("lycosa://standalone", { ...STANDALONE_OFF, phase: "running", enabled: true, apiUrl: "http://127.0.0.1:18000" }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
     expect(fake.called("standalone_sign_in")).toHaveLength(0);
   });
 
-  it("the local profile's sign-in uses the local controller", async () => {
-    const local = [{ id: "l", name: "This computer", baseUrl: "http://127.0.0.1:18000", kind: "local", signedIn: false }];
-    const fake = signedIn()
-      .on("session_restore", session({ principal: null, profiles: local }))
-      .on("standalone_status", { ...STANDALONE_OFF, phase: "running", apiUrl: "http://127.0.0.1:18000" })
+  it("after Sign out it doesn't sign in by itself, also at the next start", async () => {
+    const make = () => signedIn()
+      .on("session_restore", session({ profiles: [HERE] })).on("session_logout", null)
+      .on("standalone_status", { ...STANDALONE_OFF, phase: "running", enabled: true, apiUrl: HERE.baseUrl })
       .on("standalone_sign_in", ADMIN);
-    renderApp(fake);
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Sign in to this computer" }));
-    expect(await screen.findByRole("heading", { name: "Nodes" })).toBeInTheDocument();
+    const fake = make();
+    const first = renderApp(fake);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Account and controllers" }));
+    fake.on("session_restore", session({ principal: null, profiles: [HERE] }));
+    await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    first.unmount();
+    const again = make().on("session_restore", session({ principal: null, profiles: [HERE] }));
+    renderApp(again);
+    await user.click(await screen.findByRole("button", { name: "Sign in to this computer" }));
+    expect(await screen.findByRole("heading", { name: "Nodes", level: 1 })).toBeInTheDocument();
+    expect(again.called("standalone_sign_in")).toHaveLength(1);
   });
 });
 
@@ -137,9 +202,11 @@ describe("shell", () => {
   it("shows identity, signs out and goes back to sign-in", async () => {
     const fake = signedIn().on("session_logout", null);
     renderApp(fake);
-    expect(await screen.findByText(/admin@lycosa.local · admin/)).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Account and controllers" }));
+    expect(screen.getByText("admin@lycosa.local")).toBeInTheDocument();
     fake.on("session_restore", session({ principal: null }));
-    await userEvent.setup().click(screen.getByRole("button", { name: "Sign out" }));
+    await user.click(screen.getByRole("menuitem", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
     expect(fake.called("session_logout")).toHaveLength(1);
   });
@@ -147,8 +214,9 @@ describe("shell", () => {
   it("follows the live event stream and raises alerts", async () => {
     const fake = signedIn();
     renderApp(fake);
-    await screen.findByRole("heading", { name: "Nodes" });
+    await screen.findByRole("heading", { name: "Nodes", level: 1 });
     await waitFor(() => expect(fake.called("events_start")).toHaveLength(1));
+    await userEvent.setup().click(screen.getByRole("button", { name: /Show the cards at the right/ }));
     act(() => fake.emit("lycosa://events", { type: "status", connected: true }));
     expect(await screen.findByText("live")).toBeInTheDocument();
     const before = fake.apiCall("GET", "/api/v1/nodes").length;
@@ -167,6 +235,7 @@ describe("shell", () => {
     const lists = () => fake.apiCall("GET", "/api/v1/nodes").length;
     const advice = () => fake.apiCall("GET", "/api/v1/nodes/n1/recommendations").length;
     await waitFor(() => expect(advice()).toBe(1));
+    await userEvent.setup().click(screen.getByRole("button", { name: /Show the cards at the right/ }));
     const say = (type: string) => act(() => fake.emit("lycosa://events", { type: "event", event: { type, ts: "", data: { node_id: "n1", name: "gpu-box" } } }));
     const before = lists();
     say("node.metrics.updated");
@@ -190,12 +259,16 @@ describe("shell", () => {
     const fake = signedIn();
     renderApp(fake);
     await waitFor(() => expect(fake.called("set_window_theme").at(-1)?.args).toEqual({ mode: "light" }));
-    await userEvent.setup().click(await screen.findByRole("button", { name: "Switch to dark mode" }));
+    const user = userEvent.setup();
+    const choose = async (name: string) => {
+      await user.click(await screen.findByRole("button", { name: "Account and controllers" }));
+      await user.click(screen.getByRole("menuitem", { name }));
+    };
+    await choose("Dark mode");
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(localStorage.getItem("lycosa_theme_mode")).toBe("dark");
-    expect(screen.getByRole("button", { name: "Switch to light mode" })).toBeInTheDocument();
     await waitFor(() => expect(fake.called("set_window_theme").at(-1)?.args).toEqual({ mode: "dark" }));
-    await userEvent.setup().click(screen.getByRole("button", { name: "Switch to light mode" }));
+    await choose("Light mode");
     await waitFor(() => expect(fake.called("set_window_theme").at(-1)?.args).toEqual({ mode: "light" }));
     expect(localStorage.getItem("lycosa_theme_mode")).toBe("light");
   });
@@ -204,7 +277,7 @@ describe("shell", () => {
     localStorage.setItem("lycosa_theme_mode", "dark");
     const fake = firstRun();
     renderApp(fake);
-    await screen.findByText("Run Lycosa on this computer");
+    await screen.findByRole("button", { name: "Use another computer" });
     await waitFor(() => expect(fake.called("set_window_theme").at(-1)?.args).toEqual({ mode: "dark" }));
   });
 
@@ -212,7 +285,7 @@ describe("shell", () => {
     const fake = signedIn().on("session_add_profile", ADMIN);
     renderApp(fake);
     const user = userEvent.setup();
-    await user.click(await screen.findByTitle("Account and controllers"));
+    await user.click(await screen.findByRole("button", { name: "Account and controllers" }));
     await user.click(screen.getByRole("menuitem", { name: /Add controller/ }));
     expect(screen.getByRole("dialog", { name: "Add a controller" })).toBeInTheDocument();
     expect(screen.getByLabelText("Controller URL")).toHaveValue("");

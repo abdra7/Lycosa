@@ -31,7 +31,7 @@ export function UpdateCard() {
   const name = `Lycosa ${status.version}`;
   const later = <Button variant="outlined" onClick={update.later}>Later</Button>;
   const card = (who: string, children: React.ReactNode, actions: React.ReactNode) =>
-    <div role="region" aria-label="Update"><CornerCard icon="update" who={<b>{who}</b>} actions={actions} onClose={update.later}>{children}</CornerCard></div>;
+    <div role="region" aria-label="Update"><CornerCard news icon="update" who={<b>{who}</b>} actions={actions} onClose={update.later}>{children}</CornerCard></div>;
 
   if (status.phase === "installing") return card(`Installing ${name}`, <p>Lycosa closes now and starts again with the new version.</p>, null);
   if (status.phase === "getting") return card(`Getting ${name}`,

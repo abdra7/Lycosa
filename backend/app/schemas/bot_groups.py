@@ -15,7 +15,7 @@ from pydantic import (
 
 from app.schemas.attachments import MAX_MESSAGE_CHARS, AttachmentInfos, WithAttachments
 from app.schemas.blocks import Rhythm
-from app.schemas.cli import Name, Purpose
+from app.schemas.cli import CliSettings, Name, Purpose
 from app.schemas.task import NonBlankText
 from app.schemas.waiting import WaitingOut
 from app.services.group_turns import RoutingMode, Why
@@ -99,6 +99,20 @@ class WorkflowPlan(BaseModel):
     text: NonBlankText = Field(max_length=10_000)  # what the steps are asked to do
     steps: list[PlanStep] = Field(min_length=1, max_length=5)
     schedule: Rhythm | None = None
+
+
+class PlannedWorkflow(BaseModel):
+    """A plan that the user looked at, with what it runs on. Only the model of `settings`
+    counts: what a step may do stands in the plan."""
+
+    model_config = ConfigDict(extra="forbid")
+    plan: WorkflowPlan
+    settings: CliSettings
+    node_id: uuid.UUID | None = None
+    folder_node_id: uuid.UUID | None = None
+    folder: str | None = None
+    cloud_consent: bool = False
+    run: bool = False
 
 
 class PlanOut(WorkflowPlan):

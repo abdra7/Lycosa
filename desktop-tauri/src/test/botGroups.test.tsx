@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 import example from "../../../backend/tests/fixtures/bot_group.json";
 import type { Bot } from "../api/bots";
@@ -9,8 +9,9 @@ import { DEFAULT_CLI_SETTINGS } from "../api/cli";
 import { directionOf, pieces, suggested, withName } from "../features/bots/groups/mentions";
 import { typing } from "../components/message/typing";
 import { contrast, readable } from "../features/bots/groups/nameColor";
-import { drafts, joined } from "../features/bots/groups/useGroup";
-import { didLine, feedOf, shortTime } from "../features/bots/groups/words";
+import { joined } from "../features/bots/groups/useGroup";
+import { shortTime } from "../api/format";
+import { didLine, feedOf } from "../features/bots/groups/words";
 import { apiError, signedIn, type FakeTransport } from "./fakeTransport";
 import { renderApp } from "./render";
 
@@ -41,18 +42,17 @@ function withGroup(page: GroupPage | null, bots = BOTS): FakeTransport & { page:
 async function open(fake: FakeTransport) {
   renderApp(fake);
   const user = userEvent.setup();
-  await user.click(await screen.findByRole("button", { name: "Bot" }));
+  await user.click(await screen.findByRole("button", { name: "Bots" }));
   await user.click(await screen.findByRole("tab", { name: /Group Chat/ }));
   return user;
 }
-beforeEach(() => drafts.clear());
 const url = `/api/v1/bots/groups/${EXAMPLE.group.id}`;
 const box = () => screen.findByRole("combobox", { name: /Message to/ });
 
 describe("the tabs", () => {
-  it("shows New until there is a group, and says what one is, without an invented one", async () => {
+  it("says what a group is, without an invented one", async () => {
     const user = await open(withGroup(null));
-    expect(screen.getByRole("tab", { name: "Group Chat New" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByRole("tab", { name: "Group Chat" })).toHaveAttribute("aria-selected", "true");
     expect(await screen.findByText(/several of your bots read the same messages/)).toBeInTheDocument();
     expect(screen.queryByText("Weekly report")).toBeNull();
     expect(screen.queryByRole("button", { name: "Group Settings" })).toBeNull();
@@ -69,7 +69,7 @@ describe("the tabs", () => {
   it("keeps the tab and the group when a bot is opened and closed", async () => {
     const page = { bot: BOTS[0], chats: [], chat: null };
     const user = await open(withGroup(IDLE).route("GET /api/v1/bots/:id", (_: unknown, [id]: string[]) => (id === "groups" ? [IDLE.group] : page)));
-    await user.click(await screen.findByRole("button", { name: /^Research Bot/ }));
+    await user.click(await within(await screen.findByRole("complementary", { name: "Collaborators and activity" })).findByRole("button", { name: /^Research Bot/ }));
     await user.click(await screen.findByRole("button", { name: "All bots" }));
     expect(await screen.findByRole("log", { name: "Chat of Weekly" })).toBeInTheDocument();
   });
@@ -114,11 +114,12 @@ describe("the chat", () => {
       event(1, "user", { text: "q" }), event(2, "tool_call", { tool: "read_file", arguments: { path: "a.txt" } }), event(9, "assistant", { text: "I read the notes." }), event(12, "tool_call", { tool: "read_file", arguments: { path: "later.txt" } }),
     ]));
     const user = await open(fake);
-    const show = await screen.findByRole("button", { name: "Show what it did" });
+    const show = await screen.findByRole("button", { name: /^Read 3 files/ });
     expect(fake.apiCalls.some((c) => c.path.includes("/events"))).toBe(false);
     await user.click(show);
     const steps = await screen.findByRole("group", { name: "What Research Bot did" });
-    expect(await within(steps).findByText("a.txt")).toBeInTheDocument();
+    await user.click(await within(steps).findByRole("button", { name: /Reading a file/ }));
+    expect(within(steps).getByText("a.txt")).toBeInTheDocument();
     expect(within(steps).queryByText("later.txt")).toBeNull();
   });
 
@@ -356,7 +357,7 @@ describe("what is said about the bots", () => {
   });
   it("says only what was counted", () => {
     expect(didLine(null)).toBeNull();
-    expect(didLine({ files_read: 1, commands: 2 })?.text).toBe("Ran 2 commands, read 1 file");
+    expect(didLine({ files_read: 1, commands: 2 })).toBe("Ran 2 commands, read 1 file");
     const feed = feedOf({ ...IDLE, messages: [line(1), line(2, { kind: "bot", bot_id: R, name: "A" }), line(3, { kind: "bot", bot_id: R, name: "B", did: { documents: 1 } }), line(4, { kind: "note", bot_id: R, name: "C" }), line(5, { kind: "note" })] });
     expect(feed.map((d) => `${d.bot.name} ${d.text}`)).toEqual(["C didn't answer", "B used 1 document", "A answered"]);
   });

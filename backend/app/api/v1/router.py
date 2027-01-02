@@ -17,6 +17,7 @@ from app.api.v1 import (
     recommendations,
     tasks,
     triggers,
+    voice,
     waiting,
     work,
     workflows,
@@ -43,3 +44,4 @@ api_v1_router.include_router(phantom.router)
 api_v1_router.include_router(providers.router)
 api_v1_router.include_router(llm.router)
 api_v1_router.include_router(agent.router)
+api_v1_router.include_router(voice.router)

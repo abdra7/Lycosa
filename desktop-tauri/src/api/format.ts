@@ -8,10 +8,10 @@ export function statusColor(status: string): string {
     case "embedded":
     case "running":
       return "var(--success)";
-    case "offline":
     case "failed":
     case "error":
       return "var(--error)";
+    case "offline": // switched off is no fault
     case "skipped":
       return "var(--text-2)";
     default:
@@ -62,3 +62,10 @@ export function percent(value: unknown, suffix = "%"): string {
 }
 
 export const capitalize = (s: string) => (s ? s[0]!.toUpperCase() + s.slice(1) : s);
+
+/** "09:12", with the day when it wasn't today. */
+export function shortTime(iso: string, now = new Date()): string {
+  const [day, time] = localTime(iso).split(" ") as [string, string | undefined];
+  if (!time) return day;
+  return day === localTime(now.toISOString()).split(" ")[0] ? time.slice(0, 5) : `${day} ${time.slice(0, 5)}`;
+}

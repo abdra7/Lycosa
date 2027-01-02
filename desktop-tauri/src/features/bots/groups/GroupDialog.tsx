@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
 import type { Bot } from "../../../api/bots";
@@ -7,7 +7,8 @@ import { friendly } from "../../../api/errors";
 import { useLlmAccounts } from "../../../api/queries";
 import type { LlmAccount } from "../../../api/types";
 import { Icon } from "../../../components/icons";
-import { Button, Dialog, IconButton, SelectField, Spinner, TextField, useConfirm, useOutsideClick } from "../../../components/ui";
+import { MenuButton, type MenuItem } from "../../../components/menu";
+import { Button, Dialog, SelectField, Spinner, TextField, useConfirm } from "../../../components/ui";
 import { PROVIDER_LABELS } from "../../tasks/providerLabels";
 import { colorStyle } from "../../workflows/board/color";
 import { botAbout, botIcon } from "../look";
@@ -122,36 +123,19 @@ function GroupForm({ group, bots, onClose, onDone }: { group: Group | null; bots
 }
 
 function SeatRow({ seat, sums, first, last, onMove, onChange, onSums }: { seat: Seat; sums: boolean; first: boolean; last: boolean; onMove: (by: number) => void; onChange: (change: Partial<Seat>) => void; onSums: (on: boolean) => void }) {
-  const [menu, setMenu] = useState(false);
   const [words, setWords] = useState(!!seat.words);
-  const ref = useOutsideClick<HTMLDivElement>(() => setMenu(false));
-  const button = useRef<HTMLSpanElement>(null);
   const { bot } = seat;
-  const items = [
-    ...(first ? [] : [{ icon: "chevron", up: true, label: "Move up", act: () => onMove(-1) }]),
-    ...(last ? [] : [{ icon: "chevron", up: false, label: "Move down", act: () => onMove(1) }]),
-    ...(seat.in ? [{ icon: "list", up: false, label: sums ? "Doesn't sum up" : "Sums up at the end", act: () => onSums(!sums) }, { icon: "pen", up: false, label: words ? "Without words" : "Words it answers to…", act: () => { if (words) onChange({ words: "" }); setWords(!words); } }] : []),
+  const items: MenuItem[] = [
+    ...(first ? [] : [{ icon: "chevron", turned: true, label: "Move up", run: () => onMove(-1) }]),
+    ...(last ? [] : [{ icon: "chevron", label: "Move down", run: () => onMove(1) }]),
+    ...(seat.in ? [{ icon: "list", label: sums ? "Doesn't sum up" : "Sums up at the end", run: () => onSums(!sums) }, { icon: "pen", label: words ? "Without words" : "Words it answers to…", run: () => { if (words) onChange({ words: "" }); setWords(!words); } }] : []),
   ];
-  const close = () => { setMenu(false); button.current?.querySelector("button")?.focus(); };
-  const onKey = (e: KeyboardEvent) => {
-    if (!menu) return;
-    if (e.key === "Escape") { e.stopPropagation(); close(); }
-    if (e.key === "Tab") setMenu(false);
-    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (!step) return;
-    e.preventDefault();
-    const all = [...ref.current!.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-    all[(all.indexOf(document.activeElement as HTMLElement) + step + all.length) % all.length]?.focus();
-  };
   return (
     <li className={seat.in ? "in" : ""} style={colorStyle(bot.color)}>
       <div className="group-seat">
         <label><input type="checkbox" checked={seat.in} onChange={(e) => onChange({ in: e.target.checked })} /><span className="wf-avatar small"><Icon name={botIcon(bot)} size={16} /></span><span className="ellipsis own-direction">{bot.name}</span></label>
         {sums && <span className="chip small">sums up at the end</span>}
-        <div className="bots-menu" ref={ref} onKeyDown={onKey}>
-          <span ref={button}><IconButton icon="more" label={`Order and part of ${bot.name}`} title="More" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)} /></span>
-          {menu && <div className="menu" role="menu" aria-label={`Order and part of ${bot.name}`}>{items.map((i, n) => <button key={i.label} type="button" role="menuitem" autoFocus={n === 0} onClick={() => { close(); i.act(); }}><span className={i.up ? "wf-up" : ""}><Icon name={i.icon} size={16} /></span>{i.label}</button>)}</div>}
-        </div>
+        <MenuButton label={`Order and part of ${bot.name}`} title="More" groups={[items]} />
       </div>
       {seat.in && words && <TextField label="Words it answers to" value={seat.words} onChange={(value) => onChange({ words: value })} dir="auto" help="With commas between them. When one of them stands in your message, this bot answers." />}
     </li>
