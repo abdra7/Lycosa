@@ -6,6 +6,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import EXAMPLE from "../../../backend/tests/fixtures/bot_group.json";
 import { DEFAULT_CLI_SETTINGS } from "../api/cli";
 import { SETTINGS } from "../features/settings/pages";
 import { SECTIONS } from "../features/shell/sections";
@@ -313,6 +314,36 @@ describe("the assistant inside Lycosa", () => {
     expect(within(dialog).getByRole("textbox", { name: "Name" })).toHaveValue("Checker");
     expect((await asked(fake, "type_in_lycosa", { box: "Price", text: "1" })).answer.error).toContain("There is no box called Price");
     expect(fake.apiCalls.filter((c) => c.method !== "GET" && c.path.includes("/cli/"))).toHaveLength(0);
+  }, 20_000);
+
+  it("ticks the consent of a planned workflow in a group, only after the user's yes to it", async () => {
+    const page = EXAMPLE as { group: { id: string }; messages: { plan?: { name: string } | null }[] };
+    const fake = ready().route("GET /api/v1/bots", []).route("GET /api/v1/bots/groups", [page.group]).route("GET /api/v1/bots/groups/:id", page);
+    await talking(fake);
+    await asked(fake, "open_in_lycosa", { page: "bots", place: "Group Chat" });
+    const box = await screen.findByRole("checkbox", { name: /^What its steps read in the folder may go to/ });
+    const run = () => screen.getByRole("button", { name: "Run Workflow" });
+    expect(run()).toBeDisabled();
+    const first = (await asked(fake, "press_in_lycosa", { button: "the checkbox" })).answer;
+    expect(first.error).toContain("and consent true: Lycosa asks them then");
+    const name = /button "([^"]+)"/.exec(first.error!)![1]!;
+    expect((await asked(fake, "press_in_lycosa", { button: name, where: "bots", changes: true })).answer.status).toBe("failed");
+    expect(box).not.toBeChecked();
+    const ticked = (await asked(fake, "press_in_lycosa", { button: name, where: "bots", consent: true })).answer.result as { now: { checkboxes: unknown[] } };
+    expect(box).toBeChecked();
+    expect(ticked.now.checkboxes).toContainEqual({ name, ticked: true });
+    expect(run()).toBeEnabled();
+  }, 20_000);
+
+  it("creates the workflow that it planned itself only after a yes of its own", async () => {
+    const fake = pressing();
+    await talking(fake);
+    await asked(fake, "propose_workflow", { name: "News", text: "Do it", steps: [{ name: "Writer", job: "Write", folder: "none" }], schedule: null });
+    const dialog = await screen.findByRole("dialog", { name: "News" });
+    within(dialog).getByRole("button", { name: "Create" }).removeAttribute("disabled");
+    expect((await asked(fake, "press_in_lycosa", { button: "Create", where: "News", changes: true })).answer.error).toContain("consent true");
+    expect((await asked(fake, "press_in_lycosa", { button: "Cancel" })).answer.status).toBe("succeeded");
+    expect(fake.apiCall("POST", "/api/v1/cli/workspaces/from-plan")).toHaveLength(0);
   }, 20_000);
 
   it("adds an agent to the open workflow, and writes to one", async () => {

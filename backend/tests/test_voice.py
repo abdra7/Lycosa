@@ -487,6 +487,10 @@ async def test_a_button_that_changes_something_asks_first(talk):
     assert other["answer"]["status"] == "needs_yes"
     await talk.begin(asks="never")
     assert (await talk.call("press_in_lycosa", **sure))["app"]
+    agreed = {"button": "May go to OpenAI", "where": "bots", "consent": True}
+    asked = (await talk.call("press_in_lycosa", **agreed))["answer"]
+    assert asked["status"] == "needs_yes"
+    assert (await talk.call("user_answered", heard="ايوه"))["app"]["arguments"] == agreed
 
 
 @pytest.mark.parametrize(

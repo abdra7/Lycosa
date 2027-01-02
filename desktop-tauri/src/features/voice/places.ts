@@ -70,6 +70,11 @@ export function overName(): string | null {
 
 /** An answer to a question of an agent, and a form that the assistant filled in itself. */
 export const onlyTheUser = (e: Element) => !!e.closest("[data-only-user], .cli-approval");
+/** A consent, or what the assistant planned itself: here it needs the user's yes each time, also
+ * when nothing else asks. */
+export const alwaysAsks = (e: Element) => !!e.closest("[data-asks]");
+/** The boxes to tick, and which ones are. */
+export const ticks = () => buttons().filter((b): b is { name: string; e: HTMLInputElement } => b.e.matches("[type=checkbox]"));
 /** A way to another place, which changes nothing. */
 export const isWay = (e: Element) => e.matches("[role=tab], .panel-row, .bar-item, .panel-back, summary, .top-bar > button, button.wf-name, .wf-disc, [data-opens]");
 const OPENS = /^(add|browse|collapse|create an?|expand|find|fit|fold|go|hide|look|more|new|next|open|previous|refresh|search|show|stop|tidy|view|zoom|dark mode|light mode)\b|\b(settings|log|node|log)$|…$/i;

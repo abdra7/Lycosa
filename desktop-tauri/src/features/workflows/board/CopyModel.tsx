@@ -48,7 +48,7 @@ export function CopyModelDialog({ flow, source, agents, onDone, onSetUp, onClose
       <p className="small muted">{mode.help}</p>
       <p className="muted">Each agent keeps its own computer, folder and copy of the project.</p>
       {tools && reader.isPending && <Spinner small />}
-      {to && <label className="row top"><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /><span>What these agents read, and pictures of web pages they open, may go to <b>{to}</b>:
+      {to && <label className="row top" data-asks><input type="checkbox" checked={agreed} onChange={(e) => setAgreed(e.target.checked)} /><span>What these agents read, and pictures of web pages they open, may go to <b>{to}</b>:
         {others.map((a) => <span key={a.id} className="small muted block">{a.name}: {a.settings.agent.workspace ? displayPath(a.settings.agent.workspace) : "no folder yet"}</span>)}</span></label>}
       {error && <p className="error-text" role="alert">{error}</p>}
     </div>

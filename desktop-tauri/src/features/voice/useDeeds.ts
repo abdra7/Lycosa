@@ -21,7 +21,7 @@ import { newSession } from "../tasks/newSession";
 import { agentBefore, thinksLike } from "../workflows/board/newAgent";
 import { root as BOARD } from "../workflows/board/useBoard";
 import { openedKey, remembered, useWorkflowScope } from "../workflows/opened";
-import { boxes, buttonOf, buttons, card, fill, isSeen, isWay, lead, lineOf, onlyOpens, onlyTheUser, overName, places, wait } from "./places";
+import { alwaysAsks, boxes, buttonOf, buttons, card, fill, isSeen, isWay, lead, lineOf, onlyOpens, onlyTheUser, overName, places, ticks, wait } from "./places";
 import { Prepared, type Wish } from "./Prepared";
 import type { WorkflowPlan } from "./PreparedWorkflow";
 
@@ -154,20 +154,24 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
       return done({ pressed: one.name, now: now() });
     };
     /** What can be pressed now, for the answer. */
-    const now = () => ({ where: overName() ?? Object.keys(PAGES).find((p) => PAGES[p] === nav.section) ?? "Lycosa", buttons: [...new Set(buttons().filter((b) => !onlyTheUser(b.e)).map((b) => b.name.slice(0, 60)))].slice(0, NAMES), boxes: [...new Set(boxes().filter((b) => !onlyTheUser(b.e)).map((b) => b.name.slice(0, 60)))].slice(0, NAMES), ...waits() });
-    /** Press a button by its whole name. `sure`: the user said yes to this one, in this place. */
-    const press = async (said: string, sure: boolean, where: string) => {
+    const now = () => ({ where: overName() ?? Object.keys(PAGES).find((p) => PAGES[p] === nav.section) ?? "Lycosa", buttons: [...new Set(buttons().filter((b) => !onlyTheUser(b.e)).map((b) => b.name.slice(0, 60)))].slice(0, NAMES), boxes: [...new Set(boxes().filter((b) => !onlyTheUser(b.e)).map((b) => b.name.slice(0, 60)))].slice(0, NAMES), checkboxes: ticks().map((b) => ({ name: b.name, ticked: b.e.checked })), ...waits() });
+    /** Press a button by its whole name. `sure`: the user said yes to this one, in this place;
+     * "consent" when Lycosa asked him whatever his settings say. */
+    const press = async (said: string, sure: boolean | "consent", where: string) => {
       const all = buttons();
       let same = all.filter((b) => plain(b.name) === plain(said));
       // else what is written on it or said under the mouse, or the only one that it can mean
       if (!same.length) same = all.filter((b) => [b.e.textContent ?? "", b.e.title].some((t) => plain(t) === plain(said)));
       if (!same.length) same = all.filter((b) => b.e === meant(all, said)?.e);
+      // "the checkbox", where there is only one
+      if (!same.length && /\bcheck ?box\b|\btick\b/i.test(said) && ticks().length === 1) same = ticks();
       const one = same.find((b) => isSeen(b.e)) ?? same[0];
       const here = now();
       if (!one) return failed(`There is no button called ${said} in ${here.where}. There are: ${here.buttons.join(", ") || "none"}`);
       if (onlyTheUser(one.e) || (isSettings(nav.section) && nav.section !== "appearance" && !isWay(one.e) && !one.e.closest(".left-bar, .top-bar"))) return failed(`Only the user presses ${one.name}. Tell them where it is`);
       if ((one.e as HTMLButtonElement).disabled) return failed(`${one.name} can't be pressed now: it is greyed out`);
-      if (!onlyOpens(one) && !(sure && plain(where) === plain(here.where))) return failed(`${one.name} may change something, so the user decides. Call press_in_lycosa again with button ${JSON.stringify(one.name)}, where ${JSON.stringify(here.where)} and changes true: Lycosa asks them then`);
+      const way = alwaysAsks(one.e) ? "consent" : "changes";
+      if (!onlyOpens(one) && !((way === "consent" ? sure === "consent" : sure) && plain(where) === plain(here.where))) return failed(`${one.name} may change something, so the user decides. Call press_in_lycosa again with button ${JSON.stringify(one.name)}, where ${JSON.stringify(here.where)} and ${way} true: Lycosa asks them then`);
       one.e.scrollIntoView?.({ block: "nearest" });
       await point(one.e);
       one.e.click();
@@ -350,7 +354,7 @@ export function useDeeds(mouse: boolean): { run: (name: string, args: Record<str
         }
         case "press_in_lycosa": {
           await point(null);
-          return (await pressCard(given("button"), given("said"))) ?? (given("said") ? failed("No card waits for the user now") : await press(given("button"), args["changes"] === true, given("where")));
+          return (await pressCard(given("button"), given("said"))) ?? (given("said") ? failed("No card waits for the user now") : await press(given("button"), args["consent"] === true ? "consent" : args["changes"] === true, given("where")));
         }
         case "type_in_lycosa": {
           await point(null);

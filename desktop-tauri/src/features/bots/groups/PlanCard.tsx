@@ -46,7 +46,7 @@ export function PlanCard({ group, plan, disabled, act }: { group: string; plan: 
         <span className={`wf-state ${state.key}`}>{state.label}</span>
       </div>
       {asks && (
-        <label className="checkbox">
+        <label className="checkbox" data-asks>
           <input type="checkbox" checked={consent} disabled={disabled} onChange={(e) => setConsent(e.target.checked)} />
           What its steps read in the folder may go to {plan.leaves_to}
         </label>

@@ -105,12 +105,13 @@ OWN = (
     ),
     _spec(
         PRESS,
-        "Press a button of Lycosa by its name: on the open page, in the bars around it, or in the "
-        "window or menu that is open over it. The names are in English, such as Add Bot, Group "
-        "Settings, Hide the list, Go back or the name of an agent's card. When none has this name, "
-        "the answer says which ones there are. On the card of an agent that waits, the buttons "
-        "are Yes, No and Always: press one only when the user just said so, and Lycosa checks "
-        "their words. Lycosa's own window can't be clicked with click_screen.",
+        "Press a button or tick a checkbox of Lycosa by its name: on the open page, in the "
+        "bars around it, or in the window or menu that is open over it. The names are in "
+        "English, such as Add Bot, Group Settings, Hide the list, Go back or the name of an "
+        "agent's card. When none has this name, the answer says which ones there "
+        "are. On the card of an agent that waits, the buttons are Yes, No and Always: "
+        "press one only when the user just said so, and Lycosa checks their words. "
+        "Lycosa's own window can't be clicked with click_screen.",
         ["button"],
         button={**_TEXT, "minLength": 1, "maxLength": 100},
         where={**_TEXT, "maxLength": 100, "description": "Only as an answer said it"},
@@ -118,6 +119,7 @@ OWN = (
             "type": "boolean",
             "description": "Only when an answer said so: Lycosa asks the user first",
         },
+        consent={"type": "boolean", "description": "The same, for what only the user agrees to"},
     ),
     _spec(
         TYPE,
@@ -428,7 +430,9 @@ async def act(
         asks_first = call.name in CHANGES_LYCOSA and session.mode == "agent"
         # the page presses nothing that may change something without `changes` (places.ts)
         sure = call.name == PRESS and call.arguments.get("changes") is True
-        if asks_first or (sure and not session.state.get("never_asks")):
+        # a consent is the user's, also when he wants no other question (places.ts)
+        agrees = call.name == PRESS and call.arguments.get("consent") is True
+        if asks_first or agrees or (sure and not session.state.get("never_asks")):
             waits = [call.model_dump(mode="json")]
             await runtime.request_approval(db, session, call, "write", waits)
             return _needs_yes(call)
