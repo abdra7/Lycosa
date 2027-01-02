@@ -12,11 +12,10 @@ The pictures of the repository README are in `readme/`:
 - `hero.svg`, `features.svg`, `bots.svg`, `workflows.svg`, `computers.svg`: drawings of the
   app, not screenshots. Their texts are shapes (IBM Plex Sans and Mono, SIL Open Font
   License), so they look the same everywhere. The names in them are examples.
-- `showreel.gif` (960 x 540, 52 seconds, no sound): the real app pages with example
-  computers, example documents and a stand-in model.
-  The logos at its start belong to their companies and only show which providers Lycosa
-  works with.
-- `screen-*.webp`: the real app pages in the dark theme, with the same example data.
+- `showreel.gif` (960 x 540, 35 seconds, no sound): the real app pages of 0.12.0 with example
+  data. No model answers in it: the words of the talk are written for the film.
+- `screen-*.webp`: the real app pages of 0.12.0 with the same example data, `screen-light.webp`
+  in the light theme.
 
 The icons in them are from the app's icon set (see `THIRD_PARTY_NOTICES.md`).
 
